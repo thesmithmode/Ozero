@@ -4,8 +4,7 @@
 .scratch/
 
 # AI-агенты и IDE (локальные, не для репо)
-.claude/
-CLAUDE.md
+.claude/*
 .gemini/
 GEMINI.md
 opencode.json
@@ -119,3 +118,16 @@ env/
 *.log
 Thumbs.db
 build-tools/upstream-bumps.md
+
+# Private local files
+.memory/
+.codex/
+.claude/
+.agents/
+.cursor/
+.superpowers/
+.aws/
+CLAUDE.md
+MEMORY.md
+memory.md
+docs/agents/
