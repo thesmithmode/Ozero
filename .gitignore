@@ -121,6 +121,8 @@ env/
 Thumbs.db
 build-tools/upstream-bumps.md
 
+graphify-out/
+
 # Private local files
 .memory/
 .codex/
