@@ -124,6 +124,7 @@ Thumbs.db
 build-tools/upstream-bumps.md
 
 graphify-out/
+singbox-room/schemas/
 
 # Private local files
 .memory/
