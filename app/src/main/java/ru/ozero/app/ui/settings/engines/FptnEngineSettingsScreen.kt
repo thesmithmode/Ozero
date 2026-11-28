@@ -35,6 +35,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,15 +60,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import ru.ozero.app.R
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
 import ru.ozero.enginefptn.FptnServer
+import ru.ozero.enginefptn.FptnToken
 
 private object FptnLinks {
     const val BOT = "https://t.me/fptn_bot"
@@ -79,12 +87,24 @@ fun FptnEngineSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var tokenDraft by rememberSaveable { mutableStateOf("") }
+    var tokenEditing by rememberSaveable { mutableStateOf(true) }
+    var tokenDraftInvalid by rememberSaveable { mutableStateOf(false) }
+    var tokenSaving by rememberSaveable { mutableStateOf(false) }
     var experimentalVisible by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val tokenSavedMessage = stringResource(R.string.fptn_token_saved)
+    val tokenSaveErrorMessage = stringResource(R.string.fptn_token_save_error)
 
-    LaunchedEffect(state.savedToken) { tokenDraft = state.savedToken }
+    LaunchedEffect(state.savedToken, state.tokenInvalid) {
+        tokenDraft = state.savedToken
+        tokenEditing = state.savedToken.isBlank() || state.tokenInvalid
+        tokenDraftInvalid = state.tokenInvalid
+    }
 
     Scaffold(
         modifier = Modifier.testTag("fptn_settings"),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.fptn_settings_title)) },
@@ -106,9 +126,40 @@ fun FptnEngineSettingsScreen(
             FptnAboutCard()
             FptnTokenCard(
                 tokenDraft = tokenDraft,
-                tokenInvalid = state.tokenInvalid,
-                onDraftChange = { tokenDraft = it },
-                onSave = { viewModel.onTokenSave(tokenDraft) },
+                tokenInvalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid,
+                tokenEditing = tokenEditing,
+                tokenSaving = tokenSaving,
+                onDraftChange = {
+                    tokenDraft = it
+                    tokenDraftInvalid = false
+                },
+                onEdit = {
+                    tokenEditing = true
+                    tokenDraftInvalid = state.tokenInvalid
+                },
+                onSave = {
+                    val token = tokenDraft.trim()
+                    if (FptnToken.parse(token) == null) {
+                        tokenDraftInvalid = true
+                    } else {
+                        coroutineScope.launch {
+                            tokenSaving = true
+                            try {
+                                viewModel.onTokenSave(token)
+                                tokenDraft = token
+                                tokenEditing = false
+                                tokenDraftInvalid = false
+                                snackbarHostState.showSnackbar(tokenSavedMessage)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                snackbarHostState.showSnackbar(tokenSaveErrorMessage)
+                            } finally {
+                                tokenSaving = false
+                            }
+                        }
+                    }
+                },
             )
             FptnBypassCard(
                 selected = state.bypassMethod,
@@ -164,7 +215,10 @@ private fun FptnAboutCard() {
 private fun FptnTokenCard(
     tokenDraft: String,
     tokenInvalid: Boolean,
+    tokenEditing: Boolean,
+    tokenSaving: Boolean,
     onDraftChange: (String) -> Unit,
+    onEdit: () -> Unit,
     onSave: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -180,6 +234,12 @@ private fun FptnTokenCard(
             value = tokenDraft,
             onValueChange = onDraftChange,
             label = { Text(stringResource(R.string.fptn_token_hint)) },
+            enabled = tokenEditing && !tokenSaving,
+            visualTransformation = if (tokenEditing) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
             isError = tokenInvalid,
             supportingText = if (tokenInvalid) {
                 { Text(stringResource(R.string.fptn_token_invalid)) }
@@ -192,11 +252,21 @@ private fun FptnTokenCard(
                 .testTag("fptn_token_field"),
             singleLine = true,
         )
-        TextButton(
-            onClick = onSave,
-            modifier = Modifier.fillMaxWidth().testTag("fptn_token_save"),
-        ) {
-            Text(stringResource(R.string.fptn_token_save))
+        if (tokenEditing) {
+            TextButton(
+                onClick = onSave,
+                enabled = !tokenSaving,
+                modifier = Modifier.fillMaxWidth().testTag("fptn_token_save"),
+            ) {
+                Text(stringResource(R.string.fptn_token_save))
+            }
+        } else {
+            TextButton(
+                onClick = onEdit,
+                modifier = Modifier.fillMaxWidth().testTag("fptn_token_edit"),
+            ) {
+                Text(stringResource(R.string.fptn_token_edit))
+            }
         }
         val botHint = stringResource(R.string.fptn_bot_hint)
         val linkSpan = SpanStyle(

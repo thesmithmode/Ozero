@@ -13,6 +13,9 @@
     <string name="fptn_section_token">Actualizar token</string>
     <string name="fptn_token_hint">fptn:… o fptnb:…</string>
     <string name="fptn_token_save">Guardar</string>
+    <string name="fptn_token_edit">Editar</string>
+    <string name="fptn_token_saved">Token guardado</string>
+    <string name="fptn_token_save_error">No se pudo guardar el token</string>
     <string name="fptn_token_invalid">Formato de token inválido</string>
     <string name="fptn_section_token_description">La lista de servidores disponibles está cifrada dentro del token. Para actualizar la lista, ingrese un token nuevo. El token funciona como una contraseña: al actualizarlo, dejará de funcionar en todos los demás dispositivos donde se utilizaba.</string>
     <string name="fptn_bot_hint">Obtén tu token con t.me/fptn_bot</string>
