@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import ru.ozero.app.BuildConfig
 import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
@@ -34,7 +35,8 @@ object UnifiedLogger : PersistentLogger {
         log(
             "INFO",
             TAG,
-            "init pid=${Process.myPid()} path=${file.absolutePath} " +
+            "init version=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE} " +
+                "pid=${Process.myPid()} path=${file.absolutePath} " +
                 "sdk=${Build.VERSION.SDK_INT} abi=$abi " +
                 "device=$manufacturer/$model",
         )
