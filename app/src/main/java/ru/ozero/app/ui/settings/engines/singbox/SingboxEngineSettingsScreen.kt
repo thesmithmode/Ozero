@@ -234,6 +234,7 @@ private fun SingboxSettingsContent(
                 isPinging = group.id in state.isPinging,
                 refreshError = state.groupRefreshErrors[group.id],
                 testingProfileIds = state.testingProfileIds,
+                pendingProfileIds = state.pendingProfileIds,
             )
             val groupActions = SubscriptionGroupActions(
                 onToggle = { viewModel.onGroupExpand(group.id) },
@@ -428,6 +429,7 @@ private data class SubscriptionGroupUiState(
     val isPinging: Boolean,
     val refreshError: String?,
     val testingProfileIds: Set<Long>,
+    val pendingProfileIds: Set<Long>,
 )
 
 private data class SubscriptionGroupActions(
@@ -535,6 +537,7 @@ private fun SubscriptionGroupItem(
                         profile = profile,
                         isSelected = profile.id == state.selectedProfileId,
                         isTesting = profile.id in state.testingProfileIds,
+                        isPending = profile.id in state.pendingProfileIds,
                         onSelect = { actions.onProfileSelect(profile) },
                     )
                 }
@@ -548,6 +551,7 @@ private fun ProfileItem(
     profile: ProxyProfile,
     isSelected: Boolean,
     isTesting: Boolean,
+    isPending: Boolean,
     onSelect: () -> Unit,
 ) {
     val display = remember(profile.name) { profile.name.toSingboxProfileDisplay() }
@@ -583,6 +587,7 @@ private fun ProfileItem(
         Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
             when {
                 isTesting -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                isPending -> Unit
                 profile.latencyMs >= 0 -> Text(
                     text = "${profile.latencyMs} ms",
                     style = MaterialTheme.typography.labelSmall,
