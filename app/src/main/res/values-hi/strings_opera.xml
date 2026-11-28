@@ -9,4 +9,13 @@
     <string name="opera_first">पहला उपलब्ध</string>
     <string name="opera_random">यादृच्छिक</string>
     <string name="opera_fastest">सबसे तेज़</string>
+    <string name="opera_auto_selection">स्वचालित</string>
+    <string name="opera_selected_server">चुना गया सर्वर: %1$s</string>
+    <string name="opera_test_servers">सर्वर जाँचें</string>
+    <string name="opera_checking_servers">सर्वर जाँचे जा रहे हैं…</string>
+    <string name="opera_servers_title">इस क्षेत्र के सर्वर</string>
+    <string name="opera_server_ping">%1$d ms</string>
+    <string name="opera_server_unreachable">कोई जवाब नहीं</string>
+    <string name="opera_servers_load_error">सर्वर लोड नहीं हो सके</string>
+    <string name="opera_servers_empty">कोई सर्वर नहीं मिला</string>
 </resources>

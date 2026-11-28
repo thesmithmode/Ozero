@@ -75,9 +75,20 @@ class OperaEngineTest {
         assertFalse(plugin.capabilities.supportsUpstreamSocks)
         assertEquals(EngineConfig.Opera(), plugin.buildManualConfig(null))
         assertEquals(EngineConfig.Opera(proxyMode = true), plugin.buildProxyConfig(null))
-        val settings = SettingsModel.DEFAULT.copy(operaRegion = "AM", operaSelection = "first", ipv6Enabled = true)
-        assertEquals(EngineConfig.Opera("AM", "first", ipv6Enabled = true), plugin.buildManualConfig(settings))
-        assertEquals(EngineConfig.Opera("AM", "first", true, true), plugin.buildProxyConfig(settings))
+        val settings = SettingsModel.DEFAULT.copy(
+            operaRegion = "AM",
+            operaSelection = "first",
+            operaServerAddress = "example.com,192.0.2.7:443",
+            ipv6Enabled = true,
+        )
+        assertEquals(
+            EngineConfig.Opera("AM", "first", ipv6Enabled = true, serverAddress = "example.com,192.0.2.7:443"),
+            plugin.buildManualConfig(settings),
+        )
+        assertEquals(
+            EngineConfig.Opera("AM", "first", true, true, "example.com,192.0.2.7:443"),
+            plugin.buildProxyConfig(settings),
+        )
         assertNull(engine(false).buildManualConfig(null))
         assertNull(engine(false).buildProxyConfig(null))
         assertTrue(plugin.tunSpec().routeAllV6)
@@ -197,12 +208,11 @@ class OperaEngineTest {
     @Test
     fun `TUN readiness fails if routed DNS is unavailable while proxy mode does not require DoH`() = runTest {
         val plugin = engine(dnsProbe = { throw IOException("DNS failure") })
-        plugin.start(EngineConfig.Opera(), Upstream.None)
-        assertEquals(TunAttachResult.Success, plugin.attachTun(42))
         assertEquals(
-            EnginePlugin.ReadyResult.Timeout("Opera routed DNS unavailable: IOException"),
-            plugin.awaitReady(),
+            StartResult.Failure("opera routed DNS unavailable"),
+            plugin.start(EngineConfig.Opera(), Upstream.None),
         )
+        assertTrue(plugin.attachTun(42) is TunAttachResult.Failure)
         plugin.stop()
         plugin.start(EngineConfig.Opera(proxyMode = true), Upstream.None)
         assertEquals(EnginePlugin.ReadyResult.Ready, plugin.awaitReady())

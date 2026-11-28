@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.GfVpnOptions
+import ru.ozero.enginescore.settings.OperaServerAddress
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginefptn.FptnConfigStore
 import ru.ozero.enginemasque.MasqueProfile
@@ -110,6 +111,9 @@ class AppBackupManager(
             operaSelection = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.OPERA_SELECTION] },
+            operaServerAddress = fromCategory(
+                BackupCategory.GENERAL_SETTINGS in categories,
+            ) { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] },
             gfVpnOptions = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.GFVPN_OPTIONS] },
@@ -201,6 +205,8 @@ class AppBackupManager(
         s.operaRegion?.takeIf { it in setOf("EU", "AS", "AM") }?.let { prefs[SettingsKeys.OPERA_REGION] = it }
         s.operaSelection?.takeIf { it in setOf("first", "random", "fastest") }
             ?.let { prefs[SettingsKeys.OPERA_SELECTION] = it }
+        s.operaServerAddress?.takeIf(OperaServerAddress::isValid)
+            ?.let { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = it }
         s.operaAutoEnabled?.let { prefs[SettingsKeys.OPERA_AUTO_ENABLED] = it }
         s.gfVpnOptions?.let { prefs[SettingsKeys.GFVPN_OPTIONS] = GfVpnOptions.decode(it).encode() }
     }

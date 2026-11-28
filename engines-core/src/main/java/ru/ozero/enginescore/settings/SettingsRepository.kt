@@ -25,6 +25,8 @@ interface SettingsRepository {
 
     suspend fun setOperaSelection(selection: String) = Unit
 
+    suspend fun setOperaServerAddress(address: String?) = Unit
+
     suspend fun updateGfVpnOptions(transform: (GfVpnOptions) -> GfVpnOptions) = Unit
 
     suspend fun setUrnetworkEnabled(enabled: Boolean)

@@ -110,6 +110,7 @@ sealed class EngineConfig {
         val selection: String = "fastest",
         val proxyMode: Boolean = false,
         val ipv6Enabled: Boolean = false,
+        val serverAddress: String? = null,
     ) : EngineConfig() {
         override val engineId = EngineId.OPERA
     }

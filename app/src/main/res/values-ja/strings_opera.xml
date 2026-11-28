@@ -9,4 +9,13 @@
     <string name="opera_first">最初の利用可能なサーバー</string>
     <string name="opera_random">ランダム</string>
     <string name="opera_fastest">最速</string>
+    <string name="opera_auto_selection">自動</string>
+    <string name="opera_selected_server">選択中のサーバー: %1$s</string>
+    <string name="opera_test_servers">サーバーを確認</string>
+    <string name="opera_checking_servers">サーバーを確認中…</string>
+    <string name="opera_servers_title">この地域のサーバー</string>
+    <string name="opera_server_ping">%1$d ms</string>
+    <string name="opera_server_unreachable">応答なし</string>
+    <string name="opera_servers_load_error">サーバーを読み込めません</string>
+    <string name="opera_servers_empty">サーバーが見つかりません</string>
 </resources>

@@ -54,7 +54,13 @@ class OperaEngine(
     private fun config(settings: SettingsModel?, proxyMode: Boolean): EngineConfig? {
         if (!binaryAvailable()) return null
         val model = settings ?: SettingsModel.DEFAULT
-        return EngineConfig.Opera(model.operaRegion, model.operaSelection, proxyMode, model.ipv6Enabled)
+        return EngineConfig.Opera(
+            model.operaRegion,
+            model.operaSelection,
+            proxyMode,
+            model.ipv6Enabled,
+            model.operaServerAddress,
+        )
     }
 
     override suspend fun tunSpec(): TunSpec = OperaTunConfig.spec()
@@ -69,7 +75,11 @@ class OperaEngine(
             val selection = OperaServerSelection.entries.firstOrNull { it.argument == config.selection }
                 ?: return@run StartResult.Failure("invalid Opera server selection")
             stopLocked()
-            val result = runtime.start(OperaProxyConfig(region, selection))
+            val serverAddress = config.serverAddress
+            val result = runtime.start(
+                OperaProxyConfig(region, selection, serverAddress = serverAddress),
+                readinessProbe = { port -> if (!config.proxyMode) dnsProbe(port) },
+            )
             if (result is StartResult.Success) {
                 active = Active(result.socksPort, config)
                 if (config.proxyMode) markConnected()

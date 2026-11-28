@@ -12,4 +12,5 @@ data class OperaProxyConfig(
     val region: OperaRegion = OperaRegion.EU,
     val selection: OperaServerSelection = OperaServerSelection.FASTEST,
     internal val alternateBootstrap: Boolean = false,
+    val serverAddress: String? = null,
 )
