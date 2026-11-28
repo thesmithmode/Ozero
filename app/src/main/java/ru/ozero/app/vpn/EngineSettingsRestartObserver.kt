@@ -35,6 +35,7 @@ class EngineSettingsRestartObserver(
         val byedpiUiSettings: ByeDpiUiSettings = ByeDpiUiSettings.DEFAULT,
         val operaRegion: String = "EU",
         val operaSelection: String = "fastest",
+        val operaServerAddress: String? = null,
         val gfVpnOptions: GfVpnOptions = GfVpnOptions(),
     )
 
@@ -60,6 +61,7 @@ class EngineSettingsRestartObserver(
                     engineAutoPriority = if (it.manualEngine == null) it.engineAutoPriority else null,
                     operaRegion = it.operaRegion,
                     operaSelection = it.operaSelection,
+                    operaServerAddress = it.operaServerAddress,
                     gfVpnOptions = it.gfVpnOptions,
                 )
             }
@@ -150,7 +152,10 @@ class EngineSettingsRestartObserver(
                     byedpiUiSettings == other.byedpiUiSettings &&
                     commonRuntimeMatches
             EngineId.OPERA ->
-                operaRegion == other.operaRegion && operaSelection == other.operaSelection && transportMatches
+                operaRegion == other.operaRegion &&
+                    operaSelection == other.operaSelection &&
+                    operaServerAddress == other.operaServerAddress &&
+                    transportMatches
             EngineId.GFVPN -> gfVpnOptions == other.gfVpnOptions && commonRuntimeMatches
             else -> commonRuntimeMatches
         }

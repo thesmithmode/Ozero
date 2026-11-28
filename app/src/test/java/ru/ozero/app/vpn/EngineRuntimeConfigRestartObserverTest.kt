@@ -1222,6 +1222,8 @@ class EngineRuntimeConfigRestartObserverTest {
             override fun getAllLimitedFlow(limit: Int) = flow.map { it.take(limit) }
             override fun getAutoCandidatesFlow(limit: Int) = flow.map { it.sortedByAutoPriority().take(limit) }
             override fun getByGroupIdFlow(groupId: Long) = flow
+            override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int) =
+                flow.map { profiles -> profiles.filter { it.groupId == groupId }.take(limit) }
             override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
                 flow.value.filter { it.groupId == groupId }
             override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> =

@@ -11,6 +11,7 @@ import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.HostsMode
+import ru.ozero.enginescore.settings.OperaServerAddress
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
@@ -59,12 +60,29 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setOperaRegion(region: String) {
         require(region in setOf("EU", "AS", "AM"))
-        dataStore.edit { it[SettingsKeys.OPERA_REGION] = region }
+        dataStore.edit { prefs ->
+            if (prefs[SettingsKeys.OPERA_REGION] != region) prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+            prefs[SettingsKeys.OPERA_REGION] = region
+        }
     }
 
     override suspend fun setOperaSelection(selection: String) {
         require(selection in setOf("first", "random", "fastest"))
-        dataStore.edit { it[SettingsKeys.OPERA_SELECTION] = selection }
+        dataStore.edit { prefs ->
+            prefs[SettingsKeys.OPERA_SELECTION] = selection
+            prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+        }
+    }
+
+    override suspend fun setOperaServerAddress(address: String?) {
+        dataStore.edit { prefs ->
+            if (address == null) {
+                prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+            } else {
+                require(OperaServerAddress.isValid(address))
+                prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = address
+            }
+        }
     }
 
     override suspend fun updateGfVpnOptions(transform: (GfVpnOptions) -> GfVpnOptions) {
@@ -206,6 +224,8 @@ class SettingsRepositoryImpl @Inject constructor(
         operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
         operaSelection = this[SettingsKeys.OPERA_SELECTION]
             ?.takeIf { it in setOf("first", "random", "fastest") } ?: "fastest",
+        operaServerAddress = this[SettingsKeys.OPERA_SERVER_ADDRESS]
+            ?.takeIf(OperaServerAddress::isValid),
         gfVpnOptions = GfVpnOptions.decode(this[SettingsKeys.GFVPN_OPTIONS]),
         engineAutoPriority = readEngineAutoPriority(),
         urnetworkEnabled = this[SettingsKeys.URNETWORK_ENABLED] ?: SettingsModel.DEFAULT_URNETWORK_ENABLED,

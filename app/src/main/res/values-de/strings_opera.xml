@@ -9,4 +9,13 @@
     <string name="opera_first">Erster verfügbarer</string>
     <string name="opera_random">Zufällig</string>
     <string name="opera_fastest">Schnellster</string>
+    <string name="opera_auto_selection">Automatisch</string>
+    <string name="opera_selected_server">Ausgewählter Server: %1$s</string>
+    <string name="opera_test_servers">Server prüfen</string>
+    <string name="opera_checking_servers">Server werden geprüft…</string>
+    <string name="opera_servers_title">Server in dieser Region</string>
+    <string name="opera_server_ping">%1$d ms</string>
+    <string name="opera_server_unreachable">Keine Antwort</string>
+    <string name="opera_servers_load_error">Server konnten nicht geladen werden</string>
+    <string name="opera_servers_empty">Keine Server gefunden</string>
 </resources>

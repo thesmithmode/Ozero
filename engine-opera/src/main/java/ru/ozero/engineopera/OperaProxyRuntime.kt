@@ -29,7 +29,10 @@ class OperaProxyRuntime(
     private val mutex = Mutex()
     private var session: Session? = null
 
-    suspend fun start(config: OperaProxyConfig): StartResult {
+    suspend fun start(
+        config: OperaProxyConfig,
+        readinessProbe: suspend (Int) -> Unit = {},
+    ): StartResult {
         var launched: Session? = null
         try {
             mutex.withLock {
@@ -45,9 +48,9 @@ class OperaProxyRuntime(
             var alternate = config.alternateBootstrap
             while (true) {
                 val current = checkNotNull(launched)
-                val ready = withTimeoutOrNull(timeoutMs) { awaitRoute(current) } == true
+                val readiness = withTimeoutOrNull(timeoutMs) { awaitRoute(current, readinessProbe) }
                 val result: StartResult? = mutex.withLock {
-                    if (ready && session === current && current.process.alive) {
+                    if (readiness == RouteReadiness.READY && session === current && current.process.alive) {
                         current.ready = true
                         StartResult.Success(current.port)
                     } else {
@@ -55,6 +58,7 @@ class OperaProxyRuntime(
                         val reason = when {
                             session !== current -> "opera startup interrupted"
                             !current.process.alive -> "opera process exited before readiness"
+                            readiness == RouteReadiness.DNS_FAILED -> "opera routed DNS unavailable"
                             else -> "opera routed readiness timed out"
                         }
                         if (session === current && code != null) {
@@ -64,12 +68,32 @@ class OperaProxyRuntime(
                         // 9/10/12 are upstream registration/discovery/selection failures.
                         val retryable = current.process.alive || code in RETRYABLE_EXIT_CODES
                         if (session === current && !alternate && retryable) {
-                            PersistentLoggers.info("OperaRuntime", "retry with alternate bootstrap: $reason")
+                            val fallbackSelection = if (
+                                config.serverAddress == null && config.selection == OperaServerSelection.FASTEST
+                            ) {
+                                OperaServerSelection.FIRST
+                            } else {
+                                config.selection
+                            }
+                            PersistentLoggers.warn(
+                                "OperaRuntime",
+                                "retry region=${config.region.name} selection=${config.selection.argument} " +
+                                    "fallback=${fallbackSelection.argument} reason=$reason",
+                            )
                             stopIfCurrent(current)
                             alternate = true
                             withContext(Dispatchers.IO) {
                                 val port = allocatePort()
-                                Session(launcher.launch(config.copy(alternateBootstrap = true), port), port).also {
+                                Session(
+                                    launcher.launch(
+                                        config.copy(
+                                            selection = fallbackSelection,
+                                            alternateBootstrap = true,
+                                        ),
+                                        port,
+                                    ),
+                                    port,
+                                ).also {
                                     launched = it
                                     session = it
                                 }
@@ -114,17 +138,25 @@ class OperaProxyRuntime(
         }
     }
 
-    private suspend fun awaitRoute(current: Session): Boolean {
+    private suspend fun awaitRoute(
+        current: Session,
+        readinessProbe: suspend (Int) -> Unit,
+    ): RouteReadiness {
         while (isCurrent(current)) {
             try {
                 routedProbe(current.port)
-                return isCurrent(current)
+                try {
+                    readinessProbe(current.port)
+                } catch (_: IOException) {
+                    return RouteReadiness.DNS_FAILED
+                }
+                return if (isCurrent(current)) RouteReadiness.READY else RouteReadiness.PROCESS_EXITED
             } catch (_: IOException) {
-                if (!isCurrent(current)) return false
+                if (!isCurrent(current)) return RouteReadiness.PROCESS_EXITED
                 delay(retryDelayMs)
             }
         }
-        return false
+        return RouteReadiness.PROCESS_EXITED
     }
 
     private suspend fun isCurrent(current: Session): Boolean =
@@ -147,6 +179,12 @@ class OperaProxyRuntime(
 
     private companion object {
         val RETRYABLE_EXIT_CODES = setOf(9, 10, 12)
+
+        enum class RouteReadiness {
+            READY,
+            DNS_FAILED,
+            PROCESS_EXITED,
+        }
 
         fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName(OperaProxyCommand.LOOPBACK)).use {
             it.localPort

@@ -38,6 +38,7 @@ class SettingsModelCoverageTest {
         )
         assertEquals("EU", model.operaRegion)
         assertEquals("fastest", model.operaSelection)
+        assertNull(model.operaServerAddress)
         assertFalse(model.urnetworkEnabled)
         assertTrue(model.byedpiUseUiMode)
         assertEquals(AppMode.SIMPLE, model.appMode)

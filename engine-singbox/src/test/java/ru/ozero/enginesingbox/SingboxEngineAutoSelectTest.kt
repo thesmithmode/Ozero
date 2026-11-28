@@ -104,6 +104,8 @@ class SingboxEngineAutoSelectTest {
                 MutableStateFlow(allProfiles.sortedByAutoPriority().take(limit))
             override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
                 MutableStateFlow(profilesByGroup[groupId] ?: emptyList())
+            override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+                MutableStateFlow((profilesByGroup[groupId] ?: emptyList()).take(limit))
             override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
                 profilesByGroup[groupId] ?: emptyList()
             override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> =

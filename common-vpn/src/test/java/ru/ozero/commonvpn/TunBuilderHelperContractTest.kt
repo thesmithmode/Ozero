@@ -88,11 +88,11 @@ class TunBuilderHelperContractTest {
     fun `buildTunBuilder использует customDnsServers если непустой иначе TUN_DNS_SERVERS`() {
         val body = source.substringAfter("fun buildTunBuilder(").substringBefore("private fun applyLockdown")
         assertTrue(
-            body.contains("if (customDnsServers.isNotEmpty()) customDnsServers else TUN_DNS_SERVERS"),
+            body.contains("customDnsServers.firstOrNull { ipv6Enabled || ':' !in it } ?: TUN_DNS_SERVERS.first()"),
             "custom DNS должен иметь приоритет, fallback к TUN_DNS_SERVERS",
         )
         assertTrue(
-            body.contains(".take(1)"),
+            Regex("""\bbuilder\.addDnsServer\(""").findAll(body).count() == 1,
             "ByeDPI pipeline parity: ровно один DNS — upstream ByeByeDPI добавляет 1, " +
                 "лишние DNS дублируют lookup и тормозят resolve через TUN",
         )

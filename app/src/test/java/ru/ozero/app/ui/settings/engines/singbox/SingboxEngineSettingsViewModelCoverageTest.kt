@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +114,43 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertEquals(SortOrder.BY_NAME, harness.viewModel.state.value.sortOrder)
         assertEquals(SortOrder.BY_NAME.ordinal, harness.prefsFlow.value[sortOrderKey])
         assertEquals(listOf(22L, 21L), harness.viewModel.state.value.groupProfiles.getValue(1L).map { it.id })
+    }
+
+    @Test
+    fun `ping results reorder live while active and queued profiles have no spinner`() = runTest {
+        val probe = LiveOrderingBatchProbe()
+        val harness = Harness(
+            initialPreferences = mutablePreferencesOf(sortOrderKey to SortOrder.BY_NAME.ordinal),
+            initialGroups = listOf(group(id = 1L, userOrder = 0)),
+            initialProfiles = listOf(
+                profile(id = 1L, groupId = 1L, name = "Zulu", userOrder = 0, latencyMs = 100),
+                profile(id = 2L, groupId = 1L, name = "Alpha", userOrder = 1, latencyMs = 1),
+                profile(id = 3L, groupId = 1L, name = "Beta", userOrder = 2, latencyMs = 1),
+                profile(id = 4L, groupId = 1L, name = "Gamma", userOrder = 3, latencyMs = -2),
+            ),
+            profileProbeOverride = probe,
+        )
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        harness.viewModel.onGroupExpand(1L)
+        advanceUntilIdle()
+
+        harness.viewModel.onPing(1L)
+        runCurrent()
+        probe.secondTargetStarted.await()
+        runCurrent()
+
+        val inProgress = harness.viewModel.state.value
+        assertEquals(SortOrder.BY_NAME, inProgress.sortOrder)
+        assertEquals(setOf(2L), inProgress.testingProfileIds)
+        assertEquals(setOf(3L, 4L), inProgress.pendingProfileIds)
+        assertEquals(listOf(1L, 2L, 3L, 4L), inProgress.groupProfiles.getValue(1L).map { it.id })
+
+        probe.releaseSecondTarget.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(harness.viewModel.state.value.testingProfileIds.isEmpty())
+        assertTrue(harness.viewModel.state.value.pendingProfileIds.isEmpty())
     }
 
     @Test
@@ -696,7 +734,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
-    fun `onGroupExpand keeps latest expanded group while earlier load is pending`() = runTest {
+    fun `onGroupExpand switches live group observer and keeps cached profiles`() = runTest {
         val harness = Harness(
             initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1)),
             initialProfiles = listOf(
@@ -704,21 +742,12 @@ class SingboxEngineSettingsViewModelCoverageTest {
                 profile(id = 72L, groupId = 2L, name = "Second", userOrder = 0),
             ),
         )
-        val firstLoad = CompletableDeferred<Unit>()
-        harness.profileDao.beforeGetByGroupIdLimited = { groupId ->
-            if (groupId == 1L) firstLoad.await()
-        }
         harness.startStateCollection(backgroundScope)
         advanceUntilIdle()
 
         harness.viewModel.onGroupExpand(1L)
-        runCurrent()
-        harness.viewModel.onGroupExpand(2L)
         advanceUntilIdle()
-
-        assertEquals(2L, harness.viewModel.state.value.expandedGroupId)
-
-        firstLoad.complete(Unit)
+        harness.viewModel.onGroupExpand(2L)
         advanceUntilIdle()
 
         assertEquals(2L, harness.viewModel.state.value.expandedGroupId)
@@ -727,28 +756,26 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
-    fun `onGroupExpand collapses group while profile load is pending`() = runTest {
+    fun `onGroupExpand stops observing collapsed group`() = runTest {
         val harness = Harness(
             initialGroups = listOf(group(id = 1L, userOrder = 0)),
             initialProfiles = listOf(profile(id = 71L, groupId = 1L, name = "Existing", userOrder = 0)),
         )
-        val firstLoad = CompletableDeferred<Unit>()
-        harness.profileDao.beforeGetByGroupIdLimited = { firstLoad.await() }
         harness.startStateCollection(backgroundScope)
         advanceUntilIdle()
 
         harness.viewModel.onGroupExpand(1L)
-        runCurrent()
+        advanceUntilIdle()
         harness.viewModel.onGroupExpand(1L)
-        runCurrent()
+        advanceUntilIdle()
 
-        assertNull(harness.viewModel.state.value.expandedGroupId)
-
-        firstLoad.complete(Unit)
+        harness.profilesFlow.value = harness.profilesFlow.value.map { profile ->
+            if (profile.id == 71L) profile.copy(name = "Changed") else profile
+        }
         advanceUntilIdle()
 
         assertNull(harness.viewModel.state.value.expandedGroupId)
-        assertEquals(listOf(71L), harness.viewModel.state.value.groupProfiles.getValue(1L).map { it.id })
+        assertEquals("Existing", harness.viewModel.state.value.groupProfiles.getValue(1L).single().name)
     }
 
     @Test
@@ -783,6 +810,40 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertEquals(1L, harness.viewModel.state.value.expandedGroupId)
         assertEquals("network down", harness.viewModel.state.value.groupRefreshErrors[1L])
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+        coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
+    }
+
+    @Test
+    fun `empty group refresh continues after collapse`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        var refreshCancelled = false
+        coEvery { harness.rawUpdater.refresh(any()) } coAnswers {
+            refreshStarted.complete(Unit)
+            try {
+                releaseRefresh.await()
+                Result.success(1)
+            } catch (error: CancellationException) {
+                refreshCancelled = true
+                throw error
+            }
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+        refreshStarted.await()
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+
+        assertNull(harness.viewModel.state.value.expandedGroupId)
+        assertFalse(refreshCancelled)
+        releaseRefresh.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(refreshCancelled)
         coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
     }
 
@@ -1221,7 +1282,6 @@ class SingboxEngineSettingsViewModelCoverageTest {
         private val flow: MutableStateFlow<List<ProxyProfile>>,
     ) : ProxyProfileDao {
         val insertedProfiles = mutableListOf<ProxyProfile>()
-        var beforeGetByGroupIdLimited: suspend (Long) -> Unit = {}
 
         override fun getAllFlow(): Flow<List<ProxyProfile>> = flow
 
@@ -1232,13 +1292,15 @@ class SingboxEngineSettingsViewModelCoverageTest {
             flow.map { it.sortedByAutoPriority().take(limit) }
 
         override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
-            MutableStateFlow(flow.value.filter { it.groupId == groupId })
+            flow.map { profiles -> profiles.filter { it.groupId == groupId } }
+
+        override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+            flow.map { profiles -> profiles.filter { it.groupId == groupId }.take(limit) }
 
         override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
             flow.value.filter { it.groupId == groupId }
 
         override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> {
-            beforeGetByGroupIdLimited(groupId)
             return flow.value.filter { it.groupId == groupId }.take(limit)
         }
 
@@ -1303,7 +1365,19 @@ class SingboxEngineSettingsViewModelCoverageTest {
             latency: Int,
             probeError: String?,
             lastProbeAt: Long,
-        ): Int = 0
+        ): Int {
+            val current = flow.value.firstOrNull { profile ->
+                profile.id == id && profile.protocolType == protocolType && profile.beanBlob.contentEquals(beanBlob)
+            } ?: return 0
+            flow.value = flow.value.map { profile ->
+                if (profile.id == current.id) {
+                    profile.copy(latencyMs = latency, probeError = probeError, lastProbeAt = lastProbeAt)
+                } else {
+                    profile
+                }
+            }
+            return 1
+        }
 
         override suspend fun countByGroupId(groupId: Long): Int = flow.value.count { it.groupId == groupId }
 
@@ -1366,6 +1440,41 @@ class SingboxEngineSettingsViewModelCoverageTest {
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
             calls += bean.serverAddress
             return 1
+        }
+    }
+
+    private class LiveOrderingBatchProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
+        val secondTargetStarted = CompletableDeferred<Unit>()
+        val releaseSecondTarget = CompletableDeferred<Unit>()
+
+        override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int =
+            SingboxProbeService.LATENCY_FAILED
+
+        override suspend fun probeBatch(
+            targets: List<SingboxProfileProbeTarget>,
+            settings: SingboxProfileProbeSettings,
+            onTargetStarted: (Long) -> Unit,
+            onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
+        ): Map<Long, SingboxProbeOutcome> {
+            val fast = targets[0]
+            val inProgress = targets[1]
+            val fastOutcome = SingboxProbeOutcome.Success(90)
+            val inProgressOutcome = SingboxProbeOutcome.Success(50)
+
+            onTargetStarted(fast.profileId)
+            onTargetCompleted(fast.profileId, fastOutcome)
+            onTargetStarted(inProgress.profileId)
+            secondTargetStarted.complete(Unit)
+            releaseSecondTarget.await()
+            onTargetCompleted(inProgress.profileId, inProgressOutcome)
+
+            return targets.associate { target ->
+                target.profileId to when (target.profileId) {
+                    fast.profileId -> fastOutcome
+                    inProgress.profileId -> inProgressOutcome
+                    else -> SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_FAILED)
+                }
+            }
         }
     }
 
