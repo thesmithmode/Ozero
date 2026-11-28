@@ -8,7 +8,6 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import ru.ozero.singboxroom.entity.ProxyProfile
 
 @Dao
@@ -41,8 +40,8 @@ interface ProxyProfileDao {
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
     fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>>
 
-    fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
-        getByGroupIdFlow(groupId).map { profiles -> profiles.take(limit) }
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
+    fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>>
 
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
     suspend fun getByGroupId(groupId: Long): List<ProxyProfile>
