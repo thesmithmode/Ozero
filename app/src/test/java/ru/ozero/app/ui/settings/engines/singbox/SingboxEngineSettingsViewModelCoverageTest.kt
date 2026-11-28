@@ -1292,6 +1292,9 @@ class SingboxEngineSettingsViewModelCoverageTest {
         override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
             flow.map { profiles -> profiles.filter { it.groupId == groupId } }
 
+        override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+            flow.map { profiles -> profiles.filter { it.groupId == groupId }.take(limit) }
+
         override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
             flow.value.filter { it.groupId == groupId }
 
