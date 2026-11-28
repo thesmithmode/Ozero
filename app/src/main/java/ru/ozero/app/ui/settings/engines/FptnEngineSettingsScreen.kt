@@ -89,7 +89,7 @@ fun FptnEngineSettingsScreen(
     var tokenDraft by rememberSaveable { mutableStateOf("") }
     var tokenEditing by rememberSaveable { mutableStateOf(true) }
     var tokenDraftInvalid by rememberSaveable { mutableStateOf(false) }
-    var tokenSaving by rememberSaveable { mutableStateOf(false) }
+    var tokenSaving by remember { mutableStateOf(false) }
     var experimentalVisible by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
