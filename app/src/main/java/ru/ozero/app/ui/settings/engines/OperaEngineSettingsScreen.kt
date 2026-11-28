@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,9 @@ fun OperaEngineSettingsScreen(
 ) {
     val model by viewModel.settings.collectAsStateWithLifecycle()
     val serverState by viewModel.servers.collectAsStateWithLifecycle()
+    LaunchedEffect(model.operaRegion) {
+        viewModel.checkServers(model.operaRegion)
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -140,25 +144,21 @@ private fun OperaServers(
     serverState: OperaEngineSettingsViewModel.ServerListState,
     viewModel: OperaEngineSettingsViewModel,
 ) {
-    Button(
-        onClick = { viewModel.checkServers(model.operaRegion) },
-        enabled = !serverState.loading,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            stringResource(
-                if (serverState.loading) R.string.opera_checking_servers else R.string.opera_test_servers,
-            ),
-        )
-    }
-    if (serverState.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-    if (serverState.region == model.operaRegion) {
-        if (serverState.failed) Text(stringResource(R.string.opera_servers_load_error))
+    Text(stringResource(R.string.opera_servers_title), style = MaterialTheme.typography.titleMedium)
+    if (serverState.loading || serverState.region != model.operaRegion) {
+        Text(stringResource(R.string.opera_checking_servers))
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    } else {
+        if (serverState.failed) {
+            Text(stringResource(R.string.opera_servers_load_error))
+            Button(onClick = { viewModel.checkServers(model.operaRegion) }) {
+                Text(stringResource(R.string.opera_test_servers))
+            }
+        }
         if (!serverState.loading && !serverState.failed && serverState.servers.isEmpty()) {
             Text(stringResource(R.string.opera_servers_empty))
         }
         if (serverState.servers.isNotEmpty()) {
-            Text(stringResource(R.string.opera_servers_title), style = MaterialTheme.typography.titleMedium)
             val groups = serverState.servers.groupBy { it.countryName.ifBlank { it.countryCode } }
             groups.entries.sortedWith(
                 compareByDescending<Map.Entry<String, List<OperaProxyServer>>> { it.value.size }.thenBy { it.key },
