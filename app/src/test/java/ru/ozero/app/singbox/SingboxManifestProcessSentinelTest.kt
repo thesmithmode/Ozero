@@ -28,6 +28,20 @@ class SingboxManifestProcessSentinelTest {
     }
 
     @Test
+    fun `should probe service use a separate engine process`() {
+        val root = locateRepoRoot()
+        val manifest = File(root, "app/src/main/AndroidManifest.xml").readText()
+        val service = File(
+            root,
+            "singbox-process/src/main/java/ru/ozero/singboxprocess/SingboxProbeEngineService.kt",
+        ).readText()
+
+        assertTrue(manifest.contains("ru.ozero.singboxprocess.SingboxProbeEngineService"))
+        assertTrue(manifest.contains("android:process=\":engine_singbox_probe\""))
+        assertTrue(service.contains("runtimeDirectory: String = \"singbox-probe\""))
+    }
+
+    @Test
     fun `should SingboxEngineService be declared in app manifest not in singbox-process manifest`() {
         val root = locateRepoRoot()
         val appManifest = File(root, "app/src/main/AndroidManifest.xml")
