@@ -35,8 +35,8 @@ object UnifiedLogger : PersistentLogger {
         log(
             "INFO",
             TAG,
-            "init version=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE} " +
-                "pid=${Process.myPid()} path=${file.absolutePath} " +
+            "init pid=${Process.myPid()} path=${file.absolutePath} " +
+                "version=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE} " +
                 "sdk=${Build.VERSION.SDK_INT} abi=$abi " +
                 "device=$manufacturer/$model",
         )
