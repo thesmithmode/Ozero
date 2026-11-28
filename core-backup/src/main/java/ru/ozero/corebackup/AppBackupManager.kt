@@ -205,8 +205,11 @@ class AppBackupManager(
         s.operaRegion?.takeIf { it in setOf("EU", "AS", "AM") }?.let { prefs[SettingsKeys.OPERA_REGION] = it }
         s.operaSelection?.takeIf { it in setOf("first", "random", "fastest") }
             ?.let { prefs[SettingsKeys.OPERA_SELECTION] = it }
-        s.operaServerAddress?.takeIf(OperaServerAddress::isValid)
-            ?.let { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = it }
+        if (s.operaRegion != null || s.operaSelection != null || s.operaServerAddress != null) {
+            prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+            s.operaServerAddress?.takeIf(OperaServerAddress::isValid)
+                ?.let { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = it }
+        }
         s.operaAutoEnabled?.let { prefs[SettingsKeys.OPERA_AUTO_ENABLED] = it }
         s.gfVpnOptions?.let { prefs[SettingsKeys.GFVPN_OPTIONS] = GfVpnOptions.decode(it).encode() }
     }

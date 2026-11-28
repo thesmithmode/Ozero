@@ -113,6 +113,14 @@ class AppBackupManagerTest {
         assertEquals(true, ozeroDs.data.first()[SettingsKeys.OPERA_AUTO_ENABLED])
         assertNull(manager.export(setOf(BackupCategory.WARP)).settings.operaRegion)
         assertNull(manager.export(setOf(BackupCategory.WARP)).settings.operaAutoEnabled)
+
+        ozeroDs.edit { prefs -> prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS) }
+        val automaticBackup = manager.export()
+        ozeroDs.edit { prefs ->
+            prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = "example.com,192.0.2.7:443"
+        }
+        manager.import(automaticBackup)
+        assertNull(ozeroDs.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS])
     }
 
     @Test

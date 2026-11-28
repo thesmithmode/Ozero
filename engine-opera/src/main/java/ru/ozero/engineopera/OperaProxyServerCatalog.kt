@@ -87,7 +87,7 @@ class SubprocessOperaProxyServerCatalog(
             invocationDir.deleteRecursively()
         }
 
-        rows.distinctBy { it.address }.sortedWith(
+        rows.distinctBy { it.selection }.sortedWith(
             compareBy<OperaProxyServer>({ it.latencyMs == null }, { it.latencyMs ?: Long.MAX_VALUE }, { it.host }),
         )
     }
