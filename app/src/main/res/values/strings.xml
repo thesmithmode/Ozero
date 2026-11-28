@@ -3,6 +3,12 @@
     <!-- App -->
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">Локальный SOCKS5 запущен</string>
+    <string name="main_proxy_endpoint_type">Тип: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">Хост: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">Порт: %1$d</string>
+    <string name="main_proxy_endpoint_copy">Копировать адрес</string>
+    <string name="main_proxy_endpoint_hint">Укажи эти данные в настройках прокси нужного приложения. Адрес доступен только на этом устройстве, пока Ozero подключён.</string>
     <!-- Main -->
     <string name="main_connect">Подключиться</string>
     <string name="main_disconnect">Отключиться</string>
@@ -79,7 +85,7 @@
     <string name="settings_section_about">О приложении</string>
     <string name="settings_split_mode_label">Режим Split-tunnel</string>
     <string name="settings_traffic_mode_title">Режим трафика</string>
-    <string name="settings_traffic_mode_summary">TUN перехватывает трафик Android. Proxy запускает только локальный SOCKS-порт для приложений с ручной настройкой.</string>
+    <string name="settings_traffic_mode_summary">TUN перехватывает трафик Android. Proxy запускает локальный SOCKS5 на этом устройстве; после подключения адрес и порт появятся на главном экране для ручной настройки приложений.</string>
     <string name="settings_traffic_mode_tun">TUN / VPN</string>
     <string name="settings_traffic_mode_proxy">Proxy / SOCKS</string>
     <string name="settings_manual_engine_title">Выбор движка</string>

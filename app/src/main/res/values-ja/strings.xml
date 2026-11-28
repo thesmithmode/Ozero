@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">ローカル SOCKS5 プロキシが起動中</string>
+    <string name="main_proxy_endpoint_type">種類: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">ホスト: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">ポート: %1$d</string>
+    <string name="main_proxy_endpoint_copy">アドレスをコピー</string>
+    <string name="main_proxy_endpoint_hint">使用するアプリのプロキシ設定にこの情報を入力してください。このアドレスは、Ozero 接続中にこの端末でのみ利用できます。</string>
     <string name="main_connect">接続</string>
     <string name="main_disconnect">切断</string>
     <string name="main_status_disconnected">切断済み</string>

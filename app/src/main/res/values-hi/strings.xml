@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">लोकल SOCKS5 प्रॉक्सी चालू है</string>
+    <string name="main_proxy_endpoint_type">प्रकार: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">होस्ट: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">पोर्ट: %1$d</string>
+    <string name="main_proxy_endpoint_copy">पता कॉपी करें</string>
+    <string name="main_proxy_endpoint_hint">इस्तेमाल करने वाले ऐप की प्रॉक्सी सेटिंग में ये विवरण दर्ज करें। यह पता इसी डिवाइस पर, Ozero के कनेक्ट रहने तक काम करता है।</string>
     <string name="main_connect">कनेक्ट करें</string>
     <string name="main_disconnect">डिस्कनेक्ट</string>
     <string name="main_status_disconnected">डिस्कनेक्टेड</string>
