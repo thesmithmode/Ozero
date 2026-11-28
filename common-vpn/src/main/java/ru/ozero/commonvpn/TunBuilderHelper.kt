@@ -90,11 +90,9 @@ class TunBuilderHelper(
         }
         // Ровно один DNS — паритет с upstream ByeByeDPI.
         // Множественные DNS дублируют lookup через TUN и тормозят resolve.
-        val dnsServers = (if (customDnsServers.isNotEmpty()) customDnsServers else TUN_DNS_SERVERS).take(1)
-        dnsServers.forEach { dns ->
-            runCatching { builder.addDnsServer(dns) }
-                .onFailure { PersistentLoggers.warn(TAG, "addDnsServer rejected '$dns': ${it.message}") }
-        }
+        val dns = customDnsServers.firstOrNull { ipv6Enabled || ':' !in it } ?: TUN_DNS_SERVERS.first()
+        runCatching { builder.addDnsServer(dns) }
+            .onFailure { PersistentLoggers.warn(TAG, "addDnsServer rejected '$dns': ${it.message}") }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { builder.setMetered(false) }
         }
