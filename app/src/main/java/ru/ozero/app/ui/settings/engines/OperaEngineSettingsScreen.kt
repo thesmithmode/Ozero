@@ -148,30 +148,30 @@ private fun OperaServers(
     if (serverState.loading || serverState.region != model.operaRegion) {
         Text(stringResource(R.string.opera_checking_servers))
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-    } else {
-        if (serverState.failed) {
-            Text(stringResource(R.string.opera_servers_load_error))
-            Button(onClick = { viewModel.checkServers(model.operaRegion) }) {
-                Text(stringResource(R.string.opera_test_servers))
-            }
+        return
+    }
+    if (serverState.failed) {
+        Text(stringResource(R.string.opera_servers_load_error))
+        Button(onClick = { viewModel.checkServers(model.operaRegion) }) {
+            Text(stringResource(R.string.opera_test_servers))
         }
-        if (!serverState.loading && !serverState.failed && serverState.servers.isEmpty()) {
-            Text(stringResource(R.string.opera_servers_empty))
-        }
-        if (serverState.servers.isNotEmpty()) {
-            val groups = serverState.servers.groupBy { it.countryName.ifBlank { it.countryCode } }
-            groups.entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<OperaProxyServer>>> { it.value.size }.thenBy { it.key },
-            ).forEach { (country, servers) ->
-                Text("$country (${servers.size})", style = MaterialTheme.typography.titleSmall)
-                servers.forEach { server ->
-                    OperaServerRow(
-                        server = server,
-                        selected = model.operaServerAddress == server.selection,
-                        onSelect = { viewModel.selectServerAddress(server.selection) },
-                    )
-                    HorizontalDivider()
-                }
+    }
+    if (!serverState.failed && serverState.servers.isEmpty()) {
+        Text(stringResource(R.string.opera_servers_empty))
+    }
+    if (serverState.servers.isNotEmpty()) {
+        val groups = serverState.servers.groupBy { it.countryName.ifBlank { it.countryCode } }
+        groups.entries.sortedWith(
+            compareByDescending<Map.Entry<String, List<OperaProxyServer>>> { it.value.size }.thenBy { it.key },
+        ).forEach { (country, servers) ->
+            Text("$country (${servers.size})", style = MaterialTheme.typography.titleSmall)
+            servers.forEach { server ->
+                OperaServerRow(
+                    server = server,
+                    selected = model.operaServerAddress == server.selection,
+                    onSelect = { viewModel.selectServerAddress(server.selection) },
+                )
+                HorizontalDivider()
             }
         }
     }
