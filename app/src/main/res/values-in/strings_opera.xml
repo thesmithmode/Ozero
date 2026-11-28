@@ -9,4 +9,13 @@
     <string name="opera_first">Pertama tersedia</string>
     <string name="opera_random">Acak</string>
     <string name="opera_fastest">Tercepat</string>
+    <string name="opera_auto_selection">Otomatis</string>
+    <string name="opera_selected_server">Server terpilih: %1$s</string>
+    <string name="opera_test_servers">Periksa server</string>
+    <string name="opera_checking_servers">Memeriksa server…</string>
+    <string name="opera_servers_title">Server di wilayah ini</string>
+    <string name="opera_server_ping">%1$d ms</string>
+    <string name="opera_server_unreachable">Tidak ada respons</string>
+    <string name="opera_servers_load_error">Server tidak dapat dimuat</string>
+    <string name="opera_servers_empty">Server tidak ditemukan</string>
 </resources>
