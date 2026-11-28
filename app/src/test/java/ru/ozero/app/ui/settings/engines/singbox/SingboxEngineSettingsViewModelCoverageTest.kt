@@ -125,7 +125,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
             initialProfiles = listOf(
                 profile(id = 1L, groupId = 1L, name = "Zulu", userOrder = 0, latencyMs = 100),
                 profile(id = 2L, groupId = 1L, name = "Alpha", userOrder = 1, latencyMs = 1),
-                profile(id = 3L, groupId = 1L, name = "Beta", userOrder = 2),
+                profile(id = 3L, groupId = 1L, name = "Beta", userOrder = 2, latencyMs = 1),
                 profile(id = 4L, groupId = 1L, name = "Gamma", userOrder = 3, latencyMs = -2),
             ),
             profileProbeOverride = probe,
@@ -143,12 +143,14 @@ class SingboxEngineSettingsViewModelCoverageTest {
         val inProgress = harness.viewModel.state.value
         assertEquals(SortOrder.BY_NAME, inProgress.sortOrder)
         assertEquals(setOf(2L), inProgress.testingProfileIds)
+        assertEquals(setOf(3L, 4L), inProgress.pendingProfileIds)
         assertEquals(listOf(1L, 2L, 3L, 4L), inProgress.groupProfiles.getValue(1L).map { it.id })
 
         probe.releaseSecondTarget.complete(Unit)
         advanceUntilIdle()
 
         assertTrue(harness.viewModel.state.value.testingProfileIds.isEmpty())
+        assertTrue(harness.viewModel.state.value.pendingProfileIds.isEmpty())
     }
 
     @Test
