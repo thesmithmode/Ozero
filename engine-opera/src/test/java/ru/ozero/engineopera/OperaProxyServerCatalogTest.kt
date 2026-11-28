@@ -21,6 +21,7 @@ class OperaProxyServerCatalogTest {
                 |echo 'EU,Europe,eu1.sec-tunnel.com,192.0.2.2,443,110,ok'
                 |echo 'EU,Europe,eu2.sec-tunnel.com,192.0.2.1,443,,timeout'
                 |echo 'EU,Europe,eu3.sec-tunnel.com,192.0.2.3,443,42,ok'
+                |echo 'EU,Europe,eu4.sec-tunnel.com,192.0.2.3,443,55,ok'
                 """.trimMargin(),
             )
             check(setExecutable(true))
@@ -29,8 +30,11 @@ class OperaProxyServerCatalogTest {
 
         val servers = catalog.list(OperaRegion.EU)
 
-        assertEquals(listOf("eu3.sec-tunnel.com", "eu1.sec-tunnel.com", "eu2.sec-tunnel.com"), servers.map { it.host })
-        assertEquals(listOf(42L, 110L, null), servers.map { it.latencyMs })
+        assertEquals(
+            listOf("eu3.sec-tunnel.com", "eu4.sec-tunnel.com", "eu1.sec-tunnel.com", "eu2.sec-tunnel.com"),
+            servers.map { it.host },
+        )
+        assertEquals(listOf(42L, 55L, 110L, null), servers.map { it.latencyMs })
         assertEquals("192.0.2.3:443", servers.first().address)
     }
 }
