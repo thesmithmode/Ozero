@@ -228,7 +228,6 @@ private fun WarpInfoDialog(onDismiss: () -> Unit, onLinkClick: (String) -> Unit)
 }
 
 private val WARP_INFO_LINKS = listOf(
-    "https://warp-generator.github.io/warp/",
     "https://ptechgithub.github.io/wg/",
     "https://warp-mirrors.vercel.app/",
 )

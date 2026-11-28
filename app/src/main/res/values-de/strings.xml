@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">Lokaler SOCKS5-Proxy läuft</string>
+    <string name="main_proxy_endpoint_type">Typ: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">Host: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">Port: %1$d</string>
+    <string name="main_proxy_endpoint_copy">Adresse kopieren</string>
+    <string name="main_proxy_endpoint_hint">Trage diese Angaben in den Proxy-Einstellungen der gewünschten App ein. Die Adresse funktioniert nur auf diesem Gerät, solange Ozero verbunden ist.</string>
     <string name="main_connect">Verbinden</string>
     <string name="main_disconnect">Trennen</string>
     <string name="main_status_disconnected">Getrennt</string>
