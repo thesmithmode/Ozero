@@ -13,6 +13,9 @@
     <string name="fptn_section_token">Обновление токена</string>
     <string name="fptn_token_hint">fptn:… или fptnb:…</string>
     <string name="fptn_token_save">Сохранить</string>
+    <string name="fptn_token_edit">Изменить</string>
+    <string name="fptn_token_saved">Токен сохранён</string>
+    <string name="fptn_token_save_error">Не удалось сохранить токен</string>
     <string name="fptn_token_invalid">Неверный формат токена</string>
     <string name="fptn_section_token_description">Список доступных серверов зашифрован в токене. Чтобы обновить список серверов, введите новый токен. Токен работает как пароль: при его обновлении он перестанет действовать на всех устройствах, где использовался ранее.</string>
     <string name="fptn_bot_hint">Токен можно получить у бота t.me/fptn_bot</string>
