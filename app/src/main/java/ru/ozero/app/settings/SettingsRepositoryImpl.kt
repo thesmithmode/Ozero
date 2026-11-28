@@ -59,12 +59,29 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setOperaRegion(region: String) {
         require(region in setOf("EU", "AS", "AM"))
-        dataStore.edit { it[SettingsKeys.OPERA_REGION] = region }
+        dataStore.edit { prefs ->
+            if (prefs[SettingsKeys.OPERA_REGION] != region) prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+            prefs[SettingsKeys.OPERA_REGION] = region
+        }
     }
 
     override suspend fun setOperaSelection(selection: String) {
         require(selection in setOf("first", "random", "fastest"))
-        dataStore.edit { it[SettingsKeys.OPERA_SELECTION] = selection }
+        dataStore.edit { prefs ->
+            prefs[SettingsKeys.OPERA_SELECTION] = selection
+            prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+        }
+    }
+
+    override suspend fun setOperaServerAddress(address: String?) {
+        dataStore.edit { prefs ->
+            if (address == null) {
+                prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+            } else {
+                require(isValidOperaServerAddress(address))
+                prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = address
+            }
+        }
     }
 
     override suspend fun updateGfVpnOptions(transform: (GfVpnOptions) -> GfVpnOptions) {
@@ -206,6 +223,8 @@ class SettingsRepositoryImpl @Inject constructor(
         operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
         operaSelection = this[SettingsKeys.OPERA_SELECTION]
             ?.takeIf { it in setOf("first", "random", "fastest") } ?: "fastest",
+        operaServerAddress = this[SettingsKeys.OPERA_SERVER_ADDRESS]
+            ?.takeIf(::isValidOperaServerAddress),
         gfVpnOptions = GfVpnOptions.decode(this[SettingsKeys.GFVPN_OPTIONS]),
         engineAutoPriority = readEngineAutoPriority(),
         urnetworkEnabled = this[SettingsKeys.URNETWORK_ENABLED] ?: SettingsModel.DEFAULT_URNETWORK_ENABLED,
@@ -293,6 +312,7 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private companion object {
         private val HOSTNAME_REGEX = Regex("^[a-zA-Z0-9.\\-_:]+$")
+        private val OPERA_SERVER_ADDRESS = Regex("^[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$")
         private const val IPV4_OCTET = "(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
         private val IPV4_REGEX = Regex("^(?:$IPV4_OCTET\\.){3}$IPV4_OCTET$")
         private val IPV6_HEX_REGEX = Regex("^[0-9a-fA-F:.]+$")
@@ -306,6 +326,11 @@ class SettingsRepositoryImpl @Inject constructor(
         fun isValidHostname(value: String): Boolean {
             if (value.length > 253) return false
             return HOSTNAME_REGEX.matches(value)
+        }
+
+        fun isValidOperaServerAddress(value: String): Boolean {
+            val match = OPERA_SERVER_ADDRESS.matchEntire(value) ?: return false
+            return match.groupValues[1].toInt() in 1..65535
         }
     }
 }

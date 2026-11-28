@@ -9,4 +9,13 @@
     <string name="opera_first">أول خادم متاح</string>
     <string name="opera_random">عشوائي</string>
     <string name="opera_fastest">الأسرع</string>
+    <string name="opera_auto_selection">تلقائي</string>
+    <string name="opera_selected_server">الخادم المحدد: %1$s</string>
+    <string name="opera_test_servers">اختبار الخوادم</string>
+    <string name="opera_checking_servers">جارٍ اختبار الخوادم…</string>
+    <string name="opera_servers_title">خوادم هذه المنطقة</string>
+    <string name="opera_server_ping">%1$d مللي ثانية</string>
+    <string name="opera_server_unreachable">لا توجد استجابة</string>
+    <string name="opera_servers_load_error">تعذر تحميل الخوادم</string>
+    <string name="opera_servers_empty">لم يتم العثور على خوادم</string>
 </resources>

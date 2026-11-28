@@ -2,6 +2,7 @@ package ru.ozero.engineopera
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import ru.ozero.enginescore.PersistentLoggers
 
 interface OperaProxyProcess {
     val alive: Boolean
@@ -16,6 +17,9 @@ fun interface OperaProxyLauncher {
 class SubprocessOperaProxyLauncher(
     private val binary: File,
     private val workDir: File,
+    private val reportNativeOutput: (String) -> Unit = { line ->
+        PersistentLoggers.warn("OperaNative", line)
+    },
 ) : OperaProxyLauncher {
     override fun launch(config: OperaProxyConfig, port: Int): OperaProxyProcess {
         require(binary.isFile && binary.canExecute()) { "opera binary unavailable" }
@@ -29,9 +33,12 @@ class SubprocessOperaProxyLauncher(
             process.outputStream.close()
             Thread {
                 runCatching {
-                    process.inputStream.use { input ->
-                        val buffer = ByteArray(4096)
-                        while (input.read(buffer) != -1) Unit
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            OperaNativeDiagnostics.category(line)?.let { sanitized ->
+                                runCatching { reportNativeOutput(sanitized) }
+                            }
+                        }
                     }
                 }
             }.apply {

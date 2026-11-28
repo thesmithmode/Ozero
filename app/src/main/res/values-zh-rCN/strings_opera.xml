@@ -9,4 +9,13 @@
     <string name="opera_first">首个可用</string>
     <string name="opera_random">随机</string>
     <string name="opera_fastest">最快</string>
+    <string name="opera_auto_selection">自动</string>
+    <string name="opera_selected_server">已选服务器：%1$s</string>
+    <string name="opera_test_servers">测试服务器</string>
+    <string name="opera_checking_servers">正在测试服务器…</string>
+    <string name="opera_servers_title">此地区的服务器</string>
+    <string name="opera_server_ping">%1$d 毫秒</string>
+    <string name="opera_server_unreachable">无响应</string>
+    <string name="opera_servers_load_error">无法加载服务器</string>
+    <string name="opera_servers_empty">未找到服务器</string>
 </resources>

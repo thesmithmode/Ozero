@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,12 +10,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -28,9 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
-import ru.ozero.enginescore.EngineId
 import ru.ozero.engineopera.OperaRegion
 import ru.ozero.engineopera.OperaServerSelection
+import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.SettingsModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +44,7 @@ fun OperaEngineSettingsScreen(
     viewModel: OperaEngineSettingsViewModel = hiltViewModel(),
 ) {
     val model by viewModel.settings.collectAsStateWithLifecycle()
+    val serverState by viewModel.servers.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -84,25 +90,97 @@ fun OperaEngineSettingsScreen(
                     )
                 }
             }
-            Text(stringResource(R.string.opera_selection), style = MaterialTheme.typography.titleMedium)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OperaServerSelection.entries.forEach { selection ->
-                    FilterChip(
-                        selected = model.operaSelection == selection.argument,
-                        onClick = { viewModel.selectServer(selection.argument) },
-                        label = {
-                            Text(
-                                stringResource(
-                                    when (selection) {
-                                        OperaServerSelection.FIRST -> R.string.opera_first
-                                        OperaServerSelection.RANDOM -> R.string.opera_random
-                                        OperaServerSelection.FASTEST -> R.string.opera_fastest
-                                    },
-                                ),
-                            )
-                        },
+            OperaSelection(model, viewModel)
+            OperaServers(model, serverState, viewModel)
+        }
+    }
+}
+
+@Composable
+private fun OperaSelection(model: SettingsModel, viewModel: OperaEngineSettingsViewModel) {
+    Text(stringResource(R.string.opera_selection), style = MaterialTheme.typography.titleMedium)
+    FilterChip(
+        selected = model.operaServerAddress == null,
+        onClick = { viewModel.selectServerAddress(null) },
+        label = { Text(stringResource(R.string.opera_auto_selection)) },
+    )
+    if (model.operaServerAddress == null) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            OperaServerSelection.entries.forEach { selection ->
+                FilterChip(
+                    selected = model.operaSelection == selection.argument,
+                    onClick = { viewModel.selectServer(selection.argument) },
+                    label = {
+                        Text(
+                            stringResource(
+                                when (selection) {
+                                    OperaServerSelection.FIRST -> R.string.opera_first
+                                    OperaServerSelection.RANDOM -> R.string.opera_random
+                                    OperaServerSelection.FASTEST -> R.string.opera_fastest
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+    model.operaServerAddress?.let { address ->
+        Text(stringResource(R.string.opera_selected_server, address))
+    }
+}
+
+@Composable
+private fun OperaServers(
+    model: SettingsModel,
+    serverState: OperaEngineSettingsViewModel.ServerListState,
+    viewModel: OperaEngineSettingsViewModel,
+) {
+    Button(
+        onClick = { viewModel.checkServers(model.operaRegion) },
+        enabled = !serverState.loading,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            stringResource(
+                if (serverState.loading) R.string.opera_checking_servers else R.string.opera_test_servers,
+            ),
+        )
+    }
+    if (serverState.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    if (serverState.region == model.operaRegion) {
+        if (serverState.failed) Text(stringResource(R.string.opera_servers_load_error))
+        if (!serverState.loading && !serverState.failed && serverState.servers.isEmpty()) {
+            Text(stringResource(R.string.opera_servers_empty))
+        }
+        if (serverState.servers.isNotEmpty()) {
+            Text(stringResource(R.string.opera_servers_title), style = MaterialTheme.typography.titleMedium)
+            serverState.servers.forEach { server ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.selectServerAddress(server.address) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = model.operaServerAddress == server.address,
+                        onClick = null,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(server.host.ifBlank { server.address }, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            listOf(server.countryName, server.address).filter { it.isNotBlank() }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Text(
+                        server.latencyMs?.let { stringResource(R.string.opera_server_ping, it) }
+                            ?: stringResource(R.string.opera_server_unreachable),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                HorizontalDivider()
             }
         }
     }

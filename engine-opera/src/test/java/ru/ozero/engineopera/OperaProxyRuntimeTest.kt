@@ -75,11 +75,70 @@ class OperaProxyRuntimeTest {
         try {
             assertEquals(StartResult.Success(12345), runtime.start(OperaProxyConfig()))
             assertEquals(listOf(false, true), configs.map { it.alternateBootstrap })
+            assertEquals(OperaServerSelection.FIRST, configs.last().selection)
             assertTrue(replacement.alive)
         } finally {
             runtime.stop()
         }
         assertFalse(replacement.alive)
+    }
+
+    @Test
+    fun `fastest selection retries the first endpoint when routed DNS fails`() = runTest {
+        val configs = mutableListOf<OperaProxyConfig>()
+        val processes = mutableListOf<FakeProcess>()
+        var port = 12344
+        val runtime = OperaProxyRuntime(
+            launcher = OperaProxyLauncher { config, _ ->
+                configs += config
+                FakeProcess().also(processes::add)
+            },
+            routedProbe = { 20L },
+            allocatePort = { ++port },
+        )
+        try {
+            assertEquals(
+                StartResult.Success(12346),
+                runtime.start(OperaProxyConfig(selection = OperaServerSelection.FASTEST)) { candidate ->
+                    if (candidate == 12345) throw IOException("DoH timed out")
+                },
+            )
+            assertEquals(2, configs.size)
+            assertEquals(OperaServerSelection.FASTEST, configs.first().selection)
+            assertEquals(OperaServerSelection.FIRST, configs.last().selection)
+            assertTrue(configs.last().alternateBootstrap)
+            assertFalse(processes.first().alive)
+            assertTrue(processes.last().alive)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `manual endpoint stays selected when alternate bootstrap is retried`() = runTest {
+        val manualAddress = "192.0.2.10:443"
+        val configs = mutableListOf<OperaProxyConfig>()
+        var port = 12344
+        val runtime = OperaProxyRuntime(
+            launcher = OperaProxyLauncher { config, _ ->
+                configs += config
+                FakeProcess()
+            },
+            routedProbe = { 20L },
+            allocatePort = { ++port },
+        )
+        try {
+            assertEquals(
+                StartResult.Success(12346),
+                runtime.start(OperaProxyConfig(serverAddress = manualAddress)) { candidate ->
+                    if (candidate == 12345) throw IOException("DoH timed out")
+                },
+            )
+            assertEquals(manualAddress, configs.last().serverAddress)
+            assertEquals(OperaServerSelection.FASTEST, configs.last().selection)
+        } finally {
+            runtime.stop()
+        }
     }
 
     @Test

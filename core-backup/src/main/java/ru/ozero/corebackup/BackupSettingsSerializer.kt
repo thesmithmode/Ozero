@@ -27,6 +27,7 @@ internal object BackupSettingsSerializer {
         s.fptnToken?.let { obj.put("fptnToken", it) }
         s.operaRegion?.let { obj.put("operaRegion", it) }
         s.operaSelection?.let { obj.put("operaSelection", it) }
+        s.operaServerAddress?.let { obj.put("operaServerAddress", it) }
         s.operaAutoEnabled?.let { obj.put("operaAutoEnabled", it) }
         s.gfVpnOptions?.let { obj.put("gfVpnOptions", it) }
         return obj
@@ -55,7 +56,13 @@ internal object BackupSettingsSerializer {
             fptnToken = s.optString("fptnToken").takeIf { it.isNotEmpty() },
             operaRegion = s.optString("operaRegion").takeIf { it in setOf("EU", "AS", "AM") },
             operaSelection = s.optString("operaSelection").takeIf { it in setOf("first", "random", "fastest") },
+            operaServerAddress = s.optString("operaServerAddress").takeIf(::isValidOperaServerAddress),
             operaAutoEnabled = s.booleanOrNull("operaAutoEnabled"),
             gfVpnOptions = s.optString("gfVpnOptions").takeIf { it.isNotEmpty() },
         )
+
+    private fun isValidOperaServerAddress(value: String): Boolean {
+        val match = Regex("^[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$").matchEntire(value) ?: return false
+        return match.groupValues[1].toInt() in 1..65535
+    }
 }
