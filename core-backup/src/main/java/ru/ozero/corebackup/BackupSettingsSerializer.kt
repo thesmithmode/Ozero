@@ -1,6 +1,7 @@
 package ru.ozero.corebackup
 
 import org.json.JSONObject
+import ru.ozero.enginescore.settings.OperaServerAddress
 
 internal object BackupSettingsSerializer {
 
@@ -56,13 +57,8 @@ internal object BackupSettingsSerializer {
             fptnToken = s.optString("fptnToken").takeIf { it.isNotEmpty() },
             operaRegion = s.optString("operaRegion").takeIf { it in setOf("EU", "AS", "AM") },
             operaSelection = s.optString("operaSelection").takeIf { it in setOf("first", "random", "fastest") },
-            operaServerAddress = s.optString("operaServerAddress").takeIf(::isValidOperaServerAddress),
+            operaServerAddress = s.optString("operaServerAddress").takeIf(OperaServerAddress::isValid),
             operaAutoEnabled = s.booleanOrNull("operaAutoEnabled"),
             gfVpnOptions = s.optString("gfVpnOptions").takeIf { it.isNotEmpty() },
         )
-
-    private fun isValidOperaServerAddress(value: String): Boolean {
-        val match = Regex("^[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$").matchEntire(value) ?: return false
-        return match.groupValues[1].toInt() in 1..65535
-    }
 }

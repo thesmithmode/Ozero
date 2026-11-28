@@ -6,7 +6,7 @@ object OperaProxyCommand {
     const val BINARY_NAME = "libopera_proxy.so"
     const val LOOPBACK = "127.0.0.1"
 
-    fun build(binary: File, config: OperaProxyConfig, port: Int): List<String> {
+    fun build(binary: File, config: OperaProxyConfig, port: Int, serverFile: File? = null): List<String> {
         require(port in 1..65535)
         val bootstrapArgs = if (config.alternateBootstrap) {
             // The upstream Android wrapper uses encrypted DNS for API discovery.
@@ -18,19 +18,14 @@ object OperaProxyCommand {
         } else {
             emptyList()
         }
-        val serverArgs = config.serverAddress?.let { address ->
-            val match = ENDPOINT_ADDRESS.matchEntire(address)
-            require(match != null && match.groupValues[1].toInt() in 1..65535) {
-                "invalid Opera server address"
-            }
-            listOf("-override-proxy-address", address)
-        }.orEmpty()
+        val serverArgs = serverFile?.let { listOf("-discover-csv", it.absolutePath) }.orEmpty()
+        val selection = if (serverFile == null) config.selection else OperaServerSelection.FIRST
         return listOf(
             binary.absolutePath,
             "-bind-address", "$LOOPBACK:$port",
             "-socks-mode",
             "-country", config.region.name,
-            "-server-selection", config.selection.argument,
+            "-server-selection", selection.argument,
             "-server-selection-timeout", "15s",
             "-server-selection-dl-limit", "65536",
             "-timeout", "10s",
@@ -38,6 +33,4 @@ object OperaProxyCommand {
             "-verbosity", "40",
         ) + bootstrapArgs + serverArgs
     }
-
-    private val ENDPOINT_ADDRESS = Regex("^[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$")
 }

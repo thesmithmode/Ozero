@@ -126,7 +126,7 @@ private fun OperaSelection(model: SettingsModel, viewModel: OperaEngineSettingsV
         }
     }
     model.operaServerAddress?.let { address ->
-        Text(stringResource(R.string.opera_selected_server, address))
+        Text(stringResource(R.string.opera_selected_server, address.substringAfter(',')))
     }
 }
 
@@ -159,12 +159,12 @@ private fun OperaServers(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.selectServerAddress(server.address) }
+                        .clickable { viewModel.selectServerAddress(server.selection) }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(
-                        selected = model.operaServerAddress == server.address,
+                        selected = model.operaServerAddress == server.selection,
                         onClick = null,
                     )
                     Column(modifier = Modifier.weight(1f)) {

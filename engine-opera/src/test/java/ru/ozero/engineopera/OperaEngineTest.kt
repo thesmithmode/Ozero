@@ -78,15 +78,15 @@ class OperaEngineTest {
         val settings = SettingsModel.DEFAULT.copy(
             operaRegion = "AM",
             operaSelection = "first",
-            operaServerAddress = "192.0.2.7:443",
+            operaServerAddress = "example.com,192.0.2.7:443",
             ipv6Enabled = true,
         )
         assertEquals(
-            EngineConfig.Opera("AM", "first", ipv6Enabled = true, serverAddress = "192.0.2.7:443"),
+            EngineConfig.Opera("AM", "first", ipv6Enabled = true, serverAddress = "example.com,192.0.2.7:443"),
             plugin.buildManualConfig(settings),
         )
         assertEquals(
-            EngineConfig.Opera("AM", "first", true, true, "192.0.2.7:443"),
+            EngineConfig.Opera("AM", "first", true, true, "example.com,192.0.2.7:443"),
             plugin.buildProxyConfig(settings),
         )
         assertNull(engine(false).buildManualConfig(null))

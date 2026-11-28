@@ -2,6 +2,7 @@ package ru.ozero.engineopera
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import ru.ozero.enginescore.settings.OperaServerAddress
 import java.io.File
 import java.io.IOException
 import java.util.Collections
@@ -16,6 +17,7 @@ data class OperaProxyServer(
     val latencyMs: Long?,
 ) {
     val address: String get() = "$ipAddress:$port"
+    val selection: String get() = "$host,$address"
 }
 
 fun interface OperaProxyServerCatalog {
@@ -104,7 +106,7 @@ class SubprocessOperaProxyServerCatalog(
             ipAddress = ipAddress,
             port = port,
             latencyMs = latencyMs,
-        )
+        ).takeIf { OperaServerAddress.isValid(it.selection) }
     }
 
     private fun parseCsv(line: String): List<String>? {

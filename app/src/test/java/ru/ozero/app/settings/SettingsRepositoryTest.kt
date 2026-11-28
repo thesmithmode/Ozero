@@ -177,16 +177,16 @@ class SettingsRepositoryTest {
     fun `Opera settings persist and invalid stored values use defaults`() = runTest {
         repository.setOperaRegion("AS")
         repository.setOperaSelection("random")
-        repository.setOperaServerAddress("192.0.2.7:443")
+        repository.setOperaServerAddress("example.com,192.0.2.7:443")
         assertEquals("AS", repository.settings.first().operaRegion)
         assertEquals("random", repository.settings.first().operaSelection)
-        assertEquals("192.0.2.7:443", repository.settings.first().operaServerAddress)
+        assertEquals("example.com,192.0.2.7:443", repository.settings.first().operaServerAddress)
         repository.setOperaSelection("first")
         assertNull(repository.settings.first().operaServerAddress)
-        repository.setOperaServerAddress("192.0.2.7:443")
+        repository.setOperaServerAddress("example.com,192.0.2.7:443")
         repository.setOperaRegion("EU")
         assertNull(repository.settings.first().operaServerAddress)
-        repository.setOperaServerAddress("192.0.2.7:443")
+        repository.setOperaServerAddress("example.com,192.0.2.7:443")
         dataStore.edit { prefs ->
             prefs[SettingsKeys.OPERA_REGION] = "bad"
             prefs[SettingsKeys.OPERA_SELECTION] = "bad"

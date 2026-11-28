@@ -11,6 +11,7 @@ import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.HostsMode
+import ru.ozero.enginescore.settings.OperaServerAddress
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
@@ -78,7 +79,7 @@ class SettingsRepositoryImpl @Inject constructor(
             if (address == null) {
                 prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
             } else {
-                require(isValidOperaServerAddress(address))
+                require(OperaServerAddress.isValid(address))
                 prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = address
             }
         }
@@ -224,7 +225,7 @@ class SettingsRepositoryImpl @Inject constructor(
         operaSelection = this[SettingsKeys.OPERA_SELECTION]
             ?.takeIf { it in setOf("first", "random", "fastest") } ?: "fastest",
         operaServerAddress = this[SettingsKeys.OPERA_SERVER_ADDRESS]
-            ?.takeIf(::isValidOperaServerAddress),
+            ?.takeIf(OperaServerAddress::isValid),
         gfVpnOptions = GfVpnOptions.decode(this[SettingsKeys.GFVPN_OPTIONS]),
         engineAutoPriority = readEngineAutoPriority(),
         urnetworkEnabled = this[SettingsKeys.URNETWORK_ENABLED] ?: SettingsModel.DEFAULT_URNETWORK_ENABLED,
@@ -312,7 +313,6 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private companion object {
         private val HOSTNAME_REGEX = Regex("^[a-zA-Z0-9.\\-_:]+$")
-        private val OPERA_SERVER_ADDRESS = Regex("^[A-Za-z0-9.-]+:([1-9][0-9]{0,4})$")
         private const val IPV4_OCTET = "(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
         private val IPV4_REGEX = Regex("^(?:$IPV4_OCTET\\.){3}$IPV4_OCTET$")
         private val IPV6_HEX_REGEX = Regex("^[0-9a-fA-F:.]+$")
@@ -326,11 +326,6 @@ class SettingsRepositoryImpl @Inject constructor(
         fun isValidHostname(value: String): Boolean {
             if (value.length > 253) return false
             return HOSTNAME_REGEX.matches(value)
-        }
-
-        fun isValidOperaServerAddress(value: String): Boolean {
-            val match = OPERA_SERVER_ADDRESS.matchEntire(value) ?: return false
-            return match.groupValues[1].toInt() in 1..65535
         }
     }
 }

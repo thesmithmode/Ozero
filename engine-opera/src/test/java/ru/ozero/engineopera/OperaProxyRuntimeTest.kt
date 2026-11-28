@@ -116,7 +116,7 @@ class OperaProxyRuntimeTest {
 
     @Test
     fun `manual endpoint stays selected when alternate bootstrap is retried`() = runTest {
-        val manualAddress = "192.0.2.10:443"
+        val manualAddress = "example.com,192.0.2.10:443"
         val configs = mutableListOf<OperaProxyConfig>()
         var port = 12344
         val runtime = OperaProxyRuntime(

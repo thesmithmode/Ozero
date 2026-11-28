@@ -22,23 +22,10 @@ class OperaProxyCommandTest {
     }
 
     @Test
-    fun `manual server address overrides automatic endpoint selection`() {
-        val args = OperaProxyCommand.build(
-            File("opera"),
-            OperaProxyConfig(serverAddress = "192.0.2.10:443"),
-            18080,
-        )
-        assertEquals("192.0.2.10:443", args[args.indexOf("-override-proxy-address") + 1])
-    }
-
-    @Test
-    fun `invalid manual server address is rejected`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            OperaProxyCommand.build(File("opera"), OperaProxyConfig(serverAddress = "bad;argument"), 18080)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            OperaProxyCommand.build(File("opera"), OperaProxyConfig(serverAddress = "192.0.2.10:70000"), 18080)
-        }
+    fun `manual server uses the discovery CSV`() {
+        val file = File("/cache/endpoint.csv")
+        val args = OperaProxyCommand.build(File("opera"), OperaProxyConfig(), 18080, file)
+        assertEquals(file.absolutePath, args[args.indexOf("-discover-csv") + 1])
     }
 
     @Test
