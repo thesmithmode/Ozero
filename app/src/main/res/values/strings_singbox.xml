@@ -32,7 +32,7 @@
     <string name="singbox_latency_untested">Не проверен</string>
     <string name="singbox_latency_unsupported">Не поддерживается</string>
     <string name="singbox_latency_timeout">Тайм-аут</string>
-    <string name="singbox_latency_runtime_busy">VPN уже запущен</string>
+    <string name="singbox_latency_runtime_busy">Не удалось запустить проверку серверов</string>
     <string name="singbox_latency_tls">Ошибка TLS</string>
     <string name="singbox_group_status_never">Ещё не обновлялась</string>
     <string name="singbox_group_status_updated">Обновлено %1$s · серверов: %2$d</string>

@@ -103,7 +103,9 @@ class SingboxProbeService internal constructor(
         }
         val probeCandidates = recoverProbeCandidates(profiles, notifyProfileCompleted)
         val results = ConcurrentLinkedQueue<ProbeResult>()
-        val pending = probeCandidates.associate { it.first.id to it.first }.toMutableMap()
+        val pending = ConcurrentHashMap<Long, ProxyProfile>().apply {
+            probeCandidates.forEach { (profile, _) -> put(profile.id, profile) }
+        }
         val indexedCandidates = probeCandidates.mapIndexed { index, candidate ->
             IndexedProbeCandidate(
                 index = index,
@@ -205,17 +207,35 @@ class SingboxProbeService internal constructor(
     ) {
         val batchProbe = profileProbe as? SingboxBatchProfileProbe
         indexedCandidates.chunked(MAX_PROBE_RUNTIME_TARGETS).forEach { batch ->
-            val outcomes = if (batchProbe != null) {
-                probeBatch(batch, settings, batchProbe, onProfileTestingChanged, onProfileCompleted)
+            val batchResults = if (batchProbe != null) {
+                probeBatch(
+                    batch,
+                    settings,
+                    batchProbe,
+                    onProfileTestingChanged,
+                    onProfileCompleted,
+                    results,
+                    pending,
+                )
             } else {
-                probeLegacyBatch(batch, settings, onProfileTestingChanged, onProfileCompleted)
+                probeLegacyBatch(
+                    batch,
+                    settings,
+                    onProfileTestingChanged,
+                    onProfileCompleted,
+                    results,
+                    pending,
+                )
             }
-            batch.forEach { candidate ->
-                val outcome = outcomes[candidate.profile.id]
+            batch.forEach candidateLoop@{ candidate ->
+                val profileId = candidate.profile.id
+                val outcome = batchResults.outcomes[profileId]
                     ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-                if (persistProbeOutcome(candidate, outcome, results)) {
-                    pending.remove(candidate.profile.id)
-                }
+                if (profileId in batchResults.persistedProfileIds) return@candidateLoop
+                val saved = persistProbeOutcome(candidate, outcome, results)
+                if (saved) pending.remove(profileId)
+                onProfileTestingChanged(profileId, false)
+                onProfileCompleted(profileId)
             }
         }
     }
@@ -281,33 +301,48 @@ class SingboxProbeService internal constructor(
         batchProbe: SingboxBatchProfileProbe,
         onProfileTestingChanged: (Long, Boolean) -> Unit,
         onProfileCompleted: (Long) -> Unit,
-    ): Map<Long, SingboxProbeOutcome> {
-        candidates.forEach { onProfileTestingChanged(it.profile.id, true) }
-        val completedProfiles = ConcurrentHashMap.newKeySet<Long>()
+        results: ConcurrentLinkedQueue<ProbeResult>,
+        pending: MutableMap<Long, ProxyProfile>,
+    ): ProbeBatchResults {
+        val candidatesById = candidates.associateBy { it.profile.id }
+        val observedOutcomes = ConcurrentHashMap<Long, SingboxProbeOutcome>()
+        val persistedProfiles = ConcurrentHashMap.newKeySet<Long>()
         return try {
-            batchProbe.probeBatch(
+            val outcomes = batchProbe.probeBatch(
                 candidates.map { SingboxProfileProbeTarget(it.profile.id, it.bean) },
                 settings,
-            ) { profileId ->
-                if (completedProfiles.add(profileId)) {
-                    onProfileTestingChanged(profileId, false)
-                    onProfileCompleted(profileId)
-                }
-            }
+                onTargetStarted = { profileId ->
+                    if (profileId in candidatesById && profileId !in persistedProfiles) {
+                        onProfileTestingChanged(profileId, true)
+                    }
+                },
+                onTargetCompleted = { profileId, outcome ->
+                    val candidate = candidatesById[profileId]
+                    if (candidate != null) {
+                        observedOutcomes[profileId] = outcome
+                        if (persistProbeOutcome(candidate, outcome, results)) {
+                            pending.remove(profileId)
+                            if (persistedProfiles.add(profileId)) {
+                                onProfileTestingChanged(profileId, false)
+                                onProfileCompleted(profileId)
+                            }
+                        }
+                    }
+                },
+            )
+            ProbeBatchResults(outcomes, persistedProfiles)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             logProbeFailure("probeBatch", error)
-            candidates.associate { candidate ->
-                candidate.profile.id to SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-            }
-        } finally {
-            candidates.forEach { candidate ->
-                if (completedProfiles.add(candidate.profile.id)) {
-                    onProfileTestingChanged(candidate.profile.id, false)
-                    onProfileCompleted(candidate.profile.id)
-                }
-            }
+            ProbeBatchResults(
+                outcomes = candidates.associate { candidate ->
+                    val outcome = observedOutcomes[candidate.profile.id]
+                        ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
+                    candidate.profile.id to outcome
+                },
+                persistedProfileIds = persistedProfiles,
+            )
         }
     }
 
@@ -316,29 +351,37 @@ class SingboxProbeService internal constructor(
         settings: SingboxProfileProbeSettings,
         onProfileTestingChanged: (Long, Boolean) -> Unit,
         onProfileCompleted: (Long) -> Unit,
-    ): Map<Long, SingboxProbeOutcome> = coroutineScope {
+        results: ConcurrentLinkedQueue<ProbeResult>,
+        pending: MutableMap<Long, ProxyProfile>,
+    ): ProbeBatchResults = coroutineScope {
         val limiter = Semaphore(MAX_PARALLEL_HTTP_PROBES)
-        candidates.map { candidate ->
+        val persistedProfiles = ConcurrentHashMap.newKeySet<Long>()
+        val outcomes = candidates.map { candidate ->
             async(probeDispatcher) {
                 limiter.withPermit {
                     onProfileTestingChanged(candidate.profile.id, true)
-                    try {
+                    val outcome = try {
                         val latency = withTimeoutOrNull(settings.timeoutMs.toLong()) {
                             profileProbe.probeLatencyMs(candidate.bean, settings)
                         } ?: LATENCY_TIMED_OUT
-                        candidate.profile.id to latency.toProbeOutcome()
+                        latency.toProbeOutcome()
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
                         logProbeFailure("probeLatency", error, candidate.profile.id)
-                        candidate.profile.id to SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-                    } finally {
+                        SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
+                    }
+                    if (persistProbeOutcome(candidate, outcome, results)) {
+                        pending.remove(candidate.profile.id)
+                        persistedProfiles.add(candidate.profile.id)
                         onProfileTestingChanged(candidate.profile.id, false)
                         onProfileCompleted(candidate.profile.id)
                     }
+                    candidate.profile.id to outcome
                 }
             }
         }.awaitAll().toMap()
+        ProbeBatchResults(outcomes, persistedProfiles)
     }
 
     private suspend fun ProxyProfileDao.updateProbeResultIfCurrent(
@@ -360,6 +403,11 @@ class SingboxProbeService internal constructor(
         val index: Int,
         val profile: ProxyProfile,
         val latency: Int,
+    )
+
+    private data class ProbeBatchResults(
+        val outcomes: Map<Long, SingboxProbeOutcome>,
+        val persistedProfileIds: Set<Long>,
     )
 
     private data class IndexedProbeCandidate(
@@ -404,7 +452,8 @@ internal interface SingboxBatchProfileProbe {
     suspend fun probeBatch(
         targets: List<SingboxProfileProbeTarget>,
         settings: SingboxProfileProbeSettings,
-        onTargetCompleted: (Long) -> Unit,
+        onTargetStarted: (Long) -> Unit,
+        onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): Map<Long, SingboxProbeOutcome>
 }
 
@@ -454,7 +503,8 @@ private class SingboxServiceProfileProbe(
         val outcome = probeBatch(
             listOf(SingboxProfileProbeTarget(SINGLE_PROFILE_ID, bean)),
             settings,
-            onTargetCompleted = {},
+            onTargetStarted = {},
+            onTargetCompleted = { _, _ -> },
         )[SINGLE_PROFILE_ID]
         return when (outcome) {
             is SingboxProbeOutcome.Success -> outcome.latencyMs
@@ -466,11 +516,12 @@ private class SingboxServiceProfileProbe(
     override suspend fun probeBatch(
         targets: List<SingboxProfileProbeTarget>,
         settings: SingboxProfileProbeSettings,
-        onTargetCompleted: (Long) -> Unit,
+        onTargetStarted: (Long) -> Unit,
+        onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): Map<Long, SingboxProbeOutcome> = mutex.withLock {
         withContext(Dispatchers.IO) {
             isolateProbeBatchFailures(targets, MAX_RUNTIME_START_SPLITS) { batch ->
-                probeBatchAttempt(batch, settings, onTargetCompleted)
+                probeBatchAttempt(batch, settings, onTargetStarted, onTargetCompleted)
             }
         }
     }
@@ -478,7 +529,8 @@ private class SingboxServiceProfileProbe(
     private suspend fun probeBatchAttempt(
         targets: List<SingboxProfileProbeTarget>,
         settings: SingboxProfileProbeSettings,
-        onTargetCompleted: (Long) -> Unit,
+        onTargetStarted: (Long) -> Unit,
+        onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): ProbeBatchAttempt {
         if (targets.isEmpty()) return ProbeBatchAttempt(emptyMap())
         coroutineContext.ensureActive()
@@ -497,7 +549,15 @@ private class SingboxServiceProfileProbe(
         }
         val binding = bindProcess()
             ?: return ProbeBatchAttempt(failedOutcomes(targets))
-        return runProbeRuntime(targets, ports, settings, config, binding, onTargetCompleted)
+        return runProbeRuntime(
+            targets,
+            ports,
+            settings,
+            config,
+            binding,
+            onTargetStarted,
+            onTargetCompleted,
+        )
     }
 
     private fun buildProbeConfig(
@@ -525,7 +585,8 @@ private class SingboxServiceProfileProbe(
         settings: SingboxProfileProbeSettings,
         config: String,
         binding: Binding,
-        onTargetCompleted: (Long) -> Unit,
+        onTargetStarted: (Long) -> Unit,
+        onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): ProbeBatchAttempt {
         val ownerId = UUID.randomUUID().mostSignificantBits
         val localProtector = ProfileProbeProtector()
@@ -535,7 +596,14 @@ private class SingboxServiceProfileProbe(
                 ProbeRuntimeStart.STARTED -> {
                     shouldStop = true
                     val outcomes = if (isProbeRuntimeReady(binding)) {
-                        probeTargets(targets, ports, settings, binding, onTargetCompleted)
+                        probeTargets(
+                            targets,
+                            ports,
+                            settings,
+                            binding,
+                            onTargetStarted,
+                            onTargetCompleted,
+                        )
                     } else {
                         failedOutcomes(targets, processDied = binding.processDied.get())
                     }
@@ -597,26 +665,26 @@ private class SingboxServiceProfileProbe(
         ports: List<Int>,
         settings: SingboxProfileProbeSettings,
         binding: Binding,
-        onTargetCompleted: (Long) -> Unit,
+        onTargetStarted: (Long) -> Unit,
+        onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): Map<Long, SingboxProbeOutcome> {
         val limiter = Semaphore(SingboxProbeService.MAX_PARALLEL_HTTP_PROBES)
         val results = coroutineScope {
             targets.zip(ports).map { (target, port) ->
                 async(Dispatchers.IO) {
-                    try {
-                        limiter.withPermit {
-                            val deadlineNanos = System.nanoTime() +
-                                TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs.toLong())
-                            target.profileId to probeRouted(
-                                port,
-                                settings.timeoutMs,
-                                deadlineNanos,
-                                binding.processDied,
-                                binding.probeCancellation,
-                            )
-                        }
-                    } finally {
-                        onTargetCompleted(target.profileId)
+                    limiter.withPermit {
+                        onTargetStarted(target.profileId)
+                        val deadlineNanos = System.nanoTime() +
+                            TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs.toLong())
+                        val outcome = probeRouted(
+                            port,
+                            settings.timeoutMs,
+                            deadlineNanos,
+                            binding.processDied,
+                            binding.probeCancellation,
+                        )
+                        onTargetCompleted(target.profileId, outcome)
+                        target.profileId to outcome
                     }
                 }
             }.awaitAll().toMap()
@@ -727,7 +795,7 @@ private class SingboxServiceProfileProbe(
                 markProcessDied("onBindingDied")
             }
         }
-        val component = ComponentName(context, "ru.ozero.singboxprocess.SingboxEngineService")
+        val component = ComponentName(context, "ru.ozero.singboxprocess.SingboxProbeEngineService")
         val intent = Intent().apply { this.component = component }
         val bound = runCatching {
             context.bindService(intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
