@@ -3,6 +3,8 @@ package ru.ozero.app.ui.settings.engines
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
+import ru.ozero.engineopera.OperaProxyServer
 import ru.ozero.engineopera.OperaRegion
 import ru.ozero.engineopera.OperaServerSelection
 import ru.ozero.enginescore.EngineId
@@ -96,6 +99,7 @@ fun OperaEngineSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OperaSelection(model: SettingsModel, viewModel: OperaEngineSettingsViewModel) {
     Text(stringResource(R.string.opera_selection), style = MaterialTheme.typography.titleMedium)
@@ -105,7 +109,7 @@ private fun OperaSelection(model: SettingsModel, viewModel: OperaEngineSettingsV
         label = { Text(stringResource(R.string.opera_auto_selection)) },
     )
     if (model.operaServerAddress == null) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OperaServerSelection.entries.forEach { selection ->
                 FilterChip(
                     selected = model.operaSelection == selection.argument,
@@ -155,33 +159,46 @@ private fun OperaServers(
         }
         if (serverState.servers.isNotEmpty()) {
             Text(stringResource(R.string.opera_servers_title), style = MaterialTheme.typography.titleMedium)
-            serverState.servers.forEach { server ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.selectServerAddress(server.selection) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
+            val groups = serverState.servers.groupBy { it.countryName.ifBlank { it.countryCode } }
+            groups.entries.sortedWith(
+                compareByDescending<Map.Entry<String, List<OperaProxyServer>>> { it.value.size }.thenBy { it.key },
+            ).forEach { (country, servers) ->
+                Text("$country (${servers.size})", style = MaterialTheme.typography.titleSmall)
+                servers.forEach { server ->
+                    OperaServerRow(
+                        server = server,
                         selected = model.operaServerAddress == server.selection,
-                        onClick = null,
+                        onSelect = { viewModel.selectServerAddress(server.selection) },
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(server.host.ifBlank { server.address }, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            listOf(server.countryName, server.address).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Text(
-                        server.latencyMs?.let { stringResource(R.string.opera_server_ping, it) }
-                            ?: stringResource(R.string.opera_server_unreachable),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    HorizontalDivider()
                 }
-                HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun OperaServerRow(server: OperaProxyServer, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(server.host.ifBlank { server.address }, style = MaterialTheme.typography.bodyMedium)
+            Text(server.address, style = MaterialTheme.typography.bodySmall)
+        }
+        val latency = server.latencyMs
+        Text(
+            if (latency == null) {
+                stringResource(R.string.opera_server_unreachable)
+            } else {
+                stringResource(R.string.opera_server_ping, latency)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
