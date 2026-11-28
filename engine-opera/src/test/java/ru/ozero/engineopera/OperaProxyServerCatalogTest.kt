@@ -21,7 +21,7 @@ class OperaProxyServerCatalogTest {
                 |echo 'EU,Europe,eu1.sec-tunnel.com,192.0.2.2,443,110,ok'
                 |echo 'EU,Europe,eu2.sec-tunnel.com,192.0.2.1,443,,timeout'
                 |echo 'EU,Europe,eu3.sec-tunnel.com,192.0.2.3,443,42,ok'
-                |""".trimMargin(),
+                """.trimMargin(),
             )
             check(setExecutable(true))
         }

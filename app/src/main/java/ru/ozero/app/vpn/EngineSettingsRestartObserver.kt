@@ -152,8 +152,10 @@ class EngineSettingsRestartObserver(
                     byedpiUiSettings == other.byedpiUiSettings &&
                     commonRuntimeMatches
             EngineId.OPERA ->
-                operaRegion == other.operaRegion && operaSelection == other.operaSelection &&
-                    operaServerAddress == other.operaServerAddress && transportMatches
+                operaRegion == other.operaRegion &&
+                    operaSelection == other.operaSelection &&
+                    operaServerAddress == other.operaServerAddress &&
+                    transportMatches
             EngineId.GFVPN -> gfVpnOptions == other.gfVpnOptions && commonRuntimeMatches
             else -> commonRuntimeMatches
         }

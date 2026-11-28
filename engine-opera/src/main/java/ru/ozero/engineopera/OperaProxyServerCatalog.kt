@@ -122,7 +122,9 @@ class SubprocessOperaProxyServerCatalog(
                 } else {
                     quoted = !quoted
                 }
-                ',' -> if (quoted) field.append(char) else {
+                ',' -> if (quoted) {
+                    field.append(char)
+                } else {
                     fields += field.toString()
                     field.setLength(0)
                 }
