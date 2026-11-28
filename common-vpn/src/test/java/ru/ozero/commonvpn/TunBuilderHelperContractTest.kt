@@ -92,7 +92,7 @@ class TunBuilderHelperContractTest {
             "custom DNS должен иметь приоритет, fallback к TUN_DNS_SERVERS",
         )
         assertTrue(
-            body.contains(".take(1)"),
+            Regex("""\bbuilder\.addDnsServer\(""").findAll(body).count() == 1,
             "ByeDPI pipeline parity: ровно один DNS — upstream ByeByeDPI добавляет 1, " +
                 "лишние DNS дублируют lookup и тормозят resolve через TUN",
         )
