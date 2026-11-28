@@ -88,7 +88,7 @@ class TunBuilderHelperContractTest {
     fun `buildTunBuilder использует customDnsServers если непустой иначе TUN_DNS_SERVERS`() {
         val body = source.substringAfter("fun buildTunBuilder(").substringBefore("private fun applyLockdown")
         assertTrue(
-            body.contains("if (customDnsServers.isNotEmpty()) customDnsServers else TUN_DNS_SERVERS"),
+            body.contains("customDnsServers.firstOrNull { ipv6Enabled || ':' !in it } ?: TUN_DNS_SERVERS.first()"),
             "custom DNS должен иметь приоритет, fallback к TUN_DNS_SERVERS",
         )
         assertTrue(
