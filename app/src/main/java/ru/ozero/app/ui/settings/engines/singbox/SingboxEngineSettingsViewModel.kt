@@ -115,7 +115,7 @@ private class GroupProbeCompletionTracker(
     }
 }
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 @HiltViewModel
 class SingboxEngineSettingsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,

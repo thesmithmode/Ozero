@@ -227,17 +227,15 @@ class SingboxProbeService internal constructor(
                     pending,
                 )
             }
-            batch.forEach { candidate ->
+            batch.forEach candidateLoop@{ candidate ->
                 val profileId = candidate.profile.id
                 val outcome = batchResults.outcomes[profileId]
                     ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-                if (profileId !in batchResults.persistedProfileIds) {
-                    if (persistProbeOutcome(candidate, outcome, results)) {
-                        pending.remove(profileId)
-                    }
-                    onProfileTestingChanged(profileId, false)
-                    onProfileCompleted(profileId)
-                }
+                if (profileId in batchResults.persistedProfileIds) return@candidateLoop
+                val saved = persistProbeOutcome(candidate, outcome, results)
+                if (saved) pending.remove(profileId)
+                onProfileTestingChanged(profileId, false)
+                onProfileCompleted(profileId)
             }
         }
     }
@@ -339,8 +337,9 @@ class SingboxProbeService internal constructor(
             logProbeFailure("probeBatch", error)
             ProbeBatchResults(
                 outcomes = candidates.associate { candidate ->
-                    candidate.profile.id to observedOutcomes[candidate.profile.id]
+                    val outcome = observedOutcomes[candidate.profile.id]
                         ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
+                    candidate.profile.id to outcome
                 },
                 persistedProfileIds = persistedProfiles,
             )
@@ -678,12 +677,12 @@ private class SingboxServiceProfileProbe(
                         val deadlineNanos = System.nanoTime() +
                             TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs.toLong())
                         val outcome = probeRouted(
-                                port,
-                                settings.timeoutMs,
-                                deadlineNanos,
-                                binding.processDied,
-                                binding.probeCancellation,
-                            )
+                            port,
+                            settings.timeoutMs,
+                            deadlineNanos,
+                            binding.processDied,
+                            binding.probeCancellation,
+                        )
                         onTargetCompleted(target.profileId, outcome)
                         target.profileId to outcome
                     }
