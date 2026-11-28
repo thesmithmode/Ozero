@@ -104,9 +104,11 @@ class ProxyProfileDaoTest {
 
         val allLimited = dao.getAllLimitedFlow(2).first()
         val groupLimited = dao.getByGroupIdLimited(group1, 1)
+        val groupFlowLimited = dao.getByGroupIdLimitedFlow(group1, 1).first()
 
         assertEquals(listOf("G1-A", "G1-B"), allLimited.map { it.name })
         assertEquals(listOf("G1-A"), groupLimited.map { it.name })
+        assertEquals(listOf("G1-A"), groupFlowLimited.map { it.name })
     }
 
     @Test

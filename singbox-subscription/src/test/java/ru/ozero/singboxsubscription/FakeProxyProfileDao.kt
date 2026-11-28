@@ -51,6 +51,9 @@ class FakeProxyProfileDao : ProxyProfileDao {
     override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
         flowOf(profiles.filter { it.groupId == groupId })
 
+    override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+        flowOf(profiles.filter { it.groupId == groupId }.take(limit))
+
     override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
         profiles.filter { it.groupId == groupId }
 

@@ -137,6 +137,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val probeGeneration = AtomicLong()
     private var pingJob: Job? = null
     private var expandedGroupProfilesJob: Job? = null
+    private val refreshingGroups = mutableSetOf<Long>()
     private var refreshJob: Job? = null
     private var insecureRetryJob: Job? = null
 
@@ -212,7 +213,15 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                 }
                 if (profiles.isEmpty() && !refreshRequested) {
                     refreshRequested = true
-                    refreshGroupInternal(groupId)
+                    if (refreshingGroups.add(groupId)) {
+                        viewModelScope.launch {
+                            try {
+                                refreshGroupInternal(groupId)
+                            } finally {
+                                refreshingGroups.remove(groupId)
+                            }
+                        }
+                    }
                 }
             }
         }

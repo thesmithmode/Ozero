@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -811,6 +812,40 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `empty group refresh continues after collapse`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        var refreshCancelled = false
+        coEvery { harness.rawUpdater.refresh(any()) } coAnswers {
+            refreshStarted.complete(Unit)
+            try {
+                releaseRefresh.await()
+                Result.success(1)
+            } catch (error: CancellationException) {
+                refreshCancelled = true
+                throw error
+            }
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+        refreshStarted.await()
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+
+        assertNull(harness.viewModel.state.value.expandedGroupId)
+        assertFalse(refreshCancelled)
+        releaseRefresh.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(refreshCancelled)
+        coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
+    }
+
+    @Test
     fun `onRefresh without group refreshes all groups`() = runTest {
         val harness = Harness(
             initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1)),
@@ -1256,6 +1291,9 @@ class SingboxEngineSettingsViewModelCoverageTest {
 
         override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
             flow.map { profiles -> profiles.filter { it.groupId == groupId } }
+
+        override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+            flow.map { profiles -> profiles.filter { it.groupId == groupId }.take(limit) }
 
         override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> =
             flow.value.filter { it.groupId == groupId }
