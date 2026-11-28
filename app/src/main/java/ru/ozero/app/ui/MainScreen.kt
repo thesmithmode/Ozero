@@ -64,6 +64,7 @@ import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.components.PowerDisc
 import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.components.ProxyEndpointCard
 import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.commonnet.CountryFlag
@@ -74,6 +75,7 @@ import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AppMode
+import ru.ozero.enginescore.settings.TrafficMode
 
 @Composable
 fun MainScreen(
@@ -88,6 +90,7 @@ fun MainScreen(
     val stagnant by viewModel.stagnant.collectAsStateWithLifecycle()
     val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
     val appMode by viewModel.appMode.collectAsStateWithLifecycle()
+    val trafficMode by viewModel.trafficMode.collectAsStateWithLifecycle()
     val manualEngine by viewModel.manualEngine.collectAsStateWithLifecycle()
     val engineAutoPriority by viewModel.engineAutoPriority.collectAsStateWithLifecycle()
     val selectableEngines = (engineAutoPriority + EngineId.OPERA + EngineId.TGWSS + EngineId.GFVPN).distinct()
@@ -115,6 +118,7 @@ fun MainScreen(
                         powerState = powerState,
                         isConnected = isConnected,
                         manualEngine = manualEngine,
+                        trafficMode = trafficMode,
                         urnetworkPeerCount = urnetworkPeerCount,
                         urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
                         isReconnecting = isReconnecting,
@@ -136,6 +140,7 @@ fun MainScreen(
                         powerState = powerState,
                         isConnected = isConnected,
                         manualEngine = manualEngine,
+                        trafficMode = trafficMode,
                         engineAutoPriority = selectableEngines,
                         urnetworkPeerCount = urnetworkPeerCount,
                         urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
@@ -173,6 +178,7 @@ data class SimpleMainState(
     val urnetworkPeerCount: Int,
     val urnetworkPeerSearchSeconds: Int,
     val isReconnecting: Boolean = false,
+    val trafficMode: TrafficMode = TrafficMode.TUN,
 )
 
 data class SimpleMainCallbacks(
@@ -231,6 +237,13 @@ internal fun SimpleMainContent(
                     ),
                 )
             }
+
+            ProxyEndpointCard(
+                trafficMode = state.trafficMode,
+                tunnelState = tunnelState,
+                switching = switching,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
 
             val visualConnected = isConnected || switching != null
             if (
@@ -305,6 +318,12 @@ private fun CompactSimpleMainContent(
                     diameterDp = 204,
                 )
             }
+            ProxyEndpointCard(
+                trafficMode = state.trafficMode,
+                tunnelState = state.tunnelState,
+                switching = state.switching,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             if (
                 (state.isConnected || state.switching != null) &&
                 resolveUiSelectedEngine(
@@ -372,6 +391,7 @@ data class ExpertMainState(
     val ipInfo: IpInfoState,
     val killswitchActive: Boolean,
     val isReconnecting: Boolean = false,
+    val trafficMode: TrafficMode = TrafficMode.TUN,
 )
 
 data class ExpertMainCallbacks(
@@ -460,6 +480,7 @@ internal fun ExpertMainContent(
                     manualEngine = manualEngine,
                     tunnelState = tunnelState,
                     switching = switching,
+                    trafficMode = state.trafficMode,
                     urnetworkPeerCount = urnetworkPeerCount,
                     urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
                     ipInfo = ipInfo,
@@ -559,6 +580,7 @@ private fun CompactExpertMainContent(
                 manualEngine = state.manualEngine,
                 tunnelState = state.tunnelState,
                 switching = state.switching,
+                trafficMode = state.trafficMode,
                 urnetworkPeerCount = state.urnetworkPeerCount,
                 urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds,
                 ipInfo = state.ipInfo,
@@ -612,6 +634,7 @@ private fun ExpertStatusBadges(
     manualEngine: EngineId?,
     tunnelState: TunnelState,
     switching: SwitchingTransition?,
+    trafficMode: TrafficMode,
     urnetworkPeerCount: Int,
     urnetworkPeerSearchSeconds: Int,
     ipInfo: IpInfoState,
@@ -644,6 +667,12 @@ private fun ExpertStatusBadges(
             modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
+    ProxyEndpointCard(
+        trafficMode = trafficMode,
+        tunnelState = tunnelState,
+        switching = switching,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
     TrafficStatsCard(
         stats = stats,
         speedHistory = speedHistory,

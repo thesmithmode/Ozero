@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">وكيل SOCKS5 المحلي يعمل</string>
+    <string name="main_proxy_endpoint_type">النوع: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">المضيف: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">المنفذ: %1$d</string>
+    <string name="main_proxy_endpoint_copy">نسخ العنوان</string>
+    <string name="main_proxy_endpoint_hint">أدخل هذه البيانات في إعدادات الوكيل للتطبيق المطلوب. يعمل هذا العنوان على هذا الجهاز فقط أثناء اتصال Ozero.</string>
     <string name="main_connect">اتصال</string>
     <string name="main_disconnect">قطع الاتصال</string>
     <string name="main_status_disconnected">غير متصل</string>

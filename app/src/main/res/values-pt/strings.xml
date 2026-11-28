@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">O proxy SOCKS5 local está ativo</string>
+    <string name="main_proxy_endpoint_type">Tipo: SOCKS5</string>
+    <string name="main_proxy_endpoint_host">Host: 127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">Porta: %1$d</string>
+    <string name="main_proxy_endpoint_copy">Copiar endereço</string>
+    <string name="main_proxy_endpoint_hint">Introduza estes dados nas definições de proxy da aplicação que pretende usar. Este endereço só funciona neste dispositivo enquanto o Ozero estiver ligado.</string>
     <string name="main_connect">Conectar</string>
     <string name="main_disconnect">Desconectar</string>
     <string name="main_status_disconnected">Desconectado</string>
@@ -55,7 +61,7 @@
     <string name="settings_section_about">Sobre</string>
     <string name="settings_split_mode_label">Modo de túnel dividido</string>
     <string name="settings_traffic_mode_title">Modo de tráfego</string>
-    <string name="settings_traffic_mode_summary">TUN captura o tráfego Android. Proxy inicia apenas uma porta SOCKS local para apps configurados manualmente.</string>
+    <string name="settings_traffic_mode_summary">TUN captura o tráfego do Android. Proxy inicia um ponto SOCKS5 local neste dispositivo; o endereço e a porta aparecem na tela inicial após a conexão para configurar os apps manualmente.</string>
     <string name="settings_traffic_mode_tun">TUN / VPN</string>
     <string name="settings_traffic_mode_proxy">Proxy / SOCKS</string>
     <string name="settings_manual_engine_title">Escolha do motor</string>

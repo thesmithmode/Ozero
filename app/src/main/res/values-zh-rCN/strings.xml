@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">Ozero</string>
 
+    <string name="main_proxy_endpoint_title">本地 SOCKS5 代理已启动</string>
+    <string name="main_proxy_endpoint_type">类型：SOCKS5</string>
+    <string name="main_proxy_endpoint_host">主机：127.0.0.1</string>
+    <string name="main_proxy_endpoint_port">端口：%1$d</string>
+    <string name="main_proxy_endpoint_copy">复制地址</string>
+    <string name="main_proxy_endpoint_hint">在要使用的应用的代理设置中填写这些信息。Ozero 连接期间，此地址仅在本设备上可用。</string>
     <string name="main_connect">连接</string>
     <string name="main_disconnect">断开</string>
     <string name="main_status_disconnected">已断开</string>
