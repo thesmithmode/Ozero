@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -114,7 +115,7 @@ private class GroupProbeCompletionTracker(
     }
 }
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 @HiltViewModel
 class SingboxEngineSettingsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -135,6 +136,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val secureRefreshGenerations = mutableMapOf<Long, Long>()
     private val probeGeneration = AtomicLong()
     private var pingJob: Job? = null
+    private var expandedGroupProfilesJob: Job? = null
     private var refreshJob: Job? = null
     private var insecureRetryJob: Job? = null
 
@@ -150,12 +152,32 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             ?: EngineConfig.Singbox.DEFAULT_DNS_SERVERS
         val dnsPresetId = DnsPresets.ALL.firstOrNull { it.servers.toSet() == dnsServers.toSet() }?.id
             ?: DnsPresets.ALL.first().id
-        val sortedProfiles = ui.groupProfiles.mapValues { (_, profiles) ->
-            when (sort) {
-                SortOrder.BY_LATENCY -> profiles.sortedWith(
-                    compareBy { if (it.latencyMs < 0) Int.MAX_VALUE else it.latencyMs },
+        val sortedProfiles = ui.groupProfiles.mapValues { (groupId, profiles) ->
+            if (groupId in ui.isPinging) {
+                profiles.sortedWith(
+                    compareBy<ProxyProfile> {
+                        when {
+                            it.id in ui.testingProfileIds -> 1
+                            it.latencyMs >= 0 -> 0
+                            it.latencyMs == SingboxProbeService.LATENCY_UNTESTED -> 2
+                            else -> 3
+                        }
+                    }.thenBy {
+                        if (it.id !in ui.testingProfileIds && it.latencyMs >= 0) {
+                            it.latencyMs
+                        } else {
+                            Int.MAX_VALUE
+                        }
+                    }.thenBy { it.userOrder },
                 )
-                SortOrder.BY_NAME -> profiles.sortedBy { it.name.lowercase() }
+            } else {
+                when (sort) {
+                    SortOrder.BY_LATENCY -> profiles.sortedWith(
+                        compareBy<ProxyProfile> { if (it.latencyMs < 0) Int.MAX_VALUE else it.latencyMs }
+                            .thenBy { it.userOrder },
+                    )
+                    SortOrder.BY_NAME -> profiles.sortedBy { it.name.lowercase() }
+                }
             }
         }
         ui.copy(
@@ -176,14 +198,22 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onGroupExpand(groupId: Long) {
         val isCollapsing = _uiState.value.expandedGroupId == groupId
         _uiState.update { it.copy(expandedGroupId = if (isCollapsing) null else groupId) }
+        expandedGroupProfilesJob?.cancel()
         if (isCollapsing) return
-        viewModelScope.launch {
-            val profiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
-            _uiState.update {
-                it.copy(groupProfiles = it.groupProfiles + (groupId to profiles))
-            }
-            if (profiles.isEmpty()) {
-                refreshGroupInternal(groupId)
+        expandedGroupProfilesJob = viewModelScope.launch {
+            var refreshRequested = false
+            profileDao.getByGroupIdLimitedFlow(groupId, MAX_VISIBLE_PROFILES).collect { profiles ->
+                _uiState.update { state ->
+                    if (state.expandedGroupId == groupId) {
+                        state.copy(groupProfiles = state.groupProfiles + (groupId to profiles))
+                    } else {
+                        state
+                    }
+                }
+                if (profiles.isEmpty() && !refreshRequested) {
+                    refreshRequested = true
+                    refreshGroupInternal(groupId)
+                }
             }
         }
     }

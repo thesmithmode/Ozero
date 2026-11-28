@@ -32,7 +32,7 @@
     <string name="singbox_latency_untested">Not tested</string>
     <string name="singbox_latency_unsupported">Unsupported</string>
     <string name="singbox_latency_timeout">Timed out</string>
-    <string name="singbox_latency_runtime_busy">VPN is running</string>
+    <string name="singbox_latency_runtime_busy">Could not start the server check</string>
     <string name="singbox_latency_tls">TLS error</string>
     <string name="singbox_group_status_never">Not refreshed yet</string>
     <string name="singbox_group_status_updated">Updated %1$s · servers: %2$d</string>

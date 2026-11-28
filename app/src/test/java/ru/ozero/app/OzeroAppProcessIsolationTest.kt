@@ -135,6 +135,15 @@ class OzeroAppProcessIsolationTest {
         assertTrue(manifest.contains("android:process=\":engine_opera_tun\""))
     }
 
+    @Test
+    fun `Sing-box probe process uses an isolated libbox startup guard`() {
+        val source = locateOzeroApp().readText()
+        assertTrue(source.contains("name.endsWith(\":engine_singbox_probe\")"))
+        val manifest = File(locateRepoRoot(), "app/src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("ru.ozero.singboxprocess.SingboxProbeEngineService"))
+        assertTrue(manifest.contains("android:process=\":engine_singbox_probe\""))
+    }
+
     private fun locateOzeroApp(): File {
         val repoRoot = locateRepoRoot()
         val file = File(repoRoot, "app/src/main/java/ru/ozero/app/OzeroApp.kt")
