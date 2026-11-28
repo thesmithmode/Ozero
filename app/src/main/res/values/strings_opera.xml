@@ -9,4 +9,13 @@
     <string name="opera_first">Первый доступный</string>
     <string name="opera_random">Случайный</string>
     <string name="opera_fastest">Самый быстрый</string>
+    <string name="opera_auto_selection">Автоматически</string>
+    <string name="opera_selected_server">Выбран сервер: %1$s</string>
+    <string name="opera_test_servers">Проверить серверы</string>
+    <string name="opera_checking_servers">Проверяем серверы…</string>
+    <string name="opera_servers_title">Серверы региона</string>
+    <string name="opera_server_ping">%1$d мс</string>
+    <string name="opera_server_unreachable">Нет ответа</string>
+    <string name="opera_servers_load_error">Не удалось получить список серверов</string>
+    <string name="opera_servers_empty">Серверы не найдены</string>
 </resources>

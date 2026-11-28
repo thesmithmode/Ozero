@@ -13,6 +13,9 @@
     <string name="fptn_section_token">Token update</string>
     <string name="fptn_token_hint">fptn:… or fptnb:…</string>
     <string name="fptn_token_save">Save</string>
+    <string name="fptn_token_edit">Edit</string>
+    <string name="fptn_token_saved">Token saved</string>
+    <string name="fptn_token_save_error">Could not save token</string>
     <string name="fptn_token_invalid">Invalid token format</string>
     <string name="fptn_section_token_description">The list of available servers is encrypted inside the token. To refresh the server list, enter a new token. The token works like a password: once updated, it will stop working on every other device where it was used before.</string>
     <string name="fptn_bot_hint">Get your token from t.me/fptn_bot</string>

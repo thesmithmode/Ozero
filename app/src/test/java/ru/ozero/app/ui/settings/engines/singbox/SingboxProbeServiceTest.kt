@@ -330,7 +330,8 @@ class SingboxProbeServiceTest {
             override suspend fun probeBatch(
                 targets: List<SingboxProfileProbeTarget>,
                 settings: SingboxProfileProbeSettings,
-                onTargetCompleted: (Long) -> Unit,
+                onTargetStarted: (Long) -> Unit,
+                onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
             ): Map<Long, SingboxProbeOutcome> = error("batch failed")
         }
 
@@ -445,6 +446,61 @@ class SingboxProbeServiceTest {
 
         assertTrue(dao.latencies.isEmpty())
         assertNull(prefsFlow.value[selectedProfileKey])
+    }
+
+    @Test
+    fun `batch probe persists a server result before the batch finishes`() = runTest {
+        val prefsFlow = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val dataStore = flowDataStore(prefsFlow)
+        val dao = FakeProxyProfileDao()
+        val profiles = listOf(
+            makeProfile(id = 31L, host = "first-live.example", port = 443),
+            makeProfile(id = 32L, host = "second-live.example", port = 443),
+        )
+        val firstCompleted = CompletableDeferred<Unit>()
+        val releaseBatch = CompletableDeferred<Unit>()
+        val probe = object : SingboxProfileProbe, SingboxBatchProfileProbe {
+            override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int = 12
+
+            override suspend fun probeBatch(
+                targets: List<SingboxProfileProbeTarget>,
+                settings: SingboxProfileProbeSettings,
+                onTargetStarted: (Long) -> Unit,
+                onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
+            ): Map<Long, SingboxProbeOutcome> {
+                val first = targets.first()
+                val firstOutcome = SingboxProbeOutcome.Success(18)
+                onTargetStarted(first.profileId)
+                onTargetCompleted(first.profileId, firstOutcome)
+                firstCompleted.complete(Unit)
+                releaseBatch.await()
+                return targets.associate { target ->
+                    target.profileId to if (target.profileId == first.profileId) {
+                        firstOutcome
+                    } else {
+                        SingboxProbeOutcome.Success(27)
+                    }
+                }
+            }
+        }
+
+        val job = launch {
+            SingboxProbeService(dao, dataStore, probe).probeAndAutoSelect(
+                profiles,
+                onProfileCompleted = { profileId ->
+                    if (profileId == profiles.first().id) firstCompleted.complete(Unit)
+                },
+            )
+        }
+        firstCompleted.await()
+
+        assertEquals(18, dao.latencies[profiles.first().id])
+        assertTrue(job.isActive)
+
+        releaseBatch.complete(Unit)
+        job.join()
+
+        assertEquals(mapOf(31L to 18, 32L to 27), dao.latencies)
     }
 
     @Test
@@ -693,6 +749,8 @@ class SingboxProbeServiceTest {
         override fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
         override fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
         override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())
+        override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
+            MutableStateFlow(emptyList())
         override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> = emptyList()
         override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
         override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
@@ -751,7 +809,8 @@ class SingboxProbeServiceTest {
         override suspend fun probeBatch(
             targets: List<SingboxProfileProbeTarget>,
             settings: SingboxProfileProbeSettings,
-            onTargetCompleted: (Long) -> Unit,
+            onTargetStarted: (Long) -> Unit,
+            onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
         ): Map<Long, SingboxProbeOutcome> {
             startCount.incrementAndGet()
             batchSizes += targets.size
@@ -759,8 +818,10 @@ class SingboxProbeServiceTest {
             return try {
                 delay(10)
                 targets.associate { target ->
-                    onTargetCompleted(target.profileId)
-                    target.profileId to SingboxProbeOutcome.Success(target.profileId.toInt())
+                    onTargetStarted(target.profileId)
+                    val outcome = SingboxProbeOutcome.Success(target.profileId.toInt())
+                    onTargetCompleted(target.profileId, outcome)
+                    target.profileId to outcome
                 }
             } finally {
                 stopCount.incrementAndGet()
@@ -779,13 +840,11 @@ class SingboxProbeServiceTest {
         override suspend fun probeBatch(
             targets: List<SingboxProfileProbeTarget>,
             settings: SingboxProfileProbeSettings,
-            onTargetCompleted: (Long) -> Unit,
+            onTargetStarted: (Long) -> Unit,
+            onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
         ): Map<Long, SingboxProbeOutcome> {
             batchCalls.incrementAndGet()
-            return targets.associate { target ->
-                onTargetCompleted(target.profileId)
-                target.profileId to SingboxProbeOutcome.SkippedActiveRuntime
-            }
+            return targets.associate { target -> target.profileId to SingboxProbeOutcome.SkippedActiveRuntime }
         }
     }
 

@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
+import ru.ozero.engineopera.OperaProxyServerCatalog
 import kotlin.test.assertEquals
 
 class OperaEngineSettingsViewModelTest {
@@ -32,7 +33,10 @@ class OperaEngineSettingsViewModelTest {
                 state.value = state.value.copy(operaSelection = firstArg())
             }
             coEvery { repo.setOperaAutoEnabled(any()) } returns Unit
-            val model = OperaEngineSettingsViewModel(repo)
+            coEvery { repo.setOperaServerAddress(any()) } coAnswers {
+                state.value = state.value.copy(operaServerAddress = firstArg())
+            }
+            val model = OperaEngineSettingsViewModel(repo, mockk<OperaProxyServerCatalog>(relaxed = true))
             advanceUntilIdle()
             assertEquals("EU", model.settings.value.operaRegion)
             model.selectRegion("AM")

@@ -40,6 +40,9 @@ interface ProxyProfileDao {
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
     fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>>
 
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
+    fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>>
+
     @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
     suspend fun getByGroupId(groupId: Long): List<ProxyProfile>
 

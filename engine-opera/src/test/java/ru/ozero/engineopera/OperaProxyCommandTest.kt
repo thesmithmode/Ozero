@@ -16,8 +16,16 @@ class OperaProxyCommandTest {
         assertTrue("-socks-mode" in args)
         assertEquals("EU", args[args.indexOf("-country") + 1])
         assertEquals("fastest", args[args.indexOf("-server-selection") + 1])
+        assertEquals("40", args[args.indexOf("-verbosity") + 1])
         assertFalse("-api-proxy-file" in args)
         assertFalse("-fake-SNI" in args)
+    }
+
+    @Test
+    fun `manual server uses the discovery CSV`() {
+        val file = File("/cache/endpoint.csv")
+        val args = OperaProxyCommand.build(File("opera"), OperaProxyConfig(), 18080, file)
+        assertEquals(file.absolutePath, args[args.indexOf("-discover-csv") + 1])
     }
 
     @Test

@@ -32,6 +32,7 @@ class AppBackupSerializerTest {
         fptnToken = "token",
         operaRegion = "AM",
         operaSelection = "first",
+        operaServerAddress = "example.com,192.0.2.7:443",
     )
 
     private val fullBackupUrnetwork = BackupUrnetwork(

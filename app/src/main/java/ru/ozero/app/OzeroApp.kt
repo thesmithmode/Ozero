@@ -126,6 +126,7 @@ class OzeroApp : Application(), Configuration.Provider {
             readProcessNameLegacy() ?: return false
         }
         return name.endsWith(":engine_singbox") ||
+            name.endsWith(":engine_singbox_probe") ||
             name.endsWith(":engine_opera_tun") ||
             name.endsWith(":engine_gfvpn")
     }

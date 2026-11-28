@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -71,6 +72,7 @@ data class SingboxSettingsUiState(
     val isRefreshing: Set<Long> = emptySet(),
     val isPinging: Set<Long> = emptySet(),
     val testingProfileIds: Set<Long> = emptySet(),
+    val pendingProfileIds: Set<Long> = emptySet(),
     val isAutoSelecting: Boolean = false,
     val isAutoSelectMode: Boolean = false,
     val groupRefreshErrors: Map<Long, String> = emptyMap(),
@@ -95,6 +97,7 @@ data class SingboxSettingsUiState(
 private class GroupProbeCompletionTracker(
     profiles: List<ProxyProfile>,
     private val uiState: MutableStateFlow<SingboxSettingsUiState>,
+    private val isCurrentGeneration: () -> Boolean,
 ) {
     private val profileGroupIds = profiles.associate { it.id to it.groupId }
     private val pendingByGroup = profiles
@@ -106,15 +109,19 @@ private class GroupProbeCompletionTracker(
     val groupIds: Set<Long> = pendingByGroup.keys
 
     fun complete(profileId: Long) {
-        if (!completedProfiles.add(profileId)) return
+        if (!isCurrentGeneration() || !completedProfiles.add(profileId)) return
         val groupId = profileGroupIds[profileId] ?: return
-        if (pendingByGroup[groupId]?.decrementAndGet() == 0) {
-            uiState.update { it.copy(isPinging = it.isPinging - groupId) }
+        val groupCompleted = pendingByGroup[groupId]?.decrementAndGet() == 0
+        uiState.update { state ->
+            state.copy(
+                isPinging = if (groupCompleted) state.isPinging - groupId else state.isPinging,
+                pendingProfileIds = state.pendingProfileIds - profileId,
+            )
         }
     }
 }
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 @HiltViewModel
 class SingboxEngineSettingsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -135,6 +142,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val secureRefreshGenerations = mutableMapOf<Long, Long>()
     private val probeGeneration = AtomicLong()
     private var pingJob: Job? = null
+    private var expandedGroupProfilesJob: Job? = null
+    private val refreshingGroups = mutableSetOf<Long>()
     private var refreshJob: Job? = null
     private var insecureRetryJob: Job? = null
 
@@ -150,12 +159,37 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             ?: EngineConfig.Singbox.DEFAULT_DNS_SERVERS
         val dnsPresetId = DnsPresets.ALL.firstOrNull { it.servers.toSet() == dnsServers.toSet() }?.id
             ?: DnsPresets.ALL.first().id
-        val sortedProfiles = ui.groupProfiles.mapValues { (_, profiles) ->
-            when (sort) {
-                SortOrder.BY_LATENCY -> profiles.sortedWith(
-                    compareBy { if (it.latencyMs < 0) Int.MAX_VALUE else it.latencyMs },
+        val sortedProfiles = ui.groupProfiles.mapValues { (groupId, profiles) ->
+            if (groupId in ui.isPinging || profiles.any { it.id in ui.pendingProfileIds }) {
+                profiles.sortedWith(
+                    compareBy<ProxyProfile> {
+                        when {
+                            it.id in ui.testingProfileIds -> 1
+                            it.id in ui.pendingProfileIds -> 2
+                            it.latencyMs >= 0 -> 0
+                            it.latencyMs == SingboxProbeService.LATENCY_UNTESTED -> 2
+                            else -> 3
+                        }
+                    }.thenBy {
+                        if (
+                            it.id !in ui.testingProfileIds &&
+                            it.id !in ui.pendingProfileIds &&
+                            it.latencyMs >= 0
+                        ) {
+                            it.latencyMs
+                        } else {
+                            Int.MAX_VALUE
+                        }
+                    }.thenBy { it.userOrder },
                 )
-                SortOrder.BY_NAME -> profiles.sortedBy { it.name.lowercase() }
+            } else {
+                when (sort) {
+                    SortOrder.BY_LATENCY -> profiles.sortedWith(
+                        compareBy<ProxyProfile> { if (it.latencyMs < 0) Int.MAX_VALUE else it.latencyMs }
+                            .thenBy { it.userOrder },
+                    )
+                    SortOrder.BY_NAME -> profiles.sortedBy { it.name.lowercase() }
+                }
             }
         }
         ui.copy(
@@ -176,14 +210,30 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onGroupExpand(groupId: Long) {
         val isCollapsing = _uiState.value.expandedGroupId == groupId
         _uiState.update { it.copy(expandedGroupId = if (isCollapsing) null else groupId) }
+        expandedGroupProfilesJob?.cancel()
         if (isCollapsing) return
-        viewModelScope.launch {
-            val profiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
-            _uiState.update {
-                it.copy(groupProfiles = it.groupProfiles + (groupId to profiles))
-            }
-            if (profiles.isEmpty()) {
-                refreshGroupInternal(groupId)
+        expandedGroupProfilesJob = viewModelScope.launch {
+            var refreshRequested = false
+            profileDao.getByGroupIdLimitedFlow(groupId, MAX_VISIBLE_PROFILES).collect { profiles ->
+                _uiState.update { state ->
+                    if (state.expandedGroupId == groupId) {
+                        state.copy(groupProfiles = state.groupProfiles + (groupId to profiles))
+                    } else {
+                        state
+                    }
+                }
+                if (profiles.isEmpty() && !refreshRequested) {
+                    refreshRequested = true
+                    if (refreshingGroups.add(groupId)) {
+                        viewModelScope.launch {
+                            try {
+                                refreshGroupInternal(groupId)
+                            } finally {
+                                refreshingGroups.remove(groupId)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -273,7 +323,12 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             pingJob?.cancel()
             testingProfileCounts.clear()
             _uiState.update {
-                it.copy(isPinging = emptySet(), testingProfileIds = emptySet(), isAutoSelecting = false)
+                it.copy(
+                    isPinging = emptySet(),
+                    testingProfileIds = emptySet(),
+                    pendingProfileIds = emptySet(),
+                    isAutoSelecting = false,
+                )
             }
         }
         if (refresh) {
@@ -290,7 +345,14 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             previousJob?.cancelAndJoin()
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
-            _uiState.update { it.copy(isPinging = emptySet()) }
+            _uiState.update {
+                it.copy(
+                    isPinging = emptySet(),
+                    testingProfileIds = emptySet(),
+                    pendingProfileIds = emptySet(),
+                    isAutoSelecting = false,
+                )
+            }
             val groupIds = if (groupId != null) {
                 listOf(groupId)
             } else {
@@ -299,8 +361,17 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             var probeProfiles = emptyList<ProxyProfile>()
             try {
                 probeProfiles = groupIds.flatMap { id -> profileDao.getByGroupId(id) }
-                val completionTracker = GroupProbeCompletionTracker(probeProfiles, _uiState)
-                _uiState.update { it.copy(isPinging = it.isPinging + completionTracker.groupIds) }
+                val completionTracker = GroupProbeCompletionTracker(
+                    profiles = probeProfiles,
+                    uiState = _uiState,
+                    isCurrentGeneration = { generation == probeGeneration.get() },
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        isPinging = state.isPinging + completionTracker.groupIds,
+                        pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
+                    )
+                }
                 probeService.probeAndAutoSelect(
                     profiles = probeProfiles,
                     onProfileTestingChanged = { profileId, isTesting ->
@@ -319,6 +390,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                         isPinging = it.isPinging - groupIds.toSet(),
                         testingProfileIds = it.testingProfileIds -
                             probeProfiles.map { profile -> profile.id }.toSet(),
+                        pendingProfileIds = it.pendingProfileIds -
+                            probeProfiles.map { profile -> profile.id }.toSet(),
                         groupProfiles = it.groupProfiles + refreshed,
                     )
                 }
@@ -332,18 +405,38 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             previousJob?.cancelAndJoin()
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
-            _uiState.update { it.copy(isAutoSelecting = true) }
+            _uiState.update {
+                it.copy(
+                    isAutoSelecting = true,
+                    isPinging = emptySet(),
+                    testingProfileIds = emptySet(),
+                    pendingProfileIds = emptySet(),
+                )
+            }
+            var probeProfiles = emptyList<ProxyProfile>()
             try {
-                val allProfiles = prioritizeSingboxAutoProfiles(
+                probeProfiles = prioritizeSingboxAutoProfiles(
                     groupDao.getAll().flatMap { profileDao.getAutoCandidatesByGroupId(it.id, MAX_PROFILE_SCAN) },
                     MAX_PROFILE_SCAN,
                 )
-                if (allProfiles.isNotEmpty()) {
+                if (probeProfiles.isNotEmpty()) {
+                    val completionTracker = GroupProbeCompletionTracker(
+                        profiles = probeProfiles,
+                        uiState = _uiState,
+                        isCurrentGeneration = { generation == probeGeneration.get() },
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            isPinging = state.isPinging + completionTracker.groupIds,
+                            pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
+                        )
+                    }
                     probeService.probeAndAutoSelect(
-                        profiles = allProfiles,
+                        profiles = probeProfiles,
                         onProfileTestingChanged = { profileId, isTesting ->
                             onProfileTestingChanged(generation, profileId, isTesting)
                         },
+                        onProfileCompleted = completionTracker::complete,
                     )
                     val groupIds = _uiState.value.groupProfiles.keys
                     val refreshed = groupIds.associateWith { gid ->
@@ -353,7 +446,16 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                 }
             } finally {
                 if (generation == probeGeneration.get()) {
-                    _uiState.update { it.copy(isAutoSelecting = false, testingProfileIds = emptySet()) }
+                    val profileIds = probeProfiles.map { it.id }.toSet()
+                    val groupIds = probeProfiles.map { it.groupId }.toSet()
+                    _uiState.update { state ->
+                        state.copy(
+                            isAutoSelecting = false,
+                            isPinging = state.isPinging - groupIds,
+                            testingProfileIds = state.testingProfileIds - profileIds,
+                            pendingProfileIds = state.pendingProfileIds - profileIds,
+                        )
+                    }
                 }
             }
         }
@@ -740,11 +842,10 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             }?.get() ?: 0
             if (count <= 0) return
             _uiState.update {
-                if (profileId in it.testingProfileIds) {
-                    it
-                } else {
-                    it.copy(testingProfileIds = it.testingProfileIds + profileId)
-                }
+                it.copy(
+                    testingProfileIds = it.testingProfileIds + profileId,
+                    pendingProfileIds = it.pendingProfileIds - profileId,
+                )
             }
             return
         }
@@ -753,7 +854,10 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
         if (remaining != null) return
         _uiState.update {
-            it.copy(testingProfileIds = it.testingProfileIds - profileId)
+            it.copy(
+                testingProfileIds = it.testingProfileIds - profileId,
+                pendingProfileIds = it.pendingProfileIds - profileId,
+            )
         }
     }
 
