@@ -295,6 +295,23 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
+    fun `buildTunBuilder selects an IPv4 DNS server when IPv6 is disabled`() {
+        val mixed = builder()
+        val v6Only = builder()
+        val enabled = builder()
+
+        helper(mixed).buildTunBuilder(customDnsServers = listOf("2001:db8::53", "9.9.9.9"))
+        helper(v6Only).buildTunBuilder(customDnsServers = listOf("2001:db8::53"))
+        helper(enabled).buildTunBuilder(ipv6Enabled = true, customDnsServers = listOf("2001:db8::53"))
+
+        verify(exactly = 0) { mixed.addDnsServer("2001:db8::53") }
+        verify(exactly = 0) { v6Only.addDnsServer("2001:db8::53") }
+        verify(exactly = 1) { mixed.addDnsServer("9.9.9.9") }
+        verify(exactly = 1) { v6Only.addDnsServer(TunBuilderHelper.TUN_DNS_SERVERS.first()) }
+        verify(exactly = 1) { enabled.addDnsServer("2001:db8::53") }
+    }
+
+    @Test
     fun `buildTunBuilder continues when dns fails and excludes self`() {
         val builder = builder()
         every { builder.addDnsServer("9.9.9.9") } throws IllegalArgumentException("bad dns")
