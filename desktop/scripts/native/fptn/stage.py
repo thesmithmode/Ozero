@@ -45,8 +45,15 @@ def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None 
             "Configuring incomplete",
             "Generation step failed",
         )
-        diagnostics = [line for line in lines if any(marker in line for marker in diagnostic_markers)]
-        details = "\n".join((diagnostics[-40:] + lines[-80:])[-120:])
+        diagnostic_indexes = [
+            index
+            for index, line in enumerate(lines)
+            if any(marker in line for marker in diagnostic_markers)
+        ]
+        diagnostic_context = []
+        for index in diagnostic_indexes[-40:]:
+            diagnostic_context.extend(lines[max(0, index - 2):min(len(lines), index + 8)])
+        details = "\n".join(dict.fromkeys((diagnostic_context + lines[-80:])[-160:]))
         command_name = Path(args[0]).name if args else "unknown command"
         raise RuntimeError(
             f"{command_name} exited with status {failure.returncode}:\n{details}"
