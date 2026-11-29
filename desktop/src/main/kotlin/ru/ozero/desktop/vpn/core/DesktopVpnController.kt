@@ -109,14 +109,13 @@ class DesktopVpnController(
             if (session == null || session.generation != sessionGeneration || state != State.ACTIVE_UNVERIFIED) {
                 return
             }
-            activeSession = null
-            generation++
             state = State.STOPPING
 
             val processFailure = exitFailure ?: IllegalStateException(
                 "HEV process exited unexpectedly with code $exitCode"
             )
-            closeResource(session.routeLease, processFailure)
+            // Keep the route lease until an explicit Stop or reconnect. This keeps
+            // traffic fail-closed after the tunnel process disappears.
             closeResource(session.tunnel, processFailure)
             failure = processFailure
             state = State.FAILED
@@ -126,7 +125,6 @@ class DesktopVpnController(
     private fun stopLocked(): Throwable? {
         generation++
         val session = activeSession
-        activeSession = null
         failure = null
         if (session == null) {
             state = State.STOPPED
@@ -148,8 +146,11 @@ class DesktopVpnController(
         }
 
         if (stopFailure == null) {
+            activeSession = null
             state = State.STOPPED
         } else {
+            // Keep the lease reachable so another Stop can retry route cleanup.
+            activeSession = session
             state = State.FAILED
             failure = stopFailure
         }
