@@ -4,6 +4,7 @@ import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnel
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -89,7 +90,8 @@ class DesktopVpnController(
         } catch (startFailure: Throwable) {
             if (activeSession?.generation == sessionGeneration) activeSession = null
             generation++
-            pendingCleanup += closeAfterFailure(routeLease, tunnel, proxySession, startFailure)
+            val failedRouteLease = routeLease ?: (startFailure as? RouteConfigurationException)?.pendingCleanup
+            pendingCleanup += closeAfterFailure(failedRouteLease, tunnel, proxySession, startFailure)
             state = State.FAILED
             failure = startFailure
             throw startFailure
