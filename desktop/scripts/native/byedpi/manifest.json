@@ -8,6 +8,11 @@
     "sha256": "636a366ec1e733006818873b450250235fa75e5c2e438fd295b972bb218507df",
     "socket_mark": 438
   },
+  "linux_build_toolchain": {
+    "runner": "ubuntu-22.04",
+    "compiler": "runner-provided cc; version not pinned",
+    "make": "runner-provided GNU Make; version not pinned"
+  },
   "license": {
     "name": "MIT",
     "url": "https://raw.githubusercontent.com/hufrea/byedpi/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE",
