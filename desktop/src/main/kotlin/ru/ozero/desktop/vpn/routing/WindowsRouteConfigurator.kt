@@ -1,5 +1,9 @@
 package ru.ozero.desktop.vpn.routing
 
+import com.sun.jna.Function
+import com.sun.jna.Memory
+import com.sun.jna.NativeLibrary
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
 import java.nio.charset.StandardCharsets
@@ -12,6 +16,16 @@ import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
 class WindowsRouteConfigurator : RouteConfigurator {
+    internal fun recoverOrphanedEgressGuard() {
+        var runner: PowerShellRunner? = null
+        WindowsEgressGuard.recoverOrphanedLease { route ->
+            val activeRunner = runner ?: PowerShellRunner().also { runner = it }
+            activeRunner.removeRoute(
+                RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+            )
+        }
+    }
+
     override fun activate(plan: RoutePlan): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows route configurator can only run on Windows"
@@ -32,15 +46,20 @@ class WindowsRouteConfigurator : RouteConfigurator {
             "Windows bypass routes must be numeric endpoint host routes (/32 or /128)"
         }
 
+        val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
+        if (!fullTunnel) recoverOrphanedEgressGuard()
+
         val runner = PowerShellRunner()
         val addedRoutes = mutableListOf<RouteEntry>()
+        var egressGuard: AutoCloseable? = null
         try {
             val upstreams = mutableListOf<UpstreamRoute>()
+            val plannedBypassRoutes = mutableListOf<RouteEntry>()
             for (network in bypassRoutes) {
                 val upstream = runner.findRoute(plan.interfaceName, network.address.literal)
-                if (upstream.tunnelIfIndex == upstream.interfaceIndex) {
+                if (upstream.tunnelIfIndex == upstream.interfaceIndex || !upstream.hardwareInterface) {
                     throw RouteConfigurationException(
-                        "Bypass endpoint " + network.address.literal + " already resolves through the tunnel",
+                        "Bypass endpoint " + network.address.literal + " does not resolve through a physical upstream interface",
                     )
                 }
                 val existing = runner.existingRoutes(network.prefix)
@@ -53,13 +72,12 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     )
                 }
                 if (existing.isEmpty()) {
-                    val bypass = RouteEntry(
+                    plannedBypassRoutes += RouteEntry(
                         network.prefix,
                         upstream.interfaceIndex,
                         upstream.nextHop,
                         uniqueMetric(),
                     )
-                    addOwnedRoute(bypass, runner, addedRoutes)
                 }
                 upstreams += upstream
             }
@@ -69,6 +87,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 "Windows tunnel adapter identity changed while taking the route snapshot"
             }
 
+            val plannedTunnelRoutes = mutableListOf<RouteEntry>()
             for (network in tunnelRoutes) {
                 if (bypassRoutes.any { it.prefix == network.prefix }) {
                     throw RouteConfigurationException(
@@ -85,19 +104,45 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     }
                     continue
                 }
-                addOwnedRoute(
-                    RouteEntry(network.prefix, tunnelIfIndex, onLink, uniqueMetric()),
-                    runner,
-                    addedRoutes,
+                plannedTunnelRoutes += RouteEntry(network.prefix, tunnelIfIndex, onLink, uniqueMetric())
+            }
+
+            if (fullTunnel) {
+                egressGuard = WindowsEgressGuard.acquire(
+                    tunnelInterfaceIndex = tunnelIfIndex,
+                    bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
+                        WindowsEgressGuard.BypassEndpoint(
+                            network.address.literal,
+                            upstreams[index].interfaceIndex,
+                            upstreams[index].hardwareInterface,
+                        )
+                    },
+                    ownedRoutes = (plannedBypassRoutes + plannedTunnelRoutes).map { route ->
+                        WindowsEgressGuard.OwnedRoute(
+                            route.destinationPrefix,
+                            route.interfaceIndex,
+                            route.nextHop,
+                            route.routeMetric,
+                        )
+                    },
+                    recoverRoute = { route ->
+                        runner.removeRoute(
+                            RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+                        )
+                    },
                 )
             }
+
+            plannedBypassRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
+            plannedTunnelRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
 
             for ((index, network) in bypassRoutes.withIndex()) {
                 val before = upstreams[index]
                 val after = runner.findRoute(plan.interfaceName, network.address.literal)
                 if (after.interfaceIndex == after.tunnelIfIndex ||
                     after.interfaceIndex != before.interfaceIndex ||
-                    after.nextHop != before.nextHop
+                    after.nextHop != before.nextHop ||
+                    !after.hardwareInterface
                 ) {
                     throw RouteConfigurationException(
                         "Could not prove bypass endpoint " + network.address.literal + " still uses its upstream route",
@@ -105,28 +150,44 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 }
             }
 
-            return WindowsRouteLease(addedRoutes.toList(), runner)
+            return WindowsRouteLease(addedRoutes.toList(), runner, egressGuard)
         } catch (failure: Throwable) {
-            rollback(addedRoutes, runner, failure)
+            val remainingRoutes = rollback(addedRoutes, runner, failure)
+            if (remainingRoutes.isEmpty() && egressGuard != null) {
+                try {
+                    egressGuard?.close()
+                    egressGuard = null
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            }
+            if (remainingRoutes.isNotEmpty() || egressGuard != null) {
+                throw RouteConfigurationException(
+                    "Windows route activation failed and rollback is incomplete; cleanup is retained for retry",
+                    failure,
+                    WindowsRouteLease(remainingRoutes, runner, egressGuard),
+                )
+            }
             if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
             throw RouteConfigurationException("Windows route activation failed and added routes were rolled back", failure)
         }
     }
 
     private fun addOwnedRoute(entry: RouteEntry, runner: PowerShellRunner, owned: MutableList<RouteEntry>) {
-        try {
-            runner.addRoute(entry)
-            owned += entry
-        } catch (failure: Throwable) {
-            runCatching { runner.removeRoute(entry) }.onFailure(failure::addSuppressed)
-            throw failure
-        }
+        // PowerShell may time out after New-NetRoute has already applied the route.
+        owned += entry
+        runner.addRoute(entry)
     }
 
-    private fun rollback(entries: List<RouteEntry>, runner: PowerShellRunner, original: Throwable) {
+    private fun rollback(entries: List<RouteEntry>, runner: PowerShellRunner, original: Throwable): List<RouteEntry> {
+        val remaining = mutableListOf<RouteEntry>()
         entries.asReversed().forEach { entry ->
-            runCatching { runner.removeRoute(entry) }.onFailure(original::addSuppressed)
+            runCatching { runner.removeRoute(entry) }.onFailure { failure ->
+                original.addSuppressed(failure)
+                remaining += entry
+            }
         }
+        return remaining
     }
 
     private data class UpstreamRoute(
@@ -134,6 +195,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
         val interfaceIndex: Int,
         val nextHop: String,
         val selectedPrefix: String,
+        val hardwareInterface: Boolean,
     )
 
     private data class RouteEntry(
@@ -146,6 +208,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
     private class WindowsRouteLease(
         private val entries: List<RouteEntry>,
         private val runner: PowerShellRunner,
+        private val egressGuard: AutoCloseable?,
     ) : AutoCloseable {
         private var closed = false
 
@@ -158,24 +221,28 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }
             if (failures.isNotEmpty()) {
                 val error = RouteConfigurationException(
-                    "Failed to remove all routes owned by this Windows lease",
+                    "Failed to remove all routes owned by this Windows lease; WFP guard remains installed",
                     failures.first(),
                 )
                 failures.drop(1).forEach(error::addSuppressed)
                 throw error
             }
+            egressGuard?.close()
             closed = true
         }
     }
 
     private class PowerShellRunner {
-        private val executable: Path = run {
-            val root = System.getenv("SystemRoot")
-                ?: throw RouteConfigurationException("SystemRoot is unavailable")
-            Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe").also {
-                if (!Files.isRegularFile(it)) {
-                    throw RouteConfigurationException("Windows PowerShell was not found")
-                }
+        private val systemDirectory = resolveSystemDirectory()
+        private val windowsRoot = systemDirectory.parent
+            ?: throw RouteConfigurationException("Windows system directory has no parent")
+        private val powershellHome = systemDirectory.resolve("WindowsPowerShell").resolve("v1.0")
+        private val trustedModulePath = powershellHome.resolve("Modules")
+        private val executable = powershellHome.resolve("powershell.exe")
+
+        init {
+            if (!Files.isRegularFile(executable) || !Files.isDirectory(trustedModulePath)) {
+                throw RouteConfigurationException("Windows PowerShell or its trusted modules were not found")
             }
         }
 
@@ -187,7 +254,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
             val fields = output.lineSequence().firstOrNull { it.startsWith("ROUTE|") }
                 ?.split('|')
                 ?: throw RouteConfigurationException("PowerShell did not return an upstream route snapshot")
-            if (fields.size != 6) {
+            if (fields.size != 7) {
                 throw RouteConfigurationException("Windows route snapshot had an invalid shape")
             }
             val tunnelIfIndex = fields[1].toIntOrNull()
@@ -202,6 +269,10 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }
             val metric = fields[5].toIntOrNull()
                 ?: throw RouteConfigurationException("Invalid upstream route metric")
+            val hardwareInterface = fields[6].equals("True", ignoreCase = true)
+            if (!fields[6].equals("True", ignoreCase = true) && !fields[6].equals("False", ignoreCase = true)) {
+                throw RouteConfigurationException("Invalid physical interface flag in route snapshot")
+            }
             val addressFamily = RouteInputs.ip(address).family
             if (tunnelIfIndex <= 0 || interfaceIndex <= 0 || metric < 0) {
                 throw RouteConfigurationException("Invalid values in upstream route snapshot")
@@ -209,7 +280,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
             if (addressFamily != selected.address.family || addressFamily != RouteInputs.ip(nextHop).family) {
                 throw RouteConfigurationException("Upstream route snapshot has a mismatched IP family")
             }
-            return UpstreamRoute(tunnelIfIndex, interfaceIndex, nextHop, selected.prefix)
+            return UpstreamRoute(tunnelIfIndex, interfaceIndex, nextHop, selected.prefix, hardwareInterface)
         }
 
         fun existingRoutes(prefix: String): List<RouteEntry> {
@@ -256,7 +327,8 @@ class WindowsRouteConfigurator : RouteConfigurator {
         }
 
         private fun run(script: String, environment: Map<String, String>): String {
-            val encoded = Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))
+            val hardenedScript = "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
+            val encoded = Base64.getEncoder().encodeToString(hardenedScript.toByteArray(StandardCharsets.UTF_16LE))
             val builder = ProcessBuilder(
                 executable.toString(),
                 "-NoLogo",
@@ -267,6 +339,15 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 "-EncodedCommand",
                 encoded,
             ).redirectErrorStream(true)
+            builder.environment().apply {
+                clear()
+                put("SystemRoot", windowsRoot.toString())
+                put("WINDIR", windowsRoot.toString())
+                put("PSHOME", powershellHome.toString())
+                put("PATH", systemDirectory.toString())
+                put("PSModulePath", trustedModulePath.toString())
+                put("OZERO_TRUSTED_PS_MODULE_PATH", trustedModulePath.toString())
+            }
             environment.forEach { (name, value) -> builder.environment()["OZERO_" + name] = value }
             val process = try {
                 builder.start()
@@ -299,6 +380,33 @@ class WindowsRouteConfigurator : RouteConfigurator {
             return output
         }
 
+        private fun resolveSystemDirectory(): Path {
+            val kernel32 = try {
+                NativeLibrary.getInstance("kernel32")
+            } catch (failure: Throwable) {
+                throw RouteConfigurationException("Cannot load kernel32 to resolve Windows system directory", failure)
+            }
+            try {
+                val bufferSize = SYSTEM_DIRECTORY_BUFFER_CHARS
+                val buffer = Memory(bufferSize.toLong() * 2L)
+                buffer.clear()
+                val length = kernel32.getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)
+                    .invokeInt(arrayOf(buffer, bufferSize))
+                if (length <= 0 || length >= bufferSize) {
+                    throw RouteConfigurationException("GetSystemDirectoryW did not return a valid system directory")
+                }
+                val directory = Path.of(buffer.getWideString(0L))
+                if (!directory.isAbsolute || !Files.isDirectory(directory)) {
+                    throw RouteConfigurationException("GetSystemDirectoryW returned an invalid system directory")
+                }
+                return directory
+            } catch (failure: RouteConfigurationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                throw RouteConfigurationException("Cannot resolve Windows system directory", failure)
+            }
+        }
+
         private fun readBoundedOutput(reader: Reader): String {
             val retained = StringBuilder()
             val buffer = CharArray(1024)
@@ -313,6 +421,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
 
         companion object {
             private const val MAX_OUTPUT_CHARS = 4096
+            private const val SYSTEM_DIRECTORY_BUFFER_CHARS = 32_768
             private val COMMAND_TIMEOUT = Duration.ofSeconds(12)
 
             private val FIND_ROUTE = powershell(
@@ -327,7 +436,9 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     __OZERO_DOLLAR__route = __OZERO_DOLLAR__found | Where-Object { __OZERO_DOLLAR___.PSObject.Properties['InterfaceIndex'] } | Select-Object -First 1
                 }
                 if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) { throw 'No upstream route found for endpoint' }
-                Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric)
+                __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
+                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__upstreamAdapter) { throw 'Upstream interface not found' }
+                Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}|{5}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric, [bool]__OZERO_DOLLAR__upstreamAdapter.HardwareInterface)
                 """,
             )
 

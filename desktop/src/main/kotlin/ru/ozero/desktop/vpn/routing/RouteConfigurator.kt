@@ -58,7 +58,11 @@ class PlatformRouteConfigurator : RouteConfigurator {
     }
 }
 
-class RouteConfigurationException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+class RouteConfigurationException(
+    message: String,
+    cause: Throwable? = null,
+    val pendingCleanup: AutoCloseable? = null,
+) : IllegalStateException(message, cause)
 
 internal data class IpAddress(val literal: String, val family: Int, val prefixBits: Int)
 internal data class IpNetwork(val prefix: String, val address: IpAddress)
