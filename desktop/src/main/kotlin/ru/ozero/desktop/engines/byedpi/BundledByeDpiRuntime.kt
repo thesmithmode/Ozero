@@ -2,10 +2,10 @@ package ru.ozero.desktop.engines.byedpi
 
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
-import java.nio.file.FileAttribute
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
@@ -61,6 +61,9 @@ class BundledByeDpiRuntime(
     fun state(): ByeDpiDesktopEngine.State = engine.state()
 
     companion object {
+        private const val DEFAULT_STARTUP_TIMEOUT_MILLIS = 5_000L
+        private const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 1_500L
+
         /** Allows a registry to inspect support before extracting the bundled executable. */
         @JvmStatic
         fun currentAvailability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
@@ -240,8 +243,4 @@ class BundledByeDpiRuntime(
         )
     }
 
-    private companion object {
-        const val DEFAULT_STARTUP_TIMEOUT_MILLIS = 5_000L
-        const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 1_500L
-    }
 }
