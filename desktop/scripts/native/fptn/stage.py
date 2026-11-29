@@ -37,7 +37,16 @@ def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None 
         )
     except subprocess.CalledProcessError as failure:
         output = failure.stdout or ""
-        details = "\n".join(output.splitlines()[-80:])
+        lines = output.splitlines()
+        diagnostic_markers = (
+            "CMake Error",
+            "CMake Warning",
+            "Could NOT find",
+            "Configuring incomplete",
+            "Generation step failed",
+        )
+        diagnostics = [line for line in lines if any(marker in line for marker in diagnostic_markers)]
+        details = "\n".join((diagnostics[-40:] + lines[-80:])[-120:])
         command_name = Path(args[0]).name if args else "unknown command"
         raise RuntimeError(
             f"{command_name} exited with status {failure.returncode}:\n{details}"
@@ -314,6 +323,22 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
 
     boringssl_recipe = source / ".conan/recipes/boringssl/conanfile.py"
     boringssl_text = boringssl_recipe.read_text(encoding="utf-8")
+    strict_install_rewrite = '''        replace_in_file(
+            self,
+            os.path.join(self.source_folder, "CMakeLists.txt"),
+            "  install(TARGETS bssl)\\n",
+            "",
+        )'''
+    tolerant_install_rewrite = '''        replace_in_file(
+            self,
+            os.path.join(self.source_folder, "CMakeLists.txt"),
+            "  install(TARGETS bssl)\\n",
+            "",
+            strict=False,
+        )'''
+    if boringssl_text.count(strict_install_rewrite) != 1:
+        raise RuntimeError("Pinned BoringSSL install-target recipe marker changed")
+    boringssl_text = boringssl_text.replace(strict_install_rewrite, tolerant_install_rewrite, 1)
     boringssl_old = """    def source(self):
         url = "https://github.com/batchar2/boringssl/archive/refs/heads/working-russia-tls-handshake.tar.gz"
         get(self, url, strip_root=True)"""
