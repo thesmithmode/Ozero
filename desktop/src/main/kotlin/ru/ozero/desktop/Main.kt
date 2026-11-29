@@ -75,6 +75,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -126,19 +127,25 @@ private enum class SettingsDestination(val title: String) {
 
 fun main() = application {
     val connection = remember { SingboxDesktopConnection() }
+    val warpConnection = remember { DesktopWarpConnection() }
     Window(
         onCloseRequest = {
-            if (connection.stopAndClose()) exitApplication()
+            val singboxStopped = connection.stopAndClose()
+            val warpStopped = warpConnection.stopAndClose()
+            if (singboxStopped && warpStopped) exitApplication()
         },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp(connection)
+        OzeroDesktopApp(connection, warpConnection)
     }
 }
 
 @Composable
-private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
+private fun OzeroDesktopApp(
+    connection: SingboxDesktopConnection,
+    warpConnection: DesktopWarpConnection,
+) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
@@ -149,6 +156,7 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     var warpProfileError by remember { mutableStateOf<String?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
+    var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
@@ -304,6 +312,7 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     LaunchedEffect(connection) {
         while (isActive) {
             connectionSnapshot = connection.snapshot()
+            warpConnectionSnapshot = warpConnection.snapshot()
             delay(CONNECTION_STATE_POLL_MS)
         }
     }
@@ -401,7 +410,14 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                                 profiles = warpProfiles,
                                 selectedProfileId = selectedWarpProfileId,
                                 importError = warpProfileError,
+                                connectionSnapshot = warpConnectionSnapshot,
                                 onImport = importWarpProfile,
+                                onConnect = {
+                                    warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
+                                        warpConnection.connect(slot.profile, slot.name)
+                                    }
+                                },
+                                onDisconnect = { warpConnection.disconnect() },
                                 onCreateCopy = createWarpProfileCopy,
                                 onSelect = { selectedWarpProfileId = it },
                                 onRename = renameWarpProfile,
