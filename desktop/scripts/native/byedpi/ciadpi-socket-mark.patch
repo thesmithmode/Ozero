@@ -8,10 +8,8 @@ diff --git a/proxy.c b/proxy.c
 index 0000000..0000000 100644
 --- a/proxy.c
 +++ b/proxy.c
-@@ -374,6 +374,15 @@ static int remote_sock(union sockaddr_u *dst, int type)
-         uniperror("socket");
-         return -1;
-     }
+@@ -376,3 +376,12 @@ static int remote_sock(union sockaddr_u *dst, int type)
+-    if (socket_mod(sfd) < 0) {
 +#ifdef __linux__
 +    const int socket_mark = 438;
 +    if (setsockopt(sfd, SOL_SOCKET, SO_MARK,
@@ -21,6 +19,6 @@ index 0000000..0000000 100644
 +        return -1;
 +    }
 +#endif
-     if (socket_mod(sfd) < 0) {
++    if (socket_mod(sfd) < 0) {
          close(sfd);
          return -1;

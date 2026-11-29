@@ -86,7 +86,7 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
         private const val BYEDPI_RUNTIME = "/usr/libexec/ozero/ciadpi"
         private const val BYEDPI_VERSION = "0.17.3"
         private const val SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
-        private const val PATCH_SHA256 = "72c2fc622eb70d8553fec1063e545834ac056d49fd22e7f56f7be262c15fbc24"
+        private const val PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7"
         private const val SOCKET_MARK = 438
         private const val MIN_PORT = 1024
         private const val MAX_PORT = 65535
