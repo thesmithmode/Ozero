@@ -15,6 +15,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -75,6 +77,7 @@ class TelegramWssProxy internal constructor(
     private val workers = ThreadPoolExecutor(0, 128, 30, TimeUnit.SECONDS, SynchronousQueue())
     private val acceptor = Executors.newSingleThreadExecutor()
     private var listener: ServerSocket? = null
+    private var serverExitSignal: CompletableFuture<Int>? = null
     private val sent = AtomicLong()
     private val received = AtomicLong()
 
@@ -88,42 +91,54 @@ class TelegramWssProxy internal constructor(
         check(listener == null)
         require(port in 0..65535)
         val server = ServerSocket()
+        val exitSignal = CompletableFuture<Int>()
         try {
             server.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port))
             listener = server
-            acceptor.execute { accept(server) }
+            serverExitSignal = exitSignal
+            acceptor.execute { accept(server, exitSignal) }
             return server.localPort
         } catch (failure: Exception) {
+            listener = null
+            serverExitSignal = null
             server.close()
             throw failure
         }
     }
 
-    private fun accept(server: ServerSocket) {
-        while (!closed.get()) {
-            val socket = try {
-                server.accept()
-            } catch (_: IOException) {
-                return
-            }
-            sockets.add(socket)
-            if (closed.get()) {
-                release(socket)
-                return
-            }
-            try {
-                workers.execute {
-                    try {
-                        relay(socket)
-                    } catch (_: IOException) {
-                        Unit
-                    } finally {
-                        release(socket)
-                    }
+    @Synchronized
+    fun exitSignal(): CompletionStage<Int>? = serverExitSignal?.minimalCompletionStage()
+
+    private fun accept(server: ServerSocket, exitSignal: CompletableFuture<Int>) {
+        try {
+            while (!closed.get()) {
+                val socket = try {
+                    server.accept()
+                } catch (failure: IOException) {
+                    if (!closed.get()) exitSignal.completeExceptionally(failure)
+                    return
                 }
-            } catch (_: RejectedExecutionException) {
-                release(socket)
+                sockets.add(socket)
+                if (closed.get()) {
+                    release(socket)
+                    return
+                }
+                try {
+                    workers.execute {
+                        try {
+                            relay(socket)
+                        } catch (_: IOException) {
+                            Unit
+                        } finally {
+                            release(socket)
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    release(socket)
+                }
             }
+        } catch (failure: Exception) {
+            if (!closed.get()) exitSignal.completeExceptionally(failure)
         }
     }
 
@@ -406,11 +421,15 @@ class TelegramWssProxy internal constructor(
     @Synchronized
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        runCatching { listener?.close() }
-        sockets.forEach(::release)
-        acceptor.shutdownNow()
-        workers.shutdownNow()
-        warpRelay?.close()
-        closeTransport()
+        try {
+            runCatching { listener?.close() }
+            sockets.forEach(::release)
+            acceptor.shutdownNow()
+            workers.shutdownNow()
+            warpRelay?.close()
+            closeTransport()
+        } finally {
+            serverExitSignal?.complete(0)
+        }
     }
 }
