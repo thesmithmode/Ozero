@@ -52,12 +52,22 @@ data class DesktopWarpRuntimeSupport(
     val state: DesktopWarpRuntimeState,
     val platform: DesktopWarpPlatform,
     val missingRequirements: List<String>,
+    val connectionUnavailableReason: String,
 ) {
+    /** Profile parsing/rendering is independent of the platform runtime. */
+    val canImportProfiles: Boolean
+        get() = true
+
+    /** No host-native AmneziaWG runtime or service is staged for desktop yet. */
+    val runtimeAvailable: Boolean
+        get() = false
+
     val canConnect: Boolean
         get() = false
 
     override fun toString(): String =
-        "DesktopWarpRuntimeSupport(state=$state, platform=$platform, canConnect=false)"
+        "DesktopWarpRuntimeSupport(state=$state, platform=$platform, " +
+            "canImportProfiles=true, runtimeAvailable=false, canConnect=false)"
 }
 
 object DesktopWarpSupport {
@@ -74,6 +84,14 @@ object DesktopWarpSupport {
         return DesktopWarpRuntimeSupport(
             state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
             platform = platform,
+            connectionUnavailableReason = when (platform) {
+                DesktopWarpPlatform.LINUX_X64 ->
+                    "No host-native AmneziaWG TUN runtime or route service is packaged; Android JNI is not used on desktop."
+                DesktopWarpPlatform.WINDOWS_X64 ->
+                    "No host-native AmneziaWG service or Wintun runtime is packaged; Android JNI is not used on desktop."
+                DesktopWarpPlatform.UNSUPPORTED ->
+                    "WARP profiles can be imported, but this OS/architecture has no supported desktop runtime."
+            },
             missingRequirements = when (platform) {
                 DesktopWarpPlatform.LINUX_X64 -> LINUX_REQUIREMENTS
                 DesktopWarpPlatform.WINDOWS_X64 -> WINDOWS_REQUIREMENTS
@@ -85,16 +103,14 @@ object DesktopWarpSupport {
     }
 
     private val LINUX_REQUIREMENTS = listOf(
-        "Pinned amneziawg-go userspace runtime for Linux x86_64",
-        "Matching awg/awg-quick tools and license notices",
-        "Privileged TUN, routes, DNS, firewall cleanup and socket protection",
+        "Pinned host-native amneziawg-go TUN runtime for Linux x86_64",
+        "Privileged route and DNS setup with fail-closed cleanup",
         "Desktop credential-store integration for WARP private keys and account secrets",
     )
 
     private val WINDOWS_REQUIREMENTS = listOf(
-        "Official AmneziaWG Windows tunnel service/runtime and x64 driver artifacts",
-        "Matching Windows AWG configuration tooling and license notices",
-        "Elevated install/start/stop, route/DNS cleanup and socket protection",
+        "Pinned AmneziaWG Windows service and x64 Wintun driver/runtime artifacts",
+        "Elevated service lifecycle with route and DNS cleanup",
         "Windows credential-store integration for WARP private keys and account secrets",
     )
 }
