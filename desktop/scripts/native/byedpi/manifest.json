@@ -3,6 +3,11 @@
   "repository": "hufrea/byedpi",
   "source_commit": "7efde1b1296eaaa187b70e951894dde17527489c",
   "release_url": "https://github.com/hufrea/byedpi/releases/tag/v0.17.3",
+  "linux_source_patch": {
+    "file": "ciadpi-socket-mark.patch",
+    "sha256": "636a366ec1e733006818873b450250235fa75e5c2e438fd295b972bb218507df",
+    "socket_mark": 438
+  },
   "license": {
     "name": "MIT",
     "url": "https://raw.githubusercontent.com/hufrea/byedpi/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE",
@@ -10,12 +15,7 @@
   },
   "targets": {
     "linux-x86_64": {
-      "archive_name": "byedpi-17.3-x86_64.tar.gz",
-      "archive_url": "https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-x86_64.tar.gz",
-      "archive_format": "tar.gz",
-      "archive_size": 81074,
-      "archive_sha256": "98f73c32eacb571ebd88d790f6376ed9e70f02d44c1fe862472ecea75cd7117d",
-      "archive_member": "ciadpi-x86_64",
+      "build": "pinned-source-patch",
       "resource_name": "ciadpi",
       "executable": true
     },
