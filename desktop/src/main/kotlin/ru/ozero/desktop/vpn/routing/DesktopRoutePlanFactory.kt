@@ -29,7 +29,12 @@ object DesktopRoutePlanFactory {
             mtu = tunnelConfig.mtu,
             fwmark = fwmark,
             tunnelRoutes = tunnelRoutes,
-            bypassRoutes = UpstreamBypassResolver().resolve(upstreamHosts),
+            // ByeDPI has no fixed upstream endpoint; Linux routes its marked sockets through main.
+            bypassRoutes = if (upstreamHosts.isEmpty() && fwmark == RoutePlan.MARKED_PROXY_FWMARK) {
+                emptyList()
+            } else {
+                UpstreamBypassResolver().resolve(upstreamHosts)
+            },
         )
     }
 }

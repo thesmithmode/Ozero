@@ -457,9 +457,10 @@ def validate_routes_request(value):
         seen_tunnel_routes.add(canonical)
         tunnel_routes.append(canonical)
 
+    # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
         value["bypassRoutes"],
-        1,
+        0,
         MAX_BYPASS_ROUTES,
         "Route plan bypass routes are invalid",
     )
