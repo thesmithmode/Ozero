@@ -442,9 +442,9 @@ internal object WindowsEgressGuard {
                 array[index].conditionValue.type = condition.type
                 array[index].conditionValue.value = condition.value
                 array[index].write()
-                retained += condition.retained
+                retained.addAll(condition.retained)
             }
-            retained += array
+            retained.add(array)
             array
         }
 
@@ -664,7 +664,10 @@ internal object WindowsEgressGuard {
                 ?: throw WindowsEgressGuardException("WFP returned an empty recovery marker")
             try {
                 val filter = WfpFilter(nativeFilter).also { it.read() }
-                if (filter.providerKey == null || Guid(filter.providerKey).also { it.read() }.toString() != providerKey.toString()) {
+                val actualProviderKey = filter.providerKey
+                if (actualProviderKey == null ||
+                    Guid(actualProviderKey).also { it.read() }.toString() != providerKey.toString()
+                ) {
                     throw WindowsEgressGuardException("WFP recovery marker is not owned by Ozero")
                 }
                 if (filter.subLayerKey.toString() != subLayerKey.toString()) {
@@ -888,7 +891,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("data1", "data2", "data3", "data4")
-    private class Guid : Structure() {
+    private class Guid : Structure {
         @JvmField var data1: Int = 0
         @JvmField var data2: Short = 0
         @JvmField var data3: Short = 0
