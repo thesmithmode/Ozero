@@ -86,7 +86,7 @@ object SingboxDesktopConfigInspector {
             return address
         }
         val ipv6 = parseIpv6(host)
-        if (ipv6 != null && ipv6.contentEquals(LOOPBACK_IPV6_GROUPS)) return "::1"
+        if (ipv6 != null && ipv6 == LOOPBACK_IPV6_GROUPS) return "::1"
         throw IllegalArgumentException("SOCKS listen must use 127/8, localhost, or ::1")
     }
 
