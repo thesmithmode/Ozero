@@ -98,23 +98,25 @@ class HevSocksTunnel private constructor(
 
     fun exitCodeOrNull(): Int? = process.exitCodeOrNull()
 
-    override fun close() = synchronized(closeLock) {
-        var failure: Throwable? = null
-        if (!processClosed) {
-            try {
-                process.close()
-                processClosed = true
-            } catch (stopFailure: Throwable) {
-                failure = stopFailure
+    override fun close() {
+        synchronized(closeLock) {
+            var failure: Throwable? = null
+            if (!processClosed) {
+                try {
+                    process.close()
+                    processClosed = true
+                } catch (stopFailure: Throwable) {
+                    failure = stopFailure
+                }
             }
+            try {
+                releaseProxySessionLocked()
+            } catch (releaseFailure: Throwable) {
+                val previous = failure
+                if (previous == null) failure = releaseFailure else previous.addSuppressed(releaseFailure)
+            }
+            failure?.let { throw it }
         }
-        try {
-            releaseProxySessionLocked()
-        } catch (releaseFailure: Throwable) {
-            val previous = failure
-            if (previous == null) failure = releaseFailure else previous.addSuppressed(releaseFailure)
-        }
-        failure?.let { throw it }
     }
 
     private fun releaseProxySession() = synchronized(closeLock) {
