@@ -154,7 +154,7 @@ class WindowsAmneziaWarpSessionProvider {
             if (output.pbData != null) {
                 runCatching {
                     kernel32?.getFunction("LocalFree", Function.ALT_CONVENTION)
-                        .invokePointer(arrayOf(output.pbData))
+                        ?.invokePointer(arrayOf(output.pbData))
                 }
             }
             inputMemory.clear(plaintext.size.toLong())
