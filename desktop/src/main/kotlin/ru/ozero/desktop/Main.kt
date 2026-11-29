@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,16 +18,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +63,7 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.io.FilenameFilter
+import java.util.prefs.Preferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -63,14 +71,23 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 private enum class DesktopTab(
-    val title: String,
+    val simpleDockTitle: String?,
+    val expertDockTitle: String,
     val icon: OzeroDesktopNavigationIcon,
     val screenTitle: String,
 ) {
-    Home("Главная", OzeroDesktopNavigationIcon.Home, "Главная"),
-    Servers("Параметры", OzeroDesktopNavigationIcon.Servers, "Серверы"),
-    SplitTunnel("Туннелирование", OzeroDesktopNavigationIcon.SplitTunnel, "Разделение"),
-    Settings("Настройки", OzeroDesktopNavigationIcon.Settings, "Настройки"),
+    Home("Главная", "Главная", OzeroDesktopNavigationIcon.Home, "Главная"),
+    Servers(null, "Параметры", OzeroDesktopNavigationIcon.Servers, "Серверы"),
+    SplitTunnel("Раздельное", "Туннелирование", OzeroDesktopNavigationIcon.SplitTunnel, "Разделение трафика"),
+    Settings("Настройки", "Настройки", OzeroDesktopNavigationIcon.Settings, "Настройки"),
+}
+
+private enum class DesktopAppMode(
+    val title: String,
+    val hint: String,
+) {
+    SIMPLE("Простой", "Главная, разделение трафика и настройки."),
+    EXPERT("Экспертный", "Добавляет пункт «Параметры» в нижнюю навигацию."),
 }
 
 private enum class SettingsDestination(val title: String) {
@@ -108,6 +125,7 @@ fun main() = application {
 @Composable
 private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
+    var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
@@ -144,7 +162,20 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab != DesktopTab.Home) {
-                        DesktopHeader(settingsDestination?.title ?: selectedTab.screenTitle)
+                        DesktopHeader(
+                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
+                                SettingsDestination.Singbox.title
+                            } else {
+                                selectedTab.screenTitle
+                            },
+                            onBack = {
+                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
+                                    settingsDestination = null
+                                } else {
+                                    selectedTab = DesktopTab.Home
+                                }
+                            },
+                        )
                     }
                     when (selectedTab) {
                         DesktopTab.Home -> HomePage(
@@ -169,37 +200,42 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                             onConnect = { profile?.let(connection::connect) },
                             onDisconnect = connection::disconnect,
                         )
-                        DesktopTab.Servers -> PlaceholderPage(
-                            title = "Серверы",
-                            message = "Каталог серверов пока не подключён.",
+                        DesktopTab.Servers -> SettingsDestinationPage(
+                            destination = SettingsDestination.Singbox,
                             modifier = Modifier.weight(1f),
                         )
                         DesktopTab.SplitTunnel -> PlaceholderPage(
-                            title = "Разделение трафика",
                             message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
                             modifier = Modifier.weight(1f),
                         )
                         DesktopTab.Settings -> if (settingsDestination == null) {
                             SettingsPage(
                                 modifier = Modifier.weight(1f),
+                                appMode = appMode,
+                                onAppModeSelected = { selectedMode ->
+                                    appMode = selectedMode
+                                    saveDesktopAppMode(selectedMode)
+                                },
                                 onNavigate = { settingsDestination = it },
                             )
                         } else {
                             SettingsDestinationPage(
                                 destination = requireNotNull(settingsDestination),
                                 modifier = Modifier.weight(1f),
-                                onBack = { settingsDestination = null },
                             )
                         }
                     }
-                    DesktopDock(
-                        selectedTab = selectedTab,
-                        onSelected = {
-                            selectedTab = it
-                            settingsDestination = null
-                        },
-                    )
-                    Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
+                    if (selectedTab == DesktopTab.Home) {
+                        DesktopDock(
+                            mode = appMode,
+                            selectedTab = selectedTab,
+                            onSelected = {
+                                selectedTab = it
+                                settingsDestination = null
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
+                    }
                 }
             }
         }
@@ -207,7 +243,7 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
 }
 
 @Composable
-private fun DesktopHeader(title: String) {
+private fun DesktopHeader(title: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -215,7 +251,15 @@ private fun DesktopHeader(title: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column {
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = OzeroDesktopPalette.Text),
+        ) {
+            Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
             Text(
                 text = "Ozero",
                 style = MaterialTheme.typography.titleLarge,
@@ -416,11 +460,11 @@ private fun DesktopPowerDisc(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "OZERO",
-                color = OzeroDesktopPalette.Text,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
+            Image(
+                bitmap = OzeroDesktopLogo.bitmap,
+                contentDescription = null,
+                modifier = Modifier.size((diameter.value * 0.46f).toInt().dp),
+                contentScale = ContentScale.Fit,
             )
         }
     }
@@ -500,10 +544,29 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
+private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
+
+private fun loadDesktopAppMode(): DesktopAppMode = runCatching {
+    val savedMode = Preferences.userRoot()
+        .node(DESKTOP_PREFERENCES_NODE)
+        .get(DESKTOP_APP_MODE_PREFERENCE, DesktopAppMode.SIMPLE.name)
+    DesktopAppMode.valueOf(savedMode)
+}.getOrDefault(DesktopAppMode.SIMPLE)
+
+private fun saveDesktopAppMode(mode: DesktopAppMode) {
+    runCatching {
+        Preferences.userRoot()
+            .node(DESKTOP_PREFERENCES_NODE)
+            .put(DESKTOP_APP_MODE_PREFERENCE, mode.name)
+    }
+}
 
 @Composable
 private fun SettingsPage(
     modifier: Modifier = Modifier,
+    appMode: DesktopAppMode,
+    onAppModeSelected: (DesktopAppMode) -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     Column(
@@ -513,7 +576,7 @@ private fun SettingsPage(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        DesktopAppModeSection(currentMode = appMode, onSelect = onAppModeSelected)
         Text("Общие", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
         listOf(SettingsDestination.AutoMode, SettingsDestination.Language).forEach { destination ->
             SettingsMenuItem(destination, onNavigate)
@@ -543,6 +606,49 @@ private fun SettingsPage(
 }
 
 @Composable
+private fun DesktopAppModeSection(
+    currentMode: DesktopAppMode,
+    onSelect: (DesktopAppMode) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+    ) {
+        Text(
+            text = "Режим интерфейса",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+        DesktopAppMode.entries.forEach { mode ->
+            val isSelected = currentMode == mode
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { onSelect(mode) },
+                        role = Role.RadioButton,
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = isSelected, onClick = null)
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(mode.title, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = mode.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsMenuItem(
     destination: SettingsDestination,
     onNavigate: (SettingsDestination) -> Unit,
@@ -564,21 +670,17 @@ private fun SettingsMenuItem(
 private fun SettingsDestinationPage(
     destination: SettingsDestination,
     modifier: Modifier = Modifier,
-    onBack: () -> Unit,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Button(onClick = onBack) { Text("‹  Настройки") }
-        Text(destination.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        InfoCard("Экран найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
+        InfoCard("Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
     }
 }
 
 @Composable
 private fun PlaceholderPage(
-    title: String,
     message: String,
     modifier: Modifier = Modifier,
 ) {
@@ -588,12 +690,6 @@ private fun PlaceholderPage(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(16.dp))
         InfoCard(message)
     }
 }
@@ -617,9 +713,14 @@ private fun InfoCard(message: String) {
 
 @Composable
 private fun DesktopDock(
+    mode: DesktopAppMode,
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
+    val tabs = when (mode) {
+        DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
+        DesktopAppMode.EXPERT -> DesktopTab.entries
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -642,7 +743,7 @@ private fun DesktopDock(
         horizontalArrangement = Arrangement.spacedBy(OzeroDesktopTokens.DockGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DesktopTab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val isSelected = selectedTab == tab
             val tint = if (isSelected) OzeroDesktopPalette.Text else OzeroDesktopPalette.Text2
             Box(
@@ -668,7 +769,11 @@ private fun DesktopDock(
                         modifier = Modifier.size(OzeroDesktopTokens.DockIconSize),
                     )
                     Text(
-                        text = tab.title,
+                        text = if (mode == DesktopAppMode.SIMPLE) {
+                            requireNotNull(tab.simpleDockTitle)
+                        } else {
+                            tab.expertDockTitle
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 10.5.sp,
