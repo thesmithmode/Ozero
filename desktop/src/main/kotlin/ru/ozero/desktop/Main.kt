@@ -22,10 +22,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
+import java.io.FilenameFilter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 private enum class DesktopTab(val title: String) {
     Home("Главная"),
@@ -69,19 +80,33 @@ private enum class SettingsDestination(val title: String) {
 }
 
 fun main() = application {
+    val connection = remember { SingboxDesktopConnection() }
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            if (connection.stopAndClose()) exitApplication()
+        },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp()
+        OzeroDesktopApp(connection)
     }
 }
 
 @Composable
-private fun OzeroDesktopApp() {
+private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
+    var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
+
+    LaunchedEffect(connection) {
+        while (isActive) {
+            connectionSnapshot = connection.snapshot()
+            delay(CONNECTION_STATE_POLL_MS)
+        }
+    }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = OzeroColors.Teal,
@@ -106,7 +131,28 @@ private fun OzeroDesktopApp() {
             ) {
                 DesktopHeader(settingsDestination?.title ?: selectedTab.title)
                 when (selectedTab) {
-                    DesktopTab.Home -> HomePage(Modifier.weight(1f))
+                    DesktopTab.Home -> HomePage(
+                        modifier = Modifier.weight(1f),
+                        profileLoaded = profile != null,
+                        profileError = profileError,
+                        connectionSnapshot = connectionSnapshot,
+                        onImport = {
+                            val selectedFile = chooseSingboxProfileFile()
+                            if (selectedFile != null) {
+                                profile = null
+                                profileError = null
+                                try {
+                                    profile = SingboxDesktopProfile.read(selectedFile.toPath())
+                                } catch (failure: IllegalArgumentException) {
+                                    profileError = failure.message ?: "Профиль sing-box не поддерживается."
+                                } catch (_: Exception) {
+                                    profileError = "Не удалось прочитать JSON-файл профиля."
+                                }
+                            }
+                        },
+                        onConnect = { profile?.let(connection::connect) },
+                        onDisconnect = connection::disconnect,
+                    )
                     DesktopTab.Servers -> PlaceholderPage(
                         title = "Серверы",
                         message = "Каталог серверов пока не подключён.",
@@ -172,18 +218,33 @@ private fun DesktopHeader(title: String) {
 }
 
 @Composable
-private fun HomePage(modifier: Modifier = Modifier) {
+private fun HomePage(
+    modifier: Modifier = Modifier,
+    profileLoaded: Boolean,
+    profileError: String?,
+    connectionSnapshot: SingboxDesktopConnection.Snapshot,
+    onImport: () -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
+    val operationPending = connectionSnapshot.operationPending
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
     ) {
+        Text("sing-box", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
-            text = "VPN не подключён",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
+            text = connectionStatusText(connectionSnapshot),
+            style = MaterialTheme.typography.titleMedium,
+            color = if (connectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                MaterialTheme.colorScheme.error
+            } else {
+                OzeroColors.Muted
+            },
         )
         Spacer(Modifier.height(28.dp))
         Box(
@@ -205,21 +266,70 @@ private fun HomePage(modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.Bold,
             )
         }
-        Spacer(Modifier.height(24.dp))
         Button(
-            onClick = {},
-            enabled = false,
+            onClick = onImport,
+            enabled = idle && !operationPending,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
         ) {
-            Text("Подключение пока недоступно")
+            Text(if (profileLoaded) "Выбрать другой JSON-профиль" else "Импортировать JSON-профиль")
         }
-        Spacer(Modifier.height(14.dp))
-        InfoCard(
-            message = "Это начальная настольная оболочка. Системный туннель и движки Android ещё не перенесены.",
+        Text(
+            text = if (profileLoaded) {
+                "Профиль загружен и хранится только в памяти."
+            } else {
+                "Выберите sing-box JSON с SOCKS-входом на 127.0.0.1."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroColors.Muted,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onConnect,
+                enabled = profileLoaded && idle && !operationPending,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Text(if (operationPending && !connectionSnapshot.disconnecting) "Подключение…" else "Подключить")
+            }
+            OutlinedButton(
+                onClick = onDisconnect,
+                enabled = !idle && !operationPending,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Text(if (connectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                    "Повторить отключение"
+                } else {
+                    "Отключить"
+                })
+            }
+        }
+        profileError?.let { InfoCard(it) }
+        connectionSnapshot.errorMessage?.let { InfoCard(it) }
     }
 }
+
+private fun chooseSingboxProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): String = when {
+    snapshot.disconnecting -> "Отключение…"
+    snapshot.operationPending -> "Подключение…"
+    snapshot.state == DesktopVpnController.State.STOPPED -> "VPN не подключён"
+    snapshot.state == DesktopVpnController.State.STARTING -> "Подключение…"
+    snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Туннель активен · трафик не проверен"
+    snapshot.state == DesktopVpnController.State.STOPPING -> "Отключение…"
+    snapshot.state == DesktopVpnController.State.FAILED -> "Ошибка туннеля"
+    else -> "Состояние неизвестно"
+}
+
+private const val CONNECTION_STATE_POLL_MS = 250L
 
 @Composable
 private fun SettingsPage(
@@ -258,7 +368,7 @@ private fun SettingsPage(
             SettingsDestination.Backup,
             SettingsDestination.About,
         ).forEach { destination -> SettingsMenuItem(destination, onNavigate) }
-        InfoCard("Пункты меню пока не подключены к VPN-службе. Настройки не сохраняются и движки не запускаются.")
+        InfoCard("Остальные настройки пока не подключены. Импортируйте sing-box JSON на главном экране, чтобы подключиться.")
     }
 }
 

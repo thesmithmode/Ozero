@@ -19,7 +19,7 @@ class SingboxDesktopProxyEngine(
     private val socksPort: Int,
     private val socksHost: String = "127.0.0.1",
     startupTimeoutMillis: Long = 10_000,
-) : DesktopProxyEngine {
+) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "singbox"
 
     private val runtime = DesktopSingboxProcess(executable)
@@ -51,17 +51,29 @@ class SingboxDesktopProxyEngine(
         try {
             awaitSocksReady()
         } catch (error: Exception) {
-            runtime.stop()
+            runCatching { stopRuntime() }.onFailure(error::addSuppressed)
             throw IllegalStateException("sing-box SOCKS proxy did not become ready.", error)
         }
         sessionActive = true
 
         return ProxyEngineSession(socksHost, socksPort, onExit = runtime.exitSignal()) {
             synchronized(this) {
-                runtime.stop()
-                sessionActive = false
+                stopRuntime()
             }
         }
+    }
+
+    @Synchronized
+    override fun close() {
+        stopRuntime()
+    }
+
+    private fun stopRuntime() {
+        val state = runtime.stop()
+        check(state is DesktopSingboxProcess.State.Stopped) {
+            "sing-box process did not stop cleanly."
+        }
+        sessionActive = false
     }
 
     private fun awaitSocksReady() {
