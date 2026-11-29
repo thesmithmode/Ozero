@@ -66,6 +66,12 @@ jobs:
         run: bash desktop/scripts/native/masque/stage-linux.sh
       - name: Stage verified sing-box Linux runtime
         run: python desktop/scripts/native/singbox/stage.py --target linux-x86_64
+      - name: Stage verified ByeDPI Linux runtime
+        run: python desktop/scripts/native/byedpi/stage.py --target linux-x86_64
+      - name: Stage verified MasterDnsVPN Linux runtime
+        run: python desktop/scripts/native/masterdns/stage.py --target linux-x86_64
+      - name: Stage verified Opera Proxy Linux runtime
+        run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
       - name: Build Debian package
         run: ./gradlew -p desktop packageDistributionForCurrentOS
       - uses: actions/upload-artifact@v4
@@ -102,7 +108,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
-            $actualEntries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') } | Sort-Object)
+            $actualEntries = @($archive.Entries | Where-Object { -not $_.FullName.EndsWith('/') } | ForEach-Object { $_.FullName.Replace('/', '\') } | Sort-Object)
             $expectedEntries = @('hev-socks5-tunnel\hev-socks5-tunnel.exe', 'hev-socks5-tunnel\wintun.dll' | Sort-Object)
             if (Compare-Object -ReferenceObject $expectedEntries -DifferenceObject $actualEntries) {
               throw 'Unexpected files in HEV Windows archive.'
@@ -145,6 +151,12 @@ jobs:
         run: .\desktop\scripts\native\masque\stage-windows.ps1
       - name: Stage verified sing-box Windows runtime
         run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
+      - name: Stage verified ByeDPI Windows runtime
+        run: python desktop/scripts/native/byedpi/stage.py --target windows-x86_64
+      - name: Stage verified MasterDnsVPN Windows runtime
+        run: python desktop/scripts/native/masterdns/stage.py --target windows-x86_64
+      - name: Stage verified Opera Proxy Windows runtime
+        run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
       - name: Build Windows executable
         run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
       - uses: actions/upload-artifact@v4

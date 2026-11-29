@@ -1,0 +1,224 @@
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+
+SCRIPT_DIRECTORY = Path(__file__).resolve().parent
+REPOSITORY_ROOT = SCRIPT_DIRECTORY.parents[3]
+MANIFEST_PATH = SCRIPT_DIRECTORY / "manifest.json"
+RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/byedpi"
+USER_AGENT = "Ozero-Desktop-Runtime-Stager"
+
+
+def fail(message):
+    raise RuntimeError(message)
+
+
+def read_manifest():
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if manifest.get("repository") != "hufrea/byedpi":
+        fail("Unexpected ByeDPI repository in runtime manifest.")
+    if set(manifest.get("targets", {})) != {"linux-x86_64", "windows-x86_64"}:
+        fail("Runtime manifest must contain the Linux and Windows x86_64 targets.")
+    license_specification = manifest.get("license", {})
+    if license_specification.get("name") != "MIT":
+        fail("Unexpected ByeDPI license in runtime manifest.")
+    return manifest
+
+
+def selected_targets(manifest):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", action="append", choices=manifest["targets"])
+    arguments = parser.parse_args()
+    return arguments.target or list(manifest["targets"])
+
+
+def download(url, destination, expected_size=None):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    byte_count = 0
+    with urllib.request.urlopen(request, timeout=90) as response:
+        with destination.open("wb") as output:
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                byte_count += len(block)
+                if expected_size is not None and byte_count > expected_size:
+                    fail("Downloaded runtime exceeds its pinned size.")
+                output.write(block)
+                digest.update(block)
+    return byte_count, digest.hexdigest()
+
+
+def download_archive(target_name, specification, temporary_directory):
+    archive_path = temporary_directory / specification["archive_name"]
+    byte_count, digest = download(
+        specification["archive_url"], archive_path, specification["archive_size"]
+    )
+    if byte_count != specification["archive_size"]:
+        fail(f"{target_name} archive size mismatch.")
+    if digest != specification["archive_sha256"]:
+        fail(f"{target_name} archive SHA-256 mismatch.")
+    return archive_path
+
+
+def safe_archive_path(name):
+    path = PurePosixPath(name)
+    return not path.is_absolute() and ".." not in path.parts and "\\" not in name
+
+
+def write_runtime(source, output_directory, resource_name, executable, windows=False):
+    if PurePosixPath(resource_name).name != resource_name or "\\" in resource_name:
+        fail("Runtime resource names must be simple filenames.")
+    output_path = output_directory / resource_name
+    with output_path.open("wb") as destination:
+        shutil.copyfileobj(source, destination)
+    if executable and not windows:
+        output_path.chmod(
+            stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR |
+            stat.S_IRGRP | stat.S_IXGRP |
+            stat.S_IROTH | stat.S_IXOTH
+        )
+    else:
+        output_path.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+
+
+def stage_tar_archive(archive_path, specification, output_directory):
+    with tarfile.open(archive_path, "r:gz") as archive:
+        members = archive.getmembers()
+        if any(not safe_archive_path(member.name) for member in members):
+            fail("Unsafe path in ByeDPI Linux archive.")
+        if any(not (member.isfile() or member.isdir()) for member in members):
+            fail("Unexpected link or special file in ByeDPI Linux archive.")
+        matches = [member for member in members if member.name == specification["archive_member"]]
+        if len(matches) != 1 or not matches[0].isfile():
+            fail("Expected exactly one ByeDPI Linux executable in the archive.")
+        source = archive.extractfile(matches[0])
+        if source is None:
+            fail("Could not read the ByeDPI Linux executable.")
+        with source:
+            write_runtime(
+                source,
+                output_directory,
+                specification["resource_name"],
+                specification["executable"],
+            )
+
+
+def stage_zip_archive(archive_path, specification, output_directory):
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        if len({member.filename for member in members}) != len(members):
+            fail("Duplicate entries in ByeDPI Windows archive.")
+        for member in members:
+            if not safe_archive_path(member.filename):
+                fail("Unsafe path in ByeDPI Windows archive.")
+            mode = member.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                fail("Unexpected symbolic link in ByeDPI Windows archive.")
+        matches = [member for member in members if member.filename == specification["archive_member"]]
+        if len(matches) != 1 or matches[0].is_dir():
+            fail("Expected exactly one ByeDPI Windows executable in the archive.")
+        with archive.open(matches[0]) as source:
+            write_runtime(
+                source,
+                output_directory,
+                specification["resource_name"],
+                specification["executable"],
+                windows=True,
+            )
+
+
+def stage_license(manifest, output_directory):
+    specification = manifest["license"]
+    request = urllib.request.Request(specification["url"], headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=90) as response:
+        contents = response.read(1024 * 1024)
+    blob_header = f"blob {len(contents)}\0".encode("ascii")
+    digest = hashlib.sha1(blob_header + contents).hexdigest()
+    if digest != specification["git_blob_sha1"]:
+        fail("ByeDPI license does not match the pinned upstream source.")
+    (output_directory / "LICENSE").write_bytes(contents)
+
+
+def stage_target(target_name, specification, manifest, temporary_directory):
+    archive_path = download_archive(target_name, specification, temporary_directory)
+    output_directory = temporary_directory / "resources" / target_name
+    output_directory.mkdir(parents=True)
+    archive_format = specification["archive_format"]
+    if archive_format == "tar.gz":
+        stage_tar_archive(archive_path, specification, output_directory)
+    elif archive_format == "zip":
+        stage_zip_archive(archive_path, specification, output_directory)
+    else:
+        fail(f"Unsupported archive format for {target_name}.")
+    stage_license(manifest, output_directory)
+    return output_directory
+
+
+def publish_resources(staged_resources, target_names, temporary_directory):
+    if RESOURCE_ROOT.is_symlink():
+        fail(f"Refusing to write through symlink runtime directory: {RESOURCE_ROOT}.")
+    RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+    moved_previous = []
+    installed = []
+    try:
+        for target_name in target_names:
+            destination = RESOURCE_ROOT / target_name
+            if destination.is_symlink():
+                fail(f"Refusing to replace symlink runtime directory: {destination}.")
+            if destination.exists():
+                if not destination.is_dir():
+                    fail(f"Runtime destination is not a directory: {destination}.")
+                previous = temporary_directory / f"previous-{target_name}"
+                os.replace(destination, previous)
+                moved_previous.append((previous, destination))
+            os.replace(staged_resources[target_name], destination)
+            installed.append(destination)
+    except Exception:
+        for destination in reversed(installed):
+            shutil.rmtree(destination)
+        for previous, destination in reversed(moved_previous):
+            os.replace(previous, destination)
+        raise
+    for previous, _ in moved_previous:
+        shutil.rmtree(previous)
+
+
+def main():
+    manifest = read_manifest()
+    target_names = selected_targets(manifest)
+    RESOURCE_ROOT.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".ozero-byedpi-stage-", dir=RESOURCE_ROOT.parent
+    ) as temporary_name:
+        temporary_directory = Path(temporary_name)
+        staged_resources = {
+            target_name: stage_target(
+                target_name,
+                manifest["targets"][target_name],
+                manifest,
+                temporary_directory,
+            )
+            for target_name in target_names
+        }
+        publish_resources(staged_resources, target_names, temporary_directory)
+    print(f"Staged ByeDPI {manifest['version']} targets: {', '.join(target_names)}.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"ByeDPI runtime staging failed: {error}", file=sys.stderr)
+        raise SystemExit(1)
