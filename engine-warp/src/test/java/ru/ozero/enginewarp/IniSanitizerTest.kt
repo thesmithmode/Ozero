@@ -12,7 +12,7 @@ class IniSanitizerTest {
         val ini = "PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
         val out = IniSanitizer.sanitize(ini)
         assertEquals("PrivateKey = ***", out)
-        assertFalse(out.contains("yAnz5TF"))
+        assertFalse(out.contains(ini.substringAfter("PrivateKey = ")))
     }
 
     @Test
