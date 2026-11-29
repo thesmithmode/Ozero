@@ -550,6 +550,12 @@ def build(target: str, output: Path) -> None:
         if len(runner_matches) != 1:
             raise RuntimeError("FPTN host runner build did not produce one expected artifact")
         shutil.copy2(runner_matches[0], output / runner_name)
+        wintun_dll: Path | None = None
+        if target == "windows-x86_64":
+            wintun_dll = wintun_root / "bin/amd64/wintun.dll"
+            if not wintun_dll.is_file():
+                raise RuntimeError("Official x64 Wintun runtime DLL was not found")
+            shutil.copy2(wintun_dll, output / "wintun.dll")
         fptn_license = source / "LICENSE"
         if not fptn_license.is_file():
             raise RuntimeError("Pinned FPTN source license was not found")
@@ -585,11 +591,21 @@ def build(target: str, output: Path) -> None:
         }
         if wintun_archive is not None:
             provenance["wintun_archive_sha256"] = sha256(wintun_archive)
+        if wintun_dll is not None:
+            if wintun_archive is None:
+                raise RuntimeError("Official Wintun archive provenance is unavailable")
+            provenance["wintun_runtime"] = {
+                "file": "wintun.dll",
+                "sha256": sha256(output / "wintun.dll"),
+                "source_archive_sha256": sha256(wintun_archive),
+            }
         (output / "provenance.json").write_text(
             json.dumps(provenance, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
         checksum_files = [output / library_name, output / runner_name, output / "FPTN-LICENSE.txt"]
+        if wintun_dll is not None:
+            checksum_files.append(output / "wintun.dll")
         checksum_files.extend(sorted((output / "licenses").iterdir()))
         with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as checksums:
             for path in checksum_files:

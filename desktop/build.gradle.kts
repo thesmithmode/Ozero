@@ -45,6 +45,7 @@ val desktopRuntimeFiles = when {
         "native/masque/windows-x86_64/wintun-LICENSE.txt",
         "native/fptn/windows-x86_64/fptn-desktop-host.exe",
         "native/fptn/windows-x86_64/fptn_desktop_host.dll",
+        "native/fptn/windows-x86_64/wintun.dll",
         "native/fptn/windows-x86_64/FPTN-LICENSE.txt",
     )
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> listOf(
