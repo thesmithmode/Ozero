@@ -41,6 +41,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
     private fun RoutePlan.toHelperJson(): String = buildString {
         append('{')
         append("\"version\":").append(version).append(',')
+        append("\"mode\":\"routes\",")
         append("\"interfaceName\":").append(jsonString(interfaceName)).append(',')
         append("\"addresses\":").append(jsonArray(addresses)).append(',')
         append("\"mtu\":").append(mtu).append(',')
