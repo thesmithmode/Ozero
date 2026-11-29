@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">アプリとスプリットトンネルを選択</string>
     <string name="settings_servers_title">サーバー / ダブルホップ</string>
     <string name="settings_servers_summary">入口/出口ペアを選択してプレビュー</string>
-    <string name="settings_check_update_title">更新を確認</string>
-    <string name="settings_check_update_summary">GitHub Releases · Ed25519 検証</string>
-    <string name="settings_update_state_checking">更新を確認中…</string>
-    <string name="settings_update_state_downloading">ダウンロード %1$d %%</string>
-    <string name="settings_update_state_verifying">署名を検証中…</string>
-    <string name="settings_update_state_installing">インストーラ起動…</string>
-    <string name="settings_update_state_uptodate">最新です</string>
-    <string name="settings_update_state_failed">エラー: %1$s。タップで再試行</string>
 
     <string name="settings_about_version">バージョン %1$s</string>
     <string name="settings_back">戻る</string>

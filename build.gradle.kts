@@ -29,7 +29,8 @@ allprojects {
     configurations.all {
         resolutionStrategy {
             force("com.squareup:javapoet:1.13.0")
-            force("androidx.core:core-ktx:1.13.1")
+            // Core KTX 1.18.0 requires compileSdk 36.1; project modules still compile against API 35.
+            force("androidx.core:core-ktx:${libs.versions.coreKtx.get()}")
             force("org.jetbrains.kotlin:kotlin-stdlib:2.0.20")
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.20")
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.20")
