@@ -8,7 +8,7 @@ class WarpConfParserTest {
 
     private val validConf = """
         [Interface]
-        PrivateKey = xmPeOeSIU2UTjYFCSzw5Gc+Ks1uxZhanU6iQZKAyFpQ=
+        PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
         Address = 172.16.0.2, 2606:4700:110:8439:7020:74f6:eca1:6dab
         DNS = 111.88.96.50, 111.88.96.51, 2a00:ab00:1233:26::50, 2a00:ab00:1233:26::51
         MTU = 1280
