@@ -15,9 +15,6 @@
     <!-- Android 13 (API 33+): runtime-permission, без неё system-tray notification VPN не покажет -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 8+ (API 26+): self-update через PackageInstaller — иначе install upd APK падает -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-
     <!--
         опциональный whitelist от Doze. Без permission'а system отказывает в
         ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS Intent'е (SecurityException).
@@ -66,14 +63,6 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".selfupdate.UpdateInstallResultReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="ru.ozero.app.UPDATE_INSTALL_RESULT" />
             </intent-filter>
         </receiver>
 

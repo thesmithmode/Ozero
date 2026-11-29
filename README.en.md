@@ -37,7 +37,7 @@ Each engine is isolated in a dedicated Gradle module and plugged in through the 
 - Extensible plugin system
 - Configurable VPN kill-switch blocks traffic on engine failure according to routing policy.
 - URnetwork can also act as a background relay alongside another connected engine; operation and rewards depend on settings and the service.
-- Releases are installed manually. Ed25519 update verification is currently disconnected from the UI and background checks. See [signature formats](docs/build.md#подписи-опубликованного-обновления) (Russian).
+- Releases are installed manually; the app does not include an in-app APK updater.
 - Build hardening: R8 minify + shrink, class obfuscation
 - Per-engine UI with settings, no shared configuration screen
 
@@ -48,7 +48,7 @@ git clone --branch dev https://github.com/thesmithmode/Ozero.git
 cd Ozero
 ```
 
-Prepare the native libraries and SDK artifacts before building. Release builds also require APK signing variables and an update public key. See the [build guide](docs/build.md) (Russian); cloning alone does not prepare every engine.
+Prepare the native libraries and SDK artifacts before building. Release builds also require APK signing variables. See the [build guide](docs/build.md) (Russian); cloning alone does not prepare every engine.
 
 ## Documentation
 

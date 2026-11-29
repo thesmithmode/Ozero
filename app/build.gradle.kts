@@ -66,35 +66,8 @@ android {
         applicationId = "ru.ozero.app"
         versionCode = gitVersionCode
         versionName = gitVersionName
-        buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"\"")
-        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"\"")
-        buildConfigField(
-            "String",
-            "UPDATE_PUBLIC_KEY_HEX",
-            "\"0000000000000000000000000000000000000000000000000000000000000000\"",
-        )
         ndk {
             abiFilters += supportedAbis
-        }
-    }
-
-    buildTypes {
-        release {
-            val updateKey = providers.environmentVariable("UPDATE_PUBLIC_KEY_HEX").orNull
-                ?.takeIf { it.isNotBlank() }
-            if (updateKey != null) {
-                buildConfigField("String", "UPDATE_PUBLIC_KEY_HEX", "\"$updateKey\"")
-            }
-            val updateOwner = providers.environmentVariable("UPDATE_GITHUB_OWNER").orNull
-                ?.takeIf { it.isNotBlank() }
-            if (updateOwner != null) {
-                buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"$updateOwner\"")
-            }
-            val updateRepo = providers.environmentVariable("UPDATE_GITHUB_REPO").orNull
-                ?.takeIf { it.isNotBlank() }
-            if (updateRepo != null) {
-                buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateRepo\"")
-            }
         }
     }
 
@@ -126,17 +99,6 @@ gradle.taskGraph.whenReady {
     val isRelease = allTasks.any { it.name.endsWith("Release") && it.name.contains("assemble") }
     if (!isRelease) return@whenReady
     check(!soakX86_64) { "Release APK must contain ARM64 only" }
-    val key = providers.environmentVariable("UPDATE_PUBLIC_KEY_HEX").orNull
-    val placeholder = "0000000000000000000000000000000000000000000000000000000000000000"
-    if (key.isNullOrBlank() || key == placeholder) {
-        throw GradleException(
-            "UPDATE_PUBLIC_KEY_HEX env var обязателен для release-сборки " +
-                "(self-update будет навсегда сломан).",
-        )
-    }
-    require(key.length == 64 && key.all { it in "0123456789abcdefABCDEF" }) {
-        "UPDATE_PUBLIC_KEY_HEX должен быть 64 hex-символа (32 байта Ed25519), получено ${key.length}"
-    }
 }
 
 dependencies {
@@ -192,7 +154,6 @@ dependencies {
     testImplementation(libs.bundles.junit5)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.bundles.testing.unit)
-    testImplementation(libs.bundles.bouncycastle)
     testImplementation(libs.json)
 
     testImplementation(libs.junit4)
