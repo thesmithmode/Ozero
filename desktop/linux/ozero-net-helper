@@ -1523,13 +1523,15 @@ def remove_awg_socket(interface_name):
 def cleanup_warp_state(state):
     state["phase"] = "stopping"
     write_state(state)
+    # Stop the tunnel while its policy routes still point at the TUN interface. Removing
+    # those routes first would let live WireGuard traffic fall back to the physical route.
+    terminate_owned_process(state)
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         if os.path.exists("/sys/class/net/" + state["interfaceName"]):
             revert_warp_dns(state["interfaceName"])
         state["dnsApplied"] = False
         write_state(state)
-    terminate_owned_process(state)
     remove_awg_socket(state["interfaceName"])
     remove_state(state["uuid"])
 
