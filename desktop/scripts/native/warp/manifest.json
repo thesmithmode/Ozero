@@ -1,0 +1,29 @@
+{
+  "runtime": "AmneziaWG",
+  "targets": {
+    "linux-x86_64": {
+      "repository": "amnezia-vpn/amneziawg-go",
+      "source_commit": "08fe3d33bbb116be09a6183d02609311b8b0c9e8",
+      "go_version": "1.25.0",
+      "build": "go build -trimpath -buildvcs=false",
+      "license": "MIT",
+      "license_url": "https://github.com/amnezia-vpn/amneziawg-go/blob/08fe3d33bbb116be09a6183d02609311b8b0c9e8/LICENSE",
+      "tools_repository": "amnezia-vpn/amneziawg-tools",
+      "tools_source_commit": "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843",
+      "tools_license": "GPL-2.0",
+      "tools_license_url": "https://github.com/amnezia-vpn/amneziawg-tools/blob/ee0f0a9aa34ff0a0da4b3433b9512781cfe02843/COPYING"
+    },
+    "windows-x86_64": {
+      "repository": "amnezia-vpn/amneziawg-windows-client",
+      "source_commit": "800416d673d83ed90ede02ca2ccd3683fe107d12",
+      "go_version": "1.25.14",
+      "build_script": "build.bat",
+      "build_toolchain_sha256s_checked_by_upstream_script": true,
+      "license": "MIT",
+      "license_url": "https://github.com/amnezia-vpn/amneziawg-windows-client/blob/800416d673d83ed90ede02ca2ccd3683fe107d12/COPYING",
+      "wintun_version": "0.14.1",
+      "wintun_archive_sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
+      "wintun_license_url": "https://www.wintun.net/builds/wintun-0.14.1.zip#wintun/LICENSE.txt"
+    }
+  }
+}
