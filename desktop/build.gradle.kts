@@ -83,13 +83,26 @@ tasks.matching {
     dependsOn(verifyDesktopRuntimeResources)
 }
 
+val desktopRunPackageVersion = providers.environmentVariable("GITHUB_RUN_NUMBER").map { runNumber ->
+    val parsedRunNumber = runNumber.toIntOrNull()
+        ?: error("GITHUB_RUN_NUMBER must be an integer to generate a desktop preview package version.")
+    check(parsedRunNumber in 1..65535) {
+        "GITHUB_RUN_NUMBER must be between 1 and 65535 for Windows package versioning."
+    }
+    "0.1.$parsedRunNumber"
+}
+val desktopPackageVersion = providers.gradleProperty("desktopPackageVersion")
+    .orElse(providers.environmentVariable("OZERO_DESKTOP_PACKAGE_VERSION"))
+    .orElse(desktopRunPackageVersion)
+    .orElse("0.1.0")
+
 compose.desktop {
     application {
         mainClass = "ru.ozero.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Ozero"
-            packageVersion = "0.1.0"
+            packageVersion = desktopPackageVersion.get()
             description = "Ozero VPN desktop client"
             vendor = "Ozero"
         }
