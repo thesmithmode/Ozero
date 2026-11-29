@@ -122,7 +122,12 @@ def ensure_directory_chain(directory):
             mode = current.lstat().st_mode
         except OSError:
             fail("Could not inspect runtime output directory.")
-        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+        is_junction = getattr(current, "is_junction", None)
+        if (
+            stat.S_ISLNK(mode)
+            or (is_junction is not None and is_junction())
+            or not stat.S_ISDIR(mode)
+        ):
             fail("Runtime output path contains a symlink or non-directory.")
 
 
