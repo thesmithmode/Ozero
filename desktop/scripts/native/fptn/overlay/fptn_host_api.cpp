@@ -366,8 +366,10 @@ int32_t fptn_host_session_start(fptn_host_session* session,
   if (!signaled) {
     shared->state = FPTN_HOST_STATE_FAILED;
     lock.unlock();
-    SetError(error, FPTN_HOST_ERROR_TIMEOUT,
-        "FPTN connection readiness timed out");
+    if (!fptn_host_session_stop(session, error)) {
+      return 0;
+    }
+    SetError(error, FPTN_HOST_ERROR_TIMEOUT, "FPTN connection readiness timed out");
     return 0;
   }
   if (shared->stop_requested) {
@@ -376,6 +378,10 @@ int32_t fptn_host_session_start(fptn_host_session* session,
     return 0;
   }
   if (shared->state == FPTN_HOST_STATE_TERMINAL) {
+    lock.unlock();
+    if (!fptn_host_session_stop(session, error)) {
+      return 0;
+    }
     SetError(error, FPTN_HOST_ERROR_TERMINATED,
         "FPTN stopped before the connection became ready");
     return 0;
@@ -385,27 +391,39 @@ int32_t fptn_host_session_start(fptn_host_session* session,
   try {
     if (session->manager->IsTerminal()) {
       NotifyExit(shared, FPTN_HOST_STATE_TERMINAL);
+      if (!fptn_host_session_stop(session, error)) {
+        return 0;
+      }
       SetError(error, FPTN_HOST_ERROR_TERMINATED,
           "FPTN stopped before the connection became ready");
       return 0;
     }
     FillRoutePlan(session, route_plan);
   } catch (...) {
+    if (!fptn_host_session_stop(session, error)) {
+      return 0;
+    }
     SetError(error, FPTN_HOST_ERROR_INTERNAL,
         "FPTN route metadata could not be created");
     return 0;
   }
 
+  bool ready = false;
   {
     const std::scoped_lock state_lock(shared->mutex);
     if (shared->state != FPTN_HOST_STATE_TERMINAL &&
         !shared->stop_requested) {
       shared->state = FPTN_HOST_STATE_READY;
-    } else {
-      SetError(error, FPTN_HOST_ERROR_TERMINATED,
-          "FPTN stopped before the connection became ready");
+      ready = true;
+    }
+  }
+  if (!ready) {
+    if (!fptn_host_session_stop(session, error)) {
       return 0;
     }
+    SetError(error, FPTN_HOST_ERROR_TERMINATED,
+        "FPTN stopped before the connection became ready");
+    return 0;
   }
   SetError(error, FPTN_HOST_ERROR_NONE, "");
   return 1;
