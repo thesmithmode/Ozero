@@ -625,7 +625,15 @@ jobs:
             echo "::error::SDK-free mode unexpectedly allowed APK assembly"
             exit 1
           fi
-          grep -F 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"
+          if grep -Fq 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"; then
+            grep -F 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"
+          else
+            echo "::group::Unexpected SDK-free guard failure log"
+            cat "$log"
+            echo "::endgroup::"
+            echo "::error::SDK-free mode failed without its expected guard diagnostic"
+            exit 1
+          fi
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue
