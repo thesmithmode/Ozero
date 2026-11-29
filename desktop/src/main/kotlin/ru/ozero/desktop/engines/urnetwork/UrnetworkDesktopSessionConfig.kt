@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.urnetwork
 
 import org.json.JSONException
 import org.json.JSONObject
+import java.nio.charset.StandardCharsets
 
 /**
  * Validated, in-memory inputs for the official URnetwork host service's start request.
@@ -85,7 +86,9 @@ class UrnetworkDesktopSessionConfig private constructor(
             if (!isSingleLineToken(clientJwt, MAX_CLIENT_JWT_LENGTH)) {
                 return invalidField("clientJwt", "The authenticated URnetwork client credential has an invalid format.")
             }
-            if (networkSpaceJson.length > MAX_NETWORK_SPACE_JSON_LENGTH || !isJsonObject(networkSpaceJson)) {
+            if (networkSpaceJson.toByteArray(StandardCharsets.UTF_8).size > MAX_NETWORK_SPACE_JSON_LENGTH ||
+                !isValidNetworkSpaceJson(networkSpaceJson)
+            ) {
                 return invalidField("networkSpaceJson", "URnetwork runtime bootstrap data is invalid.")
             }
             if (!isIdentifier(instanceId, MAX_INSTANCE_ID_LENGTH)) {
@@ -128,13 +131,28 @@ class UrnetworkDesktopSessionConfig private constructor(
                 ),
             )
 
-        private fun isJsonObject(value: String): Boolean = try {
-            JSONObject(value)
-            true
-        } catch (_: JSONException) {
-            false
-        } catch (_: RuntimeException) {
-            false
+        /**
+         * The pinned SDK importer dereferences both `key` and `values` after JSON decoding. Keep
+         * the envelope strict enough to avoid nil-field panics, while leaving the evolving values
+         * object open so newer SDK fields remain forward-compatible.
+         */
+        private fun isValidNetworkSpaceJson(value: String): Boolean {
+            return try {
+                val export = JSONObject(value)
+                val key = export.optJSONObject("key") ?: return false
+                if (export.optJSONObject("values") == null) return false
+                val hostName = key.opt("host_name") as? String ?: return false
+                if (hostName.isBlank()) return false
+
+                // An omitted, null, or empty env_name follows the SDK's `main` default. If supplied,
+                // it must have the string type expected by the SDK's typed decoder.
+                val envName = key.opt("env_name")
+                envName == null || envName == JSONObject.NULL || envName is String
+            } catch (_: JSONException) {
+                false
+            } catch (_: RuntimeException) {
+                false
+            }
         }
 
         private fun isSingleLineToken(value: String, maxLength: Int): Boolean =
