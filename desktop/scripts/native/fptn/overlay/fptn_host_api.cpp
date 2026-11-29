@@ -7,9 +7,12 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
+
+#include <openssl/crypto.h>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -31,6 +34,19 @@ constexpr std::size_t kMaxHostLength = 253;
 constexpr std::size_t kMaxCredentialLength = 16U * 1024U;
 constexpr std::size_t kMaxFingerprintLength = 128;
 constexpr std::size_t kMaxInterfaceNameLength = 127;
+
+class SensitiveStringWiper final {
+ public:
+  explicit SensitiveStringWiper(std::string* value) : value_(value) {}
+  ~SensitiveStringWiper() {
+    if (value_ != nullptr && !value_->empty()) {
+      OPENSSL_cleanse(value_->data(), value_->size());
+    }
+  }
+
+ private:
+  std::string* value_;
+};
 
 struct SharedState {
   std::mutex mutex;
@@ -196,6 +212,8 @@ fptn_host_session* fptn_host_session_create(
   std::string fingerprint;
   std::string username;
   std::string password;
+  SensitiveStringWiper username_wiper(&username);
+  SensitiveStringWiper password_wiper(&password);
   std::string interface_name;
   if (!CopyInput(config->server_host, config->server_host_size, kMaxHostLength,
           false, &host) ||

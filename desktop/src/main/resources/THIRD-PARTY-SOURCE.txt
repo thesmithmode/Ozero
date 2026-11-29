@@ -46,3 +46,9 @@ License: https://github.com/Diniboy1123/usque/blob/6aa03fc97d12848dce34eedbd187f
 HEV SOCKS5 Tunnel 2.20.0; pin: desktop workflow staging steps
 Source: https://github.com/heiher/hev-socks5-tunnel/tree/2.20.0
 License: https://github.com/heiher/hev-socks5-tunnel/blob/2.20.0/LICENSE
+
+FPTN desktop host runtime
+Upstream source commit: 9c095428522e4b763cc1e5beeaa692079ae5f2b6
+Source: https://github.com/fptn-project/fptn/tree/9c095428522e4b763cc1e5beeaa692079ae5f2b6
+License: MIT; bundled at native/fptn/<target>/FPTN-LICENSE.txt
+Dependency source revisions and licenses: desktop/scripts/native/fptn/pins.json and native/fptn/<target>/licenses/

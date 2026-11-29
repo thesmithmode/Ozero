@@ -205,7 +205,12 @@ std::string ExtractErrorMessage"""
 def copy_overlay(source: Path) -> None:
     host_dir = source / "src/fptn-client/host_api"
     host_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("CMakeLists.txt", "fptn_host_api.cpp", "fptn_host_api.h"):
+    for name in (
+        "CMakeLists.txt",
+        "fptn_host_api.cpp",
+        "fptn_host_api.h",
+        "fptn_host_runner.cpp",
+    ):
         shutil.copy2(OVERLAY / name, host_dir / name)
 
     client_cmake = source / "src/fptn-client/CMakeLists.txt"
@@ -491,6 +496,7 @@ def build(target: str, output: Path) -> None:
                 "Release",
                 "--target",
                 "fptn-desktop-host",
+                "fptn-desktop-runner",
                 "--parallel",
                 "2",
             ],
@@ -502,6 +508,15 @@ def build(target: str, output: Path) -> None:
         if len(matches) != 1:
             raise RuntimeError("FPTN host library build did not produce one expected artifact")
         shutil.copy2(matches[0], output / library_name)
+        runner_name = "fptn-desktop-host.exe" if target.startswith("windows") else "fptn-desktop-host"
+        runner_matches = list(cmake_build.rglob(runner_name))
+        if len(runner_matches) != 1:
+            raise RuntimeError("FPTN host runner build did not produce one expected artifact")
+        shutil.copy2(runner_matches[0], output / runner_name)
+        fptn_license = source / "LICENSE"
+        if not fptn_license.is_file():
+            raise RuntimeError("Pinned FPTN source license was not found")
+        shutil.copy2(fptn_license, output / "FPTN-LICENSE.txt")
         copy_licenses(dict(dependencies), wintun_root, output)
 
         provenance = {
@@ -516,6 +531,10 @@ def build(target: str, output: Path) -> None:
             "built_library": {
                 "file": library_name,
                 "sha256": sha256(output / library_name),
+            },
+            "built_runner": {
+                "file": runner_name,
+                "sha256": sha256(output / runner_name),
             },
             "toolchain": {
                 "python": platform.python_version(),
@@ -533,7 +552,7 @@ def build(target: str, output: Path) -> None:
             json.dumps(provenance, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        checksum_files = [output / library_name]
+        checksum_files = [output / library_name, output / runner_name, output / "FPTN-LICENSE.txt"]
         checksum_files.extend(sorted((output / "licenses").iterdir()))
         with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as checksums:
             for path in checksum_files:
