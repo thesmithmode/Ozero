@@ -625,7 +625,21 @@ jobs:
             echo "::error::SDK-free mode unexpectedly allowed APK assembly"
             exit 1
           fi
-          grep -F 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"
+          if grep -Fq 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"; then
+            grep -F 'SDK-free unit-test mode requires explicit JVM test and coverage tasks only' "$log"
+          else
+            echo "::group::Unexpected SDK-free guard failure log"
+            diagnostic_excerpt="$(grep -E '(^> Task .* FAILED|^e: .*:[0-9]+:[0-9]+|^FAILURE:|What went wrong:|^Execution failed for task|^BUILD FAILED|^Could not (GET|HEAD) |^Caused by:)' "$log" | tail -n 40 || true)"
+            if [[ -n "$diagnostic_excerpt" ]]; then
+              printf '%s\n' "$diagnostic_excerpt" |
+                sed -E 's#(https?://)[^/@[:space:]]+:[^/@[:space:]]+@#\1[REDACTED]@#g; s/[A-Za-z0-9+/]{40,}={0,2}/[REDACTED]/g; s/(token|password|secret|private[_ -]?key|authorization)([[:space:]]*["=:][[:space:]]*["]?)[^",[:space:]}]+/\1\2[REDACTED]/Ig'
+            else
+              echo "Gradle failed without recognized diagnostic lines."
+            fi
+            echo "::endgroup::"
+            echo "::error::SDK-free mode failed without its expected guard diagnostic"
+            exit 1
+          fi
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue
