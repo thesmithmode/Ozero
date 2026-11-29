@@ -28,7 +28,8 @@ target_link_libraries(
 target_include_directories(
   fptn-desktop-host
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-          ${CMAKE_CURRENT_SOURCE_DIR}/..)
+          ${CMAKE_CURRENT_SOURCE_DIR}/..
+          ${CMAKE_CURRENT_SOURCE_DIR}/../vpn)
 set_target_properties(
   fptn-desktop-host
   PROPERTIES
