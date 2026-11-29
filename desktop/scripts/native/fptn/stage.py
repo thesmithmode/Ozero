@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Build the pinned upstream FPTN host API for one x64 desktop target."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+
+ROOT = Path(__file__).resolve().parent
+PINS = json.loads((ROOT / "pins.json").read_text(encoding="utf-8"))
+OVERLAY = ROOT / "overlay"
+FPTN_PIN = PINS["upstream"]
+DEPENDENCY_PINS = PINS["dependencies"]
+
+
+def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> str:
+    result = subprocess.run(
+        args,
+        cwd=cwd,
+        env=env,
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def git_checkout(repository: str, commit: str, destination: Path) -> Path:
+    destination.mkdir(parents=True, exist_ok=True)
+    run(["git", "init", str(destination)])
+    run(["git", "-C", str(destination), "remote", "add", "origin", repository])
+    run(["git", "-C", str(destination), "fetch", "--depth", "1", "origin", commit])
+    run(["git", "-C", str(destination), "checkout", "--detach", "FETCH_HEAD"])
+    actual = run(["git", "-C", str(destination), "rev-parse", "HEAD"])
+    if actual != commit:
+        raise RuntimeError(f"Pinned source verification failed for {repository}")
+    return destination
+
+
+def replace_once(path: Path, old: str, new: str) -> None:
+    source = path.read_text(encoding="utf-8")
+    count = source.count(old)
+    if count != 1:
+        raise RuntimeError(f"Expected one known upstream source marker in {path.name}")
+    path.write_text(source.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+
+def patch_vpn_manager(source: Path) -> None:
+    header = source / "src/fptn-client/vpn/vpn_manager.h"
+    replace_once(
+        header,
+        "  bool IsStarted();\n",
+        "  bool IsStarted();\n  bool IsTerminal() const;\n",
+    )
+
+    implementation = source / "src/fptn-client/vpn/vpn_manager.cpp"
+    text = implementation.read_text(encoding="utf-8")
+    marker = "bool VpnManager::IsReconnecting() const { return reconnecting_; }"
+    if text.count(marker) != 1:
+        raise RuntimeError("Pinned VpnManager source marker changed")
+    text = text.replace(
+        marker,
+        "bool VpnManager::IsTerminal() const { return gave_up_; }\n\n" + marker,
+        1,
+    )
+
+    clean_call = "config_.route_manager->Clean();"
+    if text.count(clean_call) != 3:
+        raise RuntimeError("Pinned VpnManager route cleanup call count changed")
+    text = text.replace(
+        clean_call,
+        "if (config_.route_manager) {\n"
+        "        config_.route_manager->Clean();\n"
+        "      }",
+    )
+    apply_call = "config_.route_manager->Apply(tun_name);"
+    if text.count(apply_call) != 1:
+        raise RuntimeError("Pinned VpnManager route apply call count changed")
+    text = text.replace(
+        apply_call,
+        "if (config_.route_manager) {\n"
+        "      config_.route_manager->Apply(tun_name);\n"
+        "    }",
+    )
+
+    start = text.find("bool VpnManager::Stop() {")
+    end = text.find("\nstd::size_t VpnManager::GetSendRate()", start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Pinned VpnManager Stop implementation markers changed")
+    stop_implementation = """bool VpnManager::Stop() {
+  {
+    const std::unique_lock<std::mutex> lock(mutex_);  // mutex
+
+    running_ = false;
+  }
+
+  {
+    const std::unique_lock<std::mutex> lock(queue_mutex_);  // mutex
+
+    ws_queue_cv_.notify_all();
+  }
+  {
+    const std::unique_lock<std::mutex> lock(reconnect_mutex_);  // mutex
+
+    reconnect_cv_.notify_all();
+  }
+
+  if (supervisor_thread_.joinable()) {
+    supervisor_thread_.join();
+  }
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+
+  for (auto& task : pending_tasks_) {
+    if (task.valid()) {
+      task.wait();
+    }
+  }
+  pending_tasks_.clear();
+
+  if (config_.virtual_net_interface) {
+    config_.virtual_net_interface->Stop();
+  }
+  if (config_.http_client) {
+    config_.http_client->Stop();
+  }
+
+  {
+    const std::unique_lock<std::mutex> lock(mutex_);  // mutex
+
+    config_.virtual_net_interface.reset();
+    config_.http_client.reset();
+  }
+
+  return true;
+}"""
+    text = text[:start] + stop_implementation + text[end:]
+    implementation.write_text(text, encoding="utf-8", newline="\n")
+
+
+def patch_login_source(source: Path) -> None:
+    path = source / "src/fptn-protocol-lib/connection/connection_manager/connection_manager.cpp"
+    text = path.read_text(encoding="utf-8")
+    include_marker = "#include <nlohmann/json.hpp>\n"
+    if text.count(include_marker) != 1:
+        raise RuntimeError("Pinned ConnectionManager include marker changed")
+    text = text.replace(
+        include_marker,
+        include_marker + "#include <openssl/crypto.h>\n",
+        1,
+    )
+
+    namespace_marker = "namespace {\n\nstd::string ExtractErrorMessage"
+    wiper = """namespace {
+
+class SensitiveStringWiper final {
+ public:
+  explicit SensitiveStringWiper(std::string* value) : value_(value) {}
+  ~SensitiveStringWiper() {
+    if (value_ != nullptr && !value_->empty()) {
+      OPENSSL_cleanse(value_->data(), value_->size());
+    }
+  }
+
+ private:
+  std::string* value_;
+};
+
+std::string ExtractErrorMessage"""
+    if text.count(namespace_marker) != 1:
+        raise RuntimeError("Pinned ConnectionManager namespace marker changed")
+    text = text.replace(namespace_marker, wiper, 1)
+
+    old_request = """  const std::string request = fmt::format(
+      R"({{ "username": "{}", "password": "{}" }})", username, password);"""
+    new_request = """  std::string request =
+      nlohmann::json{{"username", username}, {"password", password}}.dump();
+  const SensitiveStringWiper request_wiper(&request);"""
+    if text.count(old_request) != 1:
+        raise RuntimeError("Pinned ConnectionManager login request marker changed")
+    text = text.replace(old_request, new_request, 1)
+
+    unsafe_log = """      SPDLOG_ERROR(
+          "Error: Request failed code: {} msg: {}", resp.code, latest_error_);"""
+    safe_log = """      SPDLOG_ERROR("Login request failed (HTTP {})", resp.code);"""
+    if text.count(unsafe_log) != 1:
+        raise RuntimeError("Pinned ConnectionManager login log marker changed")
+    text = text.replace(unsafe_log, safe_log, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def copy_overlay(source: Path) -> None:
+    host_dir = source / "src/fptn-client/host_api"
+    host_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("CMakeLists.txt", "fptn_host_api.cpp", "fptn_host_api.h"):
+        shutil.copy2(OVERLAY / name, host_dir / name)
+
+    client_cmake = source / "src/fptn-client/CMakeLists.txt"
+    cmake_text = client_cmake.read_text(encoding="utf-8")
+    if "add_subdirectory(host_api)" in cmake_text:
+        raise RuntimeError("Pinned FPTN source already contains host_api")
+    client_cmake.write_text(
+        cmake_text.rstrip() + "\n\n# Ozero host API overlay\nadd_subdirectory(host_api)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def clone_dependencies(root: Path) -> dict[str, Path]:
+    paths: dict[str, Path] = {}
+    for name, pin in DEPENDENCY_PINS.items():
+        if name == "wintun":
+            continue
+        paths[name] = git_checkout(
+            pin["repository"],
+            pin["commit"],
+            root / name,
+        )
+    return paths
+
+
+def download_wintun(root: Path) -> tuple[Path, Path]:
+    pin = DEPENDENCY_PINS["wintun"]
+    archive_path = root / "wintun-0.14.1.zip"
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(pin["url"], timeout=60) as response, archive_path.open("wb") as output:
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            output.write(chunk)
+    if digest.hexdigest() != pin["sha256"]:
+        archive_path.unlink(missing_ok=True)
+        raise RuntimeError("Official Wintun archive SHA-256 verification failed")
+
+    extracted = root / "wintun"
+    extracted.mkdir()
+    with zipfile.ZipFile(archive_path) as archive:
+        for entry in archive.infolist():
+            entry_path = PurePosixPath(entry.filename)
+            if entry_path.is_absolute() or ".." in entry_path.parts:
+                raise RuntimeError("Wintun archive contains an unsafe path")
+            destination = extracted.joinpath(*entry_path.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if entry.is_dir():
+                destination.mkdir(exist_ok=True)
+            else:
+                with archive.open(entry) as source_file, destination.open("wb") as output:
+                    shutil.copyfileobj(source_file, output)
+
+    source_root = next(
+        (
+            candidate
+            for candidate in (extracted, *extracted.iterdir())
+            if (candidate / "include/wintun.h").is_file()
+            and (candidate / "bin/amd64/wintun.dll").is_file()
+        ),
+        None,
+    )
+    if source_root is None:
+        raise RuntimeError("Official Wintun archive layout changed")
+    return source_root, archive_path
+
+
+def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> None:
+    base64_cmake = source / "depends/cmake/FetchBase64.cmake"
+    replace_once(
+        base64_cmake,
+        'set(Base64_SOURCE_DIR "\${CMAKE_CURRENT_BINARY_DIR}/_deps/base64-src")',
+        'set(Base64_SOURCE_DIR "\${base64_SOURCE_DIR}")',
+    )
+
+    # Disable upstream dependency examples/tests that are unconditionally added
+    # by the pinned CamouflageTLS CMakeLists.
+    camouflage_cmake = dependencies["camouflage_tls"] / "CMakeLists.txt"
+    lines = camouflage_cmake.read_text(encoding="utf-8").splitlines()
+    removals = {
+        "add_subdirectory(example)",
+        "enable_testing()",
+        "add_subdirectory(tests)",
+        "include_directories(tests)",
+    }
+    remaining = [line for line in lines if line.strip() not in removals]
+    if len(remaining) == len(lines):
+        raise RuntimeError("Pinned CamouflageTLS test/example markers changed")
+    camouflage_cmake.write_text("\n".join(remaining) + "\n", encoding="utf-8", newline="\n")
+
+    boringssl_recipe = source / ".conan/recipes/boringssl/conanfile.py"
+    boringssl_text = boringssl_recipe.read_text(encoding="utf-8")
+    boringssl_old = """    def source(self):
+        url = "https://github.com/batchar2/boringssl/archive/refs/heads/working-russia-tls-handshake.tar.gz"
+        get(self, url, strip_root=True)"""
+    boringssl_new = """    def source(self):
+        source_dir = os.environ.get("OZERO_FPTN_BORINGSSL_SOURCE")
+        if not source_dir:
+            raise RuntimeError("Pinned BoringSSL source directory is required")
+        shutil.copytree(
+            source_dir,
+            self.source_folder,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".git"),
+        )"""
+    if boringssl_text.count(boringssl_old) != 1:
+        raise RuntimeError("Pinned BoringSSL recipe source marker changed")
+    boringssl_text = boringssl_text.replace(boringssl_old, boringssl_new, 1)
+    if "import shutil\n" not in boringssl_text:
+        boringssl_text = boringssl_text.replace(
+            "import os\n",
+            "import os\nimport shutil\n",
+            1,
+        )
+    boringssl_recipe.write_text(boringssl_text, encoding="utf-8", newline="\n")
+
+    yaff_recipe = source / ".conan/recipes/yaff/conanfile.py"
+    yaff_text = yaff_recipe.read_text(encoding="utf-8")
+    yaff_old = """        get(
+            self,
+            "https://github.com/fptn-project/yaff/archive/refs/heads/main.zip",
+            strip_root=True,
+        )"""
+    yaff_new = """        source_dir = os.environ.get("OZERO_FPTN_YAFF_SOURCE")
+        if not source_dir:
+            raise RuntimeError("Pinned YaFF source directory is required")
+        shutil.copytree(
+            source_dir,
+            self.source_folder,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".git"),
+        )"""
+    if yaff_text.count(yaff_old) != 1:
+        raise RuntimeError("Pinned YaFF recipe source marker changed")
+    yaff_text = yaff_text.replace(yaff_old, yaff_new, 1)
+    if "import shutil\n" not in yaff_text:
+        yaff_text = yaff_text.replace(
+            "import os\n",
+            "import os\nimport shutil\n",
+            1,
+        )
+    yaff_recipe.write_text(yaff_text, encoding="utf-8", newline="\n")
+
+
+def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path) -> None:
+    license_dir = output / "licenses"
+    license_dir.mkdir(parents=True, exist_ok=True)
+    roots = dict(dependencies)
+    if wintun_root.is_dir():
+        roots["wintun"] = wintun_root
+
+    for name, root in roots.items():
+        candidates = sorted(
+            path
+            for path in root.iterdir()
+            if path.is_file()
+            and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+        )
+        if not candidates:
+            candidates = sorted(
+                path
+                for path in root.rglob("*")
+                if path.is_file()
+                and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+                and ".git" not in path.parts
+            )[:8]
+        if not candidates:
+            raise RuntimeError(f"License or notice was not found for {name}")
+        for index, path in enumerate(candidates):
+            suffix = "" if index == 0 else f"-{index + 1}"
+            shutil.copy2(path, license_dir / f"{name}{suffix}-{path.name}")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build(target: str, output: Path) -> None:
+    if target not in ("linux-x86_64", "windows-x86_64"):
+        raise RuntimeError("Only x64 Linux and Windows targets are supported")
+    host_system = platform.system().lower()
+    expected_system = "linux" if target.startswith("linux") else "windows"
+    if host_system != expected_system or platform.machine().lower() not in (
+        "x86_64",
+        "amd64",
+    ):
+        raise RuntimeError("The requested FPTN target does not match this x64 runner")
+
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ozero-fptn-") as temporary:
+        workspace = Path(temporary)
+        source = git_checkout(
+            FPTN_PIN["repository"],
+            FPTN_PIN["commit"],
+            workspace / "fptn",
+        )
+        dependencies = clone_dependencies(workspace / "dependencies")
+        dependencies["fptn"] = source
+        wintun_root = workspace / "wintun"
+        wintun_archive: Path | None = None
+        if target == "windows-x86_64":
+            wintun_root, wintun_archive = download_wintun(workspace)
+
+        patch_vpn_manager(source)
+        patch_login_source(source)
+        patch_external_build_files(source, dependencies)
+        copy_overlay(source)
+
+        build_dir = workspace / "build"
+        env = os.environ.copy()
+        env["FPTN_VERSION"] = "0.0.0"
+        env["OZERO_FPTN_BORINGSSL_SOURCE"] = str(dependencies["boringssl"])
+        env["OZERO_FPTN_YAFF_SOURCE"] = str(dependencies["yaff"])
+
+        run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+             "conan==2.24.0", "cmake==3.31.12"], env=env)
+        if target.startswith("linux"):
+            run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                 "ninja==1.13.0"], env=env)
+        run(["conan", "profile", "detect", "--force"], env=env)
+        run(
+            [
+                "conan",
+                "install",
+                str(source),
+                "--output-folder",
+                str(build_dir),
+                "--build=missing",
+                "-s",
+                "compiler.cppstd=17",
+                "-o",
+                "fptn/*:build_only_fptn_lib=False",
+                "-o",
+                "fptn/*:with_gui_client=False",
+            ],
+            env=env,
+        )
+
+        cmake_build = workspace / "cmake-build"
+        configure = [
+            "cmake",
+            "-S",
+            str(source),
+            "-B",
+            str(cmake_build),
+            "-DCMAKE_TOOLCHAIN_FILE=" + str(build_dir / "conan_toolchain.cmake"),
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DFPTN_VERSION=0.0.0",
+            "-DFPTN_BUILD_ONLY_FPTN_LIB=OFF",
+            "-DFPTN_BUILD_WITH_GUI_CLIENT=OFF",
+            "-DFETCHCONTENT_SOURCE_DIR_BASE64=" + str(dependencies["base64"]),
+            "-DFETCHCONTENT_SOURCE_DIR_NTP_CLIENT=" + str(dependencies["ntp_client"]),
+            "-DFETCHCONTENT_SOURCE_DIR_CAMOUFLAGETLS=" + str(dependencies["camouflage_tls"]),
+        ]
+        if target.startswith("linux"):
+            configure += [
+                "-G",
+                "Ninja",
+                "-DFETCHCONTENT_SOURCE_DIR_LIBTUNTAP=" + str(dependencies["libtuntap"]),
+            ]
+        else:
+            configure += [
+                "-G",
+                "Visual Studio 17 2022",
+                "-A",
+                "x64",
+                "-DFETCHCONTENT_SOURCE_DIR_WINTUN=" + str(wintun_root),
+            ]
+        run(configure, env=env)
+        run(
+            [
+                "cmake",
+                "--build",
+                str(cmake_build),
+                "--config",
+                "Release",
+                "--target",
+                "fptn-desktop-host",
+                "--parallel",
+                "2",
+            ],
+            env=env,
+        )
+
+        library_name = "fptn_desktop_host.dll" if target.startswith("windows") else "libfptn_desktop_host.so"
+        matches = list(cmake_build.rglob(library_name))
+        if len(matches) != 1:
+            raise RuntimeError("FPTN host library build did not produce one expected artifact")
+        shutil.copy2(matches[0], output / library_name)
+        copy_licenses(dict(dependencies), wintun_root, output)
+
+        provenance = {
+            "target": target,
+            "upstream": FPTN_PIN,
+            "dependencies": DEPENDENCY_PINS,
+            "overlay": {
+                str(path.relative_to(ROOT)): sha256(path)
+                for path in sorted(OVERLAY.iterdir())
+                if path.is_file()
+            },
+            "built_library": {
+                "file": library_name,
+                "sha256": sha256(output / library_name),
+            },
+            "toolchain": {
+                "python": platform.python_version(),
+                "conan": run(["conan", "--version"], env=env),
+                "cmake": run(["cmake", "--version"], env=env).splitlines()[0],
+            },
+            "conan_package_revisions": (
+                "Upstream conanfile.py pins package versions; Conan package revisions "
+                "are resolved by the configured remote during this build."
+            ),
+        }
+        if wintun_archive is not None:
+            provenance["wintun_archive_sha256"] = sha256(wintun_archive)
+        (output / "provenance.json").write_text(
+            json.dumps(provenance, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        checksum_files = [output / library_name]
+        checksum_files.extend(sorted((output / "licenses").iterdir()))
+        with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as checksums:
+            for path in checksum_files:
+                checksums.write(f"{sha256(path)}  {path.relative_to(output).as_posix()}\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        build(args.target, args.output.resolve())
+    except Exception as error:  # CI logs should never include config or credentials.
+        print(f"FPTN host runtime staging failed: {type(error).__name__}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
