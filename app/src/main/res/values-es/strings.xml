@@ -76,14 +76,6 @@
     <string name="settings_allowed_apps_open_summary">Elige apps y modo de túnel</string>
     <string name="settings_servers_title">Servidores / Doble salto</string>
     <string name="settings_servers_summary">Elige par entrada/salida y previsualiza</string>
-    <string name="settings_check_update_title">Buscar actualización</string>
-    <string name="settings_check_update_summary">GitHub Releases · verificación Ed25519</string>
-    <string name="settings_update_state_checking">Buscando actualización…</string>
-    <string name="settings_update_state_downloading">Descargando %1$d %%</string>
-    <string name="settings_update_state_verifying">Verificando firma…</string>
-    <string name="settings_update_state_installing">Iniciando instalador…</string>
-    <string name="settings_update_state_uptodate">Ya está actualizado</string>
-    <string name="settings_update_state_failed">Error: %1$s. Toca para reintentar</string>
 
     <string name="settings_about_version">Versión %1$s</string>
     <string name="settings_back">Atrás</string>

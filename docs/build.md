@@ -64,9 +64,6 @@ APK: `app/build/outputs/apk/debug/`. Эта команда не выполняе
 | `OZERO_KEYSTORE_PASSWORD` | Пароль keystore |
 | `OZERO_KEY_ALIAS` | Alias ключа подписи |
 | `OZERO_KEY_PASSWORD` | Пароль ключа |
-| `UPDATE_PUBLIC_KEY_HEX` | 64 hex-символа публичного Ed25519-ключа проверки APK, без нулевого placeholder |
-
-Для встроенного обновления также задаются `UPDATE_GITHUB_OWNER` и `UPDATE_GITHUB_REPO`; их пустые defaults не указывают репозиторий обновлений. В release workflow эти значения берутся из текущего GitHub repository.
 
 `VERSION_CODE` задаётся в [gradle.properties](../gradle.properties). `versionName` берётся из `OZERO_VERSION_NAME` или последнего Git-тега `v*.*.*`. Workflow вычисляет версию отдельно и передаёт её сборке.
 
@@ -78,11 +75,9 @@ APK: `app/build/outputs/apk/debug/`. Эта команда не выполняе
 
 APK: `app/build/outputs/apk/release/`. Для публикации используйте существующий release workflow: он также проверяет подпись APK, состав DEX и native-библиотек. Производится один APK; dynamic features не подключены.
 
-### Подписи опубликованного обновления
+### Публикация и ручная установка обновлений
 
-Android-подпись APK, GPG-подпись файла и Ed25519-подпись встроенного обновления — разные форматы. Release workflow создаёт APK и `.apk.sha256`, а при наличии `RELEASE_GPG_PRIVATE_KEY` — также `.apk.asc`.
-
-На текущей версии пользователи устанавливают обновления вручную. Код [GithubReleaseFetcher](../app/src/main/java/ru/ozero/app/selfupdate/GithubReleaseFetcher.kt) и [ApkUpdateVerifier](../app/src/main/java/ru/ozero/app/selfupdate/ApkUpdateVerifier.kt) подготовлен для проверки Ed25519, но экран и фоновая задача его не вызывают. Если встроенное обновление понадобится, подключать его следует после определения правил публикации стабильных и пробных сборок.
+Android-подпись APK используется системой Android для установки пакета. Release workflow публикует APK и `.apk.sha256`, а при наличии `RELEASE_GPG_PRIVATE_KEY` — также отдельную GPG-подпись `.apk.asc`. Приложение не содержит встроенной проверки или установки обновлений: пользователи скачивают APK из GitHub Releases и устанавливают его вручную.
 
 ## Native source и готовая библиотека
 

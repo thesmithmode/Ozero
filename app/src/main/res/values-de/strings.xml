@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">Apps und Split-Tunnel-Modus wählen</string>
     <string name="settings_servers_title">Server / Doppelhop</string>
     <string name="settings_servers_summary">Eingang/Ausgang-Paar wählen und prüfen</string>
-    <string name="settings_check_update_title">Update suchen</string>
-    <string name="settings_check_update_summary">GitHub Releases · Ed25519-Prüfung</string>
-    <string name="settings_update_state_checking">Suche Update…</string>
-    <string name="settings_update_state_downloading">Lade %1$d %%</string>
-    <string name="settings_update_state_verifying">Prüfe Signatur…</string>
-    <string name="settings_update_state_installing">Starte Installer…</string>
-    <string name="settings_update_state_uptodate">Bereits aktuell</string>
-    <string name="settings_update_state_failed">Fehler: %1$s. Tippen für Wiederholung</string>
 
     <string name="settings_about_version">Version %1$s</string>
     <string name="settings_back">Zurück</string>

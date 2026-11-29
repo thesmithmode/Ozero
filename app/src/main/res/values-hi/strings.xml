@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">ऐप और स्प्लिट-टनल मोड चुनें</string>
     <string name="settings_servers_title">सर्वर / डबल-हॉप</string>
     <string name="settings_servers_summary">प्रवेश/निकास जोड़ी चुनें और देखें</string>
-    <string name="settings_check_update_title">अपडेट जाँचें</string>
-    <string name="settings_check_update_summary">GitHub Releases · Ed25519 सत्यापन</string>
-    <string name="settings_update_state_checking">अपडेट जाँच रहा है…</string>
-    <string name="settings_update_state_downloading">डाउनलोड %1$d %%</string>
-    <string name="settings_update_state_verifying">हस्ताक्षर सत्यापन…</string>
-    <string name="settings_update_state_installing">इंस्टॉल शुरू…</string>
-    <string name="settings_update_state_uptodate">पहले से अपडेट है</string>
-    <string name="settings_update_state_failed">त्रुटि: %1$s. पुनः प्रयास के लिए टैप करें</string>
 
     <string name="settings_about_version">संस्करण %1$s</string>
     <string name="settings_back">वापस</string>

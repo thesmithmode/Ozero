@@ -37,7 +37,7 @@ Cada motor está aislado en un módulo Gradle dedicado y se conecta mediante la 
 - Sistema de plugins extensible
 - Kill-switch configurable en modo VPN: bloquea el tráfico ante un fallo según la política de enrutamiento.
 - URnetwork también puede actuar como relay en segundo plano junto a otro motor conectado; el funcionamiento y las recompensas dependen de la configuración y del servicio.
-- Los lanzamientos se instalan manualmente. La verificación Ed25519 no está conectada a la interfaz ni a comprobaciones en segundo plano. Consulta los [formatos de firma](docs/build.md#подписи-опубликованного-обновления) (en ruso).
+- Las versiones se instalan manualmente; la aplicación no incluye un actualizador de APK integrado.
 - Compilación reforzada: R8 minify + shrink, ofuscación de clases
 - UI por motor con sus propios ajustes
 
