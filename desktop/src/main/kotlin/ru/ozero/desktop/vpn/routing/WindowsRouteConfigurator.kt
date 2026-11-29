@@ -19,10 +19,8 @@ class WindowsRouteConfigurator : RouteConfigurator {
         require(plan.fwmark == null) {
             "Windows route plans must not specify a Linux fwmark"
         }
-        require(plan.interfaceName.length <= 128 && plan.interfaceName.none {
-            it.code < 0x20 || it.code == 0x7f || it == '|'
-        }) {
-            "Invalid Windows interface alias"
+        require(plan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "Invalid Windows Wintun interface alias"
         }
 
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
