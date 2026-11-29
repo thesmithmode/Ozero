@@ -3,11 +3,11 @@ package ru.ozero.enginesingbox
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import java.util.concurrent.atomic.AtomicReference
 
 class SingboxLocalSocksReadinessTest {
 
