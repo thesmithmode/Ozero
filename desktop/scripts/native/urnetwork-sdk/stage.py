@@ -177,11 +177,30 @@ def collect_sources(
     sources["build-source-lock"] = source_lock_root
     revisions["build-source-lock"] = source_lock["commit"]
     pinned_gitlinks = submodule_commits(source_lock_root)
+    overrides = source_lock.get("sdkLocalReplacementOverrides", {})
+    if not isinstance(overrides, dict) or set(overrides) - set(source_lock["dependencies"]):
+        fail("SDK local replacement overrides do not match the pinned dependency set")
     for name, commit in upstream["buildSourceLock"]["dependencies"].items():
         if pinned_gitlinks.get(name) != commit:
             fail(f"Dependency pin {name} does not match the pinned build source lock")
-        sources[name] = git_checkout(f"urnetwork/{name}", commit, workspace / name)
-        revisions[name] = commit
+        selected_commit = commit
+        if name in overrides:
+            override = overrides[name]
+            if (
+                not isinstance(override, dict)
+                or set(override) != {"commit", "reason"}
+                or not isinstance(override["commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", override["commit"])
+                or not isinstance(override["reason"], str)
+                or not override["reason"].strip()
+                or override["commit"] == commit
+            ):
+                fail(f"Invalid SDK local replacement override for {name}")
+            selected_commit = override["commit"]
+        sources[name] = git_checkout(
+            f"urnetwork/{name}", selected_commit, workspace / name
+        )
+        revisions[name] = selected_commit
 
     if target == "windows-x86_64":
         windows = upstream["windowsBuildScript"]
@@ -494,6 +513,8 @@ def main() -> int:
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
             "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
+            "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
+            "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
         }
         if target == "windows-x86_64":
             windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
@@ -514,9 +535,12 @@ def main() -> int:
                 "commit": source_lock["commit"],
                 "pinnedSubmodules": dict(sorted(pinned_gitlinks.items())),
                 "dependenciesUsed": {
-                    name: pinned_gitlinks[name]
+                    name: revisions[name]
                     for name in sorted(source_lock["dependencies"])
                 },
+                "sdkLocalReplacementOverrides": source_lock.get(
+                    "sdkLocalReplacementOverrides", {}
+                ),
                 "sdkSubmoduleIgnored": pinned_gitlinks.get("sdk"),
             },
             "sourceRevisions": revisions,

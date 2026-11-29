@@ -7,7 +7,12 @@ license, target-filtered third-party notices, and a build manifest next to the
 library.
 
 The source-lock dependency commits are checked against the gitlinks in the
-pinned `urnetwork/build` revision. The older SDK submodule in that repository
+pinned `urnetwork/build` revision. Its `connect` gitlink predates the pinned
+SDK CGo module and has no `go.mod`, while `cgo/go.mod` explicitly replaces
+`../../connect`; `lock.json` therefore pins an immutable SDK-specific `connect`
+revision that includes both `go.mod` and the `sctp` submodule. The manifest
+records the source-lock gitlink, the selected override commit, and hashes of
+both replacement module files. The older SDK submodule in the build-source lock
 is deliberately not checked out or used. The SDK's own `cgo/go.mod` and
 `cgo/go.sum` remain authoritative for the module graph; staging uses
 `-mod=readonly` and records every module checksum from `go.sum` in the output

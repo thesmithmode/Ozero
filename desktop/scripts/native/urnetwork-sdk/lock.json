@@ -20,6 +20,12 @@
         "gvisor": "9666f1a857f1042853a0a50da2e5e338832b7136",
         "proxy": "a420060f9df1925854713724a500e118bdadcc83",
         "quic-go": "f1bc16aa2fc5300226559f6a8e0f0bf353878e77"
+      },
+      "sdkLocalReplacementOverrides": {
+        "connect": {
+          "commit": "1520fafe560adc96264cf8e237ee886169a87eec",
+          "reason": "The pinned SDK cgo/go.mod replaces ../../connect, but the build source lock's connect gitlink has no go.mod. This official immutable revision includes go.mod and the sctp submodule required by the SDK."
+        }
       }
     },
     "windowsBuildScript": {
