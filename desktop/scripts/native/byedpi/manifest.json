@@ -5,7 +5,7 @@
   "release_url": "https://github.com/hufrea/byedpi/releases/tag/v0.17.3",
   "linux_source_patch": {
     "file": "ciadpi-socket-mark.patch",
-    "sha256": "72c2fc622eb70d8553fec1063e545834ac056d49fd22e7f56f7be262c15fbc24",
+    "sha256": "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7",
     "socket_mark": 438
   },
   "linux_build_toolchain": {
