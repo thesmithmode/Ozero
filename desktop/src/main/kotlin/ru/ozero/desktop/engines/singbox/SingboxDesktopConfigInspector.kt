@@ -13,7 +13,9 @@ data class SingboxDesktopConfigInspection(
     val socksHost: String,
     val socksPort: Int,
     val upstreamHosts: List<String>,
-)
+) {
+    override fun toString(): String = "SingboxDesktopConfigInspection(config=redacted)"
+}
 
 object SingboxDesktopConfigInspector {
     private val nonEndpointTypes = setOf("direct", "block", "dns", "selector", "urltest")
@@ -22,8 +24,9 @@ object SingboxDesktopConfigInspector {
         require(sourceJson.isNotBlank()) { "sing-box configuration is empty" }
         val root = try {
             JSONObject(sourceJson)
-        } catch (failure: JSONException) {
-            throw IllegalArgumentException("Invalid sing-box JSON", failure)
+        } catch (_: JSONException) {
+            // Parser exception messages can include fragments of sourceJson. Do not retain it as a cause.
+            throw IllegalArgumentException("Invalid sing-box JSON")
         }
 
         val inboundArray = root.opt("inbounds") as? JSONArray
@@ -86,7 +89,7 @@ object SingboxDesktopConfigInspector {
             return address
         }
         val ipv6 = parseIpv6(host)
-        if (ipv6 != null && ipv6 == LOOPBACK_IPV6_GROUPS) return "::1"
+        if (ipv6 != null && ipv6.contentEquals(LOOPBACK_IPV6_GROUPS)) return "::1"
         throw IllegalArgumentException("SOCKS listen must use 127/8, localhost, or ::1")
     }
 
@@ -140,8 +143,9 @@ object SingboxDesktopConfigInspector {
         }
         val ascii = try {
             IDN.toASCII(withoutRootDot, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
-        } catch (failure: IllegalArgumentException) {
-            throw IllegalArgumentException("Invalid sing-box outbound server", failure)
+        } catch (_: IllegalArgumentException) {
+            // Some IDN error messages include the invalid input hostname.
+            throw IllegalArgumentException("Invalid sing-box outbound server")
         }
         require(ascii.length <= 253 && ascii.split('.').all { label ->
             label.length in 1..63 &&
