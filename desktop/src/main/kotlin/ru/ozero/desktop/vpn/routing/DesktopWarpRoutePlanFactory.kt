@@ -34,7 +34,8 @@ object DesktopWarpRoutePlanFactory {
         val routes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
         require(routes.isNotEmpty()) { "The WARP profile has no allowed routes." }
 
-        val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(10)
+        // Match the 14-character Wintun alias limit enforced by the Windows route backend.
+        val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
         return DesktopWarpRoutePlan(
             interfaceName = interfaceName,
             config = resolvedConfig,

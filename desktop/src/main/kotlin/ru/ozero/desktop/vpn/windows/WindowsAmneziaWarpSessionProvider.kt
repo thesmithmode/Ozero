@@ -5,6 +5,7 @@ import com.sun.jna.Memory
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -14,7 +15,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
@@ -29,6 +29,9 @@ class WindowsAmneziaWarpSessionProvider {
             "The official AmneziaWG service provider can run only on Windows."
         }
         require(routePlan.fwmark == null) { "Windows WARP must not use a Linux socket mark." }
+        require(routePlan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "The Windows WARP tunnel name is invalid."
+        }
         require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
             "The WARP runtime profile exceeds its size limit."
         }
@@ -54,17 +57,25 @@ class WindowsAmneziaWarpSessionProvider {
                 StandardOpenOption.WRITE,
             )
 
-            val name = "ozero-" + UUID.randomUUID().toString().replace("-", "").take(20)
+            // AmneziaWG uses the encrypted config basename for both the service and Wintun alias.
+            // Keep it identical to the interface name used by the Windows route plan.
+            val name = routePlan.interfaceName
             tunnelName = name
-            val encryptedConfig = protectForMachine(configIni.toByteArray(StandardCharsets.UTF_8))
-            val configPath = directory.resolve("$name.conf.dpapi")
-            Files.write(
-                configPath,
-                encryptedConfig,
-                StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
+            val encryptedConfig = protectForMachine(
+                configIni.toByteArray(StandardCharsets.UTF_8),
+                name,
             )
-            encryptedConfig.fill(0)
+            val configPath = directory.resolve("$name.conf.dpapi")
+            try {
+                Files.write(
+                    configPath,
+                    encryptedConfig,
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                )
+            } finally {
+                encryptedConfig.fill(0)
+            }
 
             installAttempted = true
             runCommand(executablePath, directory, "/installtunnelservice", configPath.toAbsolutePath().toString())
@@ -128,7 +139,7 @@ class WindowsAmneziaWarpSessionProvider {
         }
     }
 
-    private fun protectForMachine(plaintext: ByteArray): ByteArray {
+    private fun protectForMachine(plaintext: ByteArray, name: String): ByteArray {
         require(plaintext.isNotEmpty())
         val inputMemory = Memory(plaintext.size.toLong()).apply { write(0, plaintext, 0, plaintext.size) }
         val input = DataBlob().apply {
@@ -142,8 +153,17 @@ class WindowsAmneziaWarpSessionProvider {
         try {
             val cryptLibrary = NativeLibrary.getInstance("Crypt32").also { crypt32 = it }
             kernel32 = NativeLibrary.getInstance("Kernel32")
+            val description = WString(name)
             val result = cryptLibrary.getFunction("CryptProtectData", Function.ALT_CONVENTION).invokeInt(
-                arrayOf(input, null, Pointer.NULL, Pointer.NULL, Pointer.NULL, CRYPTPROTECT_LOCAL_MACHINE, output),
+                arrayOf(
+                    input,
+                    description,
+                    Pointer.NULL,
+                    Pointer.NULL,
+                    Pointer.NULL,
+                    CRYPTPROTECT_LOCAL_MACHINE or CRYPTPROTECT_UI_FORBIDDEN,
+                    output,
+                ),
             )
             output.read()
             if (result == 0 || output.pbData == null || output.cbData !in 1..MAX_CONFIG_BYTES) {
@@ -309,6 +329,7 @@ class WindowsAmneziaWarpSessionProvider {
         const val MAX_CONFIG_BYTES = 128 * 1024
         const val MAX_COMMAND_OUTPUT_BYTES = 16 * 1024
         const val CRYPTPROTECT_LOCAL_MACHINE = 0x4
+        const val CRYPTPROTECT_UI_FORBIDDEN = 0x1
         const val COMMAND_TIMEOUT_SECONDS = 60L
 
         fun runCommand(executable: Path, directory: Path, vararg arguments: String) =
