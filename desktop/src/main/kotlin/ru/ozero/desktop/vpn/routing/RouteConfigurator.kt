@@ -1,0 +1,116 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.net.Inet6Address
+import java.net.InetAddress
+
+/** Versioned, validated route input shared by the Linux helper and Windows backend. */
+data class RoutePlan(
+    val interfaceName: String,
+    val addresses: List<String> = emptyList(),
+    val mtu: Int = 1500,
+    /** Linux packet mark; Windows plans must pass null because its route table has no fwmark. */
+    val fwmark: Int? = 438,
+    val tunnelRoutes: List<String>,
+    /** Explicit remote engine endpoint prefixes which must keep using the pre-tunnel route. */
+    val bypassRoutes: List<String>,
+    val version: Int = CURRENT_VERSION,
+) {
+    init {
+        require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
+        require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
+            "Interface name must be a non-empty literal"
+        }
+        require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
+        require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
+        require(tunnelRoutes.isNotEmpty()) { "At least one tunnel route is required" }
+        require(bypassRoutes.isNotEmpty()) { "At least one upstream bypass route is required" }
+        addresses.forEach(::addressPrefix)
+        tunnelRoutes.forEach(::network)
+        bypassRoutes.forEach(::network)
+    }
+
+    companion object {
+        const val CURRENT_VERSION = 1
+        const val MIN_MTU = 576
+        const val MAX_MTU = 9000
+    }
+}
+
+/** Creates a native OS route lease. close() restores only state owned by that lease. */
+interface RouteConfigurator {
+    fun activate(plan: RoutePlan): AutoCloseable
+}
+
+class PlatformRouteConfigurator : RouteConfigurator {
+    override fun activate(plan: RoutePlan): AutoCloseable = when {
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
+            LinuxRouteConfigurator().activate(plan)
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
+            WindowsRouteConfigurator().activate(plan)
+        else -> throw RouteConfigurationException("Routing is not supported on this operating system")
+    }
+}
+
+class RouteConfigurationException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+internal data class IpAddress(val literal: String, val family: Int, val prefixBits: Int)
+internal data class IpNetwork(val prefix: String, val address: IpAddress)
+
+internal object RouteInputs {
+    fun addressPrefix(value: String): IpNetwork {
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Interface address must be numeric CIDR" }
+        val parts = value.split('/')
+        require(parts.size == 2) { "Interface address must be in CIDR notation" }
+        val address = ip(parts[0])
+        val bits = parts[1].toIntOrNull()
+        require(bits != null && bits in 0..address.prefixBits) { "Interface address prefix length is invalid" }
+        return IpNetwork("${address.literal}/$bits", address)
+    }
+
+    fun network(value: String): IpNetwork {
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Route must be a numeric CIDR prefix" }
+        val parts = value.split('/')
+        require(parts.size == 2) { "Route must be in CIDR notation" }
+        val address = ip(parts[0])
+        val prefix = parts[1].toIntOrNull()
+        require(prefix != null && prefix in 0..address.prefixBits) { "Route prefix length is invalid" }
+        val bytes = InetAddress.getByName(address.literal).address
+        var remaining = prefix
+        for (index in bytes.indices) {
+            val retainedBits = remaining.coerceIn(0, Byte.SIZE_BITS)
+            val mask = if (retainedBits == 0) 0 else (0xFF shl (Byte.SIZE_BITS - retainedBits)) and 0xFF
+            bytes[index] = (bytes[index].toInt() and mask).toByte()
+            remaining -= retainedBits
+        }
+        val networkAddress = InetAddress.getByAddress(bytes).hostAddress.substringBefore('%')
+        return IpNetwork("$networkAddress/$prefix", address)
+    }
+
+    fun ip(value: String): IpAddress {
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value && '%' !in value) {
+            "IP address must be a numeric literal without whitespace or zone identifiers"
+        }
+        val bytes: ByteArray = if (value.contains(':')) {
+            val parsed = try {
+                InetAddress.getByName(value)
+            } catch (failure: Exception) {
+                throw IllegalArgumentException("Invalid IPv6 address", failure)
+            }
+            require(parsed is Inet6Address) { "Expected a numeric IPv6 address" }
+            parsed.address
+        } else {
+            val octets = value.split('.')
+            require(octets.size == 4) { "Expected a numeric IPv4 or IPv6 address" }
+            ByteArray(4) { index ->
+                val octet = octets[index]
+                require(octet.isNotEmpty() && octet.all { it in '0'..'9' }) { "Invalid IPv4 octet" }
+                require(octet == "0" || !octet.startsWith('0')) { "IPv4 octets cannot have leading zeroes" }
+                val number = octet.toIntOrNull()
+                require(number != null && number in 0..255) { "IPv4 octet is outside 0..255" }
+                number.toByte()
+            }
+        }
+        val literal = InetAddress.getByAddress(bytes).hostAddress.substringBefore('%')
+        return IpAddress(literal, if (bytes.size == 4) 4 else 6, bytes.size * Byte.SIZE_BITS)
+    }
+}

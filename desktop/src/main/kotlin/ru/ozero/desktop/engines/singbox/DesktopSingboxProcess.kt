@@ -1,0 +1,218 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.util.EnumSet
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Process-level adapter for a separately installed or bundled sing-box CLI.
+ *
+ * ProcessRunning means only that the CLI process is alive. It is not proof of a working
+ * tunnel; the desktop tunnel adapter and traffic verification must be integrated before
+ * the UI can report a connected VPN.
+ */
+class DesktopSingboxProcess(
+    executable: Path,
+    private val startupTimeoutSeconds: Long = 8,
+    private val shutdownTimeoutSeconds: Long = 3,
+) : AutoCloseable {
+    private val executable: Path = executable.toAbsolutePath().normalize()
+    private val lock = Any()
+
+    @Volatile private var activeProcess: Process? = null
+    @Volatile private var activeConfig: Path? = null
+    @Volatile private var currentState: State = State.Stopped
+
+    fun state(): State = currentState
+
+    fun availability(): Availability {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        if (!os.contains("linux") && !os.contains("windows")) {
+            return Availability(false, false, "Only Linux and Windows are targeted.")
+        }
+        if (!Files.isRegularFile(executable)) {
+            return Availability(true, false, "sing-box executable is not installed or bundled.")
+        }
+        if (os.contains("linux") && !Files.isExecutable(executable)) {
+            return Availability(true, false, "sing-box executable is not executable.")
+        }
+        return Availability(true, true, null)
+    }
+
+    /**
+     * Validates and starts sing-box with JSON config. Call off the UI thread: validation
+     * waits up to startupTimeoutSeconds. Keep privateDataDirectory inside app-private data.
+     */
+    fun start(configJson: String, privateDataDirectory: Path): State = synchronized(lock) {
+        if (activeProcess?.isAlive == true) return@synchronized currentState
+        stopLocked()
+        if (activeProcess?.isAlive == true) return@synchronized currentState
+
+        val availability = availability()
+        if (!availability.canStart) {
+            return@synchronized fail(availability.reason ?: "sing-box is unavailable.")
+        }
+        if (configJson.isBlank()) return@synchronized fail("sing-box configuration is empty.")
+
+        val config = try {
+            writePrivateConfig(configJson, privateDataDirectory)
+        } catch (error: Exception) {
+            return@synchronized fail("Could not create config (${error.javaClass.simpleName}).")
+        }
+
+        val check = try {
+            runCheck(config)
+        } catch (error: Exception) {
+            deleteConfig(config)
+            return@synchronized fail("Could not validate config (${error.javaClass.simpleName}).")
+        }
+        if (check.timedOut || check.exitCode != 0) {
+            deleteConfig(config)
+            val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
+            return@synchronized fail("sing-box $reason.")
+        }
+
+        val process = try {
+            ProcessBuilder(executable.toString(), "run", "-c", config.toString())
+                .directory(privateDataDirectory.toAbsolutePath().normalize().toFile())
+                .redirectErrorStream(true)
+                .start()
+        } catch (error: Exception) {
+            deleteConfig(config)
+            return@synchronized fail("Could not start sing-box (${error.javaClass.simpleName}).")
+        }
+        drainWithoutLogging(process)
+
+        if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive) {
+            val exitCode = runCatching { process.exitValue() }.getOrNull()
+            deleteConfig(config)
+            return@synchronized fail("sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.")
+        }
+
+        activeProcess = process
+        activeConfig = config
+        currentState = State.ProcessRunning(process.pid())
+        watchExit(process)
+        currentState
+    }
+
+    fun stop(): State = synchronized(lock) {
+        stopLocked()
+        currentState
+    }
+
+    override fun close() {
+        stop()
+    }
+
+    private fun stopLocked() {
+        val process = activeProcess
+        if (process?.isAlive == true) {
+            process.destroy()
+            if (!process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS)
+            }
+        }
+        if (process?.isAlive == true) {
+            currentState = State.Failed("sing-box process did not stop.")
+            return
+        }
+        activeProcess = null
+        activeConfig?.let(::deleteConfig)
+        activeConfig = null
+        currentState = State.Stopped
+    }
+
+    private fun watchExit(process: Process) {
+        Thread({
+            val exit = runCatching { process.waitFor() }.getOrNull() ?: return@Thread
+            synchronized(lock) {
+                if (activeProcess === process) {
+                    activeProcess = null
+                    activeConfig?.let(::deleteConfig)
+                    activeConfig = null
+                    currentState = State.Failed("sing-box process exited (exit $exit).")
+                }
+            }
+        }, "ozero-singbox-exit").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun writePrivateConfig(json: String, directory: Path): Path {
+        val privateDirectory = directory.toAbsolutePath().normalize()
+        Files.createDirectories(privateDirectory)
+        val config = Files.createTempFile(privateDirectory, "singbox-", ".json")
+        try {
+            try {
+                Files.setPosixFilePermissions(
+                    config,
+                    EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                )
+            } catch (_: UnsupportedOperationException) {
+                // Windows ACLs inherit from the caller-provided private app-data directory.
+            }
+            Files.writeString(config, json, StandardCharsets.UTF_8)
+            return config
+        } catch (error: Exception) {
+            deleteConfig(config)
+            throw error
+        }
+    }
+
+    private fun runCheck(config: Path): CheckResult {
+        val process = ProcessBuilder(executable.toString(), "check", "-c", config.toString())
+            .redirectErrorStream(true)
+            .start()
+        drainWithoutLogging(process)
+        if (!process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)) {
+            process.destroy()
+            if (!process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS)
+            }
+            return CheckResult(true, null)
+        }
+        return CheckResult(false, process.exitValue())
+    }
+
+    private fun drainWithoutLogging(process: Process) {
+        Thread({
+            process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) }
+        }, "ozero-singbox-output").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun deleteConfig(path: Path) {
+        runCatching { Files.deleteIfExists(path) }
+    }
+
+    private fun fail(message: String): State.Failed {
+        return State.Failed(message).also { currentState = it }
+    }
+
+    private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
+
+    data class Availability(
+        val supportedOs: Boolean,
+        val executablePresent: Boolean,
+        val reason: String?,
+    ) {
+        val canStart: Boolean get() = supportedOs && executablePresent && reason == null
+    }
+
+    sealed interface State {
+        data object Stopped : State
+        data class ProcessRunning(val pid: Long) : State
+        data class Failed(val message: String) : State
+    }
+}

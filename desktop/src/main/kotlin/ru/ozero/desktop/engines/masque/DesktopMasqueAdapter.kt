@@ -1,0 +1,450 @@
+package ru.ozero.desktop.engines.masque
+
+import org.json.JSONException
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import java.io.IOException
+import java.io.OutputStream
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * Portable usque process boundary. A successful start provides a verified local SOCKS5
+ * endpoint; it does not itself create a system VPN tunnel. The desktop tunnel controller
+ * must route traffic through this endpoint before presenting the VPN as connected.
+ */
+class DesktopMasqueAdapter(
+    private val binary: Path,
+    private val privateDirectory: Path,
+    private val readinessProbe: (Int) -> Boolean = ::probeTlsThroughSocks,
+) : DesktopProxyEngine, AutoCloseable {
+    override val id: String = "MASQUE"
+
+    @Volatile
+    private var active: ActiveProcess? = null
+
+    fun availability(): MasqueAvailability {
+        if (!Files.isRegularFile(binary)) return MasqueAvailability.Unavailable("usque executable not found")
+        val windows = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
+        if (!windows && !Files.isExecutable(binary)) {
+            return MasqueAvailability.Unavailable("usque is not executable")
+        }
+        return MasqueAvailability.Available
+    }
+
+    /** Registration runs only after explicit acceptance of Cloudflare's terms. */
+    @Synchronized
+    fun register(acceptedTerms: Boolean): MasqueProfile {
+        require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
+        ensureAvailable()
+        val workspace = newWorkspace()
+        val config = workspace.resolve(CONFIG_NAME)
+        var child: Process? = null
+        try {
+            child = launch(
+                listOf(binary.toAbsolutePath().toString(), "--config", config.toString(), "register", "--accept-tos"),
+                workspace,
+            )
+            if (!child.waitFor(REGISTRATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                stopProcess(child)
+                throw MasqueException("MASQUE registration timed out")
+            }
+            if (child.exitValue() != 0) {
+                throw MasqueException("MASQUE registration failed (exit " + child.exitValue() + ")")
+            }
+            val json = Files.readString(config)
+            restrictExistingFile(config)
+            return MasqueProfile.parse(json)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw MasqueException("MASQUE registration interrupted", e)
+        } catch (e: IOException) {
+            throw MasqueException("MASQUE registration could not access its private workspace", e)
+        } finally {
+            child?.let(::stopProcess)
+            deleteWorkspace(workspace)
+        }
+    }
+
+    /**
+     * Starts usque and waits for both its readiness marker and a TLS request through SOCKS5.
+     * This blocks for at most six seconds and should be called off the UI thread.
+     */
+    /**
+     * Serialized engine config shape: {"profileJson":"...","transport":"AUTO|H3|H2","ipv6Enabled":false}.
+     * The returned session represents only the local MASQUE SOCKS endpoint, not an OS tunnel.
+     */
+    override fun start(configJson: String): ProxyEngineSession {
+        val config = try {
+            JSONObject(configJson)
+        } catch (e: JSONException) {
+            throw IllegalArgumentException("Invalid MASQUE desktop config", e)
+        }
+        require(config.keys().asSequence().all { it in CONFIG_KEYS }) { "Unknown MASQUE desktop config field" }
+        require(config.opt("profileJson") is String) { "MASQUE profile JSON is required" }
+        require(config.opt("transport") is String) { "MASQUE transport is required" }
+        require(config.opt("ipv6Enabled") is Boolean) { "MASQUE IPv6 setting is required" }
+        val selectedTransport = try {
+            MasqueTransport.valueOf(config.getString("transport"))
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("Unsupported MASQUE transport", e)
+        }
+        val socks = start(config.getString("profileJson"), selectedTransport, config.getBoolean("ipv6Enabled"))
+        return ProxyEngineSession(socks.host, socks.port) { stopIfPort(socks.port) }
+    }
+
+    @Synchronized
+    fun start(
+        profileJson: String,
+        transport: MasqueTransport = MasqueTransport.AUTO,
+        ipv6Enabled: Boolean = false,
+    ): MasqueSocksSession {
+        ensureAvailable()
+        val profile = MasqueProfile.parse(profileJson)
+        stopLocked()
+
+        val attempts = when (transport) {
+            MasqueTransport.AUTO -> listOf(MasqueTransport.H3, MasqueTransport.H2)
+            MasqueTransport.H3 -> listOf(MasqueTransport.H3)
+            MasqueTransport.H2 -> listOf(MasqueTransport.H2)
+        }
+        for (attempt in attempts) {
+            val endpointModes = if (profile.hasIpv6Endpoint(attempt)) listOf(false, true) else listOf(false)
+            for (endpointIpv6 in endpointModes) {
+                val started = tryStart(profile, attempt, ipv6Enabled, endpointIpv6)
+                if (started != null) {
+                    active = started
+                    return MasqueSocksSession(LOOPBACK, started.port, attempt)
+                }
+            }
+        }
+        throw MasqueException("MASQUE did not become ready on any configured transport")
+    }
+
+    @Synchronized
+    fun isReady(): Boolean {
+        val session = active ?: return false
+        return session.process.isAlive && Files.isRegularFile(session.readyMarker) &&
+            readinessProbe(session.port) && session.process.isAlive
+    }
+
+    @Synchronized
+    fun stop() = stopLocked()
+
+    override fun close() = stop()
+
+    private fun tryStart(
+        profile: MasqueProfile,
+        transport: MasqueTransport,
+        ipv6Enabled: Boolean,
+        endpointIpv6: Boolean,
+    ): ActiveProcess? {
+        val workspace = newWorkspace()
+        val config = workspace.resolve(CONFIG_NAME)
+        var child: Process? = null
+        try {
+            writePrivateFile(config, profile.json)
+            val port = allocateLoopbackPort()
+            child = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+            val marker = workspace.resolve(READY_NAME)
+            val deadline = System.nanoTime() + STARTUP_TIMEOUT_MS * 1_000_000
+            while (System.nanoTime() < deadline && child.isAlive) {
+                if (Files.isRegularFile(marker) && readinessProbe(port) && child.isAlive) {
+                    return ActiveProcess(child, workspace, marker, port)
+                }
+                Thread.sleep(POLL_INTERVAL_MS)
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            child?.let(::stopProcess)
+            deleteWorkspace(workspace)
+            throw MasqueException("MASQUE startup interrupted", e)
+        } catch (e: IOException) {
+            child?.let(::stopProcess)
+            deleteWorkspace(workspace)
+            throw MasqueException("MASQUE could not create its private runtime config", e)
+        } catch (e: RuntimeException) {
+            child?.let(::stopProcess)
+            deleteWorkspace(workspace)
+            throw e
+        }
+        child?.let(::stopProcess)
+        deleteWorkspace(workspace)
+        return null
+    }
+
+    private fun buildCommand(
+        config: Path,
+        port: Int,
+        transport: MasqueTransport,
+        ipv6Enabled: Boolean,
+        endpointIpv6: Boolean,
+    ): List<String> = buildList {
+        add(binary.toAbsolutePath().toString())
+        add("--config")
+        add(config.toString())
+        add("socks")
+        add("--bind")
+        add(LOOPBACK)
+        add("--port")
+        add(port.toString())
+        add("--always-reconnect")
+        if (!ipv6Enabled) {
+            add("--no-tunnel-ipv6")
+            add("--dns")
+            add("9.9.9.9")
+            add("--dns")
+            add("149.112.112.112")
+        }
+        if (endpointIpv6) add("--ipv6")
+        if (transport == MasqueTransport.H2) add("--http2")
+    }
+
+    private fun launch(command: List<String>, workspace: Path): Process {
+        val builder = ProcessBuilder(command).redirectErrorStream(true)
+        val environment = builder.environment()
+        environment.keys.removeAll { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
+        environment["OZERO_MASQUE_MANAGED"] = "1"
+        environment["OZERO_MASQUE_READY_FILE"] = workspace.resolve(READY_NAME).toString()
+        val process = builder.start()
+        Thread(
+            { process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) } },
+            "ozero-masque-output",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+        return process
+    }
+
+    private fun allocateLoopbackPort(): Int =
+        ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(LOOPBACK, 0))
+            socket.localPort
+        }
+
+    private fun newWorkspace(): Path {
+        val root = privateDirectory.toAbsolutePath().normalize()
+        Files.createDirectories(root)
+        require(!Files.isSymbolicLink(root)) { "MASQUE private directory must not be a symlink" }
+        val realRoot = root.toRealPath(LinkOption.NOFOLLOW_LINKS)
+        return if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Files.createTempDirectory(realRoot, "masque-", PRIVATE_DIRECTORY_PERMISSIONS)
+        } else {
+            // On Windows, callers must place this under the current user's private app-data directory.
+            Files.createTempDirectory(realRoot, "masque-")
+        }
+    }
+
+    private fun writePrivateFile(path: Path, text: String) {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        try {
+            if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                Files.createFile(path, PRIVATE_FILE_PERMISSIONS)
+            } else {
+                Files.createFile(path)
+            }
+            Files.newOutputStream(path, StandardOpenOption.WRITE).use { it.write(bytes) }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun restrictExistingFile(path: Path) {
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(path, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+        }
+    }
+
+    private fun deleteWorkspace(path: Path) {
+        if (!Files.exists(path)) return
+        try {
+            Files.walk(path).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        } catch (_: IOException) {
+            // Do not mask the original failure; the workspace is unique and cleaned before reuse.
+        }
+    }
+
+    @Synchronized
+    private fun stopIfPort(port: Int) {
+        if (active?.port == port) stopLocked()
+    }
+
+    private fun stopLocked() {
+        val session = active ?: return
+        active = null
+        stopProcess(session.process)
+        deleteWorkspace(session.workspace)
+    }
+
+    private fun stopProcess(process: Process) {
+        if (!process.isAlive) return
+        runCatching { process.outputStream.close() }
+        process.destroy()
+        if (!process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun ensureAvailable() {
+        when (val result = availability()) {
+            MasqueAvailability.Available -> Unit
+            is MasqueAvailability.Unavailable -> throw MasqueException(result.reason)
+        }
+    }
+
+    private data class ActiveProcess(
+        val process: Process,
+        val workspace: Path,
+        val readyMarker: Path,
+        val port: Int,
+    )
+
+    companion object {
+        private const val LOOPBACK = "127.0.0.1"
+        private val CONFIG_KEYS = setOf("profileJson", "transport", "ipv6Enabled")
+        private const val CONFIG_NAME = "config.json"
+        private const val READY_NAME = "ready"
+        private const val REGISTRATION_TIMEOUT_SECONDS = 80L
+        private const val STARTUP_TIMEOUT_MS = 6_000L
+        private const val STOP_GRACE_SECONDS = 1L
+        private const val POLL_INTERVAL_MS = 100L
+        private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+        private val PRIVATE_DIRECTORY_PERMISSIONS = PosixFilePermissions.asFileAttribute(
+            setOf(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.OWNER_EXECUTE,
+            ),
+        )
+        private val PRIVATE_FILE_PERMISSIONS = PosixFilePermissions.asFileAttribute(
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+        )
+    }
+}
+
+sealed interface MasqueAvailability {
+    data object Available : MasqueAvailability
+    data class Unavailable(val reason: String) : MasqueAvailability
+}
+
+data class MasqueSocksSession(
+    val host: String,
+    val port: Int,
+    val transport: MasqueTransport,
+)
+
+enum class MasqueTransport { AUTO, H3, H2 }
+
+class MasqueException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** Credentials are intentionally never included in toString output. */
+class MasqueProfile private constructor(internal val json: String) {
+    override fun toString(): String = "MasqueProfile(***)"
+
+    fun exportJson(): String = json
+
+    internal fun hasIpv6Endpoint(transport: MasqueTransport): Boolean {
+        val key = if (transport == MasqueTransport.H2) "endpoint_h2_v6" else "endpoint_v6"
+        return JSONObject(json).optString(key).isNotBlank()
+    }
+
+    companion object {
+        private const val MAX_BYTES = 64 * 1024
+        private val REQUIRED = setOf(
+            "private_key",
+            "endpoint_pub_key",
+            "endpoint_v4",
+            "ipv4",
+            "ipv6",
+            "id",
+            "access_token",
+        )
+        private val OPTIONAL = setOf("endpoint_v6", "endpoint_h2_v4", "endpoint_h2_v6")
+        private val IPV6_CHARS = Regex("[0-9a-fA-F:.]+")
+
+        fun parse(json: String): MasqueProfile {
+            require(json.toByteArray(Charsets.UTF_8).size in 1..MAX_BYTES) { "Invalid MASQUE profile size" }
+            val fields = try {
+                JSONObject(json)
+            } catch (_: JSONException) {
+                throw IllegalArgumentException("Invalid MASQUE profile JSON")
+            }
+            require(REQUIRED.all { fields.opt(it) is String && fields.optString(it).isNotBlank() }) {
+                "Incomplete MASQUE profile"
+            }
+            require(fields.keys().asSequence().all { it in REQUIRED || it in OPTIONAL }) {
+                "Unknown MASQUE profile fields"
+            }
+            require(OPTIONAL.all { !fields.has(it) || fields.opt(it) is String }) {
+                "Invalid MASQUE endpoint type"
+            }
+            require(isIpv4(fields.getString("endpoint_v4")) && isIpv4(fields.getString("ipv4"))) {
+                "Invalid MASQUE IPv4 address"
+            }
+            require(isIpv6(fields.getString("ipv6"))) { "Invalid MASQUE IPv6 address" }
+            require(fields.optString("endpoint_h2_v4").let { it.isEmpty() || isIpv4(it) }) {
+                "Invalid MASQUE HTTP/2 endpoint"
+            }
+            require(listOf("endpoint_v6", "endpoint_h2_v6").all { key ->
+                fields.optString(key).let { value -> value.isEmpty() || isIpv6(value) }
+            }) { "Invalid MASQUE IPv6 endpoint" }
+            return MasqueProfile(json)
+        }
+
+        private fun isIpv4(address: String): Boolean {
+            val parts = address.split('.')
+            if (parts.size != 4) return false
+            return parts.all { part ->
+                part.toIntOrNull()?.let { it in 0..255 && it.toString() == part } == true
+            }
+        }
+
+        private fun isIpv6(address: String): Boolean {
+            if (!address.contains(':') || !IPV6_CHARS.matches(address)) return false
+            return try {
+                InetAddress.getByName(address) is Inet6Address
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+}
+
+private fun probeTlsThroughSocks(port: Int): Boolean =
+    try {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+        Socket(proxy).use { socket ->
+            socket.soTimeout = 2_000
+            socket.connect(InetSocketAddress("1.1.1.1", 443), 2_000)
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            (factory.createSocket(socket, "1.1.1.1", 443, true) as SSLSocket).use { tls ->
+                tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+                tls.soTimeout = 2_000
+                tls.startHandshake()
+            }
+        }
+        true
+    } catch (_: IOException) {
+        false
+    }
