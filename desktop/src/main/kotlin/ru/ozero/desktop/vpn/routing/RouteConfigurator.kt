@@ -22,15 +22,22 @@ data class RoutePlan(
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
-        require(tunnelRoutes.isNotEmpty()) { "At least one tunnel route is required" }
-        require(bypassRoutes.isNotEmpty()) { "At least one upstream bypass route is required" }
+        require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
+        require(tunnelRoutes.size in 1..MAX_PLAN_ENTRIES) { "Tunnel route count is outside the supported limit" }
+        require(bypassRoutes.size in 1..MAX_PLAN_ENTRIES) { "Bypass route count is outside the supported limit" }
         addresses.forEach(::addressPrefix)
         tunnelRoutes.forEach(::network)
-        bypassRoutes.forEach(::network)
+        bypassRoutes.forEach { route ->
+            val bypass = network(route)
+            require(bypass.prefix.substringAfterLast('/').toInt() == bypass.address.prefixBits) {
+                "Upstream bypass routes must be exact endpoint host routes (/32 or /128)"
+            }
+        }
     }
 
     companion object {
         const val CURRENT_VERSION = 1
+        const val MAX_PLAN_ENTRIES = 256
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }

@@ -4,11 +4,7 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class HevSocksUdpMode(val yamlValue: String) {
@@ -26,8 +22,8 @@ data class HevSocksTunnelConfig(
     val startupGraceMillis: Long = 250,
 ) {
     init {
-        require(interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}"))) {
-            "Tunnel interface name must be 1 to 15 ASCII letters, digits, '.', '_' or '-'"
+        require(interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "Tunnel interface name must use the reserved Ozero prefix and contain at most 14 safe characters"
         }
         require(mtu in 576..9000) { "Tunnel MTU must be between 576 and 9000" }
         require(isIpv4Literal(ipv4Address)) { "HEV tunnel IPv4 address must be a numeric IPv4 address" }
@@ -36,195 +32,117 @@ data class HevSocksTunnelConfig(
         }
         require(
             wintunRingCapacityBytes in 131_072L..67_108_864L &&
-                wintunRingCapacityBytes and (wintunRingCapacityBytes - 1L) == 0L
+                (wintunRingCapacityBytes and (wintunRingCapacityBytes - 1L)) == 0L
         ) { "Wintun ring capacity must be a power of two from 131072 to 67108864 bytes" }
         require(startupGraceMillis in 0L..5_000L) { "Startup grace must be between 0 and 5000 ms" }
     }
 }
 
-data class SocksEndpoint(val host: String, val port: Int) {
+data class SocksEndpoint internal constructor(val host: String, val port: Int) {
     init {
-        require(host.isNotBlank())
+        require(host == "::1" || (isIpv4Literal(host) && host.substringBefore('.') == "127")) {
+            "SOCKS endpoint must be a local loopback address"
+        }
         require(port in 1..65_535)
     }
 }
 
-data class HevProcessInvocation(
-    val executable: Path,
-    val configFile: Path,
-    val workingDirectory: Path,
-    val outputLogFile: Path,
-)
+data class HevPrivilegedStartRequest internal constructor(
+    val runtime: HevRuntimeIdentity,
+    val proxyEndpoint: SocksEndpoint,
+    val tunnel: HevSocksTunnelConfig,
+    val socketMark: Int?,
+) {
+    init {
+        require(runtime.version == "2.20.0")
+        require(runtime.executableSha256.matches(Regex("[a-f0-9]{64}")))
+        require(runtime.wintunDllSha256 == null || runtime.wintunDllSha256.matches(Regex("[a-f0-9]{64}")))
+        require(socketMark == (if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) 438 else null))
+        require((runtime.platform == HevRuntimePlatform.WINDOWS_X86_64) == (runtime.wintunDllSha256 != null))
+    }
+}
 
-fun interface HevPrivilegedRunner {
-    fun start(invocation: HevProcessInvocation): Process
+interface HevProcessHandle : AutoCloseable {
+    val onExit: CompletionStage<Int>
+    fun isAlive(): Boolean
+    fun awaitExit(timeoutMillis: Long): Boolean
+    fun exitCodeOrNull(): Int?
+    override fun close()
+}
+
+fun interface HevPrivilegedProvider {
+    fun start(request: HevPrivilegedStartRequest): HevProcessHandle
 }
 
 class HevSocksTunnel private constructor(
     val config: HevSocksTunnelConfig,
     val proxyEndpoint: SocksEndpoint,
     val socketMark: Int?,
-    val logFile: Path,
-    private val process: Process,
+    private val process: HevProcessHandle,
     private val proxySession: ProxyEngineSession,
-    private val sessionDirectory: Path,
 ) : AutoCloseable {
     private val closing = AtomicBoolean(false)
-    private val resourcesReleased = AtomicBoolean(false)
+    private val proxyReleased = AtomicBoolean(false)
 
     val interfaceName: String get() = config.interfaceName
-    val processExit = process.onExit()
+    val processExit: CompletionStage<Int> get() = process.onExit
 
     init {
-        processExit.thenRun { releaseOwnedResources() }
+        process.onExit.whenComplete { _, _ -> releaseProxySession() }
     }
 
-    fun isProcessAlive(): Boolean = !closing.get() && process.isAlive
+    fun isProcessAlive(): Boolean = process.isAlive()
 
-    fun exitCodeOrNull(): Int? = if (process.isAlive) null else process.exitValue()
+    fun exitCodeOrNull(): Int? = process.exitCodeOrNull()
 
     override fun close() {
         if (!closing.compareAndSet(false, true)) return
         var failure: Throwable? = null
         try {
-            if (process.isAlive) process.destroy()
-            if (process.isAlive && !process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                process.waitFor(FORCED_STOP_WAIT_SECONDS, TimeUnit.SECONDS)
-            }
-        } catch (interrupted: InterruptedException) {
-            process.destroyForcibly()
-            Thread.currentThread().interrupt()
-            failure = interrupted
+            process.close()
         } catch (stopFailure: Throwable) {
             failure = stopFailure
         }
         try {
-            releaseOwnedResources()
+            releaseProxySession()
         } catch (releaseFailure: Throwable) {
-            if (failure == null) failure = releaseFailure else failure.addSuppressed(releaseFailure)
+            val previous = failure
+            if (previous == null) failure = releaseFailure else previous.addSuppressed(releaseFailure)
         }
         failure?.let { throw it }
     }
 
-    private fun releaseOwnedResources() {
-        if (!resourcesReleased.compareAndSet(false, true)) return
-        var failure: Throwable? = null
-        try {
-            proxySession.close()
-        } catch (closeFailure: Throwable) {
-            failure = closeFailure
-        }
-        try {
-            Files.deleteIfExists(sessionDirectory.resolve(CONFIG_FILE))
-            Files.deleteIfExists(logFile)
-            Files.deleteIfExists(sessionDirectory)
-        } catch (cleanupFailure: Throwable) {
-            if (failure == null) failure = cleanupFailure else failure.addSuppressed(cleanupFailure)
-        }
-        failure?.let { throw it }
+    private fun releaseProxySession() {
+        if (proxyReleased.compareAndSet(false, true)) proxySession.close()
     }
 
     companion object {
-        private const val CONFIG_FILE = "hev.yml"
-        private const val STOP_GRACE_SECONDS = 2L
-        private const val FORCED_STOP_WAIT_SECONDS = 1L
         private const val LINUX_SOCKET_MARK = 438
 
         fun start(
             proxySession: ProxyEngineSession,
+            provider: HevPrivilegedProvider,
             config: HevSocksTunnelConfig = HevSocksTunnelConfig(),
-            privilegedRunner: HevPrivilegedRunner? = null,
         ): HevSocksTunnel {
-            var sessionDirectory: Path? = null
-            var process: Process? = null
+            var process: HevProcessHandle? = null
             try {
                 val endpoint = normalizeLoopbackEndpoint(proxySession)
-                val linux = isLinux()
-                require(!linux || privilegedRunner != null) {
-                    "Linux HEV requires an explicit privileged runner with CAP_NET_ADMIN and /dev/net/tun access"
+                val runtime = HevRuntimeResolver.current()
+                val socketMark = if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) LINUX_SOCKET_MARK else null
+                val request = HevPrivilegedStartRequest(runtime, endpoint, config, socketMark)
+                val started = provider.start(request)
+                process = started
+                if (started.awaitExit(config.startupGraceMillis)) {
+                    throw IOException("Privileged HEV provider exited during startup with code " + started.exitCodeOrNull())
                 }
-                val runtime = HevRuntimeResolver.resolve()
-                sessionDirectory = HevRuntimeResolver.sessionDirectory()
-                val configPath = sessionDirectory.resolve(CONFIG_FILE)
-                val logPath = sessionDirectory.resolve("hev.log")
-                val socketMark = if (linux) LINUX_SOCKET_MARK else null
-
-                Files.writeString(
-                    configPath,
-                    createYaml(config, endpoint, socketMark, runtime.wintunDll != null),
-                    StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE,
-                )
-                HevRuntimeResolver.setPrivateFile(configPath)
-                Files.createFile(logPath)
-                HevRuntimeResolver.setPrivateFile(logPath)
-
-                val invocation = HevProcessInvocation(
-                    executable = runtime.executable,
-                    configFile = configPath,
-                    workingDirectory = runtime.executable.parent,
-                    outputLogFile = logPath,
-                )
-                process = privilegedRunner?.start(invocation) ?: ProcessBuilder(
-                    runtime.executable.toString(),
-                    configPath.toString(),
-                )
-                    .directory(runtime.executable.parent.toFile())
-                    .redirectErrorStream(true)
-                    .redirectOutput(logPath.toFile())
-                    .start()
-                if (process.waitFor(config.startupGraceMillis, TimeUnit.MILLISECONDS)) {
-                    throw IOException("HEV exited during startup with code " + process.exitValue())
-                }
-
-                return HevSocksTunnel(
-                    config = config,
-                    proxyEndpoint = endpoint,
-                    socketMark = socketMark,
-                    logFile = logPath,
-                    process = process,
-                    proxySession = proxySession,
-                    sessionDirectory = sessionDirectory,
-                )
+                if (!started.isAlive()) throw IOException("Privileged HEV provider did not keep HEV running")
+                return HevSocksTunnel(config, endpoint, socketMark, started, proxySession)
             } catch (failure: Throwable) {
-                process?.let { runCatching { if (it.isAlive) it.destroyForcibly() } }
+                process?.let { runCatching { it.close() } }
                 runCatching { proxySession.close() }
-                sessionDirectory?.let { directory ->
-                    runCatching { Files.deleteIfExists(directory.resolve(CONFIG_FILE)) }
-                    runCatching { Files.deleteIfExists(directory.resolve("hev.log")) }
-                    runCatching { Files.deleteIfExists(directory) }
-                }
                 throw failure
             }
         }
-
-        private fun createYaml(
-            config: HevSocksTunnelConfig,
-            endpoint: SocksEndpoint,
-            socketMark: Int?,
-            windows: Boolean,
-        ): String = buildString {
-            appendLine("tunnel:")
-            appendLine("  name: " + yamlQuote(config.interfaceName))
-            appendLine("  mtu: " + config.mtu)
-            appendLine("  ipv4: " + yamlQuote(config.ipv4Address))
-            config.ipv6Address?.let { appendLine("  ipv6: " + yamlQuote(it)) }
-            appendLine()
-            appendLine("socks5:")
-            appendLine("  address: " + yamlQuote(endpoint.host))
-            appendLine("  port: " + endpoint.port)
-            appendLine("  udp: " + yamlQuote(config.udpMode.yamlValue))
-            socketMark?.let { appendLine("  mark: " + it) }
-            if (windows) {
-                appendLine()
-                appendLine("misc:")
-                appendLine("  wintun-ring-capacity: " + config.wintunRingCapacityBytes)
-            }
-        }
-
-        private fun yamlQuote(value: String): String = "'" + value.replace("'", "''") + "'"
 
         private fun normalizeLoopbackEndpoint(session: ProxyEngineSession): SocksEndpoint {
             val host = when {
@@ -233,15 +151,10 @@ class HevSocksTunnel private constructor(
                 isIpv6Literal(session.host) && runCatching {
                     (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
                 }.getOrDefault(false) -> "::1"
-                else -> throw IllegalArgumentException(
-                    "HEV requires a local SOCKS endpoint on 127.0.0.0/8 or ::1"
-                )
+                else -> throw IllegalArgumentException("HEV requires a local SOCKS endpoint on 127.0.0.0/8 or ::1")
             }
             return SocksEndpoint(host, session.port)
         }
-
-        private fun isLinux(): Boolean =
-            System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     }
 }
 
