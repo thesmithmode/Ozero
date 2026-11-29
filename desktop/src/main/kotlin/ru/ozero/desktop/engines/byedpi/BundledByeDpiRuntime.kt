@@ -33,6 +33,9 @@ class BundledByeDpiRuntime(
     val licenseFile: Path
         get() = workspace.licenseFile
 
+    /** Reports whether this runtime can safely be used by the desktop full-tunnel engine. */
+    fun availability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+
     init {
         val extracted = RuntimeWorkspace.extract(classLoader)
         try {
@@ -56,6 +59,12 @@ class BundledByeDpiRuntime(
     }
 
     fun state(): ByeDpiDesktopEngine.State = engine.state()
+
+    companion object {
+        /** Allows a registry to inspect support before extracting the bundled executable. */
+        @JvmStatic
+        fun currentAvailability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+    }
 
     /** Stops the proxy before deleting the extracted executable and license. */
     @Synchronized

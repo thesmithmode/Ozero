@@ -49,9 +49,18 @@ class ByeDpiDesktopEngine(
 
     fun state(): State = currentState
 
+    /** Reports the capabilities available to the desktop VPN engine registry. */
+    fun availability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+
     /** Call off the UI thread; startup waits for a SOCKS5 handshake or the bounded timeout. */
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
+        val capabilities = availability()
+        if (!capabilities.availableForFullTunnel) {
+            currentState = State.Failed(capabilities.reason)
+            throw IllegalStateException(capabilities.reason)
+        }
+
         val config = parseConfig(configJson)
         ensureRuntimeAvailable()
         check(activeProcess?.isAlive != true) { "ByeDPI is already running" }
@@ -355,5 +364,56 @@ class ByeDpiDesktopEngine(
         val SOCKS5_NO_AUTH_GREETING = byteArrayOf(0x05, 0x01, 0x00)
         val CONFIG_KEYS = setOf("args", "socksPort", "hostsMode", "hosts")
         const val DEFAULT_ARGUMENTS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
+    }
+}
+
+/** Runtime and routing support advertised for the desktop full-tunnel integration. */
+data class ByeDpiDesktopCapabilities(
+    val runtimePlatformSupported: Boolean,
+    val localSocksSupported: Boolean,
+    val fullTunnelRoutingSupported: Boolean,
+    val reason: String,
+) {
+    val availableForFullTunnel: Boolean
+        get() = runtimePlatformSupported && localSocksSupported && fullTunnelRoutingSupported
+}
+
+/** Central capability gate shared by the adapter and bundled-runtime registry entry. */
+object ByeDpiDesktopSupport {
+    fun currentCapabilities(): ByeDpiDesktopCapabilities {
+        val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        val architecture = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+        val linux = osName.contains("linux")
+        val windows = osName.contains("windows")
+        val supportedArchitecture = architecture == "x86_64" || architecture == "amd64"
+
+        if (!linux && !windows) {
+            return ByeDpiDesktopCapabilities(
+                runtimePlatformSupported = false,
+                localSocksSupported = false,
+                fullTunnelRoutingSupported = false,
+                reason = "ByeDPI desktop runtime supports Linux and Windows only",
+            )
+        }
+        if (!supportedArchitecture) {
+            return ByeDpiDesktopCapabilities(
+                runtimePlatformSupported = false,
+                localSocksSupported = false,
+                fullTunnelRoutingSupported = false,
+                reason = "ByeDPI desktop runtime supports x86_64 only",
+            )
+        }
+
+        val reason = if (linux) {
+            "ByeDPI full-tunnel use is unavailable on Linux until CIADPI outbound sockets receive an underlay mark"
+        } else {
+            "ByeDPI full-tunnel use is unavailable on Windows until CIADPI outbound sockets receive process-specific WFP routing"
+        }
+        return ByeDpiDesktopCapabilities(
+            runtimePlatformSupported = true,
+            localSocksSupported = true,
+            fullTunnelRoutingSupported = false,
+            reason = reason,
+        )
     }
 }
