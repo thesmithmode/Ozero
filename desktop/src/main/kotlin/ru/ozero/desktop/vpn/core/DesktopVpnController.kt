@@ -27,6 +27,7 @@ class DesktopVpnController(
     private val lock = Any()
     private var generation = 0L
     private var activeSession: ActiveSession? = null
+    private var pendingCleanup = mutableListOf<AutoCloseable>()
 
     @Volatile
     var state: State = State.STOPPED
@@ -83,7 +84,7 @@ class DesktopVpnController(
         } catch (startFailure: Throwable) {
             if (activeSession?.generation == sessionGeneration) activeSession = null
             generation++
-            closeAfterFailure(routeLease, tunnel, proxySession, startFailure)
+            pendingCleanup += closeAfterFailure(routeLease, tunnel, proxySession, startFailure)
             state = State.FAILED
             failure = startFailure
             throw startFailure
@@ -115,8 +116,8 @@ class DesktopVpnController(
                 "HEV process exited unexpectedly with code $exitCode"
             )
             // Keep the route lease until an explicit Stop or reconnect. This keeps
-            // traffic fail-closed after the tunnel process disappears.
-            closeResource(session.tunnel, processFailure)
+            // traffic fail-closed after the tunnel process disappears. Keep the
+            // handle reachable too, so Stop can clean up a stale privileged lease.
             failure = processFailure
             state = State.FAILED
         }
@@ -126,31 +127,46 @@ class DesktopVpnController(
         generation++
         val session = activeSession
         failure = null
-        if (session == null) {
+        if (session == null && pendingCleanup.isEmpty()) {
             state = State.STOPPED
             return null
         }
 
         state = State.STOPPING
         var stopFailure: Throwable? = null
-        try {
-            session.routeLease.close()
-        } catch (error: Throwable) {
-            stopFailure = error
-        }
-        try {
-            session.tunnel.close()
-        } catch (error: Throwable) {
-            val previous = stopFailure
-            if (previous == null) stopFailure = error else previous.addSuppressed(error)
+        if (session != null) {
+            try {
+                session.routeLease.close()
+            } catch (error: Throwable) {
+                stopFailure = error
+            }
+            try {
+                session.tunnel.close()
+            } catch (error: Throwable) {
+                val previous = stopFailure
+                if (previous == null) stopFailure = error else previous.addSuppressed(error)
+            }
         }
 
-        if (stopFailure == null) {
+        val stillPending = mutableListOf<AutoCloseable>()
+        val cleanupCause = stopFailure ?: IllegalStateException("Could not retry failed desktop VPN cleanup")
+        pendingCleanup.forEach { resource ->
+            try {
+                resource.close()
+            } catch (error: Throwable) {
+                stillPending += resource
+                if (error !== cleanupCause) cleanupCause.addSuppressed(error)
+                if (stopFailure == null) stopFailure = cleanupCause
+            }
+        }
+        pendingCleanup = stillPending
+
+        if (stopFailure == null && pendingCleanup.isEmpty()) {
             activeSession = null
             state = State.STOPPED
         } else {
             // Keep the lease reachable so another Stop can retry route cleanup.
-            activeSession = session
+            if (session != null) activeSession = session
             state = State.FAILED
             failure = stopFailure
         }
@@ -162,20 +178,24 @@ class DesktopVpnController(
         tunnel: HevSocksTunnel?,
         proxySession: ProxyEngineSession?,
         startFailure: Throwable,
-    ) {
-        routeLease?.let { closeResource(it, startFailure) }
+    ): List<AutoCloseable> {
+        val retry = mutableListOf<AutoCloseable>()
+        routeLease?.let { if (!closeResource(it, startFailure)) retry += it }
         if (tunnel != null) {
-            closeResource(tunnel, startFailure)
+            if (!closeResource(tunnel, startFailure)) retry += tunnel
         } else {
-            proxySession?.let { closeResource(it, startFailure) }
+            proxySession?.let { if (!closeResource(it, startFailure)) retry += it }
         }
+        return retry
     }
 
-    private fun closeResource(resource: AutoCloseable, failure: Throwable) {
+    private fun closeResource(resource: AutoCloseable, failure: Throwable): Boolean {
         try {
             resource.close()
+            return true
         } catch (closeFailure: Throwable) {
             if (closeFailure !== failure) failure.addSuppressed(closeFailure)
+            return false
         }
     }
 }
