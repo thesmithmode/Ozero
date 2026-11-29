@@ -26,7 +26,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import ru.ozero.enginescore.EngineCapabilities
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
@@ -61,8 +60,6 @@ import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -208,6 +205,7 @@ class SingboxEngine @Inject constructor(
     private val lifecycleMutex = Mutex()
     private val lifecycleGeneration = AtomicLong(0)
     private val connectionGeneration = AtomicLong(0)
+    private val localSocksReadiness = SingboxLocalSocksReadiness()
 
     @Volatile
     private var runtimeOwnerId: Long = 0
@@ -682,7 +680,7 @@ class SingboxEngine @Inject constructor(
             clearRuntimeState()
             return ProbeResult.Failure("sing-box runtime is not running")
         }
-        if (!localSocksHandshake(port)) {
+        if (!localSocksReadiness.handshake(port)) {
             clearRuntimeState()
             return ProbeResult.Failure("sing-box SOCKS5 listener is unavailable")
         }
@@ -715,7 +713,7 @@ class SingboxEngine @Inject constructor(
             return EnginePlugin.ReadyResult.Timeout("sing-box runtime is not running")
         }
         val port = activeSocksPort
-        if (!awaitLocalSocksReady(port)) {
+        if (!localSocksReadiness.awaitReady(port)) {
             PersistentLoggers.warn(TAG, "readiness failed generation=$generation stage=socks-not-ready port=$port")
             return EnginePlugin.ReadyResult.Timeout("sing-box SOCKS5 listener is not ready")
         }
@@ -724,37 +722,6 @@ class SingboxEngine @Inject constructor(
                 TAG,
                 "readiness passed generation=$generation port=$port",
             )
-        }
-    }
-
-    private suspend fun awaitLocalSocksReady(port: Int): Boolean {
-        repeat(LOCAL_SOCKS_READY_ATTEMPTS) { attempt ->
-            if (localSocksHandshake(port)) return true
-            if (attempt != LOCAL_SOCKS_READY_ATTEMPTS - 1) delay(LOCAL_SOCKS_READY_RETRY_MS)
-        }
-        return false
-    }
-
-    private suspend fun localSocksHandshake(port: Int): Boolean {
-        if (port <= 0) return false
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                Socket().use { socket ->
-                    socket.soTimeout = LOCAL_SOCKS_IO_TIMEOUT_MS
-                    socket.connect(
-                        InetSocketAddress(LOCAL_SOCKS_HOST, port),
-                        LOCAL_SOCKS_CONNECT_TIMEOUT_MS,
-                    )
-                    socket.getOutputStream().apply {
-                        write(byteArrayOf(0x05, 0x01, 0x00))
-                        flush()
-                    }
-                    val input = socket.getInputStream()
-                    val version = input.read()
-                    val method = input.read()
-                    version == SOCKS5_VERSION && method == SOCKS5_NO_AUTH
-                }
-            }.getOrDefault(false)
         }
     }
 
@@ -1354,13 +1321,6 @@ class SingboxEngine @Inject constructor(
         private const val EXIT_INFO_ATTEMPTS = 8
         private const val EXIT_INFO_RETRY_MS = 250L
         private const val STORAGE_SNAPSHOT_MAX_ATTEMPTS = 8
-        private const val LOCAL_SOCKS_HOST = "127.0.0.1"
-        private const val LOCAL_SOCKS_CONNECT_TIMEOUT_MS = 400
-        private const val LOCAL_SOCKS_IO_TIMEOUT_MS = 400
-        private const val LOCAL_SOCKS_READY_ATTEMPTS = 10
-        private const val LOCAL_SOCKS_READY_RETRY_MS = 100L
-        private const val SOCKS5_VERSION = 0x05
-        private const val SOCKS5_NO_AUTH = 0x00
         private const val MAX_AUTO_SELECT_OUTBOUNDS = 50
         private const val MAX_AUTO_SELECT_BLOB_BYTES = 64 * 1024
         private const val MAX_AUTO_PROFILE_SCAN = 2_000
