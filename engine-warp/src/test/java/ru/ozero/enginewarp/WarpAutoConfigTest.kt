@@ -13,7 +13,7 @@ class WarpAutoConfigTest {
 
     private val sampleConf = """
         [Interface]
-        PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+        PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
         DNS = 1.1.1.1, 2606:4700:4700::1111
         MTU = 1280
@@ -34,7 +34,7 @@ class WarpAutoConfigTest {
 
         assertTrue(result.isSuccess, "expected success, got ${result.exceptionOrNull()?.message}")
         val cfg = result.getOrThrow().config
-        assertEquals("duLmWkD6Pz6fqd+5/Wsh+aDwyaT8w+5ofxDZ3Z3l1c0=", cfg.privateKey)
+        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
         assertEquals(
             "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
             cfg.peerPublicKey,
@@ -224,7 +224,7 @@ class WarpAutoConfigTest {
 
         assertTrue(result.isSuccess, "configBase64 ответ обязан декодироваться")
         val cfg = result.getOrThrow().config
-        assertEquals("duLmWkD6Pz6fqd+5/Wsh+aDwyaT8w+5ofxDZ3Z3l1c0=", cfg.privateKey)
+        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
         assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", cfg.peerPublicKey)
         assertEquals("engage.cloudflareclient.com:4500", cfg.peerEndpoint)
     }
@@ -233,7 +233,7 @@ class WarpAutoConfigTest {
     fun `register парсит AWG параметры когда присутствуют в conf`() = runTest {
         val awgConf = """
             [Interface]
-            PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
             Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
             DNS = 1.1.1.1, 2606:4700:4700::1111
             MTU = 1280
@@ -296,7 +296,7 @@ class WarpAutoConfigTest {
     fun `AWG параметры из configBase64 сохраняются (ТСПУ режет vanilla WARP, AWG обвес обязателен)`() = runTest {
         val awgConf = """
             [Interface]
-            PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
             Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
             Jc = 9
             H1 = 999
@@ -321,7 +321,7 @@ class WarpAutoConfigTest {
         val wgVanilla = sampleConf
         val amWithJunk = """
             [Interface]
-            PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
             Address = 172.16.0.2
             Jc = 5
             H1 = 100
@@ -492,7 +492,7 @@ class WarpAutoConfigTest {
     fun `register парсит amQuick и сохраняет AWG-параметры из конфига`() = runTest {
         val amWithJunk = """
             [Interface]
-            PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
             Address = 172.16.0.2
             Jc = 9
             H1 = 999
@@ -511,7 +511,7 @@ class WarpAutoConfigTest {
         assertEquals(9, cfg.awgParams.junkPacketCount, "amQuick сохраняет AWG для bypass ТСПУ")
         assertEquals(999L, cfg.awgParams.initPacketMagicHeader)
         assertEquals(
-            "duLmWkD6Pz6fqd+5/Wsh+aDwyaT8w+5ofxDZ3Z3l1c0=",
+            "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
             cfg.privateKey,
         )
     }
@@ -584,7 +584,7 @@ class WarpAutoConfigTest {
     fun `register сохраняет rawIni — I1 если присутствует в configBase64 не теряется`() = runTest {
         val confWithI1 = """
             [Interface]
-            PrivateKey = FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc=
+            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
             Address = 172.16.0.2
             Jc = 5
             Jmin = 100

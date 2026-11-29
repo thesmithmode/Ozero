@@ -8,7 +8,7 @@ class WarpConfParserTest {
 
     private val validConf = """
         [Interface]
-        PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
         Address = 172.16.0.2, 2606:4700:110:8439:7020:74f6:eca1:6dab
         DNS = 111.88.96.50, 111.88.96.51, 2a00:ab00:1233:26::50, 2a00:ab00:1233:26::51
         MTU = 1280
@@ -34,7 +34,7 @@ class WarpConfParserTest {
         val result = WarpConfParser.parse(validConf)
         assertTrue(result.isSuccess)
         val cfg = result.getOrThrow()
-        assertEquals("xmPeOeSIU2UTjYFCSzw5Gc+Ks1uxZhanU6iQZKAyFpQ=", cfg.privateKey)
+        assertEquals("BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=", cfg.privateKey)
         assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", cfg.peerPublicKey)
         assertEquals("engage.cloudflareclient.com:4500", cfg.peerEndpoint)
         assertEquals("172.16.0.2/32", cfg.interfaceAddressV4)
