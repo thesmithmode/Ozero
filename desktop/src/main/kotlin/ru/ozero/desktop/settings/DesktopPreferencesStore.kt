@@ -1,0 +1,221 @@
+package ru.ozero.desktop.settings
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Properties
+
+private const val MAX_IDENTIFIER_LENGTH = 128
+private const val MAX_LANGUAGE_TAG_LENGTH = 63
+private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
+
+private fun isIdentifier(value: String): Boolean =
+    value.length <= MAX_IDENTIFIER_LENGTH && IDENTIFIER.matches(value)
+
+private fun isLanguageTag(value: String): Boolean =
+    value.length <= MAX_LANGUAGE_TAG_LENGTH && LANGUAGE_TAG.matches(value)
+
+/**
+ * The complete allowlist of non-secret preferences persisted by the desktop client.
+ * IDs are deliberately opaque, bounded identifiers; this type does not accept profiles or JSON.
+ */
+data class DesktopUserPreferences(
+    val languageTag: String? = null,
+    val lastTabId: String? = null,
+    val lastEngineId: String? = null,
+    val selectedServerId: String? = null,
+    val autoConnect: Boolean = false,
+) {
+    init {
+        require(languageTag == null || isLanguageTag(languageTag)) {
+            "languageTag must be a short BCP 47-style language tag"
+        }
+        require(lastTabId == null || isIdentifier(lastTabId)) { "lastTabId must be a bounded identifier" }
+        require(lastEngineId == null || isIdentifier(lastEngineId)) { "lastEngineId must be a bounded identifier" }
+        require(selectedServerId == null || isIdentifier(selectedServerId)) {
+            "selectedServerId must be a bounded identifier"
+        }
+    }
+}
+
+/**
+ * Stores only [DesktopUserPreferences] in the user's OS config directory.
+ *
+ * Values are plain text preferences and must never contain VPN profiles, imported JSON,
+ * tokens, passwords, or other credentials. Pass stable server IDs, not connection data.
+ * Writes use a same-directory temporary file and require an atomic rename; if the filesystem
+ * cannot provide one, [save] fails while leaving the previous file intact.
+ */
+class DesktopPreferencesStore(
+    file: Path = defaultSettingsFile(),
+) {
+    private val settingsFile = file.toAbsolutePath().normalize()
+    private val directory = settingsFile.parent
+        ?: throw IllegalArgumentException("Settings file must have a parent directory")
+
+    /** Loads known keys only; missing or malformed values fall back to defaults. */
+    @Throws(IOException::class)
+    fun load(): DesktopUserPreferences {
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return DesktopUserPreferences()
+        if (!Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Desktop preferences path is not a regular file")
+        }
+        if (Files.size(settingsFile) > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences file exceeds the size limit")
+        }
+
+        val bytes = Files.newInputStream(settingsFile, LinkOption.NOFOLLOW_LINKS).use {
+            it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
+        }
+        if (bytes.size > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences file exceeds the size limit")
+        }
+
+        val properties = Properties()
+        try {
+            properties.load(ByteArrayInputStream(bytes))
+        } catch (_: IllegalArgumentException) {
+            // A malformed Properties escape should not prevent the desktop app from starting.
+            return DesktopUserPreferences()
+        }
+
+        return DesktopUserPreferences(
+            languageTag = properties.getProperty(KEY_LANGUAGE_TAG)?.takeIf(::isLanguageTag),
+            lastTabId = properties.getProperty(KEY_LAST_TAB_ID)?.takeIf(::isIdentifier),
+            lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf(::isIdentifier),
+            selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf(::isIdentifier),
+            autoConnect = properties.getProperty(KEY_AUTO_CONNECT) == "true",
+        )
+    }
+
+    /** Atomically replaces the preferences file with the allowlisted values in [preferences]. */
+    @Throws(IOException::class)
+    fun save(preferences: DesktopUserPreferences) {
+        Files.createDirectories(directory)
+        setPrivateDirectoryPermissions(directory)
+
+        val properties = Properties().apply {
+            preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
+            preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
+            preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
+            preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
+            setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+        }
+        val contents = ByteArrayOutputStream().also {
+            properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
+        }.toByteArray()
+        if (contents.size > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences file exceeds the size limit")
+        }
+
+        val temporaryFile = createPrivateTempFile(directory)
+        try {
+            FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(contents)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            try {
+                Files.move(
+                    temporaryFile,
+                    settingsFile,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                throw IOException("Filesystem does not support atomic preference replacement", unsupported)
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile)
+        }
+    }
+
+    private fun createPrivateTempFile(parent: Path): Path {
+        return if (supportsPosixPermissions()) {
+            Files.createTempFile(
+                parent,
+                TEMP_FILE_PREFIX,
+                TEMP_FILE_SUFFIX,
+                PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
+            )
+        } else {
+            // On Windows, files inherit the user's profile ACL; POSIX modes are unavailable.
+            Files.createTempFile(parent, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
+        }
+    }
+
+    private fun setPrivateDirectoryPermissions(path: Path) {
+        if (supportsPosixPermissions()) {
+            Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
+        }
+    }
+
+    companion object {
+        private const val KEY_LANGUAGE_TAG = "languageTag"
+        private const val KEY_LAST_TAB_ID = "lastTabId"
+        private const val KEY_LAST_ENGINE_ID = "lastEngineId"
+        private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
+        private const val KEY_AUTO_CONNECT = "autoConnect"
+
+        private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
+        private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
+        private const val TEMP_FILE_SUFFIX = ".tmp"
+        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Roaming"
+
+        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        private val DIRECTORY_PERMISSIONS = setOf(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+
+        private fun supportsPosixPermissions(): Boolean =
+            FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
+        private fun defaultSettingsFile(): Path {
+            val osName = System.getProperty("os.name", "").lowercase()
+            val home = System.getProperty("user.home")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { Paths.get(it).toAbsolutePath().normalize() }
+                ?: throw IllegalStateException("The user home directory is not configured")
+            val configRoot = when {
+                osName.startsWith("windows") -> {
+                    val appData = System.getenv("APPDATA")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { Paths.get(it) }
+                        ?.takeIf { it.isAbsolute }
+                        ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
+                    appData.resolve("Ozero")
+                }
+
+                osName.startsWith("linux") -> {
+                    val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { Paths.get(it) }
+                        ?.takeIf { it.isAbsolute }
+                    (xdgConfigHome ?: home.resolve(".config")).resolve("ozero")
+                }
+
+                else -> throw UnsupportedOperationException(
+                    "Desktop preferences are configured for Windows and Linux only",
+                )
+            }
+            return configRoot.resolve("desktop").resolve(SETTINGS_FILE_NAME)
+        }
+
+        private const val SETTINGS_FILE_NAME = "preferences.properties"
+    }
+}
