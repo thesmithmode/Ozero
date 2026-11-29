@@ -17,6 +17,7 @@ REPOSITORY_ROOT = SCRIPT_DIRECTORY.parents[3]
 MANIFEST_PATH = SCRIPT_DIRECTORY / "manifest.json"
 RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/byedpi"
 USER_AGENT = "Ozero-Desktop-Runtime-Stager"
+MAX_ARCHIVE_SIZE = 32 * 1024 * 1024
 
 
 def fail(message):
@@ -61,13 +62,39 @@ def download(url, destination, expected_size=None):
 
 
 def download_archive(target_name, specification, temporary_directory):
-    archive_path = temporary_directory / specification["archive_name"]
+    archive_name = specification.get("archive_name")
+    if (
+        not isinstance(archive_name, str)
+        or not archive_name
+        or archive_name in {".", ".."}
+        or any(
+            not (character.isascii() and (character.isalnum() or character in "._-"))
+            for character in archive_name
+        )
+    ):
+        fail(f"{target_name} archive name is unsafe.")
+    expected_size = specification.get("archive_size")
+    if (
+        not isinstance(expected_size, int)
+        or isinstance(expected_size, bool)
+        or not 1 <= expected_size <= MAX_ARCHIVE_SIZE
+    ):
+        fail(f"{target_name} archive size is invalid.")
+    expected_digest = specification.get("archive_sha256")
+    if (
+        not isinstance(expected_digest, str)
+        or len(expected_digest) != 64
+        or any(character not in "0123456789abcdef" for character in expected_digest)
+    ):
+        fail(f"{target_name} archive SHA-256 is invalid.")
+
+    archive_path = temporary_directory / archive_name
     byte_count, digest = download(
-        specification["archive_url"], archive_path, specification["archive_size"]
+        specification["archive_url"], archive_path, expected_size
     )
-    if byte_count != specification["archive_size"]:
+    if byte_count != expected_size:
         fail(f"{target_name} archive size mismatch.")
-    if digest != specification["archive_sha256"]:
+    if digest != expected_digest:
         fail(f"{target_name} archive SHA-256 mismatch.")
     return archive_path
 
@@ -75,6 +102,28 @@ def download_archive(target_name, specification, temporary_directory):
 def safe_archive_path(name):
     path = PurePosixPath(name)
     return not path.is_absolute() and ".." not in path.parts and "\\" not in name
+
+
+def ensure_directory_chain(directory):
+    """Create a repository directory chain without following checked-out symlinks."""
+    try:
+        relative = directory.absolute().relative_to(REPOSITORY_ROOT)
+    except ValueError:
+        fail("Runtime output directory is outside the repository.")
+
+    current = REPOSITORY_ROOT
+    for component in relative.parts:
+        current = current / component
+        try:
+            current.mkdir()
+        except FileExistsError:
+            pass
+        try:
+            mode = current.lstat().st_mode
+        except OSError:
+            fail("Could not inspect runtime output directory.")
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+            fail("Runtime output path contains a symlink or non-directory.")
 
 
 def write_runtime(source, output_directory, resource_name, executable, windows=False):
@@ -167,9 +216,7 @@ def stage_target(target_name, specification, manifest, temporary_directory):
 
 
 def publish_resources(staged_resources, target_names, temporary_directory):
-    if RESOURCE_ROOT.is_symlink():
-        fail(f"Refusing to write through symlink runtime directory: {RESOURCE_ROOT}.")
-    RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+    ensure_directory_chain(RESOURCE_ROOT)
     moved_previous = []
     installed = []
     try:
@@ -198,7 +245,7 @@ def publish_resources(staged_resources, target_names, temporary_directory):
 def main():
     manifest = read_manifest()
     target_names = selected_targets(manifest)
-    RESOURCE_ROOT.parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory_chain(RESOURCE_ROOT.parent)
     with tempfile.TemporaryDirectory(
         prefix=".ozero-byedpi-stage-", dir=RESOURCE_ROOT.parent
     ) as temporary_name:
