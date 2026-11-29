@@ -129,13 +129,15 @@ build-tools/upstream-bumps.md
 graphify-out/
 singbox-room/schemas/
 
+# Local brainstorm and session state
+.superpowers/
+
 # Private local files
 .memory/
 .codex/
 .claude/
 .agents/
 .cursor/
-.superpowers/
 .aws/
 CLAUDE.md
 MEMORY.md
