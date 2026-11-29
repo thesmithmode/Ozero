@@ -1,0 +1,168 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * Delegates privileged TUN and route ownership to the versioned, lease-based root helper.
+ * The desktop process never edits routes directly and never invokes a shell.
+ */
+class LinuxRouteConfigurator : RouteConfigurator {
+    override fun activate(plan: RoutePlan): AutoCloseable {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "Linux route configurator can only run on Linux"
+        }
+        require(plan.interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}"))) {
+            "Invalid Linux interface name"
+        }
+        require(plan.fwmark == REQUIRED_FWMARK) {
+            "Linux route plans must use fwmark $REQUIRED_FWMARK"
+        }
+
+        val leaseId = UUID.randomUUID().toString()
+        val helper = NetHelperRunner()
+        try {
+            helper.start(leaseId, plan.toHelperJson())
+            return LinuxRouteLease(leaseId, helper)
+        } catch (failure: Throwable) {
+            runCatching { helper.stop(leaseId) }.onFailure(failure::addSuppressed)
+            if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
+            throw RouteConfigurationException(
+                "Linux route helper could not activate the lease; partial state was asked to roll back",
+                failure,
+            )
+        }
+    }
+
+    private fun RoutePlan.toHelperJson(): String = buildString {
+        append('{')
+        append("\"version\":").append(version).append(',')
+        append("\"interfaceName\":").append(jsonString(interfaceName)).append(',')
+        append("\"addresses\":").append(jsonArray(addresses)).append(',')
+        append("\"mtu\":").append(mtu).append(',')
+        append("\"fwmark\":").append(REQUIRED_FWMARK).append(',')
+        append("\"tunnelRoutes\":").append(jsonArray(tunnelRoutes)).append(',')
+        append("\"bypassRoutes\":").append(jsonArray(bypassRoutes))
+        append('}')
+    }
+
+    private fun jsonArray(values: List<String>): String =
+        values.joinToString(prefix = "[", postfix = "]", separator = ",") { jsonString(it) }
+
+    private fun jsonString(value: String): String = buildString(value.length + 2) {
+        append('"')
+        value.forEach { char ->
+            when (char) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (char.code < 0x20) append("\\u%04x".format(char.code)) else append(char)
+            }
+        }
+        append('"')
+    }
+
+    private class LinuxRouteLease(
+        private val leaseId: String,
+        private val helper: NetHelperRunner,
+    ) : AutoCloseable {
+        private var closed = false
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            helper.stop(leaseId)
+            closed = true
+        }
+    }
+
+    private class NetHelperRunner {
+        fun start(leaseId: String, jsonPlan: String) {
+            run(listOf("start", leaseId), jsonPlan)
+        }
+
+        fun stop(leaseId: String) {
+            run(listOf("stop", leaseId), null)
+        }
+
+        private fun run(arguments: List<String>, stdin: String?) {
+            val process = try {
+                ProcessBuilder(PKEXEC, HELPER, *arguments.toTypedArray())
+                    .redirectErrorStream(true)
+                    .start()
+            } catch (failure: IOException) {
+                throw RouteConfigurationException(
+                    "Could not start pkexec Linux network helper; install the ozero-net-helper package",
+                    failure,
+                )
+            }
+
+            val outputFuture = CompletableFuture.supplyAsync {
+                process.inputStream.reader(StandardCharsets.UTF_8).use(::readBoundedOutput)
+            }
+
+            try {
+                if (stdin != null) {
+                    process.outputStream.writer(StandardCharsets.UTF_8).use { writer ->
+                        writer.write(stdin)
+                        writer.write('\n'.code)
+                    }
+                } else {
+                    process.outputStream.close()
+                }
+                if (!process.waitFor(COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS)) {
+                    process.destroy()
+                    if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+                    throw RouteConfigurationException("Linux network helper timed out")
+                }
+            } catch (failure: InterruptedException) {
+                process.destroyForcibly()
+                Thread.currentThread().interrupt()
+                throw RouteConfigurationException("Linux network helper was interrupted", failure)
+            } catch (failure: IOException) {
+                process.destroyForcibly()
+                throw RouteConfigurationException("Could not send the route plan to the Linux network helper", failure)
+            }
+
+            val output = runCatching { outputFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("")
+            if (process.exitValue() != 0) {
+                val detail = output.trim().take(MAX_ERROR_CHARS)
+                throw RouteConfigurationException(
+                    "Linux network helper exited with status ${process.exitValue()}" +
+                        if (detail.isEmpty()) "" else ": $detail",
+                )
+            }
+        }
+
+        private fun readBoundedOutput(reader: java.io.Reader): String {
+            val retained = StringBuilder()
+            val buffer = CharArray(1024)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                val remaining = MAX_ERROR_CHARS - retained.length
+                if (remaining > 0) retained.append(buffer, 0, minOf(count, remaining))
+            }
+            return retained.toString()
+        }
+
+        companion object {
+            private const val PKEXEC = "/usr/bin/pkexec"
+            private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
+            private const val MAX_ERROR_CHARS = 4096
+            private val COMMAND_TIMEOUT = Duration.ofSeconds(60)
+        }
+    }
+
+    private companion object {
+        const val REQUIRED_FWMARK = 438
+    }
+}

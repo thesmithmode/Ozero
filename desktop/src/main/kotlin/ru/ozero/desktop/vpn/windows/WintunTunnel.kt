@@ -1,0 +1,344 @@
+package ru.ozero.desktop.vpn.windows
+
+import com.sun.jna.Function
+import com.sun.jna.Memory
+import com.sun.jna.NativeLibrary
+import com.sun.jna.Pointer
+import com.sun.jna.WString
+import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.vpn.core.PacketTunnelProvider
+import ru.ozero.desktop.vpn.core.TunnelOptions
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Configuration for a persistent Wintun adapter. The adapter remains installed after close. */
+data class WintunConfig(
+    val adapterName: String = "Ozero",
+    val tunnelType: String = "Ozero VPN",
+    val packetRingCapacity: Long = DEFAULT_PACKET_RING_CAPACITY,
+    /** Requested interface MTU; OS configuration is applied by [WindowsTunnelConfigurator]. */
+    val mtu: Int = TunnelOptions.DEFAULT_MTU,
+) {
+    init {
+        require(adapterName.isNotBlank() && adapterName.length <= 128 && '\u0000' !in adapterName) {
+            "Adapter name must contain 1 to 128 non-NUL characters"
+        }
+        require(tunnelType.isNotBlank() && tunnelType.length <= 128 && '\u0000' !in tunnelType) {
+            "Tunnel type must contain 1 to 128 non-NUL characters"
+        }
+        require(mtu in TunnelOptions.MIN_MTU..TunnelOptions.MAX_MTU) { "MTU is outside the supported range" }
+        require(packetRingCapacity in MIN_PACKET_RING_CAPACITY..MAX_PACKET_RING_CAPACITY) {
+            "Wintun packet ring capacity is outside the supported range"
+        }
+        require(packetRingCapacity and (packetRingCapacity - 1) == 0L) {
+            "Wintun packet ring capacity must be a power of two"
+        }
+    }
+
+    companion object {
+        const val DEFAULT_PACKET_RING_CAPACITY = 0x400000L
+        const val MIN_PACKET_RING_CAPACITY = 0x200000L
+        const val MAX_PACKET_RING_CAPACITY = 0x4000000L
+        const val MAX_IP_PACKET_SIZE = 65_575
+    }
+}
+
+/**
+ * Owns a Wintun adapter and packet session. This is only the OS packet-device boundary:
+ * callers still must configure addresses/routes/DNS and connect a real engine data plane.
+ */
+class WintunTunnel private constructor(
+    private val api: WintunApi,
+    private val adapter: Pointer,
+    private val session: Pointer,
+    val config: WintunConfig,
+) : PacketTunnelDevice {
+    override val name: String get() = config.adapterName
+    private val closed = AtomicBoolean(false)
+    private val apiLock = Any()
+
+    /** Return the next packet without waiting, or null when the receive ring is empty. */
+    override fun readPacket(): ByteArray? = synchronized(apiLock) {
+        checkOpen()
+        api.receive(session)
+    }
+
+    /** Wait for a receive event. Returns false on timeout; true means readPacket may have data. */
+    fun awaitPacket(timeout: Duration): Boolean = synchronized(apiLock) {
+        checkOpen()
+        require(!timeout.isNegative) { "Timeout cannot be negative" }
+        api.awaitPacket(session, timeout.toMillis().coerceAtMost(UINT32_MAX.toLong()).toInt())
+    }
+
+    /** Send one IP packet through the Wintun ring. */
+    override fun writePacket(packet: ByteArray) = synchronized(apiLock) {
+        checkOpen()
+        require(packet.isNotEmpty() && packet.size <= WintunConfig.MAX_IP_PACKET_SIZE) {
+            "Packet size ${packet.size} is outside the IPv4/IPv6 packet range"
+        }
+        api.send(session, packet)
+    }
+
+    override fun close() = synchronized(apiLock) {
+        if (!closed.compareAndSet(false, true)) return@synchronized
+        try {
+            api.endSession(session)
+        } finally {
+            try {
+                api.closeAdapter(adapter)
+            } finally {
+                api.close()
+            }
+        }
+    }
+
+    private fun checkOpen() = check(!closed.get()) { "Wintun session is closed" }
+
+    companion object {
+        private const val UINT32_MAX = 0xFFFF_FFFFL
+
+        /**
+         * Open or create an adapter and start a packet session. Requires a matching, signed
+         * wintun.dll beside the app or at [dllPath]. Adapter creation may require elevation.
+         */
+        fun open(dllPath: Path, config: WintunConfig = WintunConfig()): WintunTunnel {
+            check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                "Wintun is available only on Windows"
+            }
+            require(Files.isRegularFile(dllPath)) {
+                "Wintun runtime not found at $dllPath. Install the signed Wintun runtime for this architecture."
+            }
+
+            val api = WintunApi.load(dllPath)
+            var adapter: Pointer? = null
+            var session: Pointer? = null
+            try {
+                val activeAdapter = api.openAdapter(config.adapterName)
+                    ?: api.createAdapter(config.adapterName, config.tunnelType)
+                    ?: throw api.failure("Unable to open or create Wintun adapter '${config.adapterName}'")
+                adapter = activeAdapter
+                val activeSession = api.startSession(activeAdapter, config.packetRingCapacity)
+                    ?: throw api.failure("Unable to start Wintun packet session")
+                session = activeSession
+                return WintunTunnel(api, activeAdapter, activeSession, config)
+            } catch (failure: Throwable) {
+                session?.let { runCatching { api.endSession(it) } }
+                adapter?.let { runCatching { api.closeAdapter(it) } }
+                api.close()
+                throw failure
+            }
+        }
+    }
+}
+
+/** Applies Windows interface configuration around the Wintun packet device. */
+interface WindowsTunnelConfigurator {
+    /** Apply interface addresses, routes, DNS, and MTU for [options]. */
+    fun configure(options: TunnelOptions)
+
+    /** Restore the interface state changed by [configure]. */
+    fun cleanup(options: TunnelOptions)
+}
+
+/**
+ * Windows provider for the common packet-tunnel API. Wintun itself only supplies packet I/O;
+ * a configurator must apply IP addresses, routes, DNS, and MTU before those settings are used.
+ */
+class WintunTunnelProvider(
+    private val dllPath: Path,
+    private val configurator: WindowsTunnelConfigurator? = null,
+) : PacketTunnelProvider {
+    override fun open(options: TunnelOptions): PacketTunnelDevice {
+        validateNetworkOptions(options)
+        val requiresOsConfiguration =
+            options.mtu != TunnelOptions.DEFAULT_MTU ||
+                options.addresses.isNotEmpty() ||
+                options.routes.isNotEmpty() ||
+                options.dnsServers.isNotEmpty()
+        if (requiresOsConfiguration && configurator == null) {
+            throw WintunException("Wintun packet I/O is available, but MTU/IP/routes/DNS require a WindowsTunnelConfigurator")
+        }
+
+        val tunnel = WintunTunnel.open(
+            dllPath = dllPath,
+            config = WintunConfig(adapterName = options.name, mtu = options.mtu),
+        )
+        try {
+            configurator?.configure(options)
+        } catch (failure: Throwable) {
+            runCatching { configurator?.cleanup(options) }
+            runCatching { tunnel.close() }
+            throw failure
+        }
+        return ConfiguredWindowsTunnel(tunnel, options, configurator)
+    }
+
+    private fun validateNetworkOptions(options: TunnelOptions) {
+        options.addresses.forEach { validateCidr(it, "address") }
+        options.routes.forEach { validateCidr(it, "route") }
+        options.dnsServers.forEach { requireLiteralIp(it, "DNS server") }
+    }
+
+    private fun validateCidr(value: String, label: String) {
+        val pieces = value.split('/')
+        require(pieces.size == 2) { "$label must be in CIDR notation" }
+        val bits = when {
+            isIpv4(pieces[0]) -> 32
+            isIpv6(pieces[0]) -> 128
+            else -> throw IllegalArgumentException("$label must contain a numeric IPv4 or IPv6 address")
+        }
+        val prefix = pieces[1].toIntOrNull()
+        require(prefix != null && prefix in 0..bits) { "$label prefix length must be between 0 and $bits" }
+    }
+
+    private fun requireLiteralIp(value: String, label: String) {
+        require(isIpv4(value) || isIpv6(value)) { "$label must be a numeric IPv4 or IPv6 address" }
+    }
+
+    private fun isIpv4(value: String): Boolean {
+        val parts = value.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.all { it in '0'..'9' } &&
+                (part == "0" || !part.startsWith('0')) && part.toIntOrNull()?.let { it in 0..255 } == true
+        }
+    }
+
+    private fun isIpv6(value: String): Boolean {
+        if (!value.contains(':') || value.contains('%')) return false
+        return runCatching { InetAddress.getByName(value) is Inet6Address }.getOrDefault(false)
+    }
+}
+
+private class ConfiguredWindowsTunnel(
+    private val delegate: WintunTunnel,
+    private val options: TunnelOptions,
+    private val configurator: WindowsTunnelConfigurator?,
+) : PacketTunnelDevice {
+    private val closed = AtomicBoolean(false)
+    override val name: String get() = delegate.name
+
+    override fun readPacket(): ByteArray? = delegate.readPacket()
+    override fun writePacket(packet: ByteArray) = delegate.writePacket(packet)
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            configurator?.cleanup(options)
+        } finally {
+            delegate.close()
+        }
+    }
+}
+
+private class WintunApi private constructor(private val library: NativeLibrary) : AutoCloseable {
+    private val closeAdapterFn = fn("WintunCloseAdapter")
+    private val endSessionFn = fn("WintunEndSession")
+    private val getReadEventFn = fn("WintunGetReadWaitEvent")
+    private val receiveFn = fn("WintunReceivePacket")
+    private val releaseReceiveFn = fn("WintunReleaseReceivePacket")
+    private val allocateSendFn = fn("WintunAllocateSendPacket")
+    private val sendFn = fn("WintunSendPacket")
+    private val startSessionFn = fn("WintunStartSession")
+    private val openAdapterFn = fn("WintunOpenAdapter")
+    private val createAdapterFn = fn("WintunCreateAdapter")
+    private val getLastErrorFn = NativeLibrary.getInstance("kernel32").getFunction("GetLastError", Function.ALT_CONVENTION)
+    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32").getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+
+    fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
+
+    fun createAdapter(name: String, type: String): Pointer? =
+        createAdapterFn.invokePointer(arrayOf(WString(name), WString(type), Pointer.NULL))
+
+    fun startSession(adapter: Pointer, capacity: Long): Pointer? =
+        startSessionFn.invokePointer(arrayOf(adapter, capacity.toInt()))
+
+    fun receive(session: Pointer): ByteArray? {
+        val size = Memory(Int.SIZE_BYTES.toLong())
+        size.clear()
+        val packet = receiveFn.invokePointer(arrayOf(session, size)) ?: run {
+            val error = lastError()
+            if (error == ERROR_NO_MORE_ITEMS) return null
+            throw WintunException("WintunReceivePacket failed (Windows error $error)", error)
+        }
+        try {
+            val packetSize = size.getInt(0).toLong() and 0xFFFF_FFFFL
+            if (packetSize !in 1..WintunConfig.MAX_IP_PACKET_SIZE.toLong()) {
+                throw WintunException("Wintun returned invalid packet size $packetSize")
+            }
+            return ByteArray(packetSize.toInt()).also { packet.read(0, it, 0, it.size) }
+        } finally {
+            releaseReceiveFn.invokeVoid(arrayOf(session, packet))
+        }
+    }
+
+    fun send(session: Pointer, bytes: ByteArray) {
+        val packet = allocateSendFn.invokePointer(arrayOf(session, bytes.size)) ?: run {
+            val error = lastError()
+            throw WintunException("WintunAllocateSendPacket failed (Windows error $error)", error)
+        }
+        packet.write(0, bytes, 0, bytes.size)
+        sendFn.invokeVoid(arrayOf(session, packet))
+    }
+
+    fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean {
+        val event = getReadEventFn.invokePointer(arrayOf(session))
+            ?: throw WintunException("WintunGetReadWaitEvent returned a null event handle")
+        return when (waitForSingleObjectFn.invokeInt(arrayOf(event, timeoutMs))) {
+            WAIT_OBJECT_0 -> true
+            WAIT_TIMEOUT -> false
+            else -> {
+                val error = lastError()
+                throw WintunException("WaitForSingleObject failed (Windows error $error)", error)
+            }
+        }
+    }
+
+    fun endSession(session: Pointer) = endSessionFn.invokeVoid(arrayOf(session))
+    fun closeAdapter(adapter: Pointer) = closeAdapterFn.invokeVoid(arrayOf(adapter))
+
+    fun failure(message: String): WintunException {
+        val error = lastError()
+        val hint = if (error == ERROR_ACCESS_DENIED) "; adapter creation may require Administrator privileges" else ""
+        return WintunException("$message (Windows error $error)$hint", error)
+    }
+
+    private fun lastError(): Int = getLastErrorFn.invokeInt(emptyArray())
+    private fun fn(name: String): Function = try {
+        library.getFunction(name, Function.ALT_CONVENTION)
+    } catch (e: UnsatisfiedLinkError) {
+        throw WintunException("The loaded Wintun DLL does not export $name", cause = e)
+    }
+
+    override fun close() = library.dispose()
+
+    companion object {
+        private const val ERROR_ACCESS_DENIED = 5
+        private const val ERROR_NO_MORE_ITEMS = 259
+        private const val WAIT_OBJECT_0 = 0
+        private const val WAIT_TIMEOUT = 258
+
+        fun load(path: Path): WintunApi {
+            val library = try {
+                NativeLibrary.getInstance(path.toAbsolutePath().toString())
+            } catch (e: UnsatisfiedLinkError) {
+                throw WintunException("Cannot load Wintun runtime at $path; verify DLL signature and x64 architecture", cause = e)
+            }
+            return try {
+                WintunApi(library)
+            } catch (failure: Throwable) {
+                runCatching { library.dispose() }
+                throw failure
+            }
+        }
+    }
+}
+
+class WintunException(
+    message: String,
+    val windowsError: Int? = null,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)

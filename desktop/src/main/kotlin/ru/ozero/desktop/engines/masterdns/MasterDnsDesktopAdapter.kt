@@ -1,0 +1,425 @@
+package ru.ozero.desktop.engines.masterdns
+
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.util.Comparator
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Owns the MasterDnsVPN client subprocess.
+ *
+ * Running means only that the subprocess passed a SOCKS5 CONNECT readiness probe.
+ * The caller still needs to route the desktop TUN through this SOCKS endpoint.
+ */
+class MasterDnsDesktopAdapter(
+    private val executable: Path,
+    private val privateWorkRoot: Path,
+    private val startupTimeoutMillis: Long = 9_000,
+    private val readinessHost: String = "1.1.1.1",
+    private val readinessPort: Int = 443,
+    private val connectTimeoutMillis: Int = 3_000,
+) : DesktopProxyEngine {
+    override val id: String = "masterdns"
+    @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
+    private var process: Process? = null
+    private var runDirectory: Path? = null
+
+    init {
+        require(startupTimeoutMillis > 0)
+        require(readinessHost.isNotBlank())
+        require(readinessPort in PORT_RANGE)
+        require(connectTimeoutMillis > 0)
+    }
+
+    @Synchronized
+    fun state(): MasterDnsDesktopState {
+        val active = process
+        if (currentState is MasterDnsDesktopState.Running && active != null && !active.isAlive) {
+            val exitCode = runCatching { active.exitValue() }.getOrNull()
+            val logFile = (currentState as MasterDnsDesktopState.Running).logFile
+            process = null
+            cleanupFiles()
+            currentState = MasterDnsDesktopState.Failed("MasterDNS exited after readiness (exit=$exitCode)")
+        }
+        return currentState
+    }
+
+    /**
+     * Starts the configured desktop binary and returns its verified SOCKS endpoint.
+     * This is an engine proxy session, not proof that OS traffic is tunneled.
+     */
+    @Synchronized
+    override fun start(configJson: String): ProxyEngineSession {
+        val payload = parseMasterDnsDesktopPayload(configJson)
+        val requested = Path.of(payload.executable).toAbsolutePath().normalize()
+        val configured = executable.toAbsolutePath().normalize()
+        require(requested == configured) { "MasterDNS executable does not match the configured runtime path" }
+        return when (val result = start(MasterDnsDesktopConfig(payload.configToml, payload.resolvers, payload.socksPort))) {
+            is MasterDnsDesktopState.Running -> ProxyEngineSession("127.0.0.1", result.socksPort) { stop() }
+            is MasterDnsDesktopState.Failed -> throw IllegalStateException(result.reason)
+            else -> throw IllegalStateException("MasterDNS did not reach a ready state: $result")
+        }
+    }
+
+    /** The bundled Linux/arm64 executable cannot serve Windows or Linux/x86_64. */
+    fun availability(): MasterDnsDesktopAvailability {
+        if (!Files.isRegularFile(executable)) {
+            return MasterDnsDesktopAvailability.Unavailable("MasterDNS executable not found: $executable")
+        }
+        if (!isWindows() && !Files.isExecutable(executable)) {
+            return MasterDnsDesktopAvailability.Unavailable("MasterDNS executable is not executable: $executable")
+        }
+        return MasterDnsDesktopAvailability.Available(executable)
+    }
+
+    @Synchronized
+    fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
+        stopLocked()
+        if (config.socksPort !in PORT_RANGE) return fail("SOCKS port out of range")
+        if (config.resolvers.any { resolver ->
+                resolver.isBlank() || resolver.any { it.code < 0x20 || it.code == 0x7f }
+            }
+        ) {
+            return fail("Resolver entries must be non-empty single-line values")
+        }
+        val availability = availability()
+        if (availability is MasterDnsDesktopAvailability.Unavailable) return fail(availability.reason)
+
+        currentState = MasterDnsDesktopState.Starting
+        val dir = try {
+            Files.createDirectories(privateWorkRoot)
+            Files.createTempDirectory(privateWorkRoot, "masterdns-").also(::ownerOnlyDirectory)
+        } catch (e: Exception) {
+            return fail("Cannot create private MasterDNS work directory: ${e.message}")
+        }
+        runDirectory = dir
+        val configFile = dir.resolve("client_config.toml")
+        val resolversFile = dir.resolve("client_resolvers.txt")
+        val logFile = dir.resolve("masterdns.log")
+        try {
+            Files.createFile(configFile)
+            Files.createFile(resolversFile)
+            Files.createFile(logFile)
+            ownerOnlyFile(configFile)
+            ownerOnlyFile(resolversFile)
+            ownerOnlyFile(logFile)
+            Files.writeString(configFile, buildToml(config))
+            Files.writeString(
+                resolversFile,
+                if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
+            )
+            process = ProcessBuilder(
+                executable.toAbsolutePath().toString(),
+                "-config", configFile.toAbsolutePath().toString(),
+                "-resolvers", resolversFile.toAbsolutePath().toString(),
+            )
+                .directory(dir.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(logFile.toFile())
+                .start()
+        } catch (e: Exception) {
+            cleanupFiles()
+            return fail("Cannot start MasterDNS subprocess: ${e.message}")
+        }
+
+        val child = process ?: return fail("MasterDNS process was not created")
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
+        while (System.nanoTime() < deadline) {
+            if (!child.isAlive) {
+                val exitCode = runCatching { child.exitValue() }.getOrNull()
+                process = null
+                cleanupFiles()
+                return fail("MasterDNS exited during startup (exit=$exitCode)")
+            }
+            if (socksConnectProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
+                currentState = MasterDnsDesktopState.Running(config.socksPort, logFile)
+                return currentState
+            }
+            try {
+                Thread.sleep(250)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                stopLocked()
+                return fail("Interrupted waiting for MasterDNS readiness")
+            }
+        }
+        stopProcess()
+        cleanupFiles()
+        return fail("MasterDNS SOCKS readiness timed out")
+    }
+
+    @Synchronized
+    fun stop() = stopLocked()
+
+    @Synchronized
+    override fun close() = stopLocked()
+
+    private fun stopLocked() {
+        stopProcess()
+        cleanupFiles()
+        currentState = MasterDnsDesktopState.Idle
+    }
+
+    private fun stopProcess() {
+        val child = process
+        process = null
+        if (child != null && child.isAlive) {
+            runCatching { child.destroy() }
+            val stopped = runCatching { child.waitFor(750, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!stopped && child.isAlive) {
+                runCatching { child.destroyForcibly() }
+                runCatching { child.waitFor(2_000, TimeUnit.MILLISECONDS) }
+            }
+        }
+    }
+
+    private fun cleanupFiles() {
+        val dir = runDirectory ?: return
+        runDirectory = null
+        runCatching {
+            Files.walk(dir).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
+
+    private fun fail(message: String): MasterDnsDesktopState.Failed {
+        return MasterDnsDesktopState.Failed(message).also { currentState = it }
+    }
+
+    private fun buildToml(config: MasterDnsDesktopConfig): String {
+        val preserved = config.configToml.lineSequence()
+            .filterNot { line -> line.substringBefore('=').trim().uppercase(Locale.ROOT) in OVERRIDDEN_KEYS }
+            .joinToString("\n")
+            .trimEnd()
+        return buildString {
+            append(preserved)
+            append("\n\nLISTEN_IP = \"127.0.0.1\"\n")
+            append("LISTEN_PORT = ${config.socksPort}\n")
+            append("LOCAL_DNS_ENABLED = false\n")
+        }
+    }
+
+    private fun ownerOnlyDirectory(path: Path) {
+        runCatching {
+            Files.setPosixFilePermissions(
+                path,
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+            )
+        }
+    }
+
+    private fun ownerOnlyFile(path: Path) {
+        runCatching {
+            Files.setPosixFilePermissions(path, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+        }
+    }
+
+    private fun isWindows(): Boolean = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
+
+    private companion object {
+        val PORT_RANGE = 1..65535
+        val OVERRIDDEN_KEYS = setOf(
+            "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
+            "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
+            "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
+        )
+    }
+}
+
+data class MasterDnsDesktopConfig(
+    val configToml: String,
+    val resolvers: List<String>,
+    val socksPort: Int,
+)
+
+private data class MasterDnsDesktopPayload(
+    val configToml: String,
+    val resolvers: List<String>,
+    val socksPort: Int,
+    val executable: String,
+)
+
+private fun parseMasterDnsDesktopPayload(json: String): MasterDnsDesktopPayload =
+    MasterDnsJsonReader(json).parse()
+
+/** Small strict parser for the four-field desktop adapter contract; avoids a runtime JSON dependency. */
+private class MasterDnsJsonReader(private val input: String) {
+    private var index = 0
+
+    fun parse(): MasterDnsDesktopPayload {
+        whitespace()
+        expect('{')
+        var configToml: String? = null
+        var resolvers: List<String>? = null
+        var socksPort: Int? = null
+        var executable: String? = null
+        val seen = mutableSetOf<String>()
+        whitespace()
+        if (!consume('}')) {
+            while (true) {
+                whitespace()
+                val key = string()
+                require(seen.add(key)) { "Duplicate MasterDNS config field" }
+                whitespace()
+                expect(':')
+                whitespace()
+                when (key) {
+                    "configToml" -> configToml = string()
+                    "resolvers" -> resolvers = stringArray()
+                    "socksPort" -> socksPort = integer()
+                    "executable" -> executable = string()
+                    else -> throw IllegalArgumentException("Unknown MasterDNS config field")
+                }
+                whitespace()
+                if (consume('}')) break
+                expect(',')
+            }
+        }
+        whitespace()
+        require(index == input.length) { "Trailing data in MasterDNS config" }
+        return MasterDnsDesktopPayload(
+            configToml = requireNotNull(configToml) { "Missing configToml" },
+            resolvers = requireNotNull(resolvers) { "Missing resolvers" },
+            socksPort = requireNotNull(socksPort) { "Missing socksPort" },
+            executable = requireNotNull(executable) { "Missing executable" },
+        )
+    }
+
+    private fun stringArray(): List<String> {
+        expect('[')
+        whitespace()
+        if (consume(']')) return emptyList()
+        val values = mutableListOf<String>()
+        while (true) {
+            whitespace()
+            values += string()
+            whitespace()
+            if (consume(']')) return values
+            expect(',')
+        }
+    }
+
+    private fun integer(): Int {
+        val start = index
+        if (peek() == '-') index++
+        val digitsStart = index
+        while (peek()?.isDigit() == true) index++
+        require(index > digitsStart) { "Expected integer in MasterDNS config" }
+        val raw = input.substring(start, index)
+        val digits = raw.removePrefix("-")
+        require(digits == "0" || !digits.startsWith('0')) { "Invalid integer in MasterDNS config" }
+        return raw.toIntOrNull() ?: throw IllegalArgumentException("Invalid integer in MasterDNS config")
+    }
+
+    private fun string(): String {
+        expect('"')
+        return buildString {
+            while (true) {
+                val char = next() ?: throw IllegalArgumentException("Unterminated JSON string")
+                when {
+                    char == '"' -> return@buildString
+                    char == '\\' -> {
+                        val escaped = next() ?: throw IllegalArgumentException("Incomplete JSON escape")
+                        append(
+                            when (escaped) {
+                                '"' -> '"'
+                                '\\' -> '\\'
+                                '/' -> '/'
+                                'b' -> '\b'
+                                'f' -> '\u000C'
+                                'n' -> '\n'
+                                'r' -> '\r'
+                                't' -> '\t'
+                                'u' -> unicodeEscape()
+                                else -> throw IllegalArgumentException("Invalid JSON escape"),
+                            },
+                        )
+                    }
+                    char.code < 0x20 -> throw IllegalArgumentException("Control character in JSON string")
+                    else -> append(char)
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string")
+        }
+    }
+
+    private fun unicodeEscape(): Char {
+        require(index + 4 <= input.length) { "Incomplete JSON unicode escape" }
+        val value = input.substring(index, index + 4).toIntOrNull(16)
+            ?: throw IllegalArgumentException("Invalid JSON unicode escape")
+        index += 4
+        return value.toChar()
+    }
+
+    private fun whitespace() {
+        while (peek() == ' ' || peek() == '\t' || peek() == '\n' || peek() == '\r') index++
+    }
+
+    private fun expect(char: Char) {
+        require(next() == char) { "Invalid MasterDNS config JSON" }
+    }
+
+    private fun consume(char: Char): Boolean {
+        if (peek() != char) return false
+        index++
+        return true
+    }
+
+    private fun peek(): Char? = input.getOrNull(index)
+
+    private fun next(): Char? = input.getOrNull(index++)
+}
+
+sealed interface MasterDnsDesktopAvailability {
+    data class Available(val executable: Path) : MasterDnsDesktopAvailability
+    data class Unavailable(val reason: String) : MasterDnsDesktopAvailability
+}
+
+sealed interface MasterDnsDesktopState {
+    data object Idle : MasterDnsDesktopState
+    data object Starting : MasterDnsDesktopState
+    data class Running(val socksPort: Int, val logFile: Path) : MasterDnsDesktopState
+    data class Failed(val reason: String) : MasterDnsDesktopState
+}
+
+private fun socksConnectProbe(
+    host: String,
+    port: Int,
+    targetHost: String,
+    targetPort: Int,
+    timeoutMillis: Int,
+): Boolean = runCatching {
+    require(port in 1..65535 && targetPort in 1..65535 && timeoutMillis > 0)
+    val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
+    require(hostBytes.isNotEmpty() && hostBytes.size <= 255)
+    Socket().use { socket ->
+        socket.soTimeout = timeoutMillis
+        socket.connect(InetSocketAddress(host, port), timeoutMillis)
+        val input = socket.getInputStream()
+        val output = socket.getOutputStream()
+        output.write(byteArrayOf(0x05, 0x01, 0x00))
+        output.flush()
+        if (input.read() != 0x05 || input.read() != 0x00) return false
+        output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, hostBytes.size.toByte()))
+        output.write(hostBytes)
+        output.write(byteArrayOf((targetPort ushr 8).toByte(), targetPort.toByte()))
+        output.flush()
+        if (input.read() != 0x05 || input.read() != 0x00) return false
+        input.read()
+        val length = when (input.read()) {
+            0x01 -> 4
+            0x03 -> input.read().takeIf { it >= 0 } ?: return false
+            0x04 -> 16
+            else -> return false
+        }
+        repeat(length + 2) { if (input.read() < 0) return false }
+        true
+    }
+}.getOrDefault(false)

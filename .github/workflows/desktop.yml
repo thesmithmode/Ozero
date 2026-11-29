@@ -19,6 +19,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,6 +29,43 @@ jobs:
           cache: gradle
       - name: Install Debian packaging tools
         run: sudo apt-get update && sudo apt-get install -y fakeroot
+      - name: Verify and stage HEV Linux runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-linux-x86_64'
+          expected='e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528'
+          archive="$RUNNER_TEMP/hev-socks5-tunnel-linux-x86_64"
+          destination='desktop/src/main/resources/native/linux-x86_64'
+          mkdir -p "$destination"
+          curl --fail --location --retry 3 --output "$archive" "$url"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum --check --status
+          install -m 0755 "$archive" "$destination/hev-socks5-tunnel"
+          cat > "$destination/HEV-LICENSE.txt" <<'LICENSE'
+          Copyright (c) 2022 hev
+
+          Permission is hereby granted, free of charge, to any person obtaining a copy of
+          this software and associated documentation files (the "Software"), to deal in
+          the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+          of the Software, and to permit persons to whom the Software is furnished to do
+          so, subject to the following conditions:
+
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          LICENSE
+      - name: Stage verified usque Linux runtime
+        run: bash desktop/scripts/native/masque/stage-linux.sh
+      - name: Stage verified sing-box Linux runtime
+        run: python desktop/scripts/native/singbox/stage.py --target linux-x86_64
       - name: Build Debian package
         run: ./gradlew -p desktop packageDistributionForCurrentOS
       - uses: actions/upload-artifact@v4
@@ -38,11 +78,73 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Verify and stage HEV Windows runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-win-x64.zip'
+          $expectedHash = '34fb2bef8000c2c6f948694caeaaf90ee0c307a124e8e436485953804b06c99d'
+          $zipPath = Join-Path $env:RUNNER_TEMP 'hev-socks5-tunnel-win-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zipPath
+          $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+          if ($actualHash -cne $expectedHash) { throw 'HEV Windows archive SHA-256 mismatch.' }
+
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $actualEntries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') } | Sort-Object)
+            $expectedEntries = @('hev-socks5-tunnel\hev-socks5-tunnel.exe', 'hev-socks5-tunnel\wintun.dll' | Sort-Object)
+            if (Compare-Object -ReferenceObject $expectedEntries -DifferenceObject $actualEntries) {
+              throw 'Unexpected files in HEV Windows archive.'
+            }
+
+            $destination = 'desktop/src/main/resources/native/windows-x86_64'
+            New-Item -ItemType Directory -Force -Path $destination | Out-Null
+            $exeEntry = $archive.GetEntry('hev-socks5-tunnel\hev-socks5-tunnel.exe')
+            $wintunEntry = $archive.GetEntry('hev-socks5-tunnel\wintun.dll')
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($exeEntry, (Join-Path $destination 'hev-socks5-tunnel.exe'), $true)
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($wintunEntry, (Join-Path $destination 'wintun.dll'), $true)
+          }
+          finally {
+            $archive.Dispose()
+          }
+
+          @'
+          Copyright (c) 2022 hev
+
+          Permission is hereby granted, free of charge, to any person obtaining a copy of
+          this software and associated documentation files (the "Software"), to deal in
+          the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+          of the Software, and to permit persons to whom the Software is furnished to do
+          so, subject to the following conditions:
+
+          The above copyright notice and this permission notice shall be included in all
+          copies or substantial portions of the Software.
+
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+          SOFTWARE.
+          '@ | Set-Content -NoNewline 'desktop/src/main/resources/native/windows-x86_64/HEV-LICENSE.txt'
+      - name: Stage verified usque Windows runtime
+        shell: pwsh
+        run: .\desktop\scripts\native\masque\stage-windows.ps1
+      - name: Stage verified sing-box Windows runtime
+        run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
       - name: Build Windows executable
         run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
       - uses: actions/upload-artifact@v4
