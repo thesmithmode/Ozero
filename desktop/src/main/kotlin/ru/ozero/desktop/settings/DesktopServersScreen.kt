@@ -1,0 +1,201 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.verticalScroll
+import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopServerCatalog
+
+internal data class DesktopGfVpnServerOption(
+    val id: String,
+    val catalogGroup: String,
+) {
+    val label: String get() = "$catalogGroup • $id"
+}
+
+internal fun desktopGfVpnServerOptions(): List<DesktopGfVpnServerOption> =
+    GfVpnDesktopServerCatalog.countries.flatMap { (catalogGroup, serverIds) ->
+        serverIds.map { id -> DesktopGfVpnServerOption(id = id, catalogGroup = catalogGroup) }
+    }
+
+@Composable
+internal fun DesktopServersScreen(
+    modifier: Modifier = Modifier,
+    selectedServerId: String?,
+    savedServerId: String?,
+    preferencesError: String?,
+    onServerSelect: (String) -> Unit,
+    onSaveSelection: () -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    val options = remember { desktopGfVpnServerOptions() }
+    val selected = options.firstOrNull { it.id == selectedServerId }
+    var expanded by remember { mutableStateOf(false) }
+    val selectionSaved = selectedServerId != null && selectedServerId == savedServerId
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DesktopServersInfoCard()
+        preferencesError?.let { DesktopServerMessageCard(it, isError = true) }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = true },
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("Сервер", style = MaterialTheme.typography.labelMedium, color = OzeroDesktopPalette.Text2)
+                Text(
+                    text = selected?.label ?: "Выберите сервер",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = OzeroDesktopPalette.Text,
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = {
+                            onServerSelect(option.id)
+                            expanded = false
+                        },
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Предпросмотр",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = OzeroDesktopPalette.Text2,
+                )
+                Text(
+                    text = selected?.label ?: "Сервер не выбран",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OzeroDesktopPalette.Text,
+                )
+                Text(
+                    text = when {
+                        selected == null -> "Выберите сервер из desktop-каталога."
+                        selectionSaved -> "Выбор сохранён в настройках desktop."
+                        else -> "Нажмите «Сохранить выбор», чтобы записать этот ID в настройки desktop."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+        }
+
+        Button(
+            onClick = onSaveSelection,
+            enabled = selected != null && !selectionSaved,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Text(if (selectionSaved) "Выбор сохранён" else "Сохранить выбор")
+        }
+        OutlinedButton(
+            onClick = onClearSelection,
+            enabled = selectedServerId != null || savedServerId != null,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        ) {
+            Text("Очистить выбор")
+        }
+    }
+}
+
+@Composable
+private fun DesktopServersInfoCard() {
+    val runtimeNote = if (GfVpnDesktopRuntimeSupport.AVAILABLE) {
+        "Этот экран сохраняет выбор сервера, но не запускает подключение."
+    } else {
+        "Desktop runtime gfVPN недоступен: выбор можно сохранить, но он не подключает VPN."
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Каталог серверов gfVPN",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = OzeroDesktopPalette.Aqua,
+            )
+            Text(
+                text = "Показаны идентификаторы из desktop-каталога. Каталог не проверяет доступность узлов в сети.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text2,
+            )
+            Text(
+                text = "$runtimeNote Парный маршрут Entry/Exit на desktop не поддерживается.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopServerMessageCard(message: String, isError: Boolean) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isError) MaterialTheme.colorScheme.error else OzeroDesktopPalette.Text2,
+        )
+    }
+}

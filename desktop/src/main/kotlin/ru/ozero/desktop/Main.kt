@@ -75,11 +75,13 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
+import ru.ozero.desktop.settings.desktopGfVpnServerOptions
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -158,6 +160,12 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
     }
+    val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
+    val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
+        userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
+    }
+    var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
+    var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
 
     val importSingboxProfile = {
         val selectedFile = chooseSingboxProfileFile()
@@ -188,6 +196,36 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
             } catch (_: Exception) {
                 profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
             }
+        }
+    }
+    val saveDesktopServerSelection = {
+        val selectedId = selectedDesktopServerId
+        if (selectedId != null && desktopGfVpnServers.any { it.id == selectedId }) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = GFVPN_ENGINE_ID,
+                selectedServerId = selectedId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                desktopServerSelectionError = null
+            } catch (_: Exception) {
+                desktopServerSelectionError = "Не удалось сохранить выбор сервера в настройках ПК."
+            }
+        }
+    }
+    val clearDesktopServerSelection = {
+        val updatedPreferences = userPreferences.copy(
+            lastEngineId = GFVPN_ENGINE_ID,
+            selectedServerId = null,
+        )
+        try {
+            preferencesStore.save(updatedPreferences)
+            userPreferences = updatedPreferences
+            selectedDesktopServerId = null
+            desktopServerSelectionError = null
+        } catch (_: Exception) {
+            desktopServerSelectionError = "Не удалось очистить выбор сервера в настройках ПК."
         }
     }
     val importWarpProfile = {
@@ -319,16 +357,17 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                             onConnect = { profile?.let(connection::connect) },
                             onDisconnect = connection::disconnect,
                         )
-                        DesktopTab.Servers -> SingboxProfileSettingsScreen(
+                        DesktopTab.Servers -> DesktopServersScreen(
                             modifier = Modifier.weight(1f),
-                            profile = profile,
-                            profileId = profileId,
-                            savedProfileId = savedProfileId,
-                            importError = profileError,
-                            preferencesError = profileSaveError,
-                            connectionSnapshot = connectionSnapshot,
-                            onImport = importSingboxProfile,
-                            onSaveSelection = saveSingboxProfileSelection,
+                            selectedServerId = selectedDesktopServerId,
+                            savedServerId = savedDesktopServerId,
+                            preferencesError = desktopServerSelectionError,
+                            onServerSelect = {
+                                selectedDesktopServerId = it
+                                desktopServerSelectionError = null
+                            },
+                            onSaveSelection = saveDesktopServerSelection,
+                            onClearSelection = clearDesktopServerSelection,
                         )
                         DesktopTab.SplitTunnel -> PlaceholderPage(
                             message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
@@ -708,6 +747,7 @@ private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
 private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
 private const val SINGBOX_ENGINE_ID = "singbox"
+private const val GFVPN_ENGINE_ID = "gfvpn"
 private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
 
 private fun SingboxDesktopProfile.desktopSelectionId(): String {
