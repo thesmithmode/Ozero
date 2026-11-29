@@ -16,11 +16,11 @@ policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
 [[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
-[[ -d "$deb_dir" ]] || fail "Gradle Debian output directory is missing: $deb_dir"
+[[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$hev_source" "$policy_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
-for tool in chmod dpkg-deb find install mktemp python3 touch; do
+for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
 done
 
@@ -42,12 +42,6 @@ PY
 )" || fail "SOURCE_DATE_EPOCH is invalid"
 export SOURCE_DATE_EPOCH="$source_date_epoch"
 
-packages=()
-mapfile -d '' packages < <(find "$deb_dir" -maxdepth 1 -type f -name '*.deb' -print0)
-(( ${#packages[@]} == 1 )) || fail "expected exactly one generated .deb in $deb_dir; found ${#packages[@]}"
-package_file="${packages[0]}"
-[[ -f "$package_file" && ! -L "$package_file" ]] || fail "generated package is not a regular file"
-
 scratch="$(mktemp -d "$RUNNER_TEMP/ozero-deb-repack.XXXXXX")"
 replacement=''
 cleanup() {
@@ -58,10 +52,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
+package_list="$scratch/package-files.list"
+find "$deb_dir" -mindepth 1 -maxdepth 1 -name '*.deb' -print0 > "$package_list" || fail "could not enumerate generated Debian packages in $deb_dir"
+packages=()
+mapfile -d '' packages < "$package_list"
+(( ${#packages[@]} == 1 )) || fail "expected exactly one generated .deb in $deb_dir; found ${#packages[@]}"
+package_file="${packages[0]}"
+[[ -f "$package_file" && ! -L "$package_file" ]] || fail "generated package is not a regular file"
+
 package_root="$scratch/package-root"
 mkdir -p -- "$package_root"
 dpkg-deb --raw-extract "$package_file" "$package_root"
 control_file="$package_root/DEBIAN/control"
+[[ -d "$package_root/DEBIAN" && ! -L "$package_root/DEBIAN" ]] || fail "extracted Debian control directory is missing or is a symlink"
 [[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
 
 python3 - "$control_file" <<'PY'
@@ -78,7 +81,9 @@ except (OSError, UnicodeError) as error:
 records = []
 for line in lines:
     if not line:
-        raise SystemExit("unexpected blank line in Debian control file")
+        # Debian control files may include blank paragraph separators. The
+        # repacked package has one control paragraph, so omit those separators.
+        continue
     if line.startswith((" ", "\t")):
         if not records:
             raise SystemExit("orphan continuation line in Debian control file")
