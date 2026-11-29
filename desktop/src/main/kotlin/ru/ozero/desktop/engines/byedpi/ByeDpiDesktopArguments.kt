@@ -1,100 +1,205 @@
 package ru.ozero.desktop.engines.byedpi
 
+import java.util.Locale
+
 /**
- * Safe tokenization/validation for ByeDPI CLI settings.
+ * Tokenization and allowlist validation for the desktop CIADPI CLI.
  *
- * This code never invokes a shell and does not imply that a desktop ByeDPI runtime is installed.
+ * Arguments are passed directly to [ProcessBuilder], never through a shell. The listener
+ * options, daemon/file options, and options that could make startup print-and-exit are
+ * intentionally excluded; the adapter supplies the loopback listener itself.
  */
 object ByeDpiDesktopArguments {
     private const val MAX_COMMAND_LENGTH = 16_384
+    private const val MAX_TOKEN_COUNT = 256
 
-    private val detachedValueOptions = setOf(
-        "-n", "--fake", "--ttl", "--split", "--disorder",
-        "-a", "-d", "-e", "-f", "-m", "-o", "-p", "-q", "-r", "-s", "-t", "-O", "-R",
+    private enum class ValueKind {
+        SIGNED_INTEGER,
+        NON_NEGATIVE_INTEGER,
+        POSITIVE_INTEGER,
+        POSITION,
+        DOMAIN,
+        AUTO_EVENTS,
+        PROTOCOLS,
+        HTTP_MODIFIERS,
+        INLINE_FAKE_DATA,
+        INLINE_HOSTS,
+        INLINE_IPSET,
+        FAKE_TLS_MODIFIER,
+        PORT_RANGE,
+        ROUND,
+        AUTO_MODE,
+    }
+
+    private data class OptionSpec(
+        val valueKind: ValueKind? = null,
+        val linuxOnly: Boolean = false,
+    )
+
+    private val shortOptions = mapOf(
+        'N' to OptionSpec(),
+        'X' to OptionSpec(),
+        'U' to OptionSpec(),
+        'G' to OptionSpec(),
+        'A' to OptionSpec(ValueKind.AUTO_EVENTS),
+        'F' to OptionSpec(linuxOnly = true),
+        'S' to OptionSpec(linuxOnly = true),
+        'Y' to OptionSpec(linuxOnly = true),
+        'a' to OptionSpec(ValueKind.NON_NEGATIVE_INTEGER),
+        'b' to OptionSpec(ValueKind.POSITIVE_INTEGER),
+        'c' to OptionSpec(ValueKind.POSITIVE_INTEGER),
+        'd' to OptionSpec(ValueKind.POSITION),
+        'e' to OptionSpec(ValueKind.SIGNED_INTEGER),
+        'f' to OptionSpec(ValueKind.POSITION),
+        'g' to OptionSpec(ValueKind.NON_NEGATIVE_INTEGER),
+        'H' to OptionSpec(ValueKind.INLINE_HOSTS),
+        'j' to OptionSpec(ValueKind.INLINE_IPSET),
+        'K' to OptionSpec(ValueKind.PROTOCOLS),
+        'l' to OptionSpec(ValueKind.INLINE_FAKE_DATA),
+        'L' to OptionSpec(ValueKind.AUTO_MODE),
+        'M' to OptionSpec(ValueKind.HTTP_MODIFIERS),
+        'm' to OptionSpec(ValueKind.NON_NEGATIVE_INTEGER),
+        'n' to OptionSpec(ValueKind.DOMAIN),
+        'o' to OptionSpec(ValueKind.POSITION),
+        'q' to OptionSpec(ValueKind.POSITION),
+        'Q' to OptionSpec(ValueKind.FAKE_TLS_MODIFIER),
+        'r' to OptionSpec(ValueKind.POSITION),
+        'R' to OptionSpec(ValueKind.ROUND),
+        's' to OptionSpec(ValueKind.POSITION),
+        't' to OptionSpec(ValueKind.POSITIVE_INTEGER),
+        'u' to OptionSpec(ValueKind.NON_NEGATIVE_INTEGER),
+        'V' to OptionSpec(ValueKind.PORT_RANGE),
+    )
+
+    private val longOptions = mapOf(
+        "no-domain" to shortOptions.getValue('N'),
+        "no-ipv6" to shortOptions.getValue('X'),
+        "no-udp" to shortOptions.getValue('U'),
+        "http-connect" to shortOptions.getValue('G'),
+        "tfo" to shortOptions.getValue('F'),
+        "md5sig" to shortOptions.getValue('S'),
+        "drop-sack" to shortOptions.getValue('Y'),
+        "udp-fake" to shortOptions.getValue('a'),
+        "buf-size" to shortOptions.getValue('b'),
+        "max-conn" to shortOptions.getValue('c'),
+        "disorder" to shortOptions.getValue('d'),
+        "oob-data" to shortOptions.getValue('e'),
+        "fake" to shortOptions.getValue('f'),
+        "def-ttl" to shortOptions.getValue('g'),
+        "hosts" to shortOptions.getValue('H'),
+        "ipset" to shortOptions.getValue('j'),
+        "proto" to shortOptions.getValue('K'),
+        "fake-data" to shortOptions.getValue('l'),
+        "auto-mode" to shortOptions.getValue('L'),
+        "mod-http" to shortOptions.getValue('M'),
+        "tlsminor" to shortOptions.getValue('m'),
+        "fake-sni" to shortOptions.getValue('n'),
+        "oob" to shortOptions.getValue('o'),
+        "disoob" to shortOptions.getValue('q'),
+        "fake-tls-mod" to shortOptions.getValue('Q'),
+        "tlsrec" to shortOptions.getValue('r'),
+        "round" to shortOptions.getValue('R'),
+        "split" to shortOptions.getValue('s'),
+        "ttl" to shortOptions.getValue('t'),
+        "cache-ttl" to shortOptions.getValue('u'),
+        "pf" to shortOptions.getValue('V'),
+        "auto" to shortOptions.getValue('A'),
     )
 
     /**
-     * Returns a validated argument vector, or null when syntax is unsupported/invalid.
-     * The existing UI syntax is whitespace-delimited; shell quoting/expansion is not accepted.
+     * Returns a validated argument vector or null if a token is unsupported or unsafe.
+     * Input is intentionally whitespace-delimited; shell quoting and expansion are not
+     * performed. Quotes are accepted only as literal bytes in an inline `-l:` fake packet.
      */
     fun parse(command: String): List<String>? {
-        if (command.length > MAX_COMMAND_LENGTH || command.any { it == '\u0000' }) return null
+        if (command.length > MAX_COMMAND_LENGTH || command.any(Char::isISOControl)) return null
         val tokens = command.trim().split(Regex("\\s+")).filter(String::isNotBlank)
-        if (tokens.isEmpty()) return null
+        if (tokens.isEmpty() || tokens.size > MAX_TOKEN_COUNT) return null
 
-        var expectedValueFor: String? = null
-        for (token in tokens) {
-            if (token.contains("{") || token.contains("}") || token.contains("\"") || token.contains("'")) {
-                return null
-            }
-            val pending = expectedValueFor
-            if (pending != null) {
-                if (!isValueValid(pending, token)) return null
-                expectedValueFor = null
-                continue
-            }
-
+        val linux = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("linux")
+        val parsed = ArrayList<String>(tokens.size)
+        var index = 0
+        while (index < tokens.size) {
+            val token = tokens[index]
             when {
                 token.startsWith("--") -> {
-                    if (!isLongOptionValid(token)) return null
-                    if (!token.contains("=") && token in detachedValueOptions) {
-                        expectedValueFor = token
+                    val equals = token.indexOf('=')
+                    val name = if (equals >= 0) token.substring(2, equals) else token.substring(2)
+                    val spec = longOptions[name] ?: return null
+                    if (spec.linuxOnly && !linux) return null
+                    val attachedValue = if (equals >= 0) token.substring(equals + 1) else null
+                    if (attachedValue != null) {
+                        if (spec.valueKind == null || !isValueValid(spec.valueKind, attachedValue)) return null
+                        parsed += token
+                    } else if (spec.valueKind != null) {
+                        val value = tokens.getOrNull(index + 1) ?: return null
+                        if (!isValueValid(spec.valueKind, value)) return null
+                        parsed += token
+                        parsed += value
+                        index++
+                    } else {
+                        parsed += token
                     }
                 }
-                token.startsWith("-") -> {
-                    if (!isFlagToken(token)) return null
-                    if (token in detachedValueOptions) expectedValueFor = token
+
+                token.startsWith('-') -> {
+                    if (token.length < 2 || token == "--") return null
+                    val option = token[1]
+                    val spec = shortOptions[option] ?: return null
+                    if (spec.linuxOnly && !linux) return null
+                    val attachedValue = token.substring(2).takeIf(String::isNotEmpty)
+                    if (attachedValue != null) {
+                        if (spec.valueKind == null || !isValueValid(spec.valueKind, attachedValue)) return null
+                        parsed += token
+                    } else if (spec.valueKind != null) {
+                        val value = tokens.getOrNull(index + 1) ?: return null
+                        if (!isValueValid(spec.valueKind, value)) return null
+                        parsed += token
+                        parsed += value
+                        index++
+                    } else {
+                        parsed += token
+                    }
                 }
+
                 else -> return null
             }
+            index++
         }
-        if (expectedValueFor != null) return null
-        return tokens.toList()
+        return parsed
     }
 
-    private fun isValueValid(option: String, token: String): Boolean = when (option) {
-        "-n" -> isDomainValue(token)
-        "--fake" -> token.toIntOrNull() != null
-        "--ttl" -> token.toIntOrNull()?.let { it >= 0 } == true
-        "--split", "--disorder" -> isModifierValue(token) && !token.startsWith("-")
-        "-a", "-d", "-e", "-f", "-m", "-o", "-p", "-q", "-r", "-s", "-t", "-O", "-R" ->
-            isModifierValue(token) && !token.startsWith("-")
-        else -> token.isNotBlank()
+    private fun isValueValid(kind: ValueKind, value: String): Boolean = when (kind) {
+        ValueKind.SIGNED_INTEGER -> value.toIntOrNull()?.let { it in -128..255 } == true
+        ValueKind.NON_NEGATIVE_INTEGER -> value.toIntOrNull()?.let { it >= 0 } == true
+        ValueKind.POSITIVE_INTEGER -> value.toIntOrNull()?.let { it > 0 } == true
+        ValueKind.POSITION -> POSITION.matches(value)
+        ValueKind.ROUND -> ROUND.matches(value)
+        ValueKind.DOMAIN -> isDomain(value)
+        ValueKind.AUTO_EVENTS -> value.isNotEmpty() && value.all { it in "trs,nc" }
+        ValueKind.PROTOCOLS -> value.isNotEmpty() && value.all { it in "thui," }
+        ValueKind.HTTP_MODIFIERS -> value.isNotEmpty() && value.all { it in "hdr," }
+        ValueKind.INLINE_FAKE_DATA -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+            value.drop(1).all { it.code in VISIBLE_ASCII }
+        ValueKind.INLINE_HOSTS -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+            value.drop(1).all { it.isLetterOrDigit() || it in ".- " }
+        ValueKind.INLINE_IPSET -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+            value.drop(1).all { it.isLetterOrDigit() || it in ".,:/ " }
+        ValueKind.FAKE_TLS_MODIFIER -> value == "r"
+        ValueKind.PORT_RANGE -> PORT_RANGE.matches(value)
+        ValueKind.AUTO_MODE -> value.length == 1 && value[0] in '0'..'3'
     }
 
-    private fun isLongOptionValid(token: String): Boolean {
-        val rawName = token.substringBefore('=')
-        if (rawName.length <= 2 || !rawName.drop(2).all { it.isLowerCase() || it.isDigit() || it == '-' }) {
-            return false
-        }
-        if (!token.contains("=")) return true
-        val value = token.substringAfter('=')
-        if (value.isBlank()) return false
-        return if (rawName in detachedValueOptions) isValueValid(rawName, value) else true
-    }
-
-    private fun isFlagToken(token: String): Boolean {
-        if (token.length < 2 || token.any(Char::isWhitespace)) return false
-        if (token == "-K" || token == "-S" || token == "-Y") return true
-        return when (token[1]) {
-            'A' -> token.length > 2 && token.drop(2).all { it in "ntrs,c" }
-            'K' -> token.length > 2 && token.drop(2).all { it in "tuh," }
-            'Q' -> token == "-Qr"
-            'M' -> token.length > 2 && token.drop(2).all { it in "hdr," }
-            'l' -> token.startsWith("-l:")
-            'a', 'd', 'e', 'f', 'm', 'o', 'p', 'q', 'r', 's', 't', 'O', 'R' ->
-                token.length == 2 || token.length > 2 && token.drop(2).all(::isAttachedValueChar)
-            else -> false
+    private fun isDomain(value: String): Boolean {
+        if (value.length !in 1..253 || value.startsWith('.') || value.endsWith('.')) return false
+        return value.split('.').all { label ->
+            label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+                label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
         }
     }
 
-    private fun isDomainValue(token: String): Boolean =
-        token.isNotBlank() && !token.startsWith("-") &&
-            token.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }
-
-    private fun isModifierValue(token: String): Boolean =
-        token.isNotBlank() && token.all(::isAttachedValueChar)
-
-    private fun isAttachedValueChar(ch: Char): Boolean =
-        ch.isLetterOrDigit() || ch == '-' || ch == '+' || ch == ':' || ch == ',' || ch == '.'
+    private val POSITION = Regex("-?[0-9]+(?::[0-9]+:[0-9]+)?(?:\\+[A-Za-z]+)?")
+    private val ROUND = Regex("[0-9]+(?:-[0-9]+)?")
+    private val PORT_RANGE = Regex("[0-9]+(?:-[0-9]+)?")
+    private val VISIBLE_ASCII = 0x21..0x7e
 }
