@@ -90,6 +90,7 @@ class DesktopMasqueAdapter(
      * Serialized engine config shape: {"profileJson":"...","transport":"AUTO|H3|H2","ipv6Enabled":false}.
      * The returned session represents only the local MASQUE SOCKS endpoint, not an OS tunnel.
      */
+    @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
         val config = try {
             JSONObject(configJson)
@@ -106,7 +107,13 @@ class DesktopMasqueAdapter(
             throw IllegalArgumentException("Unsupported MASQUE transport", e)
         }
         val socks = start(config.getString("profileJson"), selectedTransport, config.getBoolean("ipv6Enabled"))
-        return ProxyEngineSession(socks.host, socks.port) { stopIfPort(socks.port) }
+        val child = active?.takeIf { it.port == socks.port }?.process
+            ?: throw IllegalStateException("MASQUE process was not available after startup")
+        return ProxyEngineSession(
+            socks.host,
+            socks.port,
+            onExit = child.onExit().thenApply { it.exitValue() },
+        ) { stopIfPort(socks.port) }
     }
 
     @Synchronized
