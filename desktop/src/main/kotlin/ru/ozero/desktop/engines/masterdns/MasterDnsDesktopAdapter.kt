@@ -24,7 +24,7 @@ class MasterDnsDesktopAdapter(
     private val readinessHost: String = "1.1.1.1",
     private val readinessPort: Int = 443,
     private val connectTimeoutMillis: Int = 3_000,
-) : DesktopProxyEngine {
+) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
     private var process: Process? = null
@@ -338,7 +338,7 @@ private class MasterDnsJsonReader(private val input: String) {
                                 'r' -> '\r'
                                 't' -> '\t'
                                 'u' -> unicodeEscape()
-                                else -> throw IllegalArgumentException("Invalid JSON escape"),
+                                else -> throw IllegalArgumentException("Invalid JSON escape")
                             },
                         )
                     }

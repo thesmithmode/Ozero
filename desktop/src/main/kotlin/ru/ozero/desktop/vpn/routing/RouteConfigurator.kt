@@ -25,10 +25,10 @@ data class RoutePlan(
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
         require(tunnelRoutes.size in 1..MAX_PLAN_ENTRIES) { "Tunnel route count is outside the supported limit" }
         require(bypassRoutes.size in 1..MAX_PLAN_ENTRIES) { "Bypass route count is outside the supported limit" }
-        addresses.forEach(::addressPrefix)
-        tunnelRoutes.forEach(::network)
+        addresses.forEach(RouteInputs::addressPrefix)
+        tunnelRoutes.forEach(RouteInputs::network)
         bypassRoutes.forEach { route ->
-            val bypass = network(route)
+            val bypass = RouteInputs.network(route)
             require(bypass.prefix.substringAfterLast('/').toInt() == bypass.address.prefixBits) {
                 "Upstream bypass routes must be exact endpoint host routes (/32 or /128)"
             }
