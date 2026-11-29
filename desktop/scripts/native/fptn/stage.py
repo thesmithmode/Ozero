@@ -37,7 +37,7 @@ def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None 
         )
     except subprocess.CalledProcessError as failure:
         output = failure.stdout or ""
-        details = "\n".join(output.splitlines()[-40:])
+        details = "\n".join(output.splitlines()[-80:])
         command_name = Path(args[0]).name if args else "unknown command"
         raise RuntimeError(
             f"{command_name} exited with status {failure.returncode}:\n{details}"
@@ -461,6 +461,9 @@ def build(target: str, output: Path) -> None:
                 "fptn/*:build_only_fptn_lib=False",
                 "-o",
                 "fptn/*:with_gui_client=False",
+                "-c",
+                "tools.cmake.cmaketoolchain:generator="
+                + ("Ninja" if target.startswith("linux") else "Visual Studio 18 2026"),
             ],
             env=env,
         )
@@ -490,7 +493,7 @@ def build(target: str, output: Path) -> None:
         else:
             configure += [
                 "-G",
-                "Visual Studio 17 2022",
+                "Visual Studio 18 2026",
                 "-A",
                 "x64",
                 "-DFETCHCONTENT_SOURCE_DIR_WINTUN=" + str(wintun_root),

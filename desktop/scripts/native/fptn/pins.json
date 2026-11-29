@@ -40,6 +40,6 @@
     "note": "Upstream conanfile.py pins package versions; Conan package revisions are resolved by the configured remote."
   },
   "cmake": {
-    "pythonPackageVersion": "3.31.10"
+    "pythonPackageVersion": "4.4.5"
   }
 }
