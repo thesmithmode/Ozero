@@ -44,17 +44,44 @@ enum class UrnetworkDesktopProvideControl { AUTO, ALWAYS }
 
 enum class UrnetworkDesktopProvideNetwork { WIFI, ALL }
 
+enum class UrnetworkDesktopCapabilityState { PREFERENCES_ONLY }
+
 /**
- * The checked-in SDK is Android-only. Keep this explicit until desktop SDK and tunnel support exist.
+ * Desktop capability contract. This package currently models non-secret preferences only:
+ * it has no profile importer and no reproducible host-native runtime/build stage.
  */
 data class UrnetworkDesktopCapability(
-    val available: Boolean,
-    val reason: String? = null,
+    val state: UrnetworkDesktopCapabilityState,
+    val reason: String,
 ) {
+    val preferencesModelAvailable: Boolean
+        get() = true
+
+    val profileImportAvailable: Boolean
+        get() = false
+
+    val runtimeBuildStageAvailable: Boolean
+        get() = false
+
+    val runtimeAvailable: Boolean
+        get() = false
+
+    val canConnect: Boolean
+        get() = false
+
+    override fun toString(): String =
+        "UrnetworkDesktopCapability(state=$state, preferencesModelAvailable=true, " +
+            "profileImportAvailable=false, runtimeBuildStageAvailable=false, " +
+            "runtimeAvailable=false, canConnect=false)"
+
     companion object {
-        val UNSUPPORTED = UrnetworkDesktopCapability(
-            available = false,
-            reason = "URnetwork desktop SDK and desktop tunnel adapter are unavailable",
+        val PREFERENCES_ONLY = UrnetworkDesktopCapability(
+            state = UrnetworkDesktopCapabilityState.PREFERENCES_ONLY,
+            reason = "The SDK cgo module resolves replacement dependencies from sibling paths without immutable commit pins; " +
+                "Go 1.27.4 is declared, but Linux Zig and Windows MinGW toolchains lack exact version/checksum locks. " +
+                "No desktop runtime or profile importer is staged.",
         )
+
+        val UNSUPPORTED = PREFERENCES_ONLY
     }
 }
