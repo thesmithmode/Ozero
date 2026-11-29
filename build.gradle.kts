@@ -29,7 +29,8 @@ allprojects {
     configurations.all {
         resolutionStrategy {
             force("com.squareup:javapoet:1.13.0")
-            force("androidx.core:core-ktx:1.13.1")
+            // The removed AmneziaWG dependency brought Core KTX 1.17.0, which broke Kotlin 2.0.20 K2 FIR.
+            force("androidx.core:core-ktx:${libs.versions.coreKtx.get()}")
             force("org.jetbrains.kotlin:kotlin-stdlib:2.0.20")
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.20")
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.20")
