@@ -1,0 +1,37 @@
+{
+  "version": "2026.11.18.210322-7198b45",
+  "repository": "masterking32/MasterDnsVPN",
+  "release_tag": "v2026.11.18.210322-7198b45",
+  "release_immutable": false,
+  "source_commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502",
+  "source_commit_signature_verified": true,
+  "source_workflow": "https://github.com/masterking32/MasterDnsVPN/blob/7198b45b86c7def2e226e41bcca3eca8ca2ea502/.github/workflows/build-go.yml",
+  "go_version": "1.25.0",
+  "license": {
+    "spdx": "MIT",
+    "url": "https://raw.githubusercontent.com/masterking32/MasterDnsVPN/7198b45b86c7def2e226e41bcca3eca8ca2ea502/LICENSE",
+    "git_blob_sha1": "fc455e364fc553f11c164567b25c5ab18ae486ed"
+  },
+  "targets": {
+    "linux-x86_64": {
+      "goos": "linux",
+      "goarch": "amd64",
+      "archive_name": "MasterDnsVPN_Client_Linux_AMD64.zip",
+      "archive_url": "https://github.com/masterking32/MasterDnsVPN/releases/download/v2026.11.18.210322-7198b45/MasterDnsVPN_Client_Linux_AMD64.zip",
+      "archive_size": 4201115,
+      "archive_sha256": "af45909481dad215eb670e2d3119599c39908b38555004b5f9ef47a2acce64d3",
+      "binary_entry": "MasterDnsVPN_Client_Linux_AMD64_v2026.11.18.210322-7198b45",
+      "resource_name": "masterdnsvpn-client"
+    },
+    "windows-x86_64": {
+      "goos": "windows",
+      "goarch": "amd64",
+      "archive_name": "MasterDnsVPN_Client_Windows_AMD64.zip",
+      "archive_url": "https://github.com/masterking32/MasterDnsVPN/releases/download/v2026.11.18.210322-7198b45/MasterDnsVPN_Client_Windows_AMD64.zip",
+      "archive_size": 4679183,
+      "archive_sha256": "168b6a3f88d49b7bb4856069c95cf2c487637e4123526a616f28e7958ea315ad",
+      "binary_entry": "MasterDnsVPN_Client_Windows_AMD64_v2026.11.18.210322-7198b45.exe",
+      "resource_name": "masterdnsvpn-client.exe"
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "version": "1.30.0",
+  "repository": "Alexey71/opera-proxy",
+  "release_tag": "v1.30.0",
+  "source_commit": "57205a4bf61b55991c35841198cc27ead5ef6962",
+  "license": {
+    "spdx_id": "MIT",
+    "source_path": "engine-opera/LICENSE.upstream",
+    "source_sha256": "bab97e0ea0bc99995fbef26e13b3a26537a277d6405781b30fa0dd948699b86e",
+    "resource_name": "LICENSE"
+  },
+  "targets": {
+    "linux-x86_64": {
+      "asset_name": "opera-proxy.linux-amd64",
+      "asset_url": "https://github.com/Alexey71/opera-proxy/releases/download/v1.30.0/opera-proxy.linux-amd64",
+      "asset_size": 8298656,
+      "asset_sha256": "04a0412c9e3b55be78c483cfd2aaca415a0b77dca09befd7c990da1a28f431a8",
+      "resource_name": "opera-proxy",
+      "executable": true
+    },
+    "windows-x86_64": {
+      "asset_name": "opera-proxy.windows-amd64.exe",
+      "asset_url": "https://github.com/Alexey71/opera-proxy/releases/download/v1.30.0/opera-proxy.windows-amd64.exe",
+      "asset_size": 8533504,
+      "asset_sha256": "890d408b7079b2990acb8d29174ab56a4faa49bba5da7d31dfc792d6efb88056",
+      "resource_name": "opera-proxy.exe",
+      "executable": false
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "version": "0.17.3",
+  "repository": "hufrea/byedpi",
+  "source_commit": "7efde1b1296eaaa187b70e951894dde17527489c",
+  "release_url": "https://github.com/hufrea/byedpi/releases/tag/v0.17.3",
+  "license": {
+    "name": "MIT",
+    "url": "https://raw.githubusercontent.com/hufrea/byedpi/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE",
+    "git_blob_sha1": "342905d38be83e9d540deae14987896826a74858"
+  },
+  "targets": {
+    "linux-x86_64": {
+      "archive_name": "byedpi-17.3-x86_64.tar.gz",
+      "archive_url": "https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-x86_64.tar.gz",
+      "archive_format": "tar.gz",
+      "archive_size": 81074,
+      "archive_sha256": "98f73c32eacb571ebd88d790f6376ed9e70f02d44c1fe862472ecea75cd7117d",
+      "archive_member": "ciadpi-x86_64",
+      "resource_name": "ciadpi",
+      "executable": true
+    },
+    "windows-x86_64": {
+      "archive_name": "byedpi-17.3-x86_64-w64.zip",
+      "archive_url": "https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-x86_64-w64.zip",
+      "archive_format": "zip",
+      "archive_size": 69809,
+      "archive_sha256": "70d2c94147193cb915f9c6eb5144b8d404dacbcfa90bda2383b6b211afafa456",
+      "archive_member": "ciadpi.exe",
+      "resource_name": "ciadpi.exe",
+      "executable": true
+    }
+  }
+}
