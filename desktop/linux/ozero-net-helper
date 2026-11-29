@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 13456)
-Total output lines: 1599
-
 #!/usr/bin/python3
 import contextlib
 import errno
@@ -52,6 +49,7 @@ MAX_PROC_STATUS_BYTES = 16384
 IP_TIMEOUT_SECONDS = 12
 HEV_STARTUP_TIMEOUT_SECONDS = 20
 HEV_STOP_TIMEOUT_SECONDS = 8
+HEV_HEALTH_CHECK_INTERVAL_SECONDS = 1.0
 FAMILIES = (4, 6)
 MISSING_NETWORK_ERRORS = (
     "Cannot find device",
@@ -601,7 +599,410 @@ def run_ip(arguments, allow_missing=False):
         return result.stdout
     detail = result.stderr.decode("utf-8", "replace")
     if allow_missing and any(marker in detail for marker in MISSING_NETWORK_ERRORS):
-        return result.stdou…3456 tokens truncated…P_REQUESTED:
+        return result.stdout
+    raise HelperError("A network operation failed")
+
+
+def query_ip_json(arguments):
+    output = run_ip(["-j", *arguments])
+    try:
+        return json.loads(output.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise HelperError("The network state could not be inspected") from None
+
+
+def lease_files():
+    try:
+        names = os.listdir(STATE_DIRECTORY)
+    except OSError:
+        raise HelperError("The route lease state is unavailable") from None
+    result = []
+    for name in names:
+        if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json", name):
+            result.append(name[:-5])
+    return result
+
+
+def read_state(lease_id):
+    path = state_path(lease_id)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise HelperError("The route lease state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+            or info.st_size > MAX_STATE_BYTES
+        ):
+            raise HelperError("The route lease state is not trusted")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read(MAX_STATE_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    value = parse_json_bytes(data, MAX_STATE_BYTES)
+    return validate_state(value, lease_id)
+
+
+def planned_route_operations(plan):
+    operations = []
+    for family in FAMILIES:
+        operations.append({"kind": "guard_route", "family": family})
+    for route in plan["tunnelRoutes"]:
+        parsed = ipaddress.ip_network(route)
+        operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
+    for route in plan["bypassRoutes"]:
+        parsed = ipaddress.ip_network(route)
+        operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    for family in FAMILIES:
+        operations.append({"kind": "mark_rule", "family": family})
+    for family in FAMILIES:
+        operations.append({"kind": "tunnel_rule", "family": family})
+    return operations
+
+
+def validate_route_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The route lease state is invalid")
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["mode"] != "routes"
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or not isinstance(value["hevUuid"], str)
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The route lease state is invalid")
+    hev_uuid = validate_uuid(value["hevUuid"])
+    if hev_uuid == lease_id:
+        raise HelperError("The route lease state is invalid")
+    plan = validate_routes_request(value["plan"])
+    expected = planned_route_operations(plan)
+    applied = value["applied"]
+    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+        raise HelperError("The route lease state is invalid")
+    if value["phase"] == "active" and applied != expected:
+        raise HelperError("The route lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "hevUuid": hev_uuid,
+        "mode": "routes",
+        "phase": value["phase"],
+        "plan": plan,
+        "applied": applied,
+    }
+
+
+def validate_hev_state(value, lease_id):
+    fields = {
+        "version",
+        "uuid",
+        "uid",
+        "mode",
+        "phase",
+        "interfaceName",
+        "configName",
+        "pid",
+        "startTicks",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The HEV lease state is invalid")
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "hev"
+        or value["phase"] not in {"starting", "active", "failed", "stopping"}
+    ):
+        raise HelperError("The HEV lease state is invalid")
+    interface_name = validate_interface_name(value["interfaceName"])
+    if value["configName"] != "hev-" + lease_id + ".yaml":
+        raise HelperError("The HEV lease state is invalid")
+    pid = value["pid"]
+    start_ticks = value["startTicks"]
+    if pid is not None and (type(pid) is not int or pid <= 1):
+        raise HelperError("The HEV lease state is invalid")
+    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
+        raise HelperError("The HEV lease state is invalid")
+    if (pid is None) != (start_ticks is None):
+        raise HelperError("The HEV lease state is invalid")
+    if value["phase"] in {"active", "failed"} and pid is None:
+        raise HelperError("The HEV lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "hev",
+        "phase": value["phase"],
+        "interfaceName": interface_name,
+        "configName": value["configName"],
+        "pid": pid,
+        "startTicks": start_ticks,
+    }
+
+
+def validate_state(value, lease_id):
+    if not isinstance(value, dict):
+        raise HelperError("The route lease state is invalid")
+    if value.get("mode") == "routes":
+        return validate_route_state(value, lease_id)
+    if value.get("mode") == "hev":
+        return validate_hev_state(value, lease_id)
+    raise HelperError("The route lease state is invalid")
+
+
+def remove_state(lease_id):
+    try:
+        os.unlink(state_path(lease_id))
+        fsync_state_directory()
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise HelperError("The route lease state could not be removed") from None
+
+
+def find_active_hev_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "hev"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero HEV tunnel is required before routes can be installed")
+    return matches[0]
+
+
+def ensure_no_route_lease():
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if state is not None and state["mode"] == "routes":
+            raise HelperError("An Ozero route lease is already active")
+
+
+def ensure_hev_interface(interface_name, plan):
+    entries = query_ip_json(["-d", "link", "show", "dev", interface_name])
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise HelperError("The HEV tunnel interface is unavailable")
+    entry = entries[0]
+    link_info = entry.get("linkinfo")
+    flags = entry.get("flags", [])
+    if (
+        not isinstance(link_info, dict)
+        or link_info.get("info_kind") != "tun"
+        or not isinstance(flags, list)
+        or "UP" not in flags
+        or entry.get("mtu") != plan["mtu"]
+    ):
+        raise HelperError("The HEV tunnel interface is not ready")
+    if plan["addresses"]:
+        address_entries = query_ip_json(["address", "show", "dev", interface_name])
+        if not isinstance(address_entries, list) or len(address_entries) != 1:
+            raise HelperError("The HEV tunnel addresses could not be checked")
+        address_info = address_entries[0].get("addr_info", [])
+        observed = set()
+        if isinstance(address_info, list):
+            for address in address_info:
+                if isinstance(address, dict) and isinstance(address.get("local"), str):
+                    try:
+                        observed.add(ipaddress.ip_address(address["local"]))
+                    except ValueError:
+                        continue
+        expected = {ipaddress.ip_interface(value).ip for value in plan["addresses"]}
+        if not expected.issubset(observed):
+            raise HelperError("The HEV tunnel addresses do not match the route plan")
+
+
+def validate_route_network_state(interface_name):
+    if not os.path.exists("/sys/class/net/" + interface_name):
+        raise HelperError("The HEV tunnel interface is unavailable")
+    for family in FAMILIES:
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)])
+        if not isinstance(routes, list) or routes:
+            raise HelperError("The Ozero route table is already in use")
+        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        if not isinstance(rules, list):
+            raise HelperError("Network rules could not be inspected")
+        reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise HelperError("Network rules could not be inspected")
+            priority = rule.get("priority", rule.get("pref"))
+            if isinstance(priority, int) and priority in reserved:
+                raise HelperError("An Ozero route rule priority is already in use")
+            if isinstance(priority, str) and priority.isdigit() and int(priority) in reserved:
+                raise HelperError("An Ozero route rule priority is already in use")
+
+
+def add_route_operation(operation, plan):
+    family = "-" + str(operation["family"])
+    interface_name = plan["interfaceName"]
+    if operation["kind"] == "guard_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "unreachable",
+            "default",
+            "table",
+            str(ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tunnel_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "table",
+            str(ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "bypass_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "to",
+            operation["value"],
+            "lookup",
+            "main",
+            "priority",
+            str(BYPASS_PRIORITY),
+        ]
+    elif operation["kind"] == "mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "fwmark",
+            str(FWMARK) + "/0xffffffff",
+            "lookup",
+            "main",
+            "priority",
+            str(MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "tunnel_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "lookup",
+            str(ROUTE_TABLE),
+            "priority",
+            str(TUNNEL_PRIORITY),
+        ]
+    else:
+        raise HelperError("The route lease operation is invalid")
+    run_ip(arguments)
+
+
+def remove_route_operation(operation, plan):
+    family = "-" + str(operation["family"])
+    interface_name = plan["interfaceName"]
+    if operation["kind"] == "guard_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "unreachable",
+            "default",
+            "table",
+            str(ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tunnel_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "table",
+            str(ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "bypass_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "to",
+            operation["value"],
+            "lookup",
+            "main",
+            "priority",
+            str(BYPASS_PRIORITY),
+        ]
+    elif operation["kind"] == "mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "fwmark",
+            str(FWMARK) + "/0xffffffff",
+            "lookup",
+            "main",
+            "priority",
+            str(MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "tunnel_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "lookup",
+            str(ROUTE_TABLE),
+            "priority",
+            str(TUNNEL_PRIORITY),
+        ]
+    else:
+        raise HelperError("The route lease operation is invalid")
+    run_ip(arguments, allow_missing=True)
+
+
+def start_routes(lease_id, uid, plan):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A route lease with this ID already exists")
+    ensure_no_route_lease()
+    hev_state = find_active_hev_lease(uid, plan["interfaceName"])
+    ensure_hev_interface(plan["interfaceName"], plan)
+    validate_route_network_state(plan["interfaceName"])
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "hevUuid": hev_state["uuid"],
+        "mode": "routes",
+        "phase": "starting",
+        "plan": plan,
+        "applied": [],
+    }
+    write_state(state, create=True)
+    try:
+        for operation in planned_route_operations(plan):
+            if STOP_REQUESTED:
                 raise HelperError("Route setup was interrupted")
             add_route_operation(operation, plan)
             state["applied"].append(operation)
@@ -1138,6 +1539,7 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
             stop_current_hev(lease_id, uid)
             raise HelperError("The HEV tunnel interface did not become ready")
 
+    next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
     while True:
         if STOP_REQUESTED:
             stop_current_hev(lease_id, uid)
@@ -1154,6 +1556,11 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
                 return 0
             stop_current_hev(lease_id, uid)
             raise HelperError("HEV control input contains unexpected data")
+        if time.monotonic() >= next_health_check:
+            if not active_interface(interface_name):
+                mark_hev_failed(lease_id, uid)
+                return 1
+            next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
 
 
 def main(arguments):
