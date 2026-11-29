@@ -313,6 +313,13 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
         'set(Base64_SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_BASE64}")',
     )
 
+    libtuntap_cmake = source / "depends/cmake/FetchLibTunTap.cmake"
+    replace_once(
+        libtuntap_cmake,
+        'set(Libtuntap_SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/libtuntap-src")',
+        'set(Libtuntap_SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_LIBTUNTAP}")',
+    )
+
     # Disable upstream dependency examples/tests that are unconditionally added
     # by the pinned CamouflageTLS CMakeLists.
     camouflage_cmake = dependencies["camouflage_tls"] / "CMakeLists.txt"
@@ -389,6 +396,22 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
     if yaff_text.count(yaff_old) != 1:
         raise RuntimeError("Pinned YaFF recipe source marker changed")
     yaff_text = yaff_text.replace(yaff_old, yaff_new, 1)
+    yaff_install_rewrite = '''        replace_in_file(
+            self,
+            os.path.join(self.source_folder, "src", "protoc-plugin", "CMakeLists.txt"),
+            "install(TARGETS yaff_protoc_plugin\\n    EXPORT YaFFTargets\\n",
+            "install(TARGETS yaff_protoc_plugin\\n",
+        )'''
+    yaff_tolerant_install_rewrite = '''        replace_in_file(
+            self,
+            os.path.join(self.source_folder, "src", "protoc-plugin", "CMakeLists.txt"),
+            "install(TARGETS yaff_protoc_plugin\\n    EXPORT YaFFTargets\\n",
+            "install(TARGETS yaff_protoc_plugin\\n",
+            strict=False,
+        )'''
+    if yaff_text.count(yaff_install_rewrite) != 1:
+        raise RuntimeError("Pinned YaFF install-target recipe marker changed")
+    yaff_text = yaff_text.replace(yaff_install_rewrite, yaff_tolerant_install_rewrite, 1)
     if "import shutil\n" not in yaff_text:
         yaff_text = yaff_text.replace(
             "import os\n",
