@@ -1,0 +1,215 @@
+package ru.ozero.desktop.engines.singbox
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.net.IDN
+import java.util.ArrayDeque
+import java.util.LinkedHashSet
+import java.util.Locale
+
+data class SingboxDesktopConfigInspection(
+    val sourceJson: String,
+    val socksHost: String,
+    val socksPort: Int,
+    val upstreamHosts: List<String>,
+)
+
+object SingboxDesktopConfigInspector {
+    private val nonEndpointTypes = setOf("direct", "block", "dns", "selector", "urltest")
+
+    fun inspect(sourceJson: String): SingboxDesktopConfigInspection {
+        require(sourceJson.isNotBlank()) { "sing-box configuration is empty" }
+        val root = try {
+            JSONObject(sourceJson)
+        } catch (failure: JSONException) {
+            throw IllegalArgumentException("Invalid sing-box JSON", failure)
+        }
+
+        val inboundArray = root.opt("inbounds") as? JSONArray
+            ?: throw IllegalArgumentException("sing-box inbounds must be an array")
+        val socksInbounds = (0 until inboundArray.length()).map { index ->
+            inboundArray.opt(index) as? JSONObject
+                ?: throw IllegalArgumentException("sing-box inbound entries must be objects")
+        }.filter { it.opt("type") == "socks" }
+        require(socksInbounds.size == 1) { "Exactly one SOCKS inbound is required" }
+
+        val socksInbound = socksInbounds.single()
+        require(!socksInbound.has("users") && !socksInbound.has("auth") &&
+            !socksInbound.has("username") && !socksInbound.has("password")
+        ) { "SOCKS authentication is not supported by the desktop tunnel" }
+        val socksHost = normalizeLoopbackListen(socksInbound.opt("listen"))
+        val socksPort = parsePort(socksInbound.opt("listen_port"))
+
+        val outboundArray = root.opt("outbounds") as? JSONArray
+            ?: throw IllegalArgumentException("sing-box outbounds must be an array")
+        val upstreamHosts = LinkedHashSet<String>()
+        for (index in 0 until outboundArray.length()) {
+            val outbound = outboundArray.opt(index) as? JSONObject
+                ?: throw IllegalArgumentException("sing-box outbound entries must be objects")
+            val type = outbound.opt("type") as? String
+                ?: throw IllegalArgumentException("sing-box outbound type must be a string")
+            require(type.isNotBlank()) { "sing-box outbound type must not be empty" }
+            collectUpstreamHosts(outbound, upstreamHosts)
+        }
+        require(upstreamHosts.isNotEmpty()) { "sing-box configuration has no explicit upstream servers" }
+
+        return SingboxDesktopConfigInspection(
+            sourceJson = sourceJson,
+            socksHost = socksHost,
+            socksPort = socksPort,
+            upstreamHosts = upstreamHosts.toList(),
+        )
+    }
+
+    private fun parsePort(value: Any?): Int {
+        val number = value as? Number
+            ?: throw IllegalArgumentException("SOCKS listen_port must be an integer")
+        val numeric = number.toDouble()
+        require(numeric.isFinite() && numeric % 1.0 == 0.0 && numeric in 1.0..65_535.0) {
+            "SOCKS listen_port must be between 1 and 65535"
+        }
+        return numeric.toInt()
+    }
+
+    private fun normalizeLoopbackListen(value: Any?): String {
+        val host = value as? String
+            ?: throw IllegalArgumentException("SOCKS listen must be an explicit loopback address")
+        require(host.isNotBlank() && host == host.trim()) {
+            "SOCKS listen must be an explicit loopback address"
+        }
+        if (host.equals("localhost", ignoreCase = true)) return "127.0.0.1"
+        normalizeIpv4(host)?.let { address ->
+            require(address.substringBefore('.').toInt() == 127) {
+                "SOCKS listen must use a loopback address"
+            }
+            return address
+        }
+        val ipv6 = parseIpv6(host)
+        if (ipv6 != null && ipv6.contentEquals(LOOPBACK_IPV6_GROUPS)) return "::1"
+        throw IllegalArgumentException("SOCKS listen must use 127/8, localhost, or ::1")
+    }
+
+    private fun collectUpstreamHosts(outbound: JSONObject, hosts: MutableSet<String>) {
+        val pending = ArrayDeque<Any>()
+        pending.addLast(outbound)
+        while (pending.isNotEmpty()) {
+            when (val current = pending.removeLast()) {
+                is JSONObject -> {
+                    val type = (current.opt("type") as? String)?.lowercase(Locale.ROOT)
+                    if (type != null && type in nonEndpointTypes) continue
+                    if (current.has("server")) {
+                        val server = current.opt("server") as? String
+                            ?: throw IllegalArgumentException("sing-box outbound server must be a string")
+                        hosts += normalizeEndpointHost(server)
+                    }
+                    val keys = current.keys()
+                    while (keys.hasNext()) {
+                        when (val value = current.opt(keys.next())) {
+                            is JSONObject -> pending.addLast(value)
+                            is JSONArray -> pending.addLast(value)
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (index in current.length() - 1 downTo 0) {
+                        when (val value = current.opt(index)) {
+                            is JSONObject -> pending.addLast(value)
+                            is JSONArray -> pending.addLast(value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun normalizeEndpointHost(value: String): String {
+        require(value.isNotBlank() && value == value.trim()) {
+            "sing-box outbound server must not be empty"
+        }
+        require('%' !in value) { "Scoped IP endpoints are not supported" }
+        normalizeIpv4(value)?.let { return it }
+        parseIpv6(value)?.let { address ->
+            return address.joinToString(":") { it.toString(16) }
+        }
+        require(!value.matches(Regex("[0-9.]+"))) { "Invalid numeric sing-box outbound server" }
+
+        val withoutRootDot = value.removeSuffix(".")
+        require(withoutRootDot.isNotEmpty() && withoutRootDot.length <= 253) {
+            "Invalid sing-box outbound server"
+        }
+        val ascii = try {
+            IDN.toASCII(withoutRootDot, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException("Invalid sing-box outbound server", failure)
+        }
+        require(ascii.length <= 253 && ascii.split('.').all { label ->
+            label.length in 1..63 &&
+                label.first().isLetterOrDigit() &&
+                label.last().isLetterOrDigit()
+        }) { "Invalid sing-box outbound server" }
+        return ascii
+    }
+
+    private fun normalizeIpv4(value: String): String? {
+        return parseIpv4(value)?.joinToString(".")
+    }
+
+    private fun parseIpv4(value: String): List<Int>? {
+        if (value.count { it == '.' } != 3) return null
+        val octets = value.split('.')
+        if (octets.size != 4) return null
+        val numbers = octets.map { octet ->
+            if (!octet.matches(Regex("0|[1-9][0-9]{0,2}"))) return null
+            val number = octet.toIntOrNull() ?: return null
+            if (number !in 0..255) return null
+            number
+        }
+        return numbers
+    }
+
+    private fun parseIpv6(value: String): List<Int>? {
+        if (':' !in value || value.any { it !in "0123456789abcdefABCDEF:." } || ":::" in value) {
+            return null
+        }
+        val compressionIndex = value.indexOf("::")
+        if (compressionIndex >= 0 && value.indexOf("::", compressionIndex + 2) >= 0) return null
+        if (compressionIndex < 0 && (value.startsWith(':') || value.endsWith(':'))) return null
+
+        val leftText = if (compressionIndex >= 0) value.substring(0, compressionIndex) else value
+        val rightText = if (compressionIndex >= 0) value.substring(compressionIndex + 2) else ""
+        val leftParts = leftText.split(':').filter(String::isNotEmpty)
+        val rightParts = rightText.split(':').filter(String::isNotEmpty)
+        if (compressionIndex >= 0 && leftParts.any { '.' in it }) return null
+        val leftGroups = parseIpv6Groups(leftParts) ?: return null
+        val rightGroups = parseIpv6Groups(rightParts) ?: return null
+        val explicitCount = leftGroups.size + rightGroups.size
+        val groups = if (compressionIndex >= 0) {
+            val zeroCount = 8 - explicitCount
+            if (zeroCount < 1) return null
+            leftGroups + List(zeroCount) { 0 } + rightGroups
+        } else {
+            if (explicitCount != 8) return null
+            leftGroups
+        }
+        return groups.takeIf { it.size == 8 }
+    }
+
+    private fun parseIpv6Groups(parts: List<String>): List<Int>? {
+        val groups = mutableListOf<Int>()
+        for ((index, part) in parts.withIndex()) {
+            if ('.' in part) {
+                if (index != parts.lastIndex) return null
+                val octets = parseIpv4(part) ?: return null
+                groups += (octets[0] shl 8) or octets[1]
+                groups += (octets[2] shl 8) or octets[3]
+            } else {
+                if (part.length !in 1..4 || part.any { it.digitToIntOrNull(16) == null }) return null
+                groups += part.toInt(16)
+            }
+        }
+        return groups
+    }
+
+    private val LOOPBACK_IPV6_GROUPS = listOf(0, 0, 0, 0, 0, 0, 0, 1)
+}

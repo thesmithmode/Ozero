@@ -74,10 +74,16 @@ jobs:
         run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
       - name: Build Debian package
         run: ./gradlew -p desktop packageDistributionForCurrentOS
+      - name: Add root-owned Linux network helper payload
+        run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Stage third-party source directions with Debian package
+        run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ozero-linux-deb
-          path: desktop/build/compose/binaries/main/deb/*.deb
+          path: |
+            desktop/build/compose/binaries/main/deb/*.deb
+            desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
 
   windows-exe:
@@ -159,8 +165,13 @@ jobs:
         run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
       - name: Build Windows executable
         run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
+      - name: Stage third-party source directions with Windows executable
+        shell: pwsh
+        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'
       - uses: actions/upload-artifact@v4
         with:
           name: ozero-windows-exe
-          path: desktop/build/compose/binaries/main/exe/*.exe
+          path: |
+            desktop/build/compose/binaries/main/exe/*.exe
+            desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
