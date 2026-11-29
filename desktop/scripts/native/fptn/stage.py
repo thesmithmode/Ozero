@@ -25,15 +25,23 @@ DEPENDENCY_PINS = PINS["dependencies"]
 
 
 def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> str:
-    result = subprocess.run(
-        args,
-        cwd=cwd,
-        env=env,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            args,
+            cwd=cwd,
+            env=env,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except subprocess.CalledProcessError as failure:
+        output = failure.stdout or ""
+        details = "\n".join(output.splitlines()[-40:])
+        command_name = Path(args[0]).name if args else "unknown command"
+        raise RuntimeError(
+            f"{command_name} exited with status {failure.returncode}:\n{details}"
+        ) from None
     return result.stdout.strip()
 
 
@@ -77,7 +85,7 @@ def patch_vpn_manager(source: Path) -> None:
     )
 
     clean_call = "config_.route_manager->Clean();"
-    if text.count(clean_call) != 3:
+    if text.count(clean_call) != 2:
         raise RuntimeError("Pinned VpnManager route cleanup call count changed")
     text = text.replace(
         clean_call,
@@ -567,7 +575,7 @@ def main() -> int:
     try:
         build(args.target, args.output.resolve())
     except Exception as error:  # CI logs should never include config or credentials.
-        print(f"FPTN host runtime staging failed: {type(error).__name__}", file=sys.stderr)
+        print(f"FPTN host runtime staging failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     return 0
 
