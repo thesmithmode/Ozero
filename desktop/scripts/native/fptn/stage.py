@@ -293,8 +293,8 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
     base64_cmake = source / "depends/cmake/FetchBase64.cmake"
     replace_once(
         base64_cmake,
-        'set(Base64_SOURCE_DIR "\${CMAKE_CURRENT_BINARY_DIR}/_deps/base64-src")',
-        'set(Base64_SOURCE_DIR "\${base64_SOURCE_DIR}")',
+        'set(Base64_SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/base64-src")',
+        'set(Base64_SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_BASE64}")',
     )
 
     # Disable upstream dependency examples/tests that are unconditionally added
