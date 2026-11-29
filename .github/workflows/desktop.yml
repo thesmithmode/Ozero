@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - PC
+      - 'pc/**'
       - dev
   pull_request:
     branches:
