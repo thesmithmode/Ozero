@@ -1,0 +1,52 @@
+name: Desktop packages
+
+on:
+  push:
+    branches:
+      - PC
+      - dev
+  pull_request:
+    branches:
+      - PC
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Install Debian packaging tools
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+      - name: Build Debian package
+        run: ./gradlew -p desktop packageDistributionForCurrentOS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ozero-linux-deb
+          path: desktop/build/compose/binaries/main/deb/*.deb
+          if-no-files-found: error
+
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Build Windows executable
+        run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ozero-windows-exe
+          path: desktop/build/compose/binaries/main/exe/*.exe
+          if-no-files-found: error
