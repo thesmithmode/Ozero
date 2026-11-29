@@ -1,0 +1,35 @@
+package ru.ozero.desktop.vpn.routing
+
+import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+
+object DesktopRoutePlanFactory {
+    fun create(tunnelConfig: HevSocksTunnelConfig, upstreamHosts: List<String>): RoutePlan {
+        val osName = System.getProperty("os.name").orEmpty()
+        val fwmark = when {
+            osName.startsWith("Linux", ignoreCase = true) -> 438
+            osName.startsWith("Windows", ignoreCase = true) -> null
+            else -> throw RouteConfigurationException("Routing is not supported on this operating system")
+        }
+        val tunnelRoutes = buildList {
+            add("0.0.0.0/1")
+            add("128.0.0.0/1")
+            if (tunnelConfig.ipv6Address != null) {
+                add("::/1")
+                add("8000::/1")
+            }
+        }
+        val addresses = buildList {
+            add("${tunnelConfig.ipv4Address}/32")
+            tunnelConfig.ipv6Address?.let { add("$it/128") }
+        }
+
+        return RoutePlan(
+            interfaceName = tunnelConfig.interfaceName,
+            addresses = addresses,
+            mtu = tunnelConfig.mtu,
+            fwmark = fwmark,
+            tunnelRoutes = tunnelRoutes,
+            bypassRoutes = UpstreamBypassResolver().resolve(upstreamHosts),
+        )
+    }
+}

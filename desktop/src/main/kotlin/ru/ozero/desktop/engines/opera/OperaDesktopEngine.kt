@@ -50,7 +50,11 @@ class OperaDesktopEngine(
                 start()
             }
             awaitSocksReady(launched, port)
-            return ProxyEngineSession("127.0.0.1", port) {
+            return ProxyEngineSession(
+                "127.0.0.1",
+                port,
+                onExit = launched.onExit().thenApply { it.exitValue() },
+            ) {
                 try {
                     stopProcess(launched)
                 } finally {

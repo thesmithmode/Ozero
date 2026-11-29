@@ -38,7 +38,13 @@ class TelegramWssDesktopEngine(
         )
         try {
             val readyPort = proxy.start(listenPort)
-            return ProxyEngineSession("127.0.0.1", readyPort) { proxy.close() }
+            val exitSignal = proxy.exitSignal()
+                ?: throw IllegalStateException("TGWSS listener did not expose an exit signal")
+            return ProxyEngineSession(
+                "127.0.0.1",
+                readyPort,
+                onExit = exitSignal,
+            ) { proxy.close() }
         } catch (failure: Throwable) {
             runCatching { proxy.close() }
             throw failure

@@ -61,7 +61,14 @@ class MasterDnsDesktopAdapter(
         val configured = executable.toAbsolutePath().normalize()
         require(requested == configured) { "MasterDNS executable does not match the configured runtime path" }
         return when (val result = start(MasterDnsDesktopConfig(payload.configToml, payload.resolvers, payload.socksPort))) {
-            is MasterDnsDesktopState.Running -> ProxyEngineSession("127.0.0.1", result.socksPort) { stop() }
+            is MasterDnsDesktopState.Running -> {
+                val child = process ?: throw IllegalStateException("MasterDNS process was not available after startup")
+                ProxyEngineSession(
+                    "127.0.0.1",
+                    result.socksPort,
+                    onExit = child.onExit().thenApply { it.exitValue() },
+                ) { stop() }
+            }
             is MasterDnsDesktopState.Failed -> throw IllegalStateException(result.reason)
             else -> throw IllegalStateException("MasterDNS did not reach a ready state: $result")
         }
