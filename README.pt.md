@@ -8,6 +8,10 @@
 
 Cliente VPN open-source para Android com suporte a múltiplos motores de transporte e ofuscação de tráfego sob uma interface unificada.
 
+## Prévia experimental para desktop
+
+A branch experimental `PC` contém uma interface Compose Desktop em prévia. O workflow de desktop está configurado para compilar pacotes `.exe` para Windows x64 e `.deb` para Debian/Linux x64 como artefatos do GitHub Actions. A interface ainda é uma prévia; a conexão VPN e o roteamento do tráfego de todo o sistema não foram verificados. Esses pacotes ainda não são um cliente VPN de desktop pronto para uso.
+
 ## Requisitos
 
 - Android 7.0+ (API 24); recomendado Android 10+
@@ -55,7 +59,6 @@ Antes de compilar, prepare as bibliotecas nativas e os artefatos dos SDKs. A com
 - [Arquitetura e ciclo de vida](docs/architecture.md) (em russo)
 - [Compilação e publicação de APK](docs/build.md) (em russo)
 - Motores: [WARP](engine-warp/README.md), [URnetwork](engine-urnetwork/README.md), [FPTN](engine-fptn/README.md), [Opera Proxy](engine-opera/README.md), [WARP 2 (MASQUE)](engine-masque/README.md), [Telegram WSS](engine-tgwss/README.md), [gfVPN](engine-gfvpn/README.md)
-- [Plano atual](PLAN.md) (em russo)
 
 O desenvolvimento é integrado em `dev`, embora a branch padrão do GitHub seja `main`. Um push para `main` inicia a publicação de um APK.
 

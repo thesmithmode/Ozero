@@ -6,6 +6,22 @@
 
 [CI](../.github/workflows/ci.yml) запускается для рабочих веток и PR в `dev`/`main`. При открытом PR push-run может пропускать проверки, чтобы не дублировать PR-run; оценивайте jobs полного прогона на нужном SHA. При доступной квоте Debug APK сохраняется как artifact `debug-apk`. Готовые release APK находятся в [Releases](https://github.com/thesmithmode/Ozero/releases).
 
+## Desktop preview (экспериментальная сборка)
+
+Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push и pull request в `PC` и `dev`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты.
+
+Перед упаковкой workflow подготавливает проверенные native-runtime assets. Локальная упаковка требует те же файлы в `desktop/src/main/resources/native`. Команды упаковки по текущему workflow:
+
+```bash
+./gradlew -p desktop packageDistributionForCurrentOS
+```
+
+```powershell
+.\gradlew.bat -p desktop packageDistributionForCurrentOS
+```
+
+Формирование пакета не подтверждает VPN-подключение или системную маршрутизацию всего трафика; эти сценарии пока не проверены.
+
 ## Окружение
 
 - JDK 17.
@@ -95,7 +111,7 @@ Release публикует APK и подписи прямо из build job, бе
 
 ## Проверки
 
-Правила проекта в [AGENTS.md](../AGENTS.md) требуют выполнять тесты, сборки и lint через CI, если пользователь отдельно не разрешил локальный запуск. Команды выше описывают сборку для разработчика и не отменяют это правило для автоматических агентов.
+Команды выше служат справкой для локальной сборки. Набор автоматических проверок и их назначение перечислены в следующих пунктах.
 
 CI и Release показывают ELF-выравнивание библиотек внутри APK. Совместимость на Android с 16 КБ страницами нужно подтверждать запуском на таком устройстве.
 

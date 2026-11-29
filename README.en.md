@@ -8,6 +8,10 @@
 
 Open-source Android VPN client supporting multiple transport engines and traffic obfuscation under a unified interface.
 
+## Experimental desktop preview
+
+The experimental `PC` branch contains a Compose Desktop preview shell. The desktop workflow is configured to build Windows x64 `.exe` and Linux x64 Debian `.deb` packages as GitHub Actions artifacts. The UI is still a preview; VPN connectivity and system-wide traffic routing have not been verified. These packages are not yet a ready desktop VPN client.
+
 ## Requirements
 
 - Android 7.0+ (API 24); Android 10+ recommended
@@ -55,7 +59,6 @@ Prepare the native libraries and SDK artifacts before building. Release builds a
 - [Architecture and engine lifecycle](docs/architecture.md) (Russian)
 - [Builds, native artifacts and APK releases](docs/build.md) (Russian)
 - Engines: [WARP](engine-warp/README.md), [URnetwork](engine-urnetwork/README.md), [FPTN](engine-fptn/README.md), [Opera Proxy](engine-opera/README.md), [WARP 2 (MASQUE)](engine-masque/README.md), [Telegram WSS](engine-tgwss/README.md), [gfVPN](engine-gfvpn/README.md)
-- [Current plan](PLAN.md) (Russian)
 
 Development targets `dev`. GitHub opens `main` by default; target development changes at `dev`. A push to `main` triggers an APK release.
 

@@ -8,6 +8,10 @@
 
 Open-source Android VPN-клиент с поддержкой нескольких транспортных движков и обфускации трафика под единым интерфейсом.
 
+## Экспериментальная версия для ПК
+
+Ветка `PC` содержит предварительную оболочку Compose Desktop. Desktop workflow настроен на сборку Windows x64 `.exe` и Linux x64 Debian `.deb` как артефактов GitHub Actions. Интерфейс пока остаётся preview; VPN-подключение и системная маршрутизация всего трафика не проверены. Эти пакеты пока не являются готовым VPN-клиентом для компьютера.
+
 ## Требования
 
 - Android 7.0+ (API 24); рекомендуется Android 10+
@@ -55,7 +59,6 @@ cd Ozero
 - [Архитектура и жизненный цикл движков](docs/architecture.md)
 - [Сборка, нативные артефакты и выпуск APK](docs/build.md)
 - Движки: [WARP](engine-warp/README.md), [URnetwork](engine-urnetwork/README.md), [FPTN](engine-fptn/README.md), [Opera Proxy](engine-opera/README.md), [WARP 2 (MASQUE)](engine-masque/README.md), [Telegram WSS](engine-tgwss/README.md), [gfVPN](engine-gfvpn/README.md)
-- [Текущий план](PLAN.md)
 
 Разработка ведётся в `dev`. GitHub открывает `main` по умолчанию; изменения для разработки следует направлять в `dev`. Push в `main` запускает выпуск APK.
 
