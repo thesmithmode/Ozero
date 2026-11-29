@@ -6,7 +6,6 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -35,11 +34,12 @@ class ByeDpiDesktopEngine(
     override val id: String = "byedpi"
 
     private val executable = executable.toAbsolutePath().normalize()
+    private val processLauncher = defaultProcessLauncher()
 
     @Volatile
     private var currentState: State = State.Stopped
 
-    private var activeProcess: Process? = null
+    private var activeProcess: ByeDpiManagedProcess? = null
     private var activeExitSignal: CompletableFuture<Int>? = null
 
     init {
@@ -49,12 +49,21 @@ class ByeDpiDesktopEngine(
 
     fun state(): State = currentState
 
+    /** Reports the capabilities available to the desktop VPN engine registry. */
+    fun availability(): ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities()
+
     /** Call off the UI thread; startup waits for a SOCKS5 handshake or the bounded timeout. */
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
+        val capabilities = availability()
+        if (!capabilities.availableForFullTunnel) {
+            currentState = State.Failed(capabilities.reason)
+            throw IllegalStateException(capabilities.reason)
+        }
+
         val config = parseConfig(configJson)
         ensureRuntimeAvailable()
-        check(activeProcess?.isAlive != true) { "ByeDPI is already running" }
+        check(activeProcess?.isAlive() != true) { "ByeDPI is already running" }
         clearExitedProcess()
 
         val port = if (config.socksPort == AUTO_PORT) {
@@ -64,17 +73,8 @@ class ByeDpiDesktopEngine(
             config.socksPort
         }
         val hostArgs = buildHostsArguments(config)
-        val command = buildList {
-            add(executable.toString())
-            addAll(listOf("--ip", LOOPBACK_HOST, "--port", port.toString()))
-            addAll(config.arguments)
-            addAll(hostArgs)
-        }
         val launched = try {
-            ProcessBuilder(command)
-                .directory(executable.parent?.toFile())
-                .redirectErrorStream(true)
-                .start()
+            processLauncher.start(executable, port, config.arguments + hostArgs)
         } catch (_: Exception) {
             currentState = State.Failed("ByeDPI process could not be started")
             throw IllegalStateException("ByeDPI process could not be started")
@@ -84,7 +84,7 @@ class ByeDpiDesktopEngine(
         activeProcess = launched
         activeExitSignal = exitSignal
         currentState = State.Starting(port)
-        drainOutputWithoutLogging(launched)
+        launched.drainOutputWithoutLogging()
         watchExit(launched, exitSignal)
 
         try {
@@ -98,11 +98,11 @@ class ByeDpiDesktopEngine(
             throw IllegalStateException("ByeDPI did not become ready", error)
         }
 
-        check(activeProcess === launched && launched.isAlive) {
+        check(activeProcess === launched && launched.isAlive()) {
             cleanupFailedStart(launched, exitSignal)
             throw IllegalStateException("ByeDPI exited during startup")
         }
-        currentState = State.Running(launched.pid(), port)
+        currentState = State.Running(launched.pid, port)
         return ProxyEngineSession(LOOPBACK_HOST, port, exitSignal) {
             synchronized(this) { stopProcess(launched) }
         }
@@ -190,10 +190,10 @@ class ByeDpiDesktopEngine(
         }
     }
 
-    private fun awaitSocksReady(process: Process, port: Int) {
+    private fun awaitSocksReady(process: ByeDpiManagedProcess, port: Int) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (System.nanoTime() < deadline) {
-            if (!process.isAlive) throw IllegalStateException("ByeDPI exited before SOCKS readiness")
+            if (!process.isAlive()) throw IllegalStateException("ByeDPI exited before SOCKS readiness")
             if (probeSocks(port)) return
             Thread.sleep(PROBE_INTERVAL_MILLIS)
         }
@@ -222,37 +222,27 @@ class ByeDpiDesktopEngine(
         false
     }
 
-    private fun drainOutputWithoutLogging(process: Process) {
-        Thread({
-            runCatching { process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) } }
-        }, "ozero-byedpi-output").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun watchExit(process: Process, exitSignal: CompletableFuture<Int>) {
-        process.onExit().whenComplete { exited, failure ->
+    private fun watchExit(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
+        process.exitSignal.whenComplete { exitCode, failure ->
             val shouldSignal = synchronized(this) {
                 if (activeProcess !== process || activeExitSignal !== exitSignal) {
                     false
                 } else {
                     activeProcess = null
                     activeExitSignal = null
-                    val code = if (failure == null) exited.exitValue() else null
-                    currentState = State.Failed(code?.let { "ByeDPI process exited (exit $it)" }
+                    currentState = State.Failed(exitCode?.let { "ByeDPI process exited (exit $it)" }
                         ?: "ByeDPI process exit could not be observed")
                     true
                 }
             }
             if (shouldSignal) {
-                if (failure == null) exitSignal.complete(exited.exitValue())
+                if (failure == null) exitSignal.complete(exitCode)
                 else exitSignal.completeExceptionally(failure)
             }
         }
     }
 
-    private fun cleanupFailedStart(process: Process, exitSignal: CompletableFuture<Int>) {
+    private fun cleanupFailedStart(process: ByeDpiManagedProcess, exitSignal: CompletableFuture<Int>) {
         val stopped = terminate(process)
         if (activeProcess === process && stopped) {
             activeProcess = null
@@ -266,37 +256,25 @@ class ByeDpiDesktopEngine(
         }
     }
 
-    private fun stopProcess(expected: Process) {
-        if (activeProcess !== expected) return
-        currentState = State.Stopping
+    private fun stopProcess(expected: ByeDpiManagedProcess) {
+        val wasActive = activeProcess === expected
+        if (wasActive) currentState = State.Stopping
         if (!terminate(expected)) {
-            currentState = State.Failed("ByeDPI process did not stop")
+            if (wasActive) currentState = State.Failed("ByeDPI process did not stop")
             throw IllegalStateException("ByeDPI process did not stop")
         }
-        activeProcess = null
-        activeExitSignal?.cancel(false)
-        activeExitSignal = null
-        currentState = State.Stopped
+        if (wasActive) {
+            activeProcess = null
+            activeExitSignal?.cancel(false)
+            activeExitSignal = null
+            currentState = State.Stopped
+        }
     }
 
-    private fun terminate(process: Process): Boolean {
-        if (!process.isAlive) return true
-        process.destroy()
-        if (waitForExit(process)) return true
-        process.destroyForcibly()
-        return waitForExit(process)
-    }
-
-    private fun waitForExit(process: Process): Boolean = try {
-        process.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
-    } catch (interrupted: InterruptedException) {
-        process.destroyForcibly()
-        Thread.currentThread().interrupt()
-        !process.isAlive
-    }
+    private fun terminate(process: ByeDpiManagedProcess): Boolean = process.terminate(shutdownTimeoutMillis)
 
     private fun clearExitedProcess() {
-        if (activeProcess?.isAlive == false) {
+        if (activeProcess?.isAlive() == false) {
             activeProcess = null
             activeExitSignal?.cancel(false)
             activeExitSignal = null
@@ -310,6 +288,11 @@ class ByeDpiDesktopEngine(
             label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
                 label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
         }
+    }
+
+    private fun defaultProcessLauncher(): ByeDpiProcessLauncher {
+        val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        return if (osName.contains("linux")) LinuxByeDpiProcessLauncher() else JvmByeDpiProcessLauncher()
     }
 
     sealed interface State {
@@ -355,5 +338,57 @@ class ByeDpiDesktopEngine(
         val SOCKS5_NO_AUTH_GREETING = byteArrayOf(0x05, 0x01, 0x00)
         val CONFIG_KEYS = setOf("args", "socksPort", "hostsMode", "hosts")
         const val DEFAULT_ARGUMENTS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
+    }
+}
+
+/** Runtime and routing support advertised for the desktop full-tunnel integration. */
+data class ByeDpiDesktopCapabilities(
+    val runtimePlatformSupported: Boolean,
+    val localSocksSupported: Boolean,
+    val fullTunnelRoutingSupported: Boolean,
+    val reason: String,
+) {
+    val availableForFullTunnel: Boolean
+        get() = runtimePlatformSupported && localSocksSupported && fullTunnelRoutingSupported
+}
+
+/** Central capability gate shared by the adapter and bundled-runtime registry entry. */
+object ByeDpiDesktopSupport {
+    fun currentCapabilities(): ByeDpiDesktopCapabilities {
+        val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        val architecture = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+        val linux = osName.contains("linux")
+        val windows = osName.contains("windows")
+        val supportedArchitecture = architecture == "x86_64" || architecture == "amd64"
+
+        if (!linux && !windows) {
+            return ByeDpiDesktopCapabilities(
+                runtimePlatformSupported = false,
+                localSocksSupported = false,
+                fullTunnelRoutingSupported = false,
+                reason = "ByeDPI desktop runtime supports Linux and Windows only",
+            )
+        }
+        if (!supportedArchitecture) {
+            return ByeDpiDesktopCapabilities(
+                runtimePlatformSupported = false,
+                localSocksSupported = false,
+                fullTunnelRoutingSupported = false,
+                reason = "ByeDPI desktop runtime supports x86_64 only",
+            )
+        }
+
+        val linuxAvailable = linux && LinuxByeDpiProcessLauncher.isAvailable()
+        val reason = when {
+            linuxAvailable -> "ByeDPI uses marked CIADPI outbound sockets on Linux x86_64"
+            linux -> "ByeDPI requires the packaged root-owned runtime and network helper on Linux"
+            else -> "ByeDPI full-tunnel use is unavailable on Windows until process-scoped WFP routing is available"
+        }
+        return ByeDpiDesktopCapabilities(
+            runtimePlatformSupported = true,
+            localSocksSupported = true,
+            fullTunnelRoutingSupported = linuxAvailable,
+            reason = reason,
+        )
     }
 }

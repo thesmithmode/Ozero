@@ -2,8 +2,10 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -17,6 +19,11 @@ REPOSITORY_ROOT = SCRIPT_DIRECTORY.parents[3]
 MANIFEST_PATH = SCRIPT_DIRECTORY / "manifest.json"
 RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/byedpi"
 USER_AGENT = "Ozero-Desktop-Runtime-Stager"
+MAX_ARCHIVE_SIZE = 32 * 1024 * 1024
+MAX_EXECUTABLE_SIZE = 16 * 1024 * 1024
+UPSTREAM_GIT_URL = "https://github.com/hufrea/byedpi.git"
+UPSTREAM_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
+SOCKET_MARK = 438
 
 
 def fail(message):
@@ -27,6 +34,17 @@ def read_manifest():
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     if manifest.get("repository") != "hufrea/byedpi":
         fail("Unexpected ByeDPI repository in runtime manifest.")
+    if manifest.get("source_commit") != UPSTREAM_SOURCE_COMMIT:
+        fail("Unexpected ByeDPI source commit in runtime manifest.")
+    patch = manifest.get("linux_source_patch", {})
+    if patch.get("file") != "ciadpi-socket-mark.patch" or patch.get("socket_mark") != SOCKET_MARK:
+        fail("Unexpected Linux ByeDPI socket-mark patch configuration.")
+    if (
+        not isinstance(patch.get("sha256"), str)
+        or len(patch["sha256"]) != 64
+        or any(character not in "0123456789abcdef" for character in patch["sha256"])
+    ):
+        fail("Invalid Linux ByeDPI socket-mark patch digest.")
     if set(manifest.get("targets", {})) != {"linux-x86_64", "windows-x86_64"}:
         fail("Runtime manifest must contain the Linux and Windows x86_64 targets.")
     license_specification = manifest.get("license", {})
@@ -61,13 +79,39 @@ def download(url, destination, expected_size=None):
 
 
 def download_archive(target_name, specification, temporary_directory):
-    archive_path = temporary_directory / specification["archive_name"]
+    archive_name = specification.get("archive_name")
+    if (
+        not isinstance(archive_name, str)
+        or not archive_name
+        or archive_name in {".", ".."}
+        or any(
+            not (character.isascii() and (character.isalnum() or character in "._-"))
+            for character in archive_name
+        )
+    ):
+        fail(f"{target_name} archive name is unsafe.")
+    expected_size = specification.get("archive_size")
+    if (
+        not isinstance(expected_size, int)
+        or isinstance(expected_size, bool)
+        or not 1 <= expected_size <= MAX_ARCHIVE_SIZE
+    ):
+        fail(f"{target_name} archive size is invalid.")
+    expected_digest = specification.get("archive_sha256")
+    if (
+        not isinstance(expected_digest, str)
+        or len(expected_digest) != 64
+        or any(character not in "0123456789abcdef" for character in expected_digest)
+    ):
+        fail(f"{target_name} archive SHA-256 is invalid.")
+
+    archive_path = temporary_directory / archive_name
     byte_count, digest = download(
-        specification["archive_url"], archive_path, specification["archive_size"]
+        specification["archive_url"], archive_path, expected_size
     )
-    if byte_count != specification["archive_size"]:
+    if byte_count != expected_size:
         fail(f"{target_name} archive size mismatch.")
-    if digest != specification["archive_sha256"]:
+    if digest != expected_digest:
         fail(f"{target_name} archive SHA-256 mismatch.")
     return archive_path
 
@@ -75,6 +119,33 @@ def download_archive(target_name, specification, temporary_directory):
 def safe_archive_path(name):
     path = PurePosixPath(name)
     return not path.is_absolute() and ".." not in path.parts and "\\" not in name
+
+
+def ensure_directory_chain(directory):
+    """Create a repository directory chain without following checked-out symlinks."""
+    try:
+        relative = directory.absolute().relative_to(REPOSITORY_ROOT)
+    except ValueError:
+        fail("Runtime output directory is outside the repository.")
+
+    current = REPOSITORY_ROOT
+    for component in relative.parts:
+        current = current / component
+        try:
+            current.mkdir()
+        except FileExistsError:
+            pass
+        try:
+            mode = current.lstat().st_mode
+        except OSError:
+            fail("Could not inspect runtime output directory.")
+        is_junction = getattr(current, "is_junction", None)
+        if (
+            stat.S_ISLNK(mode)
+            or (is_junction is not None and is_junction())
+            or not stat.S_ISDIR(mode)
+        ):
+            fail("Runtime output path contains a symlink or non-directory.")
 
 
 def write_runtime(source, output_directory, resource_name, executable, windows=False):
@@ -139,6 +210,62 @@ def stage_zip_archive(archive_path, specification, output_directory):
             )
 
 
+def run_source_command(arguments, capture_output=False):
+    try:
+        return subprocess.run(
+            arguments,
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE if capture_output else None,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        fail("Pinned ByeDPI source checkout or build failed.")
+
+
+def stage_linux_source(manifest, specification, output_directory, temporary_directory):
+    if platform.machine().lower() not in {"x86_64", "amd64"}:
+        fail("Patched ByeDPI Linux runtime must be built on x86_64.")
+    if specification.get("build") != "pinned-source-patch":
+        fail("Unexpected ByeDPI Linux build mode.")
+
+    patch_specification = manifest["linux_source_patch"]
+    patch_path = SCRIPT_DIRECTORY / patch_specification["file"]
+    patch_contents = patch_path.read_bytes()
+    if hashlib.sha256(patch_contents).hexdigest() != patch_specification["sha256"]:
+        fail("ByeDPI Linux socket-mark patch SHA-256 mismatch.")
+
+    source_directory = temporary_directory / "upstream"
+    run_source_command([
+        "git", "clone", "--quiet", "--depth", "1", "--single-branch",
+        "--branch", "v" + manifest["version"], UPSTREAM_GIT_URL, str(source_directory),
+    ])
+    revision = run_source_command(
+        ["git", "-C", str(source_directory), "rev-parse", "HEAD"],
+        capture_output=True,
+    ).stdout.strip()
+    if revision != manifest["source_commit"]:
+        fail("ByeDPI release tag does not match its pinned source commit.")
+
+    run_source_command([
+        "git", "-C", str(source_directory), "apply", "--", str(patch_path),
+    ])
+    run_source_command(["make", "-C", str(source_directory)])
+
+    executable = source_directory / "ciadpi"
+    if executable.is_symlink() or not executable.is_file():
+        fail("Patched ByeDPI Linux executable was not produced as a regular file.")
+    size = executable.stat().st_size
+    if size not in range(1, MAX_EXECUTABLE_SIZE + 1):
+        fail("Patched ByeDPI Linux executable is empty or exceeds its size limit.")
+    with executable.open("rb") as source:
+        write_runtime(
+            source,
+            output_directory,
+            specification["resource_name"],
+            specification["executable"],
+        )
+
+
 def stage_license(manifest, output_directory):
     specification = manifest["license"]
     request = urllib.request.Request(specification["url"], headers={"User-Agent": USER_AGENT})
@@ -152,24 +279,23 @@ def stage_license(manifest, output_directory):
 
 
 def stage_target(target_name, specification, manifest, temporary_directory):
-    archive_path = download_archive(target_name, specification, temporary_directory)
     output_directory = temporary_directory / "resources" / target_name
     output_directory.mkdir(parents=True)
-    archive_format = specification["archive_format"]
-    if archive_format == "tar.gz":
-        stage_tar_archive(archive_path, specification, output_directory)
-    elif archive_format == "zip":
-        stage_zip_archive(archive_path, specification, output_directory)
+    if target_name == "linux-x86_64":
+        stage_linux_source(manifest, specification, output_directory, temporary_directory)
     else:
-        fail(f"Unsupported archive format for {target_name}.")
+        archive_path = download_archive(target_name, specification, temporary_directory)
+        archive_format = specification["archive_format"]
+        if archive_format == "zip":
+            stage_zip_archive(archive_path, specification, output_directory)
+        else:
+            fail(f"Unsupported archive format for {target_name}.")
     stage_license(manifest, output_directory)
     return output_directory
 
 
 def publish_resources(staged_resources, target_names, temporary_directory):
-    if RESOURCE_ROOT.is_symlink():
-        fail(f"Refusing to write through symlink runtime directory: {RESOURCE_ROOT}.")
-    RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+    ensure_directory_chain(RESOURCE_ROOT)
     moved_previous = []
     installed = []
     try:
@@ -198,7 +324,7 @@ def publish_resources(staged_resources, target_names, temporary_directory):
 def main():
     manifest = read_manifest()
     target_names = selected_targets(manifest)
-    RESOURCE_ROOT.parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory_chain(RESOURCE_ROOT.parent)
     with tempfile.TemporaryDirectory(
         prefix=".ozero-byedpi-stage-", dir=RESOURCE_ROOT.parent
     ) as temporary_name:
