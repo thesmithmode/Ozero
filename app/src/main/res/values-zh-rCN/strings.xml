@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">选择应用与分应用模式</string>
     <string name="settings_servers_title">服务器 / 双跳</string>
     <string name="settings_servers_summary">选择入口/出口对并预览</string>
-    <string name="settings_check_update_title">检查更新</string>
-    <string name="settings_check_update_summary">GitHub Releases · Ed25519 校验</string>
-    <string name="settings_update_state_checking">正在检查更新…</string>
-    <string name="settings_update_state_downloading">下载中 %1$d %%</string>
-    <string name="settings_update_state_verifying">校验签名…</string>
-    <string name="settings_update_state_installing">启动安装…</string>
-    <string name="settings_update_state_uptodate">已是最新版本</string>
-    <string name="settings_update_state_failed">错误: %1$s。点击重试</string>
 
     <string name="settings_about_version">版本 %1$s</string>
     <string name="settings_back">返回</string>

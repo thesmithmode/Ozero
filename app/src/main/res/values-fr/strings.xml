@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">Choisir les apps et le mode tunnel</string>
     <string name="settings_servers_title">Serveurs / Double saut</string>
     <string name="settings_servers_summary">Choisir une paire entrée/sortie et la prévisualiser</string>
-    <string name="settings_check_update_title">Vérifier la mise à jour</string>
-    <string name="settings_check_update_summary">GitHub Releases · vérification Ed25519</string>
-    <string name="settings_update_state_checking">Vérification de la mise à jour…</string>
-    <string name="settings_update_state_downloading">Téléchargement %1$d %%</string>
-    <string name="settings_update_state_verifying">Vérification de la signature…</string>
-    <string name="settings_update_state_installing">Démarrage de l\'installation…</string>
-    <string name="settings_update_state_uptodate">Déjà à jour</string>
-    <string name="settings_update_state_failed">Erreur : %1$s. Touchez pour réessayer</string>
 
     <string name="settings_about_version">Version %1$s</string>
     <string name="settings_back">Retour</string>

@@ -72,14 +72,6 @@
     <string name="settings_allowed_apps_open_summary">اختر التطبيقات ووضع النفق</string>
     <string name="settings_servers_title">الخوادم / قفزة مزدوجة</string>
     <string name="settings_servers_summary">اختر زوج دخول/خروج وعاينه</string>
-    <string name="settings_check_update_title">التحقق من التحديث</string>
-    <string name="settings_check_update_summary">GitHub Releases · تحقق Ed25519</string>
-    <string name="settings_update_state_checking">جارٍ التحقق من التحديث…</string>
-    <string name="settings_update_state_downloading">التنزيل %1$d %%</string>
-    <string name="settings_update_state_verifying">التحقق من التوقيع…</string>
-    <string name="settings_update_state_installing">بدء التثبيت…</string>
-    <string name="settings_update_state_uptodate">الإصدار محدّث</string>
-    <string name="settings_update_state_failed">خطأ: %1$s. اضغط للمحاولة مجدداً</string>
 
     <string name="settings_about_version">الإصدار %1$s</string>
     <string name="settings_back">رجوع</string>

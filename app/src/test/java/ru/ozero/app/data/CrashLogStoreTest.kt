@@ -76,7 +76,7 @@ class CrashLogStoreTest {
     @Test
     fun `sanitize keeps normal stack trace lines`() {
         val store = CrashLogStore(tmp)
-        val frame = "at ru.ozero.commoncrypto.SubscriptionVerifier.verifyUpdate(SubscriptionVerifier.kt:42)"
+        val frame = "at ru.ozero.commoncrypto.Ed25519Verifier.verify(Ed25519Verifier.kt:10)"
         val out = store.sanitize(frame)
         assertEquals(frame, out)
     }
