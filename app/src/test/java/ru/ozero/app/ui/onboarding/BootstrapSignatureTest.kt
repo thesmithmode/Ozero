@@ -12,13 +12,13 @@ class BootstrapSignatureTest {
 
     private val json = File("src/main/assets/bootstrap-servers.json")
     private val sig = File("src/main/assets/bootstrap-servers.json.sig")
-    private val pem = File("src/main/assets/update-pubkey.pem")
+    private val pem = File("src/main/assets/bootstrap-pubkey.pem")
 
     @Test
     fun `all signature assets exist`() {
         assertTrue(json.exists(), "bootstrap-servers.json must exist in assets")
         assertTrue(sig.exists(), "bootstrap-servers.json.sig must exist in assets")
-        assertTrue(pem.exists(), "update-pubkey.pem must exist in assets")
+        assertTrue(pem.exists(), "bootstrap-pubkey.pem must exist in assets")
     }
 
     @Test
@@ -39,7 +39,7 @@ class BootstrapSignatureTest {
 
         assertTrue(
             Ed25519Verifier.verify(json.readBytes(), sig.readBytes(), raw),
-            "bootstrap-servers.json must match bootstrap-servers.json.sig and update-pubkey.pem",
+            "bootstrap-servers.json must match bootstrap-servers.json.sig and bootstrap-pubkey.pem",
         )
     }
 

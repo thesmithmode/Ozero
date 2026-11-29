@@ -80,7 +80,7 @@ class Ed25519PemLoaderTest {
 
     @Test
     fun assetUpdatePubkeyParses() {
-        val asset = File("../app/src/main/assets/update-pubkey.pem")
+        val asset = File("../app/src/main/assets/bootstrap-pubkey.pem")
         if (!asset.exists()) return
         val raw = Ed25519PemLoader.parsePublicKey(asset.readText())
         assertEquals(32, raw.size)

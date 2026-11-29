@@ -45,7 +45,6 @@ class JacocoExcludesContractTest {
             "V2RayFmtUtils",
             "UriCompat",
             "Ed25519Verifier",
-            "SubscriptionVerifier",
             "LogSanitizer",
             "PersistentLoggers",
             "OzeroVpnService",
