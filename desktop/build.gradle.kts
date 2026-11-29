@@ -23,6 +23,13 @@ dependencies {
     implementation(libs.brotli.dec)
     implementation(libs.okhttp.core)
     implementation("net.java.dev.jna:jna:5.17.0")
+
+    testImplementation(libs.bundles.junit5)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 val desktopRuntimeFiles = when {
