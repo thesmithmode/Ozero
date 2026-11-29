@@ -63,11 +63,16 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.io.FilenameFilter
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.prefs.Preferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 private enum class DesktopTab(
@@ -129,7 +134,51 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
+    val preferencesStore = remember { DesktopPreferencesStore() }
+    var userPreferences by remember(preferencesStore) {
+        mutableStateOf(
+            runCatching { preferencesStore.load() }
+                .getOrDefault(DesktopUserPreferences()),
+        )
+    }
+    val profileId = remember(profile) { profile?.desktopSelectionId() }
+    val savedProfileId = userPreferences.selectedServerId?.takeIf {
+        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+    }
+
+    val importSingboxProfile = {
+        val selectedFile = chooseSingboxProfileFile()
+        if (selectedFile != null) {
+            profile = null
+            profileError = null
+            profileSaveError = null
+            try {
+                profile = SingboxDesktopProfile.read(selectedFile.toPath())
+            } catch (failure: IllegalArgumentException) {
+                profileError = failure.message ?: "Профиль sing-box не поддерживается."
+            } catch (_: Exception) {
+                profileError = "Не удалось прочитать JSON-файл профиля."
+            }
+        }
+    }
+    val saveSingboxProfileSelection = {
+        val selectedProfileId = profileId
+        if (selectedProfileId != null) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = SINGBOX_ENGINE_ID,
+                selectedServerId = selectedProfileId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            } catch (_: Exception) {
+                profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
+            }
+        }
+    }
 
     LaunchedEffect(connection) {
         while (isActive) {
@@ -183,26 +232,20 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                             profileLoaded = profile != null,
                             profileError = profileError,
                             connectionSnapshot = connectionSnapshot,
-                            onImport = {
-                                val selectedFile = chooseSingboxProfileFile()
-                                if (selectedFile != null) {
-                                    profile = null
-                                    profileError = null
-                                    try {
-                                        profile = SingboxDesktopProfile.read(selectedFile.toPath())
-                                    } catch (failure: IllegalArgumentException) {
-                                        profileError = failure.message ?: "Профиль sing-box не поддерживается."
-                                    } catch (_: Exception) {
-                                        profileError = "Не удалось прочитать JSON-файл профиля."
-                                    }
-                                }
-                            },
+                            onImport = importSingboxProfile,
                             onConnect = { profile?.let(connection::connect) },
                             onDisconnect = connection::disconnect,
                         )
-                        DesktopTab.Servers -> SettingsDestinationPage(
-                            destination = SettingsDestination.Singbox,
+                        DesktopTab.Servers -> SingboxProfileSettingsScreen(
                             modifier = Modifier.weight(1f),
+                            profile = profile,
+                            profileId = profileId,
+                            savedProfileId = savedProfileId,
+                            importError = profileError,
+                            preferencesError = profileSaveError,
+                            connectionSnapshot = connectionSnapshot,
+                            onImport = importSingboxProfile,
+                            onSaveSelection = saveSingboxProfileSelection,
                         )
                         DesktopTab.SplitTunnel -> PlaceholderPage(
                             message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
@@ -217,6 +260,18 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                                     saveDesktopAppMode(selectedMode)
                                 },
                                 onNavigate = { settingsDestination = it },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Singbox) {
+                            SingboxProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profile = profile,
+                                profileId = profileId,
+                                savedProfileId = savedProfileId,
+                                importError = profileError,
+                                preferencesError = profileSaveError,
+                                connectionSnapshot = connectionSnapshot,
+                                onImport = importSingboxProfile,
+                                onSaveSelection = saveSingboxProfileSelection,
                             )
                         } else {
                             SettingsDestinationPage(
@@ -546,6 +601,27 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 private const val CONNECTION_STATE_POLL_MS = 250L
 private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
 private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
+private const val SINGBOX_ENGINE_ID = "singbox"
+private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+
+private fun SingboxDesktopProfile.desktopSelectionId(): String {
+    val safeMetadata = buildString {
+        append(socksHost)
+        append(':')
+        append(socksPort)
+        append('\n')
+        upstreamHosts.sorted().forEach { host ->
+            append(host)
+            append('\n')
+        }
+    }
+    // Only a fingerprint of validated endpoint metadata is persisted, never the profile JSON or credentials.
+    val digest = MessageDigest.getInstance("SHA-256").digest(safeMetadata.toByteArray(Charsets.UTF_8))
+    val fingerprint = digest.take(24).joinToString(separator = "") { byte ->
+        String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
+    }
+    return SINGBOX_PROFILE_ID_PREFIX + fingerprint
+}
 
 private fun loadDesktopAppMode(): DesktopAppMode = runCatching {
     val savedMode = Preferences.userRoot()
@@ -601,7 +677,7 @@ private fun SettingsPage(
             SettingsDestination.Backup,
             SettingsDestination.About,
         ).forEach { destination -> SettingsMenuItem(destination, onNavigate) }
-        InfoCard("Остальные настройки пока не подключены. Импортируйте sing-box JSON на главном экране, чтобы подключиться.")
+        InfoCard("Профиль sing-box можно импортировать здесь или на главном экране. Настройки других движков пока не подключены.")
     }
 }
 
