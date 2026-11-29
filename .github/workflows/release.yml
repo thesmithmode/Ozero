@@ -37,6 +37,19 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/}"
           else
             LAST=$(git tag -l 'v*.*.*' | sort -V | tail -1)
+            if [[ "$GITHUB_REF" == "refs/heads/main" && -n "$LAST" ]]; then
+              CURRENT_VERSION_CODE=$(sed -n 's/^VERSION_CODE=//p' gradle.properties | head -n 1)
+              LAST_VERSION_CODE=$(git show "$LAST:gradle.properties" | sed -n 's/^VERSION_CODE=//p' | head -n 1)
+              if ! [[ "$CURRENT_VERSION_CODE" =~ ^[0-9]+$ && "$LAST_VERSION_CODE" =~ ^[0-9]+$ ]]; then
+                echo "::error::Could not read numeric VERSION_CODE values from this release and $LAST"
+                exit 1
+              fi
+              if (( CURRENT_VERSION_CODE <= LAST_VERSION_CODE )); then
+                echo "::error::VERSION_CODE=$CURRENT_VERSION_CODE must exceed $LAST VERSION_CODE=$LAST_VERSION_CODE"
+                exit 1
+              fi
+              echo "VERSION_CODE=$CURRENT_VERSION_CODE exceeds $LAST VERSION_CODE=$LAST_VERSION_CODE"
+            fi
             if [ -z "$LAST" ]; then LAST="v0.0.0"; fi
             IFS='.' read -r ma mi pa <<< "${LAST#v}"
             TAG="v${ma}.${mi}.$((pa + 1))"
