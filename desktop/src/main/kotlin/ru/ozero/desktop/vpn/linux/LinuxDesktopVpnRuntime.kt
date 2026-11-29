@@ -110,7 +110,7 @@ class LinuxDesktopVpnRuntime(
         activeEngine = engine
         selectedEngine = engineId
 
-        try {
+        return try {
             val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts = emptyList())
             controller.connect(
                 engine = engine,

@@ -98,7 +98,7 @@ class ByeDpiDesktopEngine(
             throw IllegalStateException("ByeDPI did not become ready", error)
         }
 
-        check(activeProcess === launched && launched.isAlive) {
+        check(activeProcess === launched && launched.isAlive()) {
             cleanupFailedStart(launched, exitSignal)
             throw IllegalStateException("ByeDPI exited during startup")
         }

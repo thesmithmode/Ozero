@@ -79,6 +79,7 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
     }
 
     companion object {
+        private const val PROTOCOL_VERSION = 1
         private const val PKEXEC = "/usr/bin/pkexec"
         private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
         private const val SETPRIV = "/usr/bin/setpriv"
