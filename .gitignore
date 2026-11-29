@@ -1,5 +1,6 @@
 # Исходные/личные материалы
 Исходники/
+.memory/
 
 # AI-агенты и IDE (локальные, не для репо)
 .claude/*
@@ -51,6 +52,7 @@ local.properties
 *.class
 .cxx/
 .externalNativeBuild/
+desktop/src/main/resources/native/
 bin/
 gen/
 out/
@@ -129,7 +131,6 @@ build-tools/upstream-bumps.md
 # === wiki-init ===
 !.claude/settings.json
 !CLAUDE.md
-!.memory/AGENTS.md
 # === /wiki-init ===
 
 graphify-out/
