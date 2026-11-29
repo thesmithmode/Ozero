@@ -7,7 +7,7 @@ class WarpConfParserAwgExtendedTest {
 
     private val baseConf = """
         [Interface]
-        PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
         Address = 172.16.0.2/32
         DNS = 1.1.1.1, 1.0.0.1
         MTU = 1280
@@ -61,7 +61,7 @@ class WarpConfParserAwgExtendedTest {
     fun `парсер использует defaults когда AWG поля отсутствуют`() {
         val conf = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2/32
 
             [Peer]
@@ -94,7 +94,7 @@ class WarpConfParserAwgExtendedTest {
     fun `парсер сохраняет I1 hex blob payload (AWG v2 special junk)`() {
         val conf = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2/32
             S1 = 0
             S2 = 0
@@ -136,7 +136,7 @@ class WarpConfParserAwgExtendedTest {
     fun `round-trip hex blob — parse build parse сохраняет payloadHexI1`() {
         val conf = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2/32
             I1 = <b 0xdeadbeef>
 
@@ -154,7 +154,7 @@ class WarpConfParserAwgExtendedTest {
     fun `парсер отвергает мусорный hex (не четная длина или non-hex символы) и fallback на DEFAULT`() {
         val conf = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2/32
             I1 = <b 0xZZZ>
 
@@ -171,7 +171,7 @@ class WarpConfParserAwgExtendedTest {
     fun `builder опускает S3 S4 I1 I2 I5 когда равны нулю — не инжектирует defaults в mirror конфиги`() {
         val confNoS3S4 = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2/32
             Jc = 5
             Jmin = 100

@@ -21,7 +21,7 @@ class RealWarpSdkBridgeTest {
 
     private val validIni = """
         [Interface]
-        PrivateKey = aWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWk=
+        PrivateKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
         Address = 10.0.0.2/32
 
         [Peer]
@@ -59,7 +59,7 @@ class RealWarpSdkBridgeTest {
         val (b, _) = bridgeWith(rt)
         val rawIniWithPrivateKeyFirst = """
             [Interface]
-            PrivateKey = aWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWk=
+            PrivateKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
             Address = 10.0.0.2/32
             MTU = 1280
             Jc = 5
@@ -82,7 +82,7 @@ class RealWarpSdkBridgeTest {
         val (b, _) = bridgeWith(rt)
         val iniWithI1 = """
             [Interface]
-            PrivateKey = aWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWk=
+            PrivateKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
             Address = 10.0.0.2/32
             Jc = 5
             Jmin = 100

@@ -16,7 +16,7 @@ class WarpPortalStyleConfigContractTest {
         ).joinToString("")
         val conf = """
             [Interface]
-            PrivateKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 172.16.0.2, 2606:4700:110:8254:760a:60f9:8032:5e3b
             DNS = 176.99.11.77, 80.78.247.254, 2a00:f940:2:4:2::5d1b, 2a00:f940:2:4:2::21ed
             MTU = 1280
