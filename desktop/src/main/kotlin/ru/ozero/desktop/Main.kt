@@ -61,6 +61,9 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.FileDialog
 import java.awt.Frame
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.io.File
 import java.io.FilenameFilter
 import java.security.MessageDigest
@@ -70,9 +73,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
+import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 private enum class DesktopTab(
@@ -134,6 +140,8 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    var warpProfile by remember { mutableStateOf<DesktopWarpProfile?>(null) }
+    var warpProfileError by remember { mutableStateOf<String?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     val preferencesStore = remember { DesktopPreferencesStore() }
@@ -176,6 +184,42 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                 profileSaveError = null
             } catch (_: Exception) {
                 profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
+            }
+        }
+    }
+    val importWarpProfile = {
+        val selectedFile = chooseWarpProfileFile()
+        if (selectedFile != null) {
+            warpProfile = null
+            warpProfileError = null
+            if (!selectedFile.name.endsWith(".conf", ignoreCase = true)) {
+                warpProfileError = "Выберите файл WARP с расширением .conf."
+            } else {
+                try {
+                    val bytes = selectedFile.inputStream().use { it.readNBytes(MAX_WARP_PROFILE_BYTES + 1) }
+                    if (bytes.size > MAX_WARP_PROFILE_BYTES) {
+                        warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                    } else {
+                        val source = Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes))
+                            .toString()
+                        when (val result = DesktopWarpProfile.parse(source)) {
+                            is DesktopWarpProfileResult.Parsed -> warpProfile = result.profile
+                            DesktopWarpProfileResult.InvalidProfile -> {
+                                warpProfileError = "Не удалось разобрать WARP .conf. Проверьте файл и попробуйте снова."
+                            }
+                            DesktopWarpProfileResult.TooLarge -> {
+                                warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                            }
+                        }
+                    }
+                } catch (_: CharacterCodingException) {
+                    warpProfileError = "WARP .conf должен быть в кодировке UTF-8."
+                } catch (_: Exception) {
+                    warpProfileError = "Не удалось прочитать WARP .conf."
+                }
             }
         }
     }
@@ -272,6 +316,13 @@ private fun OzeroDesktopApp(connection: SingboxDesktopConnection) {
                                 connectionSnapshot = connectionSnapshot,
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Warp) {
+                            WarpProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profile = warpProfile,
+                                importError = warpProfileError,
+                                onImport = importWarpProfile,
                             )
                         } else {
                             SettingsDestinationPage(
@@ -587,6 +638,16 @@ private fun chooseSingboxProfileFile(): File? {
     return File(directory, selected)
 }
 
+private fun chooseWarpProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
 private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): String = when {
     snapshot.disconnecting -> "Отключение…"
     snapshot.operationPending -> "Подключение…"
@@ -599,6 +660,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
 private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
 private const val SINGBOX_ENGINE_ID = "singbox"
