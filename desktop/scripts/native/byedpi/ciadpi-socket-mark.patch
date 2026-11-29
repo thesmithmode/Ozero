@@ -1,0 +1,24 @@
+From: Ozero Desktop
+Subject: [PATCH] Mark CIADPI outbound sockets with Linux fwmark 438
+
+Applies to hufrea/byedpi commit 7efde1b1296eaaa187b70e951894dde17527489c.
+The upstream MIT license is staged alongside the binary.
+
+diff --git a/proxy.c b/proxy.c
+index 0000000..0000000 100644
+--- a/proxy.c
++++ b/proxy.c
+@@ -376,3 +376,12 @@ static int remote_sock(union sockaddr_u *dst, int type)
+-    if (socket_mod(sfd) < 0) {
++#ifdef __linux__
++    const int socket_mark = 438;
++    if (setsockopt(sfd, SOL_SOCKET, SO_MARK,
++            (const char *)&socket_mark, sizeof(socket_mark)) < 0) {
++        uniperror("setsockopt SO_MARK");
++        close(sfd);
++        return -1;
++    }
++#endif
++    if (socket_mod(sfd) < 0) {
+         close(sfd);
+         return -1;

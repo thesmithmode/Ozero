@@ -24,7 +24,11 @@ data class RoutePlan(
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
         require(tunnelRoutes.size in 1..MAX_PLAN_ENTRIES) { "Tunnel route count is outside the supported limit" }
-        require(bypassRoutes.size in 1..MAX_PLAN_ENTRIES) { "Bypass route count is outside the supported limit" }
+        // Marked CIADPI sockets use a main-table fwmark rule, so there is no fixed upstream host route.
+        val minimumBypassRoutes = if (fwmark == MARKED_PROXY_FWMARK) 0 else 1
+        require(bypassRoutes.size in minimumBypassRoutes..MAX_PLAN_ENTRIES) {
+            "Bypass route count is outside the supported limit"
+        }
         addresses.forEach(RouteInputs::addressPrefix)
         tunnelRoutes.forEach(RouteInputs::network)
         bypassRoutes.forEach { route ->
@@ -38,6 +42,7 @@ data class RoutePlan(
     companion object {
         const val CURRENT_VERSION = 1
         const val MAX_PLAN_ENTRIES = 256
+        const val MARKED_PROXY_FWMARK = 438
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }
