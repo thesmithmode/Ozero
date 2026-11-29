@@ -50,6 +50,12 @@ class DesktopWarpConnection : AutoCloseable {
     fun connect(profile: DesktopWarpProfile, profileName: String) {
         synchronized(lock) {
             if (closed || operation != null || state != State.STOPPED || session != null) return
+            if (currentPlatform() == HostPlatform.WINDOWS) {
+                activeProfileName = null
+                errorMessage = "Windows WARP is disabled until fail-closed WFP egress protection is integrated."
+                state = State.FAILED
+                return
+            }
             operation = Operation.CONNECT
             state = State.STARTING
             errorMessage = null
