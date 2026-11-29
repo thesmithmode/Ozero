@@ -9,7 +9,7 @@ class IniSanitizerTest {
 
     @Test
     fun `sanitize маскирует PrivateKey полностью`() {
-        val ini = "PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+        val ini = "PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
         val out = IniSanitizer.sanitize(ini)
         assertEquals("PrivateKey = ***", out)
         assertFalse(out.contains("yAnz5TF"))

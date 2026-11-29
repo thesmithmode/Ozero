@@ -21,7 +21,7 @@ class RealWarpSdkBridgeTest {
 
     private val validIni = """
         [Interface]
-        PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+        PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
         Address = 10.0.0.2/32
 
         [Peer]
@@ -59,7 +59,7 @@ class RealWarpSdkBridgeTest {
         val (b, _) = bridgeWith(rt)
         val rawIniWithPrivateKeyFirst = """
             [Interface]
-            PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+            PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
             Address = 10.0.0.2/32
             MTU = 1280
             Jc = 5
@@ -82,7 +82,7 @@ class RealWarpSdkBridgeTest {
         val (b, _) = bridgeWith(rt)
         val iniWithI1 = """
             [Interface]
-            PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+            PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
             Address = 10.0.0.2/32
             Jc = 5
             Jmin = 100
@@ -370,7 +370,7 @@ class RealWarpSdkBridgeTest {
             "de8c39f4f93b6a0d8c2f1e6b".repeat(50) + ">"
         val realisticIni = buildString {
             append("[Interface]\n")
-            append("PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n")
+            append("PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=\n")
             append("Address = 172.16.0.2/32\n")
             append("Address = 2606:4700:110:8a36:df92:102a:9602:fa18/128\n")
             append("DNS = 1.1.1.1, 8.8.8.8\n")
