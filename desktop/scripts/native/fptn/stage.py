@@ -441,7 +441,8 @@ def build(target: str, output: Path) -> None:
         env["OZERO_FPTN_YAFF_SOURCE"] = str(dependencies["yaff"])
 
         run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-             "conan==2.24.0", "cmake==3.31.12"], env=env)
+             f"conan=={PINS['conan']['version']}",
+             f"cmake=={PINS['cmake']['pythonPackageVersion']}"], env=env)
         if target.startswith("linux"):
             run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                  "ninja==1.13.0"], env=env)
