@@ -72,6 +72,8 @@ jobs:
         run: python desktop/scripts/native/masterdns/stage.py --target linux-x86_64
       - name: Stage verified Opera Proxy Linux runtime
         run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
+      - name: Build and stage pinned URnetwork Linux SDK
+        run: python desktop/scripts/native/urnetwork-sdk/stage.py --target linux-x86_64
       - name: Build Debian package
         run: ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Add root-owned Linux network helper payload
@@ -163,6 +165,8 @@ jobs:
         run: python desktop/scripts/native/masterdns/stage.py --target windows-x86_64
       - name: Stage verified Opera Proxy Windows runtime
         run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
+      - name: Build and stage pinned URnetwork Windows SDK
+        run: python desktop/scripts/native/urnetwork-sdk/stage.py --target windows-x86_64
       - name: Build Windows executable
         run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
       - name: Stage third-party source directions with Windows executable

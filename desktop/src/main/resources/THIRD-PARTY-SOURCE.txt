@@ -46,3 +46,10 @@ License: https://github.com/Diniboy1123/usque/blob/6aa03fc97d12848dce34eedbd187f
 HEV SOCKS5 Tunnel 2.20.0; pin: desktop workflow staging steps
 Source: https://github.com/heiher/hev-socks5-tunnel/tree/2.20.0
 License: https://github.com/heiher/hev-socks5-tunnel/blob/2.20.0/LICENSE
+
+URnetwork SDK C ABI (desktop host library; availability remains disabled until the authenticated tunnel service/session is integrated)
+SDK source: https://github.com/urnetwork/sdk/tree/e3e8fb3db456d9d0c4927522c4e64d746409bd36
+SDK license: MPL-2.0; bundled copy: native/urnetwork-sdk/<target>/LICENSE
+Pinned toolchains, source-lock dependency revisions, go.sum hashes, target-filtered license texts and built-library SHA-256 are recorded in native/urnetwork-sdk/<target>/build-manifest.json; target-filtered notices are bundled beside the library.
+The dependency source revisions are checked against the gitlinks in https://github.com/urnetwork/build/tree/fdcdc5a0ab8fda36acdb6a7861e50d0e6a338945. Its older SDK submodule is not used.
+The library is built from source during the Linux and Windows desktop packaging workflows by desktop/scripts/native/urnetwork-sdk/stage.py. The C ABI library alone does not provide the daemon, authenticated session lifecycle, or tunnel/device integration and is not advertised as a working VPN engine.
