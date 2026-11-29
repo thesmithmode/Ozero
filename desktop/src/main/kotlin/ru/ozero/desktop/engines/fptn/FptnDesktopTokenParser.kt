@@ -17,7 +17,7 @@ data class FptnDesktopToken(
     val servers: List<FptnDesktopServer>,
 ) {
     override fun toString(): String =
-        "FptnDesktopToken(credentials=redacted, servers=${servers.size})"
+        "FptnDesktopToken(credentials=redacted, config=redacted)"
 }
 
 data class FptnDesktopServer(
@@ -28,7 +28,7 @@ data class FptnDesktopServer(
     val countryCode: String?,
 ) {
     override fun toString(): String =
-        "FptnDesktopServer(name=redacted, host=redacted, port=$port)"
+        "FptnDesktopServer(config=redacted)"
 }
 
 sealed interface FptnTokenParseResult {
