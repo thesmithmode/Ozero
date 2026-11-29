@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+fail() {
+  printf 'Debian package repack failed: %s\n' "$*" >&2
+  exit 1
+}
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/../../.." && pwd)"
+deb_dir="$repo_root/desktop/build/compose/binaries/main/deb"
+helper_source="$repo_root/desktop/linux/ozero-net-helper"
+hev_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel"
+policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
+
+: "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
+[[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
+[[ -d "$deb_dir" ]] || fail "Gradle Debian output directory is missing: $deb_dir"
+for source in "$helper_source" "$hev_source" "$policy_source"; do
+  [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
+done
+for tool in chmod dpkg-deb find install mktemp python3 touch; do
+  command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
+done
+
+if [[ ${SOURCE_DATE_EPOCH+x} ]]; then
+  source_date_epoch="$SOURCE_DATE_EPOCH"
+else
+  command -v git >/dev/null 2>&1 || fail "git is required to determine SOURCE_DATE_EPOCH"
+  source_date_epoch="$(git -C "$repo_root" log -1 --format=%ct HEAD)" || fail "could not read the current commit timestamp"
+fi
+[[ "$source_date_epoch" =~ ^[0-9]{1,12}$ ]] || fail "SOURCE_DATE_EPOCH must be a non-negative Unix timestamp"
+source_date_epoch="$(python3 - "$source_date_epoch" <<'PY'
+import sys
+
+value = int(sys.argv[1])
+if value > 253402300799:
+    raise SystemExit("SOURCE_DATE_EPOCH is outside the supported timestamp range")
+print(value)
+PY
+)" || fail "SOURCE_DATE_EPOCH is invalid"
+export SOURCE_DATE_EPOCH="$source_date_epoch"
+
+packages=()
+mapfile -d '' packages < <(find "$deb_dir" -maxdepth 1 -type f -name '*.deb' -print0)
+(( ${#packages[@]} == 1 )) || fail "expected exactly one generated .deb in $deb_dir; found ${#packages[@]}"
+package_file="${packages[0]}"
+[[ -f "$package_file" && ! -L "$package_file" ]] || fail "generated package is not a regular file"
+
+scratch="$(mktemp -d "$RUNNER_TEMP/ozero-deb-repack.XXXXXX")"
+replacement=''
+cleanup() {
+  rm -rf -- "$scratch"
+  if [[ -n "$replacement" ]]; then
+    rm -f -- "$replacement"
+  fi
+}
+trap cleanup EXIT
+
+package_root="$scratch/package-root"
+mkdir -p -- "$package_root"
+dpkg-deb --raw-extract "$package_file" "$package_root"
+control_file="$package_root/DEBIAN/control"
+[[ -f "$control_file" && ! -L "$control_file" ]] || fail "extracted Debian control file is missing"
+
+python3 - "$control_file" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+control = Path(sys.argv[1])
+try:
+    lines = control.read_text(encoding="utf-8").splitlines()
+except (OSError, UnicodeError) as error:
+    raise SystemExit(f"cannot read Debian control file: {error}")
+
+records = []
+for line in lines:
+    if not line:
+        raise SystemExit("unexpected blank line in Debian control file")
+    if line.startswith((" ", "\t")):
+        if not records:
+            raise SystemExit("orphan continuation line in Debian control file")
+        records[-1]["lines"].append(line)
+        records[-1]["values"].append(line[1:])
+        continue
+    match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9-]*):(?: ?)(.*)", line)
+    if match is None:
+        raise SystemExit("invalid field in Debian control file")
+    records.append({
+        "name": match.group(1),
+        "lines": [line],
+        "values": [match.group(2)],
+    })
+
+package_fields = [record for record in records if record["name"].lower() == "package"]
+depends_fields = [record for record in records if record["name"].lower() == "depends"]
+if len(package_fields) != 1:
+    raise SystemExit("Debian control file must contain exactly one Package field")
+if len(depends_fields) > 1:
+    raise SystemExit("Debian control file contains duplicate Depends fields")
+
+required = ("python3", "iproute2", "pkexec", "util-linux")
+if depends_fields:
+    dependency_text = " ".join(depends_fields[0]["values"])
+    dependencies = [item.strip() for item in dependency_text.split(",") if item.strip()]
+else:
+    dependencies = []
+
+def is_direct_dependency(expression, package):
+    # Count only a standalone mandatory dependency. An alternative such as
+    # "other-package | python3" does not make python3 a package requirement.
+    pattern = (
+        r"" + re.escape(package)
+        + r"(?::[A-Za-z0-9-]+)?(?:\s*\([^()]*\))?"
+        + r"(?:\s*\[[^\]]*\])?(?:\s*<[^>]*>)?"
+    )
+    return re.fullmatch(pattern, expression.strip()) is not None
+
+for package in required:
+    if not any(is_direct_dependency(item, package) for item in dependencies):
+        dependencies.append(package)
+
+def format_depends(items):
+    # Fold only at dependency boundaries, which keeps the control syntax clear.
+    result = []
+    current = "Depends: "
+    for index, item in enumerate(items):
+        suffix = "," if index + 1 < len(items) else ""
+        token = item + suffix
+        separator = "" if current == "Depends: " else " "
+        if len(current) + len(separator) + len(token) > 78 and current != "Depends: ":
+            result.append(current)
+            current = " " + token
+        else:
+            current += separator + token
+    result.append(current)
+    return result
+
+new_lines = []
+for record in records:
+    if record["name"].lower() == "depends":
+        new_lines.extend(format_depends(dependencies))
+    else:
+        new_lines.extend(record["lines"])
+        if not depends_fields and record["name"].lower() == "package":
+            new_lines.extend(format_depends(dependencies))
+control.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+PY
+
+# Reject symlinked or non-directory components before adding fixed system paths.
+for directory in \
+  "$package_root/usr" \
+  "$package_root/usr/libexec" \
+  "$package_root/usr/libexec/ozero" \
+  "$package_root/usr/share" \
+  "$package_root/usr/share/polkit-1" \
+  "$package_root/usr/share/polkit-1/actions"; do
+  [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
+  [[ ! -e "$directory" || -d "$directory" ]] || fail "package has a non-directory in a required path: ${directory#"$package_root"}"
+done
+install -d -m 0755 \
+  "$package_root/usr/libexec/ozero" \
+  "$package_root/usr/share/polkit-1/actions"
+chmod 0755 \
+  "$package_root/usr/libexec" \
+  "$package_root/usr/libexec/ozero" \
+  "$package_root/usr/share/polkit-1" \
+  "$package_root/usr/share/polkit-1/actions"
+
+for destination in \
+  "$package_root/usr/libexec/ozero/ozero-net-helper" \
+  "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
+  "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"; do
+  [[ ! -L "$destination" ]] || fail "package contains a symlink at a required payload path: ${destination#"$package_root"}"
+  [[ ! -e "$destination" || ! -d "$destination" ]] || fail "package contains a directory at a required payload path: ${destination#"$package_root"}"
+done
+install -m 0755 "$helper_source" "$package_root/usr/libexec/ozero/ozero-net-helper"
+install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
+install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
+find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
+
+candidate="$scratch/repacked.deb"
+dpkg-deb --build --root-owner-group "$package_root" "$candidate"
+[[ -s "$candidate" ]] || fail "dpkg-deb did not produce a non-empty package"
+
+dpkg-deb --contents "$candidate" > "$scratch/contents.txt"
+python3 - "$scratch/contents.txt" <<'PY'
+from pathlib import Path
+import sys
+
+listing = Path(sys.argv[1]).read_text(encoding="utf-8", errors="strict").splitlines()
+expected = {
+    "./usr/libexec/ozero": ("drwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
+    "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
+}
+found = {path: [] for path in expected}
+for line in listing:
+    fields = line.split()
+    if len(fields) < 6:
+        continue
+    path = fields[-1].rstrip("/")
+    if path in found:
+        found[path].append((fields[0], fields[1]))
+for path, (mode, owner) in expected.items():
+    entries = found[path]
+    if entries != [(mode, owner)]:
+        raise SystemExit(
+            f"package payload validation failed for {path}: expected one {mode} {owner} entry; got {entries}"
+        )
+PY
+
+depends="$(dpkg-deb --field "$candidate" Depends)"
+python3 - "$depends" <<'PY'
+import re
+import sys
+
+value = sys.argv[1]
+entries = [entry.strip() for entry in value.split(",") if entry.strip()]
+required = ("python3", "iproute2", "pkexec", "util-linux")
+def is_direct_dependency(expression, package):
+    pattern = (
+        re.escape(package)
+        + r"(?::[A-Za-z0-9-]+)?(?:\s*\([^()]*\))?"
+        + r"(?:\s*\[[^\]]*\])?(?:\s*<[^>]*>)?"
+    )
+    return re.fullmatch(pattern, expression.strip()) is not None
+missing = [package for package in required if not any(is_direct_dependency(item, package) for item in entries)]
+if missing:
+    raise SystemExit("package is missing required direct Depends entries: " + ", ".join(missing))
+PY
+
+replacement="$(mktemp "$deb_dir/.$(basename -- "$package_file").repack.XXXXXX")"
+cp -- "$candidate" "$replacement"
+chmod --reference="$package_file" "$replacement"
+cmp --silent -- "$candidate" "$replacement" || fail "validated package copy did not match the candidate"
+mv -f -- "$replacement" "$package_file"
+replacement=''
+printf 'Repacked Debian package with root-owned helper payload: %s\n' "$package_file"

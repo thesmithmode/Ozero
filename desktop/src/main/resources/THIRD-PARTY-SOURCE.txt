@@ -1,0 +1,48 @@
+Ozero Desktop bundled component source links
+
+The source URLs identify the pinned revisions used by the corresponding components listed below; the license URLs point to their notices. Keep clear, adjacent source and notice links with every future binary release and downloadable package artifact.
+
+sing-box 1.14.6
+License: GPL-3.0-or-later
+Pinned source commit: a713aee3058f97f3facc98e85244a3e73c82dca1
+Source: https://github.com/SagerNet/sing-box/tree/a713aee3058f97f3facc98e85244a3e73c82dca1
+License notice: https://github.com/SagerNet/sing-box/blob/a713aee3058f97f3facc98e85244a3e73c82dca1/LICENSE
+License text: https://www.gnu.org/licenses/gpl-3.0.html
+Bundled runtime files include sing-box and the libcronet shared library.
+Runtime asset pin: desktop/scripts/native/singbox/manifest.json
+
+Cronet bindings and libcronet
+License for cronet-go bindings: GPL-3.0-or-later
+Bindings commit: ccefd17767e7b91299e0d54a6b1bb0468cf9173f
+Bindings source: https://github.com/SagerNet/cronet-go/tree/ccefd17767e7b91299e0d54a6b1bb0468cf9173f
+Bindings license notice: https://github.com/SagerNet/cronet-go/blob/ccefd17767e7b91299e0d54a6b1bb0468cf9173f/LICENSE
+Generated libcronet package commit: 2767273ce7abe85a7a09a81f89eaabfdd356028d
+Generated package source: https://github.com/SagerNet/cronet-go/tree/2767273ce7abe85a7a09a81f89eaabfdd356028d/lib
+Build source commit: e265295f7be0bc2209ec36078028667e6b9c217e
+Build source: https://github.com/SagerNet/cronet-go/tree/e265295f7be0bc2209ec36078028667e6b9c217e
+The build source pins its naiveproxy submodule to commit 467414d80e1158e1a98dbd8b5b315ea860ec30f8:
+https://github.com/SagerNet/naiveproxy/tree/467414d80e1158e1a98dbd8b5b315ea860ec30f8
+The Chromium-derived source carries BSD 3-Clause notices at:
+https://github.com/SagerNet/naiveproxy/blob/467414d80e1158e1a98dbd8b5b315ea860ec30f8/LICENSE
+https://github.com/SagerNet/naiveproxy/blob/467414d80e1158e1a98dbd8b5b315ea860ec30f8/src/LICENSE
+
+Additional MIT-licensed runtimes staged for desktop
+ByeDPI v0.17.3; pin: desktop/scripts/native/byedpi/manifest.json
+Source: https://github.com/hufrea/byedpi/tree/7efde1b1296eaaa187b70e951894dde17527489c
+License: https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE
+
+MasterDnsVPN v2026.11.18.210322-7198b45; pin: desktop/scripts/native/masterdns/manifest.json
+Source: https://github.com/masterking32/MasterDnsVPN/tree/7198b45b86c7def2e226e41bcca3eca8ca2ea502
+License: https://github.com/masterking32/MasterDnsVPN/blob/7198b45b86c7def2e226e41bcca3eca8ca2ea502/LICENSE
+
+Opera Proxy v1.30.0; pin: desktop/scripts/native/opera/manifest.json
+Source: https://github.com/Alexey71/opera-proxy/tree/57205a4bf61b55991c35841198cc27ead5ef6962
+License: https://github.com/Alexey71/opera-proxy/blob/57205a4bf61b55991c35841198cc27ead5ef6962/LICENSE
+
+usque v4.2.1; pin: desktop/scripts/native/masque/stage-linux.sh and stage-windows.ps1
+Source: https://github.com/Diniboy1123/usque/tree/6aa03fc97d12848dce34eedbd187fb1077b5d1ea
+License: https://github.com/Diniboy1123/usque/blob/6aa03fc97d12848dce34eedbd187fb1077b5d1ea/LICENSE.md
+
+HEV SOCKS5 Tunnel 2.20.0; pin: desktop workflow staging steps
+Source: https://github.com/heiher/hev-socks5-tunnel/tree/2.20.0
+License: https://github.com/heiher/hev-socks5-tunnel/blob/2.20.0/LICENSE

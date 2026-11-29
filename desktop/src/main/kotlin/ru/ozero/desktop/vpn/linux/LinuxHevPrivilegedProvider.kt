@@ -62,7 +62,7 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
             if (!process.isAlive) {
                 throw IOException("Ozero Linux privilege helper exited after readiness")
             }
-            return LinuxHevProcessHandle(process, input)
+            return LinuxHevProcessHandle(leaseId, process, input)
         } catch (failure: Throwable) {
             stopAfterFailedStart(process, input)?.let(failure::addSuppressed)
             outputThread?.interrupt()
@@ -207,10 +207,11 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
     }
 
     private class LinuxHevProcessHandle(
+        private val leaseId: String,
         private val process: Process,
         private val input: OutputStream,
     ) : HevProcessHandle {
-        private val closed = AtomicBoolean(false)
+        private var closed = false
         private val inputClosed = AtomicBoolean(false)
         private val exitFuture = process.onExit().thenApply { it.exitValue() }
 
@@ -229,8 +230,10 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
 
         override fun exitCodeOrNull(): Int? = if (process.isAlive) null else process.exitValue()
 
+        @Synchronized
         override fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            if (closed) return
+            val aliveAtClose = process.isAlive
             closeInput()
 
             try {
@@ -248,6 +251,12 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
                 Thread.currentThread().interrupt()
                 throw IOException("Interrupted while stopping the Linux HEV helper", failure)
             }
+
+            val exitCode = if (process.isAlive) null else process.exitValue()
+            if (!aliveAtClose || exitCode != 0 || process.isAlive) {
+                stopExitedLease(leaseId)
+            }
+            closed = true
         }
 
         private fun closeInput() {
@@ -260,6 +269,44 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
             private const val GRACEFUL_STOP_SECONDS = 20L
             private const val TERM_STOP_SECONDS = 2L
             private const val FORCED_STOP_WAIT_SECONDS = 2L
+
+            private fun stopExitedLease(leaseId: String) {
+                val cleanup = try {
+                    ProcessBuilder(
+                        LinuxHevPrivilegedProvider.PKEXEC,
+                        LinuxHevPrivilegedProvider.HELPER,
+                        "stop",
+                        leaseId,
+                    )
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start()
+                } catch (failure: IOException) {
+                    throw IOException("Could not clean up the stopped Linux HEV lease", failure)
+                }
+                cleanup.outputStream.close()
+                try {
+                    if (!cleanup.waitFor(STOP_CLEANUP_SECONDS, TimeUnit.SECONDS)) {
+                        cleanup.destroy()
+                        if (!cleanup.waitFor(TERM_STOP_SECONDS, TimeUnit.SECONDS)) {
+                            cleanup.destroyForcibly()
+                            if (!cleanup.waitFor(FORCED_STOP_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                                throw IOException("Linux HEV lease cleanup did not stop")
+                            }
+                        }
+                        throw IOException("Linux HEV lease cleanup timed out")
+                    }
+                } catch (failure: InterruptedException) {
+                    cleanup.destroyForcibly()
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while cleaning up the Linux HEV lease", failure)
+                }
+                if (cleanup.exitValue() != 0) {
+                    throw IOException("Linux HEV lease cleanup failed with status ${cleanup.exitValue()}")
+                }
+            }
+
+            private const val STOP_CLEANUP_SECONDS = 60L
         }
     }
 

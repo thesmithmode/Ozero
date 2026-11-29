@@ -5,7 +5,6 @@ import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.CompletionStage
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class HevSocksUdpMode(val yamlValue: String) {
     TCP("tcp"),
@@ -81,11 +80,13 @@ class HevSocksTunnel private constructor(
     private val process: HevProcessHandle,
     private val proxySession: ProxyEngineSession,
 ) : AutoCloseable {
-    private val closing = AtomicBoolean(false)
-    private val proxyReleased = AtomicBoolean(false)
+    private val closeLock = Any()
+    private var processClosed = false
+    private var proxyReleased = false
 
     val interfaceName: String get() = config.interfaceName
     val processExit: CompletionStage<Int> get() = process.onExit
+    val engineExit: CompletionStage<Int>? get() = proxySession.onExit
 
     init {
         process.onExit.whenComplete { _, _ -> releaseProxySession() }
@@ -93,18 +94,22 @@ class HevSocksTunnel private constructor(
 
     fun isProcessAlive(): Boolean = process.isAlive()
 
+    fun isEngineAlive(): Boolean = proxySession.isAlive()
+
     fun exitCodeOrNull(): Int? = process.exitCodeOrNull()
 
-    override fun close() {
-        if (!closing.compareAndSet(false, true)) return
+    override fun close() = synchronized(closeLock) {
         var failure: Throwable? = null
-        try {
-            process.close()
-        } catch (stopFailure: Throwable) {
-            failure = stopFailure
+        if (!processClosed) {
+            try {
+                process.close()
+                processClosed = true
+            } catch (stopFailure: Throwable) {
+                failure = stopFailure
+            }
         }
         try {
-            releaseProxySession()
+            releaseProxySessionLocked()
         } catch (releaseFailure: Throwable) {
             val previous = failure
             if (previous == null) failure = releaseFailure else previous.addSuppressed(releaseFailure)
@@ -112,8 +117,14 @@ class HevSocksTunnel private constructor(
         failure?.let { throw it }
     }
 
-    private fun releaseProxySession() {
-        if (proxyReleased.compareAndSet(false, true)) proxySession.close()
+    private fun releaseProxySession() = synchronized(closeLock) {
+        releaseProxySessionLocked()
+    }
+
+    private fun releaseProxySessionLocked() {
+        if (proxyReleased) return
+        proxySession.close()
+        proxyReleased = true
     }
 
     companion object {

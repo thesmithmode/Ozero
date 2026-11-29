@@ -7,6 +7,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.EnumSet
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,8 +29,13 @@ class DesktopSingboxProcess(
     @Volatile private var activeProcess: Process? = null
     @Volatile private var activeConfig: Path? = null
     @Volatile private var currentState: State = State.Stopped
+    private var activeExitSignal: CompletableFuture<Int>? = null
 
     fun state(): State = currentState
+
+    fun exitSignal(): CompletionStage<Int>? = synchronized(lock) {
+        activeExitSignal?.minimalCompletionStage()
+    }
 
     fun availability(): Availability {
         val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
@@ -48,69 +55,85 @@ class DesktopSingboxProcess(
      * Validates and starts sing-box with JSON config. Call off the UI thread: validation
      * waits up to startupTimeoutSeconds. Keep privateDataDirectory inside app-private data.
      */
-    fun start(configJson: String, privateDataDirectory: Path): State = synchronized(lock) {
-        if (activeProcess?.isAlive == true) return@synchronized currentState
-        stopLocked()
-        if (activeProcess?.isAlive == true) return@synchronized currentState
+    fun start(configJson: String, privateDataDirectory: Path): State {
+        var exitSignalToCancel: CompletableFuture<Int>? = null
+        return try {
+            synchronized(lock) {
+                if (activeProcess?.isAlive == true) return@synchronized currentState
+                exitSignalToCancel = stopLocked()
+                if (activeProcess?.isAlive == true) return@synchronized currentState
 
-        val availability = availability()
-        if (!availability.canStart) {
-            return@synchronized fail(availability.reason ?: "sing-box is unavailable.")
-        }
-        if (configJson.isBlank()) return@synchronized fail("sing-box configuration is empty.")
+                val availability = availability()
+                if (!availability.canStart) {
+                    return@synchronized fail(availability.reason ?: "sing-box is unavailable.")
+                }
+                if (configJson.isBlank()) return@synchronized fail("sing-box configuration is empty.")
 
-        val config = try {
-            writePrivateConfig(configJson, privateDataDirectory)
-        } catch (error: Exception) {
-            return@synchronized fail("Could not create config (${error.javaClass.simpleName}).")
-        }
+                val config = try {
+                    writePrivateConfig(configJson, privateDataDirectory)
+                } catch (error: Exception) {
+                    return@synchronized fail("Could not create config (${error.javaClass.simpleName}).")
+                }
 
-        val check = try {
-            runCheck(config)
-        } catch (error: Exception) {
-            deleteConfig(config)
-            return@synchronized fail("Could not validate config (${error.javaClass.simpleName}).")
-        }
-        if (check.timedOut || check.exitCode != 0) {
-            deleteConfig(config)
-            val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
-            return@synchronized fail("sing-box $reason.")
-        }
+                val check = try {
+                    runCheck(config)
+                } catch (error: Exception) {
+                    deleteConfig(config)
+                    return@synchronized fail("Could not validate config (${error.javaClass.simpleName}).")
+                }
+                if (check.timedOut || check.exitCode != 0) {
+                    deleteConfig(config)
+                    val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
+                    return@synchronized fail("sing-box $reason.")
+                }
 
-        val process = try {
-            ProcessBuilder(executable.toString(), "run", "-c", config.toString())
-                .directory(privateDataDirectory.toAbsolutePath().normalize().toFile())
-                .redirectErrorStream(true)
-                .start()
-        } catch (error: Exception) {
-            deleteConfig(config)
-            return@synchronized fail("Could not start sing-box (${error.javaClass.simpleName}).")
-        }
-        drainWithoutLogging(process)
+                val process = try {
+                    ProcessBuilder(executable.toString(), "run", "-c", config.toString())
+                        .directory(privateDataDirectory.toAbsolutePath().normalize().toFile())
+                        .redirectErrorStream(true)
+                        .start()
+                } catch (error: Exception) {
+                    deleteConfig(config)
+                    return@synchronized fail("Could not start sing-box (${error.javaClass.simpleName}).")
+                }
+                drainWithoutLogging(process)
 
-        if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive) {
-            val exitCode = runCatching { process.exitValue() }.getOrNull()
-            deleteConfig(config)
-            return@synchronized fail("sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.")
-        }
+                if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive) {
+                    val exitCode = runCatching { process.exitValue() }.getOrNull()
+                    deleteConfig(config)
+                    return@synchronized fail("sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.")
+                }
 
-        activeProcess = process
-        activeConfig = config
-        currentState = State.ProcessRunning(process.pid())
-        watchExit(process)
-        currentState
+                val exitSignal = CompletableFuture<Int>()
+                activeProcess = process
+                activeConfig = config
+                activeExitSignal = exitSignal
+                currentState = State.ProcessRunning(process.pid())
+                watchExit(process, exitSignal)
+                currentState
+            }
+        } finally {
+            exitSignalToCancel?.cancel(false)
+        }
     }
 
-    fun stop(): State = synchronized(lock) {
-        stopLocked()
-        currentState
+    fun stop(): State {
+        var exitSignalToCancel: CompletableFuture<Int>? = null
+        return try {
+            synchronized(lock) {
+                exitSignalToCancel = stopLocked()
+                currentState
+            }
+        } finally {
+            exitSignalToCancel?.cancel(false)
+        }
     }
 
     override fun close() {
         stop()
     }
 
-    private fun stopLocked() {
+    private fun stopLocked(): CompletableFuture<Int>? {
         val process = activeProcess
         if (process?.isAlive == true) {
             process.destroy()
@@ -121,28 +144,42 @@ class DesktopSingboxProcess(
         }
         if (process?.isAlive == true) {
             currentState = State.Failed("sing-box process did not stop.")
-            return
+            return null
         }
         activeProcess = null
         activeConfig?.let(::deleteConfig)
         activeConfig = null
+        val exitSignal = activeExitSignal
+        activeExitSignal = null
         currentState = State.Stopped
+        return exitSignal
     }
 
-    private fun watchExit(process: Process) {
-        Thread({
-            val exit = runCatching { process.waitFor() }.getOrNull() ?: return@Thread
-            synchronized(lock) {
-                if (activeProcess === process) {
+    private fun watchExit(process: Process, exitSignal: CompletableFuture<Int>) {
+        process.onExit().whenComplete { exitedProcess, exitFailure ->
+            val wasActive = synchronized(lock) {
+                if (activeProcess !== process || activeExitSignal !== exitSignal) {
+                    false
+                } else {
                     activeProcess = null
                     activeConfig?.let(::deleteConfig)
                     activeConfig = null
-                    currentState = State.Failed("sing-box process exited (exit $exit).")
+                    activeExitSignal = null
+                    val exitCode = if (exitFailure == null) exitedProcess.exitValue() else null
+                    val reason = exitCode?.let { "sing-box process exited (exit $it)." }
+                        ?: "sing-box process exit could not be observed."
+                    currentState = State.Failed(reason)
+                    true
                 }
             }
-        }, "ozero-singbox-exit").apply {
-            isDaemon = true
-            start()
+
+            if (wasActive) {
+                if (exitFailure == null) {
+                    exitSignal.complete(exitedProcess.exitValue())
+                } else {
+                    exitSignal.completeExceptionally(exitFailure)
+                }
+            }
         }
     }
 

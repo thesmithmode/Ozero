@@ -1,0 +1,1199 @@
+Warning: truncated output (original token count: 13456)
+Total output lines: 1599
+
+#!/usr/bin/python3
+import contextlib
+import errno
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import select
+import signal
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
+IP_PATH = "/usr/sbin/ip"
+SETPRIV_PATH = "/usr/bin/setpriv"
+HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
+STATE_DIRECTORY = "/run/ozero-vpn"
+HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
+LOCK_PATH = STATE_DIRECTORY + "/lock"
+PLAN_VERSION = 1
+STATE_VERSION = 1
+HEV_VERSION = "2.20.0"
+HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
+HEV_PLATFORM = "LINUX_X86_64"
+CAP_NET_ADMIN_MASK = 1 << 12
+FWMARK = 438
+ROUTE_TABLE = 20280
+ROUTE_GUARD_METRIC = 32767
+BYPASS_PRIORITY = 10000
+MARK_PRIORITY = 10001
+TUNNEL_PRIORITY = 10002
+MIN_MTU = 576
+MAX_MTU = 9000
+MAX_PLAN_BYTES = 65536
+MAX_STATE_BYTES = 131072
+MAX_IP_OUTPUT_BYTES = 1048576
+MAX_ADDRESSES = 256
+MAX_ROUTES = 256
+MAX_BYPASS_ROUTES = 256
+MAX_PROC_OUTPUT_BYTES = 4096
+MAX_PROC_STATUS_BYTES = 16384
+IP_TIMEOUT_SECONDS = 12
+HEV_STARTUP_TIMEOUT_SECONDS = 20
+HEV_STOP_TIMEOUT_SECONDS = 8
+FAMILIES = (4, 6)
+MISSING_NETWORK_ERRORS = (
+    "Cannot find device",
+    "No such process",
+    "No such file or directory",
+    "No such device",
+)
+SAFE_ENVIRONMENT = {
+    "LANG": "C",
+    "LC_ALL": "C",
+    "PATH": "/usr/sbin:/usr/bin",
+}
+STOP_REQUESTED = False
+
+
+class HelperError(Exception):
+    pass
+
+
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise HelperError("JSON contains duplicate fields")
+        result[key] = value
+    return result
+
+
+def reject_json_constant(_):
+    raise HelperError("JSON contains an unsupported value")
+
+
+def parse_json_bytes(data, size_limit):
+    if len(data) > size_limit:
+        raise HelperError("JSON input is too large")
+    try:
+        return json.loads(
+            data.decode("utf-8", "strict"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise HelperError("JSON input is invalid") from None
+
+
+def read_request_line():
+    descriptor = sys.stdin.fileno()
+    data = bytearray()
+    while len(data) <= MAX_PLAN_BYTES:
+        try:
+            chunk = os.read(descriptor, 1)
+        except OSError:
+            raise HelperError("JSON input could not be read") from None
+        if not chunk:
+            break
+        if chunk == b"\n":
+            return bytes(data)
+        data.extend(chunk)
+    if len(data) > MAX_PLAN_BYTES:
+        raise HelperError("JSON input is too large")
+    if not data:
+        raise HelperError("JSON input is empty")
+    raise HelperError("JSON input must end with a newline")
+
+
+def read_trailing_input():
+    descriptor = sys.stdin.fileno()
+    remainder = bytearray()
+    while True:
+        try:
+            chunk = os.read(descriptor, 4096)
+        except OSError:
+            raise HelperError("JSON input could not be read") from None
+        if not chunk:
+            break
+        remainder.extend(chunk)
+        if len(remainder) > MAX_PLAN_BYTES:
+            raise HelperError("JSON input is too large")
+    if bytes(remainder).strip():
+        raise HelperError("JSON input contains trailing data")
+
+
+def validate_uuid(value):
+    if not isinstance(value, str) or re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        value,
+    ) is None:
+        raise HelperError("Lease ID is invalid")
+    try:
+        if str(uuid.UUID(value)) != value:
+            raise HelperError("Lease ID is invalid")
+    except ValueError:
+        raise HelperError("Lease ID is invalid") from None
+    return value
+
+
+def validate_caller_identity():
+    if os.geteuid() != 0:
+        raise HelperError("The network helper must run through pkexec")
+    raw_uid = os.environ.get("PKEXEC_UID", "")
+    if re.fullmatch(r"[1-9][0-9]{0,9}", raw_uid) is None:
+        raise HelperError("The pkexec caller is invalid")
+    uid = int(raw_uid)
+    if uid > 0xFFFFFFFF:
+        raise HelperError("The pkexec caller is invalid")
+    try:
+        account = pwd.getpwuid(uid)
+    except KeyError:
+        raise HelperError("The pkexec caller is invalid") from None
+    if (
+        account.pw_uid != uid
+        or type(account.pw_gid) is not int
+        or account.pw_gid < 0
+        or account.pw_gid > 0xFFFFFFFF
+    ):
+        raise HelperError("The pkexec caller is invalid")
+    return uid, account.pw_gid
+
+
+def validate_root_directory(path, exact_mode=None):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise HelperError("A required system directory is unavailable") from None
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o022
+        or (exact_mode is not None and stat.S_IMODE(info.st_mode) != exact_mode)
+    ):
+        raise HelperError("A required system directory is not trusted")
+
+
+def validate_sbin_directory():
+    try:
+        info = os.lstat("/usr/sbin")
+    except OSError:
+        raise HelperError("A required system directory is unavailable") from None
+    if stat.S_ISDIR(info.st_mode):
+        validate_root_directory("/usr/sbin")
+        return
+    if (
+        not stat.S_ISLNK(info.st_mode)
+        or info.st_uid != 0
+        or os.path.realpath("/usr/sbin") != "/usr/bin"
+    ):
+        raise HelperError("A required system directory is not trusted")
+    validate_root_directory("/usr/bin")
+
+
+def validate_no_file_capabilities(path):
+    try:
+        capabilities = os.getxattr(path, "security.capability", follow_symlinks=False)
+    except OSError as failure:
+        if failure.errno == errno.ENODATA:
+            return
+        raise HelperError("A required executable's capabilities could not be checked") from None
+    if capabilities:
+        raise HelperError("A required executable has unexpected file capabilities")
+
+
+def validate_installed_file(path, executable=False):
+    try:
+        info = os.lstat(path)
+        resolved = os.path.realpath(path)
+        target = os.stat(resolved)
+    except OSError:
+        raise HelperError("A required system component is unavailable") from None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & (0o022 | stat.S_ISUID | stat.S_ISGID)
+        or (executable and not info.st_mode & 0o111)
+        or not stat.S_ISREG(target.st_mode)
+        or target.st_uid != 0
+        or target.st_mode & 0o022
+        or (executable and not target.st_mode & 0o111)
+    ):
+        raise HelperError("A required system component is not trusted")
+
+
+def validate_installation(require_hev=False):
+    if os.path.realpath(__file__) != HELPER_PATH:
+        raise HelperError("The installed helper path is invalid")
+    for path in ("/usr", "/usr/bin", "/usr/libexec", "/usr/libexec/ozero"):
+        validate_root_directory(path)
+    if os.path.islink("/usr/sbin"):
+        validate_sbin_directory()
+    else:
+        validate_root_directory("/usr/sbin")
+    validate_installed_file(HELPER_PATH, executable=True)
+    validate_installed_file(IP_PATH, executable=True)
+    if require_hev:
+        validate_installed_file(SETPRIV_PATH, executable=True)
+        validate_no_file_capabilities(SETPRIV_PATH)
+        validate_installed_file(HEV_PATH, executable=True)
+        validate_no_file_capabilities(HEV_PATH)
+
+
+def ensure_state_directory():
+    validate_root_directory("/run")
+    try:
+        os.mkdir(STATE_DIRECTORY, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        raise HelperError("The runtime state directory is unavailable") from None
+    validate_root_directory(STATE_DIRECTORY, 0o700)
+
+
+@contextlib.contextmanager
+def lease_lock():
+    ensure_state_directory()
+    flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(LOCK_PATH, flags, 0o600)
+    except OSError:
+        raise HelperError("The route lease lock is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise HelperError("The route lease lock is not trusted")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def state_path(lease_id):
+    return STATE_DIRECTORY + "/" + lease_id + ".json"
+
+
+def serialize_json(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def write_all(descriptor, data):
+    remaining = memoryview(data)
+    while remaining:
+        count = os.write(descriptor, remaining)
+        if count <= 0:
+            raise OSError("short write")
+        remaining = remaining[count:]
+
+
+def fsync_state_directory():
+    descriptor = os.open(STATE_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_state(state, create=False):
+    data = serialize_json(state)
+    temporary_path = STATE_DIRECTORY + "/.state-" + secrets.token_hex(12)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(temporary_path, flags, 0o600)
+    except OSError:
+        raise HelperError("The route lease state could not be written") from None
+    try:
+        write_all(descriptor, data)
+        os.fsync(descriptor)
+    except OSError:
+        os.close(descriptor)
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("The route lease state could not be written") from None
+    else:
+        os.close(descriptor)
+    target = state_path(state["uuid"])
+    try:
+        if create:
+            os.link(temporary_path, target, follow_symlinks=False)
+            os.unlink(temporary_path)
+        else:
+            os.replace(temporary_path, target)
+        fsync_state_directory()
+    except FileExistsError:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("A route lease with this ID already exists") from None
+    except OSError:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("The route lease state could not be written") from None
+
+
+def parse_address(value):
+    if not isinstance(value, str) or len(value) > 64 or "%" in value or value != value.strip():
+        raise HelperError("Route plan contains an invalid address")
+    try:
+        address = ipaddress.ip_interface(value)
+    except ValueError:
+        raise HelperError("Route plan contains an invalid address") from None
+    if address.ip.is_unspecified or address.ip.is_multicast:
+        raise HelperError("Route plan contains an invalid address")
+    return address
+
+
+def parse_network(value, host_only=False):
+    if not isinstance(value, str) or len(value) > 64 or "%" in value or value != value.strip():
+        raise HelperError("Route plan contains an invalid route")
+    try:
+        network = ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        raise HelperError("Route plan contains an invalid route") from None
+    if network.network_address.is_multicast:
+        raise HelperError("Route plan contains an invalid route")
+    if host_only and (
+        network.prefixlen != network.max_prefixlen
+        or network.network_address.is_unspecified
+    ):
+        raise HelperError("Bypass routes must be single IP addresses")
+    return network
+
+
+def require_list(value, minimum, maximum, message):
+    if not isinstance(value, list) or len(value) < minimum or len(value) > maximum:
+        raise HelperError(message)
+    return value
+
+
+def validate_interface_name(value):
+    if (
+        not isinstance(value, str)
+        or len(value) > 15
+        or re.fullmatch(r"(?i:ozero)[A-Za-z0-9_.-]{0,10}", value) is None
+    ):
+        raise HelperError("The Ozero interface name is invalid")
+    return value
+
+
+def validate_routes_request(value):
+    fields = {
+        "version",
+        "mode",
+        "interfaceName",
+        "addresses",
+        "mtu",
+        "fwmark",
+        "tunnelRoutes",
+        "bypassRoutes",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("Route plan schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "routes":
+        raise HelperError("Route plan version or mode is unsupported")
+    interface_name = validate_interface_name(value["interfaceName"])
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("Route plan MTU is invalid")
+    if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
+        raise HelperError("Route plan fwmark is unsupported")
+
+    raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
+    addresses = []
+    seen_addresses = set()
+    for raw in raw_addresses:
+        address = parse_address(raw)
+        canonical = address.with_prefixlen
+        if canonical in seen_addresses:
+            raise HelperError("Route plan contains duplicate addresses")
+        seen_addresses.add(canonical)
+        addresses.append(canonical)
+
+    raw_tunnel_routes = require_list(
+        value["tunnelRoutes"],
+        1,
+        MAX_ROUTES,
+        "Route plan tunnel routes are invalid",
+    )
+    tunnel_routes = []
+    seen_tunnel_routes = set()
+    for raw in raw_tunnel_routes:
+        route = parse_network(raw)
+        canonical = route.with_prefixlen
+        if canonical in seen_tunnel_routes:
+            raise HelperError("Route plan contains duplicate tunnel routes")
+        seen_tunnel_routes.add(canonical)
+        tunnel_routes.append(canonical)
+
+    raw_bypass_routes = require_list(
+        value["bypassRoutes"],
+        1,
+        MAX_BYPASS_ROUTES,
+        "Route plan bypass routes are invalid",
+    )
+    bypass_routes = []
+    seen_bypass_routes = set()
+    for raw in raw_bypass_routes:
+        route = parse_network(raw, host_only=True)
+        canonical = route.with_prefixlen
+        if canonical in seen_bypass_routes:
+            raise HelperError("Route plan contains duplicate bypass routes")
+        seen_bypass_routes.add(canonical)
+        bypass_routes.append(canonical)
+
+    return {
+        "version": PLAN_VERSION,
+        "mode": "routes",
+        "interfaceName": interface_name,
+        "addresses": addresses,
+        "mtu": mtu,
+        "fwmark": FWMARK,
+        "tunnelRoutes": tunnel_routes,
+        "bypassRoutes": bypass_routes,
+    }
+
+
+def parse_loopback_host(value):
+    if not isinstance(value, str) or len(value) > 45 or "%" in value or value != value.strip():
+        raise HelperError("The HEV SOCKS endpoint is invalid")
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        raise HelperError("The HEV SOCKS endpoint is invalid") from None
+    if not address.is_loopback:
+        raise HelperError("The HEV SOCKS endpoint must use loopback")
+    return address.compressed
+
+
+def parse_hev_request(value):
+    fields = {
+        "version",
+        "mode",
+        "runtimeVersion",
+        "runtimePlatform",
+        "runtimeSha256",
+        "interfaceName",
+        "mtu",
+        "ipv4Address",
+        "ipv6Address",
+        "socksHost",
+        "socksPort",
+        "udpMode",
+        "fwmark",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("HEV request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "hev":
+        raise HelperError("HEV request version or mode is unsupported")
+    if (
+        value["runtimeVersion"] != HEV_VERSION
+        or value["runtimePlatform"] != HEV_PLATFORM
+        or value["runtimeSha256"] != HEV_SHA256
+    ):
+        raise HelperError("The HEV runtime identity is unsupported")
+    interface_name = validate_interface_name(value["interfaceName"])
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("HEV MTU is invalid")
+    ipv4_raw = value["ipv4Address"]
+    if not isinstance(ipv4_raw, str) or len(ipv4_raw) > 45 or ipv4_raw != ipv4_raw.strip() or "%" in ipv4_raw:
+        raise HelperError("HEV IPv4 address is invalid")
+    try:
+        ipv4_address = ipaddress.IPv4Address(ipv4_raw)
+    except (ipaddress.AddressValueError, TypeError):
+        raise HelperError("HEV IPv4 address is invalid") from None
+    if ipv4_address.is_unspecified or ipv4_address.is_multicast or ipv4_address.is_loopback:
+        raise HelperError("HEV IPv4 address is invalid")
+    ipv6_raw = value["ipv6Address"]
+    if ipv6_raw is None:
+        ipv6_address = None
+    else:
+        if not isinstance(ipv6_raw, str) or len(ipv6_raw) > 45 or ipv6_raw != ipv6_raw.strip() or "%" in ipv6_raw:
+            raise HelperError("HEV IPv6 address is invalid")
+        try:
+            ipv6_address = ipaddress.IPv6Address(ipv6_raw)
+        except (ipaddress.AddressValueError, TypeError):
+            raise HelperError("HEV IPv6 address is invalid") from None
+        if ipv6_address.is_unspecified or ipv6_address.is_multicast or ipv6_address.is_loopback:
+            raise HelperError("HEV IPv6 address is invalid")
+    proxy_host = parse_loopback_host(value["socksHost"])
+    proxy_port = value["socksPort"]
+    if type(proxy_port) is not int or not 1024 <= proxy_port <= 65535:
+        raise HelperError("The HEV SOCKS port is invalid")
+    udp_mode = value["udpMode"]
+    if udp_mode not in {"tcp", "udp"}:
+        raise HelperError("The HEV UDP mode is invalid")
+    if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
+        raise HelperError("The HEV fwmark is unsupported")
+    return {
+        "version": PLAN_VERSION,
+        "mode": "hev",
+        "runtimeVersion": HEV_VERSION,
+        "runtimePlatform": HEV_PLATFORM,
+        "runtimeSha256": HEV_SHA256,
+        "interfaceName": interface_name,
+        "mtu": mtu,
+        "ipv4Address": ipv4_address.compressed,
+        "ipv6Address": None if ipv6_address is None else ipv6_address.compressed,
+        "socksHost": proxy_host,
+        "socksPort": proxy_port,
+        "udpMode": udp_mode,
+        "fwmark": FWMARK,
+    }
+
+
+def read_request():
+    raw = read_request_line()
+    value = parse_json_bytes(raw, MAX_PLAN_BYTES)
+    if not isinstance(value, dict):
+        raise HelperError("JSON request must be an object")
+    mode = value.get("mode")
+    if mode == "routes":
+        read_trailing_input()
+        return validate_routes_request(value)
+    if mode == "hev":
+        return parse_hev_request(value)
+    raise HelperError("Request mode is unsupported")
+
+
+def run_ip(arguments, allow_missing=False):
+    try:
+        result = subprocess.run(
+            [IP_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("A network operation failed") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("A network operation returned excessive output")
+    if result.returncode == 0:
+        return result.stdout
+    detail = result.stderr.decode("utf-8", "replace")
+    if allow_missing and any(marker in detail for marker in MISSING_NETWORK_ERRORS):
+        return result.stdou…3456 tokens truncated…P_REQUESTED:
+                raise HelperError("Route setup was interrupted")
+            add_route_operation(operation, plan)
+            state["applied"].append(operation)
+            write_state(state)
+        state["phase"] = "active"
+        write_state(state)
+    except HelperError as failure:
+        try:
+            rollback_routes(state)
+        except HelperError:
+            raise HelperError("Route setup failed; rollback is incomplete and stop must be retried") from None
+        raise failure
+
+
+def rollback_routes(state):
+    state["phase"] = "stopping"
+    write_state(state)
+    while state["applied"]:
+        operation = state["applied"][-1]
+        remove_route_operation(operation, state["plan"])
+        state["applied"].pop()
+        write_state(state)
+    remove_state(state["uuid"])
+
+
+def validate_hev_binary():
+    validate_installed_file(HEV_PATH, executable=True)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(HEV_PATH, flags)
+    except OSError:
+        raise HelperError("The pinned HEV runtime is unavailable") from None
+    digest = hashlib.sha256()
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or info.st_mode & 0o022
+            or not info.st_mode & 0o111
+        ):
+            raise HelperError("The pinned HEV runtime is not trusted")
+        while True:
+            chunk = os.read(descriptor, 131072)
+            if not chunk:
+                break
+            digest.update(chunk)
+    finally:
+        os.close(descriptor)
+    if digest.hexdigest() != HEV_SHA256:
+        raise HelperError("The pinned HEV runtime checksum does not match")
+
+
+def validate_tun_device_access(uid, gid):
+    validate_root_directory("/dev")
+    validate_root_directory("/dev/net")
+    try:
+        info = os.lstat("/dev/net/tun")
+    except OSError:
+        raise HelperError("The TUN device is unavailable") from None
+    if (
+        not stat.S_ISCHR(info.st_mode)
+        or info.st_uid != 0
+        or os.major(info.st_rdev) != 10
+        or os.minor(info.st_rdev) != 200
+    ):
+        raise HelperError("The TUN device is not trusted")
+    mode = stat.S_IMODE(info.st_mode)
+    if uid == info.st_uid:
+        access = (mode >> 6) & 0o7
+    elif gid == info.st_gid:
+        access = (mode >> 3) & 0o7
+    else:
+        access = mode & 0o7
+    if access & 0o6 != 0o6:
+        raise HelperError("The caller cannot read and write the TUN device")
+
+
+def yaml_scalar(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def build_hev_config(request):
+    lines = [
+        "tunnel:",
+        "  name: " + yaml_scalar(request["interfaceName"]),
+        "  mtu: " + str(request["mtu"]),
+        "  ipv4: " + yaml_scalar(request["ipv4Address"]),
+    ]
+    if request["ipv6Address"] is not None:
+        lines.append("  ipv6: " + yaml_scalar(request["ipv6Address"]))
+    lines.extend(
+        [
+            "  icmp: 'off'",
+            "socks5:",
+            "  address: " + yaml_scalar(request["socksHost"]),
+            "  port: " + str(request["socksPort"]),
+            "  udp: " + yaml_scalar(request["udpMode"]),
+            "  mark: " + str(FWMARK),
+            "misc:",
+            "  log-file: null",
+            "  log-level: error",
+            "",
+        ]
+    )
+    return "\n".join(lines).encode("utf-8")
+
+
+def config_path(lease_id):
+    return HEV_CONFIG_DIRECTORY + "/hev-" + lease_id + ".yaml"
+
+
+def ensure_hev_config_directory():
+    validate_root_directory("/run")
+    try:
+        os.mkdir(HEV_CONFIG_DIRECTORY, 0o711)
+    except FileExistsError:
+        pass
+    except OSError:
+        raise HelperError("The HEV configuration directory is unavailable") from None
+    validate_root_directory(HEV_CONFIG_DIRECTORY, 0o711)
+
+
+def create_hev_config(lease_id, request):
+    ensure_hev_config_directory()
+    path = config_path(lease_id)
+    data = build_hev_config(request)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o444)
+    except OSError:
+        raise HelperError("The HEV runtime configuration could not be created") from None
+    try:
+        write_all(descriptor, data)
+        os.fsync(descriptor)
+        os.fchown(descriptor, 0, 0)
+        os.fchmod(descriptor, 0o444)
+    except OSError:
+        os.close(descriptor)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise HelperError("The HEV runtime configuration could not be created") from None
+    else:
+        os.close(descriptor)
+    descriptor = os.open(HEV_CONFIG_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return path
+
+
+def remove_hev_config(lease_id):
+    validate_root_directory(HEV_CONFIG_DIRECTORY, 0o711)
+    path = config_path(lease_id)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise HelperError("The HEV runtime configuration is unavailable") from None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or stat.S_IMODE(info.st_mode) != 0o444
+        or info.st_nlink != 1
+    ):
+        raise HelperError("The HEV runtime configuration is not trusted")
+    try:
+        os.unlink(path)
+        descriptor = os.open(HEV_CONFIG_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError:
+        raise HelperError("The HEV runtime configuration could not be removed") from None
+
+
+def proc_start_ticks(pid):
+    try:
+        with open("/proc/" + str(pid) + "/stat", "r", encoding="ascii") as stream:
+            contents = stream.read(MAX_PROC_OUTPUT_BYTES)
+    except (OSError, UnicodeDecodeError):
+        return None
+    close_paren = contents.rfind(")")
+    if close_paren < 0:
+        return None
+    fields = contents[close_paren + 2 :].split()
+    if len(fields) <= 19 or not fields[19].isdigit():
+        return None
+    return int(fields[19])
+
+
+def proc_status_fields(pid):
+    path = "/proc/" + str(pid) + "/status"
+    try:
+        with open(path, "rb") as stream:
+            data = stream.read(MAX_PROC_STATUS_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > MAX_PROC_STATUS_BYTES:
+        raise HelperError("The HEV process status is too large")
+    try:
+        contents = data.decode("ascii", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("The HEV process status is invalid") from None
+    result = {}
+    for line in contents.splitlines():
+        key, separator, value = line.partition(":")
+        if separator:
+            result[key] = value.split()
+    return result
+
+
+def verify_hev_process_privileges(pid, start_ticks, uid, gid):
+    if proc_start_ticks(pid) != start_ticks:
+        return False
+    try:
+        executable = os.path.realpath("/proc/" + str(pid) + "/exe")
+    except OSError:
+        return False
+    if executable == SETPRIV_PATH:
+        return False
+    if executable != HEV_PATH:
+        raise HelperError("The privileged launcher did not execute the pinned HEV runtime")
+    fields = proc_status_fields(pid)
+    if fields is None:
+        return False
+    if fields.get("Uid") != [str(uid)] * 4 or fields.get("Gid") != [str(gid)] * 4:
+        raise HelperError("The HEV process did not drop to the pkexec caller identity")
+    if fields.get("Groups") != []:
+        raise HelperError("The HEV process retained supplementary groups")
+    for key in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+        values = fields.get(key)
+        if values is None or len(values) != 1:
+            raise HelperError("The HEV process capability state could not be verified")
+        try:
+            capabilities = int(values[0], 16)
+        except ValueError:
+            raise HelperError("The HEV process capability state is invalid") from None
+        if capabilities != CAP_NET_ADMIN_MASK:
+            raise HelperError("The HEV process has unexpected Linux capabilities")
+    if fields.get("NoNewPrivs") != ["1"]:
+        raise HelperError("The HEV process did not enable no-new-privileges")
+    return True
+
+
+def wait_pidfd(pidfd, timeout_seconds):
+    poller = select.poll()
+    poller.register(pidfd, select.POLLIN | select.POLLHUP | select.POLLERR)
+    return bool(poller.poll(int(timeout_seconds * 1000)))
+
+
+def terminate_owned_process(state):
+    pid = state["pid"]
+    start_ticks = state["startTicks"]
+    if pid is None:
+        return
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise HelperError("This system cannot safely stop a stale HEV process")
+    try:
+        pidfd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return
+    except OSError:
+        raise HelperError("The HEV process could not be safely stopped") from None
+    try:
+        if proc_start_ticks(pid) != start_ticks:
+            return
+        try:
+            signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        if wait_pidfd(pidfd, HEV_STOP_TIMEOUT_SECONDS):
+            return
+        try:
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        if not wait_pidfd(pidfd, HEV_STOP_TIMEOUT_SECONDS):
+            raise HelperError("The HEV process did not stop")
+    finally:
+        os.close(pidfd)
+
+
+def create_hev_lease(lease_id, uid, gid, request):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A route lease with this ID already exists")
+    validate_tun_device_access(uid, gid)
+    for active_id in lease_files():
+        existing = read_state(active_id)
+        if (
+            existing is not None
+            and existing["mode"] == "hev"
+            and existing["interfaceName"] == request["interfaceName"]
+        ):
+            raise HelperError("An Ozero HEV interface is already leased")
+    if os.path.lexists("/sys/class/net/" + request["interfaceName"]):
+        raise HelperError("The Ozero HEV interface already exists")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "hev",
+        "phase": "starting",
+        "interfaceName": request["interfaceName"],
+        "configName": "hev-" + lease_id + ".yaml",
+        "pid": None,
+        "startTicks": None,
+    }
+    write_state(state, create=True)
+    process = None
+    try:
+        path = create_hev_config(lease_id, request)
+        if STOP_REQUESTED:
+            raise HelperError("HEV startup was interrupted")
+        process = subprocess.Popen(
+            [
+                SETPRIV_PATH,
+                "--reuid=" + str(uid),
+                "--regid=" + str(gid),
+                "--clear-groups",
+                "--bounding-set=-all,+net_admin",
+                "--inh-caps=-all,+net_admin",
+                "--ambient-caps=-all,+net_admin",
+                "--no-new-privs",
+                "--pdeathsig=TERM",
+                "--",
+                HEV_PATH,
+                path,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+            start_new_session=True,
+            cwd="/",
+        )
+        start_ticks = proc_start_ticks(process.pid)
+        if start_ticks is None:
+            raise HelperError("The HEV process could not be tracked")
+        state["pid"] = process.pid
+        state["startTicks"] = start_ticks
+        write_state(state)
+        return process, start_ticks
+    except HelperError:
+        if process is not None:
+            terminate_started_process(process)
+        try:
+            remove_hev_config(lease_id)
+        except HelperError:
+            pass
+        try:
+            remove_state(lease_id)
+        except HelperError:
+            pass
+        raise
+    except (OSError, subprocess.SubprocessError):
+        if process is not None:
+            terminate_started_process(process)
+        try:
+            remove_hev_config(lease_id)
+        except HelperError:
+            pass
+        try:
+            remove_state(lease_id)
+        except HelperError:
+            pass
+        raise HelperError("The pinned HEV runtime could not be started") from None
+
+
+def terminate_started_process(process):
+    if process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=HEV_STOP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
+
+
+def active_interface(interface_name):
+    try:
+        entries = query_ip_json(["-d", "link", "show", "dev", interface_name])
+    except HelperError:
+        return False
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        return False
+    entry = entries[0]
+    link_info = entry.get("linkinfo")
+    flags = entry.get("flags", [])
+    return (
+        isinstance(link_info, dict)
+        and link_info.get("info_kind") == "tun"
+        and isinstance(flags, list)
+        and "UP" in flags
+    )
+
+
+def stop_lease(lease_id, uid):
+    state = read_state(lease_id)
+    if state is None:
+        return
+    if state["uid"] != uid:
+        raise HelperError("The route lease belongs to another user")
+    if state["mode"] == "routes":
+        rollback_routes(state)
+        cleanup_failed_hev_for_route(state, uid)
+        return
+    state["phase"] = "stopping"
+    write_state(state)
+    terminate_owned_process(state)
+    route_cleanup_failed = False
+    try:
+        dependent_ids = lease_files()
+    except HelperError:
+        dependent_ids = []
+        route_cleanup_failed = True
+    for dependent_id in dependent_ids:
+        if dependent_id == lease_id:
+            continue
+        try:
+            dependent = read_state(dependent_id)
+            if (
+                dependent is not None
+                and dependent["mode"] == "routes"
+                and dependent["uid"] == uid
+                and dependent["hevUuid"] == lease_id
+                and dependent["plan"]["interfaceName"] == state["interfaceName"]
+            ):
+                rollback_routes(dependent)
+        except HelperError:
+            route_cleanup_failed = True
+    remove_hev_config(lease_id)
+    remove_state(lease_id)
+    if route_cleanup_failed:
+        raise HelperError("HEV stopped, but a dependent route lease could not be fully removed")
+
+
+def signal_stop_requested(_signal, _frame):
+    global STOP_REQUESTED
+    STOP_REQUESTED = True
+
+
+def cleanup_failed_hev_for_route(route_state, uid):
+    hev_uuid = route_state["hevUuid"]
+    hev_state = read_state(hev_uuid)
+    if (
+        hev_state is None
+        or hev_state["mode"] != "hev"
+        or hev_state["phase"] != "failed"
+        or hev_state["uid"] != uid
+        or hev_state["interfaceName"] != route_state["plan"]["interfaceName"]
+    ):
+        return
+    terminate_owned_process(hev_state)
+    remove_hev_config(hev_uuid)
+    remove_state(hev_uuid)
+
+
+def stop_current_hev(lease_id, uid):
+    with lease_lock():
+        stop_lease(lease_id, uid)
+
+
+def mark_hev_failed(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is None or state["mode"] != "hev" or state["uid"] != uid:
+            return
+        state["phase"] = "failed"
+        write_state(state)
+
+
+def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
+    global STOP_REQUESTED
+    signal.signal(signal.SIGTERM, signal_stop_requested)
+    signal.signal(signal.SIGINT, signal_stop_requested)
+    deadline = time.monotonic() + HEV_STARTUP_TIMEOUT_SECONDS
+    input_fd = sys.stdin.fileno()
+    ready = False
+    while not ready:
+        if STOP_REQUESTED:
+            stop_current_hev(lease_id, uid)
+            return 0
+        exit_code = process.poll()
+        if exit_code is not None:
+            stop_current_hev(lease_id, uid)
+            return exit_code if exit_code != 0 else 1
+        readable, _, _ = select.select([input_fd], [], [], 0.1)
+        if readable:
+            data = os.read(input_fd, MAX_PLAN_BYTES + 1)
+            if not data:
+                stop_current_hev(lease_id, uid)
+                return 0
+            stop_current_hev(lease_id, uid)
+            raise HelperError("HEV control input contains unexpected data")
+        try:
+            identity_verified = verify_hev_process_privileges(
+                process.pid,
+                start_ticks,
+                uid,
+                gid,
+            )
+        except HelperError:
+            stop_current_hev(lease_id, uid)
+            raise
+        if identity_verified and active_interface(interface_name):
+            with lease_lock():
+                state = read_state(lease_id)
+                if state is None or state["mode"] != "hev" or state["uid"] != uid:
+                    return process.poll() if process.poll() is not None else 1
+                state["phase"] = "active"
+                write_state(state)
+            try:
+                sys.stdout.write("READY\n")
+                sys.stdout.flush()
+            except OSError:
+                stop_current_hev(lease_id, uid)
+                return 1
+            ready = True
+        elif time.monotonic() >= deadline:
+            stop_current_hev(lease_id, uid)
+            raise HelperError("The HEV tunnel interface did not become ready")
+
+    while True:
+        if STOP_REQUESTED:
+            stop_current_hev(lease_id, uid)
+            return 0
+        exit_code = process.poll()
+        if exit_code is not None:
+            mark_hev_failed(lease_id, uid)
+            return exit_code if exit_code != 0 else 1
+        readable, _, _ = select.select([input_fd], [], [], 0.2)
+        if readable:
+            data = os.read(input_fd, MAX_PLAN_BYTES + 1)
+            if not data:
+                stop_current_hev(lease_id, uid)
+                return 0
+            stop_current_hev(lease_id, uid)
+            raise HelperError("HEV control input contains unexpected data")
+
+
+def main(arguments):
+    try:
+        if len(arguments) != 3:
+            raise HelperError("Usage: ozero-net-helper start|stop <lease-uuid>")
+        operation = arguments[1]
+        if operation not in {"start", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|stop <lease-uuid>")
+        lease_id = validate_uuid(arguments[2])
+        uid, gid = validate_caller_identity()
+        validate_installation()
+        signal.signal(signal.SIGTERM, signal_stop_requested)
+        signal.signal(signal.SIGINT, signal_stop_requested)
+        if operation == "stop":
+            with lease_lock():
+                stop_lease(lease_id, uid)
+            return 0
+
+        request = read_request()
+        if request["mode"] == "routes":
+            with lease_lock():
+                start_routes(lease_id, uid, request)
+            return 0
+
+        validate_installation(require_hev=True)
+        validate_hev_binary()
+        with lease_lock():
+            process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
+        return supervise_hev(lease_id, uid, gid, process, start_ticks, request["interfaceName"])
+    except HelperError as failure:
+        sys.stderr.write(str(failure) + "\n")
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        sys.stderr.write("The network helper could not complete the request\n")
+        return 1
+    except Exception:
+        sys.stderr.write("The network helper could not complete the request\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

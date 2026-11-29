@@ -70,15 +70,20 @@ class DesktopVpnController(
             tunnel = startedTunnel
             proxySession = null
             check(startedTunnel.isProcessAlive()) { "HEV process exited before route activation" }
+            check(startedTunnel.isEngineAlive()) { "Proxy engine exited before route activation" }
             val activeRouteLease = routeConfigurator.activate(routePlan)
             routeLease = activeRouteLease
             check(startedTunnel.isProcessAlive()) { "HEV process exited during route activation" }
+            check(startedTunnel.isEngineAlive()) { "Proxy engine exited during route activation" }
 
             val active = ActiveSession(sessionGeneration, startedTunnel, activeRouteLease)
             activeSession = active
             state = State.ACTIVE_UNVERIFIED
             startedTunnel.processExit.whenComplete { exitCode, exitFailure ->
-                onUnexpectedExit(sessionGeneration, exitCode, exitFailure)
+                onUnexpectedExit(sessionGeneration, "HEV", exitCode, exitFailure)
+            }
+            startedTunnel.engineExit?.whenComplete { exitCode, exitFailure ->
+                onUnexpectedExit(sessionGeneration, "Proxy engine", exitCode, exitFailure)
             }
             state
         } catch (startFailure: Throwable) {
@@ -102,6 +107,7 @@ class DesktopVpnController(
 
     private fun onUnexpectedExit(
         sessionGeneration: Long,
+        component: String,
         exitCode: Int?,
         exitFailure: Throwable?,
     ) {
@@ -113,7 +119,7 @@ class DesktopVpnController(
             state = State.STOPPING
 
             val processFailure = exitFailure ?: IllegalStateException(
-                "HEV process exited unexpectedly with code $exitCode"
+                "$component process exited unexpectedly with code $exitCode"
             )
             // Keep the route lease until an explicit Stop or reconnect. This keeps
             // traffic fail-closed after the tunnel process disappears. Keep the

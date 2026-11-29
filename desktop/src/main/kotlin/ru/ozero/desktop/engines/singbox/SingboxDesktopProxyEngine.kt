@@ -56,7 +56,7 @@ class SingboxDesktopProxyEngine(
         }
         sessionActive = true
 
-        return ProxyEngineSession(socksHost, socksPort) {
+        return ProxyEngineSession(socksHost, socksPort, onExit = runtime.exitSignal()) {
             synchronized(this) {
                 runtime.stop()
                 sessionActive = false
