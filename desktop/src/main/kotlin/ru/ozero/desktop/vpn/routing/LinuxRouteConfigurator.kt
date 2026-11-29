@@ -29,7 +29,13 @@ class LinuxRouteConfigurator : RouteConfigurator {
             helper.start(leaseId, plan.toHelperJson())
             return LinuxRouteLease(leaseId, helper)
         } catch (failure: Throwable) {
-            runCatching { helper.stop(leaseId) }.onFailure(failure::addSuppressed)
+            // The privileged start may have changed routes before interruption; let stop() run before restoring it.
+            val wasInterrupted = Thread.interrupted()
+            try {
+                runCatching { helper.stop(leaseId) }.onFailure(failure::addSuppressed)
+            } finally {
+                if (wasInterrupted) Thread.currentThread().interrupt()
+            }
             if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
             throw RouteConfigurationException(
                 "Linux route helper could not activate the lease; partial state was asked to roll back",
