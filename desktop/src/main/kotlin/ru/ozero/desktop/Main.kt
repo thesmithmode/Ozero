@@ -249,6 +249,58 @@ private fun startByeDpiSingboxChain(
     }
 }
 
+private fun startByeDpiSingboxChainWithOutcome(
+    profile: SingboxDesktopProfile,
+    connection: DesktopProxyConnection,
+    bypassLan: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    var head: BundledByeDpiRuntime? = null
+    var tailRuntime: BundledSingboxRuntime? = null
+    var chain: DesktopProxyChainEngine? = null
+    return try {
+        val headRuntime = BundledByeDpiRuntime().also { head = it }
+        check(headRuntime.availability().availableForFullTunnel) { headRuntime.availability().reason }
+        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
+        val singbox = singboxRuntime.createEngine(profile)
+        chain = DesktopProxyChainEngine(
+            head = headRuntime,
+            tail = singbox,
+            headConfigJson = "{\"socksPort\":0}",
+            tailConfigJson = profile.sourceJson,
+            ownedResources = listOf(singboxRuntime),
+        )
+        head = null
+        tailRuntime = null
+        val engineChain = checkNotNull(chain)
+        connection.connectWithOutcome(engineChain, "", profile.upstreamHosts, bypassLan).thenApply { result ->
+            when (result) {
+                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+                DesktopProxyConnection.StartOutcome.Rejected -> {
+                    val closed = runCatching { engineChain.close(); true }.getOrDefault(false)
+                    if (closed) DesktopEngineStartOutcome.Rejected
+                    else DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
+                }
+                is DesktopProxyConnection.StartOutcome.Failed ->
+                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+            }
+        }
+    } catch (failure: Throwable) {
+        val cleaned = runCatching {
+            if (chain != null) chain?.close() else {
+                head?.close()
+                tailRuntime?.close()
+            }
+            true
+        }.getOrDefault(false)
+        CompletableFuture.completedFuture(
+            DesktopEngineStartOutcome.Failed(
+                cleanupComplete = cleaned,
+                message = failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box.",
+            ),
+        )
+    }
+}
+
 fun main() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
@@ -1763,11 +1815,26 @@ private fun OzeroDesktopApp(
                         }
                     }.fold(
                         onSuccess = { chainProfiles ->
-                            connection.connectWithOutcome(
-                                singboxProfile,
-                                chainProfiles,
-                                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                            )
+                            val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
+                            if (userPreferences.desktopProxyChainEnabled) {
+                                val composedProfile = if (chainProfiles.isEmpty()) {
+                                    singboxProfile
+                                } else {
+                                    runCatching {
+                                        SingboxDesktopProfile.parse(
+                                            DesktopSingboxChainConfig.build(
+                                                singboxProfile.sourceJson,
+                                                chainProfiles.map(SingboxDesktopProfile::sourceJson),
+                                            ),
+                                        )
+                                    }.getOrElse {
+                                        return@fold failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
+                                    }
+                                }
+                                startByeDpiSingboxChainWithOutcome(composedProfile, proxyConnection, bypassLan)
+                            } else {
+                                connection.connectWithOutcome(singboxProfile, chainProfiles, bypassLan)
+                            }
                         },
                         onFailure = { failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.") },
                     )
