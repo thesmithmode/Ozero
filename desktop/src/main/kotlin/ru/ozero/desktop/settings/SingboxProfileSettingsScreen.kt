@@ -32,6 +32,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Composable
 internal fun SingboxProfileSettingsScreen(
@@ -50,6 +51,7 @@ internal fun SingboxProfileSettingsScreen(
     onAddSubscription: (String, String) -> Unit = { _, _ -> },
     onEditSubscription: (String, String, String) -> Unit = { _, _, _ -> },
     onRefreshSubscription: (String) -> Unit = {},
+    onRefreshAllSubscriptions: () -> Unit = {},
     onRemoveSubscription: (String) -> Unit = {},
     onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
     onAllowInsecureTlsRetry: (String) -> Unit = {},
@@ -120,6 +122,7 @@ internal fun SingboxProfileSettingsScreen(
             onAdd = onAddSubscription,
             onEdit = onEditSubscription,
             onRefresh = onRefreshSubscription,
+            onRefreshAll = onRefreshAllSubscriptions,
             onRemove = onRemoveSubscription,
             onMove = onMoveSubscription,
             onAllowInsecureTlsRetry = onAllowInsecureTlsRetry,
@@ -140,6 +143,7 @@ private fun DesktopSubscriptionsSection(
     onAdd: (String, String) -> Unit,
     onEdit: (String, String, String) -> Unit,
     onRefresh: (String) -> Unit,
+    onRefreshAll: () -> Unit,
     onRemove: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAllowInsecureTlsRetry: (String) -> Unit,
@@ -187,6 +191,14 @@ private fun DesktopSubscriptionsSection(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
         ) { Text(if (editingId == null) "Добавить подписку" else "Сохранить подписку") }
+        if (subscriptions.isNotEmpty()) {
+            OutlinedButton(
+                onClick = onRefreshAll,
+                enabled = enabled && busyGroupId == null,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
+        }
         if (editingId != null) {
             TextButton(
                 onClick = { editingId = null; name = ""; url = "" },
@@ -335,8 +347,10 @@ private fun DesktopSubscriptionsSection(
     }
 }
 
+internal const val ALL_SUBSCRIPTIONS_REFRESH_ID = "__all_subscriptions__"
+
 private fun subscriptionHost(url: String): String = runCatching {
-    okhttp3.HttpUrl.get(url).host
+    url.toHttpUrl().host
 }.getOrDefault("Источник подписки")
 
 private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup): String = when {
