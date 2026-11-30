@@ -451,11 +451,17 @@ def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path
                 and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
                 and ".git" not in path.parts
             )[:8]
+        if not candidates and name == "libtuntap":
+            readme = root / "README.md"
+            if not readme.is_file() or "All the code are licensed under the ISC License." not in readme.read_text(encoding="utf-8"):
+                raise RuntimeError("Pinned libtuntap README no longer declares the ISC License")
+            candidates = [readme]
         if not candidates:
             raise RuntimeError(f"License or notice was not found for {name}")
         for index, path in enumerate(candidates):
             suffix = "" if index == 0 else f"-{index + 1}"
-            shutil.copy2(path, license_dir / f"{name}{suffix}-{path.name}")
+            output_name = "libtuntap-README.md" if name == "libtuntap" and path.name == "README.md" else f"{name}{suffix}-{path.name}"
+            shutil.copy2(path, license_dir / output_name)
 
 
 def sha256(path: Path) -> str:
