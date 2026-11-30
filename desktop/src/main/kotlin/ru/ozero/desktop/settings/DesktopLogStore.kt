@@ -47,7 +47,7 @@ class DesktopLogStore(
     }
 
     @Throws(IOException::class)
-    fun readRecent(limit: Int = DEFAULT_RECENT_LINES): List<String> {
+    fun readRecent(limit: Int = MAX_RECENT_LINES): List<String> {
         require(limit in 1..MAX_RECENT_LINES) { "Log line limit is out of range" }
         synchronized(FILE_LOCK) {
             validateRegularFile(backupFile)
@@ -120,7 +120,6 @@ class DesktopLogStore(
         const val MAX_RECENT_LINES = 500
         private const val MAX_COMPONENT_LENGTH = 48
         private const val MAX_MESSAGE_LENGTH = 2_048
-        private const val DEFAULT_RECENT_LINES = 300
         private const val WINDOWS_FALLBACK_CONFIG = "AppData/Local"
         private val FILE_LOCK = Any()
         private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
