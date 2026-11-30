@@ -39,6 +39,7 @@ class DesktopBackupArchiveTest {
                 autoConnect = true,
                 splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN,
                 desktopProxyChainEnabled = true,
+                singboxChainProfileIds = listOf("wrapper-profile-1", "wrapper-profile-2"),
                 manualEngineId = DesktopEngineOption.OPERA.name,
                 engineAutoPriority = listOf(DesktopEngineOption.MASQUE.name, DesktopEngineOption.WARP.name),
                 operaRegion = "AS",
