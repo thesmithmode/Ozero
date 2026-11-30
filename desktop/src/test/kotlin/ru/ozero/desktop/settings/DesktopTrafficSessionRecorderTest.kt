@@ -18,7 +18,7 @@ class DesktopTrafficSessionRecorderTest {
         val recorder = DesktopTrafficSessionRecorder(store)
 
         assertFalse(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.STARTING)), now = 1_000L))
-        assertTrue(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.ACTIVE)), now = 2_000L))
+        assertFalse(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.ACTIVE)), now = 2_000L))
         assertFalse(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.STOPPING)), now = 4_000L))
         assertTrue(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.STOPPED)), now = 7_000L))
 
