@@ -13,7 +13,7 @@ object GfVpnDesktopRuntimeSupport {
             "the authentication credentials returned by the Android runtime"
 
     const val USER_NOTICE =
-        "Desktop runtime gfVPN недоступен: выбор можно сохранить, но он не подключает VPN."
+        "Desktop runtime gfVPN недоступен: каталог доступен только для просмотра и не подключает VPN."
 
     fun requireAvailable(): Nothing = throw UnsupportedOperationException(REASON)
 }
