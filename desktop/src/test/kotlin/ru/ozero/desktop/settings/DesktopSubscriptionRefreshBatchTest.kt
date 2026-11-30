@@ -50,6 +50,61 @@ class DesktopSubscriptionRefreshBatchTest {
         }
     }
 
+    @Test
+    fun `selects only due auto-update groups in display order`() {
+        val now = 2_000_000L
+        val dueFirst = group("first", order = 0).copy(autoUpdateDelayMinutes = 15)
+        val manualOnly = group("manual", order = 1).copy(autoUpdate = false)
+        val notDue = group("later", order = 2).copy(lastAttemptAt = now - 15 * 60_000L + 1)
+        val dueLast = group("last", order = 3).copy(lastUpdated = 0)
+
+        val due = dueDesktopSubscriptions(listOf(dueLast, notDue, manualOnly, dueFirst), now)
+
+        assertEquals(listOf("first", "last"), due.map(DesktopSubscriptionGroup::id))
+    }
+
+    @Test
+    fun `changing subscription source clears stale profiles and refresh metadata`() {
+        val existing = group("sub", order = 0, url = "https://old.example/sub").copy(
+            lastUpdated = 10,
+            lastAttemptAt = 20,
+            lastRefreshErrorCode = "timeout",
+            serverCount = 1,
+            bytesUsed = 10,
+            bytesRemaining = 20,
+            expiryDate = 30,
+            profiles = listOf(profile("old-profile")),
+        )
+
+        val updated = updateDesktopSubscriptionSource(
+            groups = listOf(existing),
+            id = "sub",
+            name = "  Renamed  ",
+            url = "  https://new.example/sub  ",
+        )
+
+        assertEquals("Renamed", updated?.name)
+        assertEquals("https://new.example/sub", updated?.url)
+        assertEquals(0L, updated?.lastUpdated)
+        assertEquals(0L, updated?.lastAttemptAt)
+        assertEquals(emptyList<DesktopSubscriptionProfile>(), updated?.profiles)
+        assertEquals(0, updated?.serverCount)
+        assertEquals(0L, updated?.bytesUsed)
+        assertEquals(0L, updated?.bytesRemaining)
+        assertEquals(0L, updated?.expiryDate)
+        assertEquals(null, updated?.lastRefreshErrorCode)
+    }
+
+    @Test
+    fun `removing subscription compacts display order`() {
+        val groups = listOf(group("first", 0), group("removed", 1), group("last", 2))
+
+        val remaining = removeDesktopSubscriptionGroup(groups, "removed")
+
+        assertEquals(listOf("first", "last"), remaining.map(DesktopSubscriptionGroup::id))
+        assertEquals(listOf(0, 1), remaining.map(DesktopSubscriptionGroup::userOrder))
+    }
+
     private fun group(
         id: String,
         order: Int,

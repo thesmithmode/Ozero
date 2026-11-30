@@ -160,6 +160,7 @@ private fun DesktopSubscriptionsSection(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
+    var pendingRemoveId by remember { mutableStateOf<String?>(null) }
     var pendingInsecureRetry by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Подписки sing-box", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
@@ -168,6 +169,10 @@ private fun DesktopSubscriptionsSection(
             style = MaterialTheme.typography.bodyMedium,
             color = OzeroDesktopPalette.Text2,
         )
+        when (busyGroupId) {
+            ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Обновляются все подписки…")
+            AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard("Выполняется автообновление подписок…")
+        }
         OutlinedTextField(
             value = name,
             onValueChange = { name = it.take(128) },
@@ -310,7 +315,7 @@ private fun DesktopSubscriptionsSection(
                             shape = RoundedCornerShape(14.dp),
                         ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
                         OutlinedButton(
-                            onClick = { onRemove(group.id) },
+                            onClick = { pendingRemoveId = group.id },
                             enabled = enabled && busyGroupId == null,
                             shape = RoundedCornerShape(14.dp),
                         ) { Text("Удалить") }
@@ -346,6 +351,34 @@ private fun DesktopSubscriptionsSection(
             }
         }
     }
+    pendingRemoveId?.let { id ->
+        val group = subscriptions.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { pendingRemoveId = null },
+            title = { Text("Удалить подписку?") },
+            text = {
+                Text(
+                    if (group == null) {
+                        "Источник больше не доступен."
+                    } else {
+                        "Будут удалены источник «${group.name}» и его сохранённые серверы."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (enabled && group != null) onRemove(id)
+                        pendingRemoveId = null
+                    },
+                    enabled = enabled && group != null,
+                ) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveId = null }) { Text("Отмена") }
+            },
+        )
+    }
     pendingInsecureRetry?.let { id ->
         AlertDialog(
             onDismissRequest = { pendingInsecureRetry = null },
@@ -367,6 +400,7 @@ private fun DesktopSubscriptionsSection(
 }
 
 internal const val ALL_SUBSCRIPTIONS_REFRESH_ID = "__all_subscriptions__"
+internal const val AUTO_SUBSCRIPTIONS_REFRESH_ID = "__auto_subscriptions__"
 
 private fun subscriptionHost(url: String): String = runCatching {
     url.toHttpUrl().host
