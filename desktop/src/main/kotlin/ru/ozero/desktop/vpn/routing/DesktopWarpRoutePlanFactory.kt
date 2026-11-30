@@ -11,7 +11,7 @@ data class DesktopWarpRoutePlan(
 )
 
 object DesktopWarpRoutePlanFactory {
-    fun create(config: WarpConfig, linux: Boolean): DesktopWarpRoutePlan {
+    fun create(config: WarpConfig, linux: Boolean, bypassLan: Boolean = false): DesktopWarpRoutePlan {
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
         val bypassRoutes = UpstreamBypassResolver().resolve(listOf(peerHost))
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
@@ -31,7 +31,15 @@ object DesktopWarpRoutePlanFactory {
             config.interfaceAddressV6.takeIf(String::isNotBlank),
         )
         require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
-        val routes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
+        val configuredRoutes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
+        val routes = if (bypassLan) {
+            val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
+            val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))
+            require(ipv4Full) { "LAN bypass requires a WARP profile with a full IPv4 route." }
+            DesktopLanRoutePolicy.tunnelRoutes(ipv6Full)
+        } else {
+            configuredRoutes
+        }
         require(routes.isNotEmpty()) { "The WARP profile has no allowed routes." }
 
         // Match the 14-character Wintun alias limit enforced by the Windows route backend.
@@ -46,6 +54,7 @@ object DesktopWarpRoutePlanFactory {
                 fwmark = if (linux) REQUIRED_FWMARK else null,
                 tunnelRoutes = routes,
                 bypassRoutes = bypassRoutes,
+                bypassLan = bypassLan,
             ),
         )
     }

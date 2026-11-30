@@ -17,6 +17,16 @@ class DesktopPreferencesStoreTest {
     lateinit var temporaryDirectory: Path
 
     @Test
+    fun `persists desktop split tunnel mode`() {
+        val settingsFile = temporaryDirectory.resolve("settings.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+
+        store.save(DesktopUserPreferences(splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN))
+
+        assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, DesktopPreferencesStore(settingsFile).load().splitTunnelMode)
+    }
+
+    @Test
     fun savePersistsOnlyAllowlistedKeysAndLoadIgnoresUnknownKeys() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         val store = DesktopPreferencesStore(settingsFile)
@@ -39,7 +49,7 @@ class DesktopPreferencesStoreTest {
         val properties = readProperties(settingsFile)
         assertEquals(
             setOf(
-                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect", "splitTunnelMode",
                 "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
                 "singboxSortByName",
             ),

@@ -7,6 +7,8 @@ import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.io.BufferedReader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -64,8 +66,8 @@ class FptnDesktopConnection(
         errorMessage = errorMessage,
     )
 
-    fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String) {
-        scheduleConnect(token, server, sni, completion = null)
+    fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean = false) {
+        scheduleConnect(token, server, sni, bypassLan, completion = null)
     }
 
     /** Completes once the startup attempt either reaches ACTIVE or reports its cleanup disposition. */
@@ -73,9 +75,10 @@ class FptnDesktopConnection(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
         sni: String,
+        bypassLan: Boolean = false,
     ): CompletableFuture<StartAttemptResult> {
         val completion = FptnStartAttemptCompletion()
-        scheduleConnect(token, server, sni, completion)
+        scheduleConnect(token, server, sni, bypassLan, completion)
         return completion.future
     }
 
@@ -83,6 +86,7 @@ class FptnDesktopConnection(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
         sni: String,
+        bypassLan: Boolean,
         completion: FptnStartAttemptCompletion?,
     ) {
         val accepted = synchronized(lock) {
@@ -96,7 +100,7 @@ class FptnDesktopConnection(
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
-                        val active = startRunner(token, server, sni)
+                        val active = startRunner(token, server, sni, bypassLan)
                         synchronized(lock) {
                             runner = active
                             state = DesktopVpnController.State.ACTIVE_UNVERIFIED
@@ -181,7 +185,7 @@ class FptnDesktopConnection(
         check(stopAndClose()) { CLEANUP_FAILED }
     }
 
-    private fun startRunner(token: FptnDesktopToken, server: FptnDesktopServer, sni: String): RunnerSession {
+    private fun startRunner(token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean): RunnerSession {
         val workspace = Files.createTempDirectory("ozero-fptn-")
         var process: Process? = null
         var routeLease: AutoCloseable? = null
@@ -228,7 +232,7 @@ class FptnDesktopConnection(
             if (ready.optString("event") != "READY") {
                 throw IllegalStateException(errorForCode(ready.optInt("code", ERROR_INTERNAL)))
             }
-            val routePlan = parseRoutePlan(ready)
+            val routePlan = parseRoutePlan(ready, bypassLan = bypassLan)
             routeLease = try {
                 routeConfigurator.activate(routePlan)
             } catch (failure: RouteConfigurationException) {
@@ -320,7 +324,11 @@ class FptnDesktopConnection(
         return event
     }
 
-    internal fun parseRoutePlan(event: JSONObject, windows: Boolean = isWindows()): RoutePlan {
+    internal fun parseRoutePlan(
+        event: JSONObject,
+        windows: Boolean = isWindows(),
+        bypassLan: Boolean = false,
+    ): RoutePlan {
         val dnsServers = event.getJSONArray("dnsServers").stringValues().also { values ->
             require(values.size == 2) { "FPTN host runner returned an incomplete DNS configuration" }
         }
@@ -329,8 +337,13 @@ class FptnDesktopConnection(
             addresses = event.getJSONArray("addresses").stringValues(),
             mtu = event.getInt("mtu"),
             fwmark = if (windows) null else RoutePlan.MARKED_PROXY_FWMARK,
-            tunnelRoutes = event.getJSONArray("tunnelRoutes").stringValues(),
+            tunnelRoutes = if (bypassLan) {
+                DesktopLanRoutePolicy.tunnelRoutes(event.getJSONArray("tunnelRoutes").stringValues().any {
+                    RouteInputs.network(it).address.family == 6
+                })
+            } else event.getJSONArray("tunnelRoutes").stringValues(),
             bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
+            bypassLan = bypassLan,
             externalTunnel = !windows,
             dnsServers = dnsServers,
         )

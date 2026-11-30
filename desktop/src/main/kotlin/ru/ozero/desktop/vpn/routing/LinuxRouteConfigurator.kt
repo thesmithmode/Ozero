@@ -58,6 +58,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"fwmark\":").append(REQUIRED_FWMARK).append(',')
         append("\"tunnelRoutes\":").append(jsonArray(tunnelRoutes)).append(',')
         append("\"bypassRoutes\":").append(jsonArray(bypassRoutes)).append(',')
+        append("\"bypassLan\":").append(bypassLan).append(',')
         append("\"dnsServers\":").append(jsonArray(dnsServers)).append(',')
         append("\"externalTunnel\":").append(externalTunnel)
         append('}')

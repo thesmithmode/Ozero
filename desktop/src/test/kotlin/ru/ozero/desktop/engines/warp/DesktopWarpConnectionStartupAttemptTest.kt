@@ -14,7 +14,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         val runtimeExit = CompletableFuture<Int>()
         val session = RecordingSession()
         val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = {
+            startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = session,
                     peerHandshakeConfirmed = true,
@@ -45,7 +45,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     @Test
     fun `startup failure reports cleanup complete when no cleanup lease remains`() {
         val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = {
+            startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Failed(IllegalStateException("startup failed"))
             }
         }
@@ -68,7 +68,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     fun `startup failure reports pending cleanup until disconnect closes retained lease`() {
         val lease = RecordingSession()
         val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = {
+            startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Failed(
                     failure = IllegalStateException("startup failed"),
                     pendingCleanup = lease,

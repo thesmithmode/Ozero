@@ -13,6 +13,8 @@ data class RoutePlan(
     val tunnelRoutes: List<String>,
     /** Explicit remote engine endpoint prefixes which must keep using the pre-tunnel route. */
     val bypassRoutes: List<String>,
+    /** Routes public unicast networks through VPN while local/special networks use the host route. */
+    val bypassLan: Boolean = false,
     val version: Int = CURRENT_VERSION,
     /** True only for the external FPTN TUN provisioned by the Linux helper. */
     val externalTunnel: Boolean = false,
@@ -47,6 +49,12 @@ data class RoutePlan(
             val bypass = RouteInputs.network(route)
             require(bypass.prefix.substringAfterLast('/').toInt() == bypass.address.prefixBits) {
                 "Upstream bypass routes must be exact endpoint host routes (/32 or /128)"
+            }
+        }
+        if (bypassLan) {
+            val publicRoutes = DesktopLanRoutePolicy.tunnelRoutes(tunnelRoutes.contains("2000::/3"))
+            require(tunnelRoutes.size == publicRoutes.size && tunnelRoutes.toSet() == publicRoutes.toSet()) {
+                "LAN-bypass route plans must use the validated public-route set"
             }
         }
     }

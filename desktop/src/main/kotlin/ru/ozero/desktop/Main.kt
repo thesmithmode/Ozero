@@ -132,6 +132,7 @@ import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -244,6 +245,7 @@ private fun OzeroDesktopApp(
                 .getOrDefault(DesktopUserPreferences()),
         )
     }
+    var splitTunnelError by remember { mutableStateOf<String?>(null) }
     val warpProfileStore = remember { DesktopWarpProfileStore() }
     val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
     var warpProfiles by remember(warpProfileStore) {
@@ -1253,7 +1255,12 @@ private fun OzeroDesktopApp(
             !byeDpiOperationPending
         ) {
             runCatching {
-                fptnConnection.connect(token, server, fptnSni)
+                fptnConnection.connect(
+                    token,
+                    server,
+                    fptnSni,
+                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                )
                 fptnSnapshot = fptnConnection.snapshot()
             }.onFailure { fptnImportError = it.message ?: "Не удалось подключить FPTN." }
         }
@@ -1277,7 +1284,11 @@ private fun OzeroDesktopApp(
             coroutineScope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        byeDpiRuntime.connect(LinuxDesktopEngineRegistry.BYEDPI_ID, "{\"socksPort\":0}")
+                        byeDpiRuntime.connect(
+                            LinuxDesktopEngineRegistry.BYEDPI_ID,
+                            "{\"socksPort\":0}",
+                            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        )
                     }
                 } catch (failure: Exception) {
                     byeDpiFailure = failure.message ?: "Не удалось запустить ByeDPI."
@@ -1557,7 +1568,11 @@ private fun OzeroDesktopApp(
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
                                             warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                                warpConnection.connect(slot.profile, slot.name)
+                                                warpConnection.connect(
+                                                    slot.profile,
+                                                    slot.name,
+                                                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                )
                                             } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
                                         } else {
                                             warpProfileError = "Сначала отключите другой VPN-сеанс."
@@ -1576,7 +1591,12 @@ private fun OzeroDesktopApp(
                                             !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
-                                            profile?.let(connection::connect)
+                                            profile?.let {
+                                                connection.connect(
+                                                    it,
+                                                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                )
+                                            }
                                                 ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
@@ -1608,7 +1628,11 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, listOf(upstreamHost))) {
+                                                if (!proxyConnection.connect(
+                                                        engine, config, listOf(upstreamHost),
+                                                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                    )
+                                                ) {
                                                     runCatching { (engine as? AutoCloseable)?.close() }
                                                     profileError = "Opera Proxy не удалось запустить сейчас."
                                                 }
@@ -1648,7 +1672,11 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                                                if (!proxyConnection.connect(
+                                                        engine, config, upstreamHosts,
+                                                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                    )
+                                                ) {
                                                     runCatching { (engine as? AutoCloseable)?.close() }
                                                     masqueError = "MASQUE не удалось запустить сейчас."
                                                 }
@@ -1684,7 +1712,11 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                                                if (!proxyConnection.connect(
+                                                        engine, config, upstreamHosts,
+                                                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                    )
+                                                ) {
                                                     runCatching { (engine as? AutoCloseable)?.close() }
                                                     masterDnsError = "MasterDNS не удалось запустить сейчас."
                                                 }
@@ -1746,7 +1778,17 @@ private fun OzeroDesktopApp(
                             onSaveSelection = saveDesktopServerSelection,
                             onClearSelection = clearDesktopServerSelection,
                         )
-                        DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(modifier = Modifier.weight(1f))
+                        DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(
+                            modifier = Modifier.weight(1f),
+                            selectedMode = userPreferences.splitTunnelMode,
+                            error = splitTunnelError,
+                            onModeChange = { mode ->
+                                val updated = userPreferences.copy(splitTunnelMode = mode)
+                                runCatching { preferencesStore.save(updated) }
+                                    .onSuccess { userPreferences = updated; splitTunnelError = null }
+                                    .onFailure { splitTunnelError = "Не удалось сохранить режим раздельного туннелирования." }
+                            },
+                        )
                         DesktopTab.Settings -> if (settingsDestination == null) {
                             SettingsPage(
                                 modifier = Modifier.weight(1f),
