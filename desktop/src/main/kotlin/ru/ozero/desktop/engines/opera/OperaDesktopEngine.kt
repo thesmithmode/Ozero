@@ -16,32 +16,33 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
  * Starts the pinned upstream Opera proxy CLI and exposes its verified local SOCKS5 listener.
  * This is an engine process adapter; system-wide VPN routing is provided by a separate tunnel layer.
  */
-class OperaDesktopEngine(
+class OperaDesktopEngine internal constructor(
     private val binary: Path,
     private val workingRoot: Path,
-    private val startupTimeoutMs: Long = 25_000,
+    private val startupTimeoutMs: Long,
+    private val runtime: OperaDesktopRuntime,
 ) : DesktopProxyEngine {
+    constructor(binary: Path, workingRoot: Path, startupTimeoutMs: Long = 25_000) :
+        this(binary, workingRoot, startupTimeoutMs, OperaDesktopRuntime.system())
+
     override val id: String = "OPERA"
 
     override fun start(configJson: String): ProxyEngineSession {
         val config = OperaDesktopConfig.parse(configJson)
         check(Files.isRegularFile(binary)) { "Opera desktop binary is missing: $binary" }
-        if (!isWindows() && !Files.isExecutable(binary)) {
+        if (!runtime.isWindows() && !Files.isExecutable(binary)) {
             throw IllegalStateException("Opera desktop binary is not executable: $binary")
         }
-        require(isSupportedPlatform()) { "Opera desktop runtime supports Linux and Windows x86_64 only" }
+        require(runtime.isSupportedPlatform()) { "Opera desktop runtime supports Linux and Windows x86_64 only" }
         Files.createDirectories(workingRoot)
         val workDir = Files.createTempDirectory(workingRoot, "opera-")
         var serverCsv: Path? = null
         var process: Process? = null
         try {
-            val port = reserveEphemeralPort()
+            val port = runtime.reserveEphemeralPort()
             serverCsv = createServerCsv(config, workDir)
             val command = buildCommand(config, port, serverCsv)
-            val launched = ProcessBuilder(command)
-                .directory(workDir.toFile())
-                .redirectErrorStream(true)
-                .start()
+            val launched = runtime.launch(command, workDir)
             process = launched
             Thread({
                 runCatching { launched.inputStream.use { it.transferTo(OutputStream.nullOutputStream()) } }
@@ -56,14 +57,14 @@ class OperaDesktopEngine(
                 onExit = launched.onExit().thenApply { it.exitValue() },
             ) {
                 try {
-                    stopProcess(launched)
+                    runtime.stopProcess(launched)
                 } finally {
                     cleanup(serverCsv, workDir)
                 }
             }
         } catch (error: Exception) {
             try {
-                process?.let(::stopProcess)
+                process?.let { runtime.stopProcess(it) }
             } finally {
                 cleanup(serverCsv, workDir)
             }
@@ -111,40 +112,27 @@ class OperaDesktopEngine(
     }
 
     private fun awaitSocksReady(process: Process, port: Int) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
+        val deadline = runtime.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
         var lastError: Exception? = null
-        while (System.nanoTime() < deadline) {
+        while (runtime.nanoTime() < deadline) {
             if (!process.isAlive) {
                 throw IllegalStateException("Opera process exited before SOCKS readiness")
             }
             try {
-                Socket().use { socket ->
-                    socket.soTimeout = 500
-                    socket.connect(InetSocketAddress("127.0.0.1", port), 300)
-                    socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
-                    socket.getOutputStream().flush()
-                    val reply = socket.getInputStream().readNBytes(2)
-                    if (reply.size == 2 && reply[0] == 0x05.toByte() && reply[1] == 0x00.toByte()) return
-                    lastError = IllegalStateException("Opera SOCKS5 no-auth negotiation failed")
+                if (runtime.isSocks5Ready(port)) {
+                    check(process.isAlive) { "Opera process exited during SOCKS readiness" }
+                    return
                 }
+                lastError = IllegalStateException("Opera SOCKS5 no-auth negotiation failed")
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw interrupted
             } catch (error: Exception) {
                 lastError = error
             }
-            Thread.sleep(100)
+            runtime.sleep(100)
         }
         throw IllegalStateException("Timed out waiting for Opera SOCKS5 listener", lastError)
-    }
-
-    private fun reserveEphemeralPort(): Int =
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-
-    private fun stopProcess(process: Process) {
-        if (!process.isAlive) return
-        process.destroy()
-        if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly()
-            check(process.waitFor(2, TimeUnit.SECONDS)) { "Opera process did not stop" }
-        }
     }
 
     private fun cleanup(serverCsv: Path?, workDir: Path) {
@@ -161,13 +149,60 @@ class OperaDesktopEngine(
             paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
+}
 
-    private fun isWindows(): Boolean = System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("windows")
+internal class OperaDesktopRuntime(
+    val launch: (List<String>, Path) -> Process,
+    val reserveEphemeralPort: () -> Int,
+    val isSocks5Ready: (Int) -> Boolean,
+    val nanoTime: () -> Long,
+    val sleep: (Long) -> Unit,
+    val stopProcess: (Process) -> Unit,
+    val isWindows: () -> Boolean,
+    val isSupportedPlatform: () -> Boolean,
+) {
+    companion object {
+        fun system(): OperaDesktopRuntime = OperaDesktopRuntime(
+            launch = { command, workDir ->
+                ProcessBuilder(command)
+                    .directory(workDir.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+            },
+            reserveEphemeralPort = {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            },
+            isSocks5Ready = ::probeSocks5,
+            nanoTime = System::nanoTime,
+            sleep = Thread::sleep,
+            stopProcess = ::stopProcess,
+            isWindows = { System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("windows") },
+            isSupportedPlatform = ::isSupportedPlatform,
+        )
 
-    private fun isSupportedPlatform(): Boolean {
-        val os = System.getProperty("os.name").lowercase(java.util.Locale.ROOT)
-        val arch = System.getProperty("os.arch").lowercase(java.util.Locale.ROOT)
-        val x64 = arch in setOf("amd64", "x86_64", "x64")
-        return x64 && (os.contains("linux") || os.contains("windows"))
+        private fun probeSocks5(port: Int): Boolean = Socket().use { socket ->
+            socket.soTimeout = 500
+            socket.connect(InetSocketAddress("127.0.0.1", port), 300)
+            socket.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
+            socket.getOutputStream().flush()
+            val reply = socket.getInputStream().readNBytes(2)
+            reply.size == 2 && reply[0] == 0x05.toByte() && reply[1] == 0x00.toByte()
+        }
+
+        private fun stopProcess(process: Process) {
+            if (!process.isAlive) return
+            process.destroy()
+            if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly()
+                check(process.waitFor(2, TimeUnit.SECONDS)) { "Opera process did not stop" }
+            }
+        }
+
+        private fun isSupportedPlatform(): Boolean {
+            val os = System.getProperty("os.name").lowercase(java.util.Locale.ROOT)
+            val arch = System.getProperty("os.arch").lowercase(java.util.Locale.ROOT)
+            val x64 = arch in setOf("amd64", "x86_64", "x64")
+            return x64 && (os.contains("linux") || os.contains("windows"))
+        }
     }
 }
