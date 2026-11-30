@@ -1440,6 +1440,17 @@ private fun OzeroDesktopApp(
                                 engineId = "FPTN",
                                 phase = nextFptnSnapshot.state.trafficSessionPhase(),
                             ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "urnetwork",
+                                engineId = "URNETWORK",
+                                phase = when (urNetworkSnapshot.state) {
+                                    UrnetworkDesktopConnection.State.STARTING -> DesktopTrafficSessionPhase.STARTING
+                                    UrnetworkDesktopConnection.State.CONNECTED -> DesktopTrafficSessionPhase.ACTIVE
+                                    UrnetworkDesktopConnection.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
+                                    UrnetworkDesktopConnection.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
+                                    UrnetworkDesktopConnection.State.FAILED -> DesktopTrafficSessionPhase.FAILED
+                                },
+                            ),
                         ),
                         now = nowMs,
                     )
