@@ -466,7 +466,12 @@ def validate_routes_request(value):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    optional_fields = {"externalTunnel", "dnsServers"}
+    if (
+        not isinstance(value, dict)
+        or not fields.issubset(value)
+        or not set(value).issubset(fields | optional_fields)
+    ):
         raise HelperError("Route plan schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "routes":
         raise HelperError("Route plan version or mode is unsupported")
@@ -476,6 +481,30 @@ def validate_routes_request(value):
         raise HelperError("Route plan MTU is invalid")
     if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
         raise HelperError("Route plan fwmark is unsupported")
+    external_tunnel = value.get("externalTunnel", False)
+    if (
+        type(external_tunnel) is not bool
+        or (external_tunnel and interface_name != "ozero-fptn")
+    ):
+        raise HelperError("Route plan external tunnel is invalid")
+
+    raw_dns_servers = require_list(
+        value.get("dnsServers", []),
+        0,
+        8,
+        "Route plan DNS servers are invalid",
+    )
+    dns_servers = []
+    for raw in raw_dns_servers:
+        if not external_tunnel or not isinstance(raw, str) or raw != raw.strip() or "%" in raw:
+            raise HelperError("Route plan DNS servers are invalid")
+        try:
+            canonical = ipaddress.ip_address(raw).compressed
+        except ValueError:
+            raise HelperError("Route plan DNS servers are invalid") from None
+        if canonical in dns_servers:
+            raise HelperError("Route plan DNS servers contain duplicates")
+        dns_servers.append(canonical)
 
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
@@ -530,7 +559,19 @@ def validate_routes_request(value):
         "fwmark": FWMARK,
         "tunnelRoutes": tunnel_routes,
         "bypassRoutes": bypass_routes,
+        "externalTunnel": external_tunnel,
+        "dnsServers": dns_servers,
     }
+
+
+def validate_fptn_tun_request(value):
+    if not isinstance(value, dict) or set(value) != {"version", "mode", "interfaceName"}:
+        raise HelperError("FPTN TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "fptn-tun":
+        raise HelperError("FPTN TUN request version or mode is unsupported")
+    if value["interfaceName"] != "ozero-fptn":
+        raise HelperError("The FPTN TUN interface name is invalid")
+    return {"version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}
 
 
 def parse_loopback_host(value):
@@ -1109,6 +1150,8 @@ def planned_route_operations(plan):
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:
         operations.append({"kind": "tunnel_rule", "family": family})
+    if plan.get("dnsServers"):
+        operations.append({"kind": "dns", "servers": plan["dnsServers"]})
     return operations
 
 
@@ -1146,6 +1189,31 @@ def validate_route_state(value, lease_id):
         "phase": value["phase"],
         "plan": plan,
         "applied": applied,
+    }
+
+
+def validate_fptn_tun_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The FPTN TUN lease state is invalid")
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "fptn-tun"
+        or value["phase"] not in {"starting", "active", "stopping"}
+        or value["interfaceName"] != "ozero-fptn"
+    ):
+        raise HelperError("The FPTN TUN lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "fptn-tun",
+        "phase": value["phase"],
+        "interfaceName": "ozero-fptn",
     }
 
 
@@ -1311,6 +1379,8 @@ def validate_state(value, lease_id):
         raise HelperError("The route lease state is invalid")
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
+    if value.get("mode") == "fptn-tun":
+        return validate_fptn_tun_state(value, lease_id)
     if value.get("mode") == "hev":
         return validate_hev_state(value, lease_id)
     if value.get("mode") == "warp":
@@ -1347,6 +1417,23 @@ def find_active_hev_lease(uid, interface_name):
     return matches[0]
 
 
+def find_active_fptn_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "fptn-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("A provisioned Ozero FPTN TUN device is required before routes can be installed")
+    return matches[0]
+
+
 def ensure_no_route_lease():
     for lease_id in lease_files():
         state = read_state(lease_id)
@@ -1354,10 +1441,10 @@ def ensure_no_route_lease():
             raise HelperError("An Ozero route lease is already active")
 
 
-def ensure_hev_interface(interface_name, plan):
+def ensure_tun_interface(interface_name, plan):
     entries = query_ip_json(["-d", "link", "show", "dev", interface_name])
     if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
-        raise HelperError("The HEV tunnel interface is unavailable")
+        raise HelperError("The tunnel interface is unavailable")
     entry = entries[0]
     link_info = entry.get("linkinfo")
     flags = entry.get("flags", [])
@@ -1368,11 +1455,11 @@ def ensure_hev_interface(interface_name, plan):
         or "UP" not in flags
         or entry.get("mtu") != plan["mtu"]
     ):
-        raise HelperError("The HEV tunnel interface is not ready")
+        raise HelperError("The tunnel interface is not ready")
     if plan["addresses"]:
         address_entries = query_ip_json(["address", "show", "dev", interface_name])
         if not isinstance(address_entries, list) or len(address_entries) != 1:
-            raise HelperError("The HEV tunnel addresses could not be checked")
+            raise HelperError("The tunnel addresses could not be checked")
         address_info = address_entries[0].get("addr_info", [])
         observed = set()
         if isinstance(address_info, list):
@@ -1384,12 +1471,12 @@ def ensure_hev_interface(interface_name, plan):
                         continue
         expected = {ipaddress.ip_interface(value).ip for value in plan["addresses"]}
         if not expected.issubset(observed):
-            raise HelperError("The HEV tunnel addresses do not match the route plan")
+            raise HelperError("The tunnel addresses do not match the route plan")
 
 
 def validate_route_network_state(interface_name):
     if not os.path.exists("/sys/class/net/" + interface_name):
-        raise HelperError("The HEV tunnel interface is unavailable")
+        raise HelperError("The tunnel interface is unavailable")
     for family in FAMILIES:
         routes = query_ip_json(["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)])
         if not isinstance(routes, list) or routes:
@@ -1409,6 +1496,9 @@ def validate_route_network_state(interface_name):
 
 
 def add_route_operation(operation, plan):
+    if operation["kind"] == "dns":
+        apply_warp_dns(plan["interfaceName"], operation["servers"])
+        return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
     if operation["kind"] == "guard_route":
@@ -1474,6 +1564,9 @@ def add_route_operation(operation, plan):
 
 
 def remove_route_operation(operation, plan):
+    if operation["kind"] == "dns":
+        revert_warp_dns(plan["interfaceName"])
+        return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
     if operation["kind"] == "guard_route":
@@ -1542,14 +1635,18 @@ def start_routes(lease_id, uid, plan):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
-    hev_state = find_active_hev_lease(uid, plan["interfaceName"])
-    ensure_hev_interface(plan["interfaceName"], plan)
+    tunnel_state = (
+        find_active_fptn_tun_lease(uid, plan["interfaceName"])
+        if plan["externalTunnel"]
+        else find_active_hev_lease(uid, plan["interfaceName"])
+    )
+    ensure_tun_interface(plan["interfaceName"], plan)
     validate_route_network_state(plan["interfaceName"])
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": uid,
-        "hevUuid": hev_state["uuid"],
+        "hevUuid": tunnel_state["uuid"],
         "mode": "routes",
         "phase": "starting",
         "plan": plan,
@@ -1572,6 +1669,41 @@ def start_routes(lease_id, uid, plan):
             rollback_routes(state)
         except HelperError:
             raise HelperError("Route setup failed; rollback is incomplete and stop must be retried") from None
+        raise failure
+
+
+def start_fptn_tun(lease_id, uid, gid, request):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("An FPTN TUN lease with this ID already exists")
+    for active_id in lease_files():
+        if read_state(active_id) is not None:
+            raise HelperError("Another Ozero tunnel session is already active")
+    if os.path.lexists("/sys/class/net/ozero-fptn"):
+        raise HelperError("The FPTN TUN interface is already in use")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "fptn-tun",
+        "phase": "starting",
+        "interfaceName": request["interfaceName"],
+    }
+    write_state(state, create=True)
+    try:
+        run_ip([
+            "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
+            "user", str(uid), "group", str(gid),
+        ])
+        state["phase"] = "active"
+        write_state(state)
+    except HelperError as failure:
+        try:
+            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_state(lease_id)
+        except HelperError:
+            state["phase"] = "stopping"
+            write_state(state)
+            raise HelperError("FPTN TUN setup failed; cleanup must be retried") from None
         raise failure
 
 
@@ -2523,6 +2655,21 @@ def stop_lease(lease_id, uid):
     if state["mode"] == "warp":
         cleanup_warp_state(state)
         return
+    if state["mode"] == "fptn-tun":
+        for dependent_id in lease_files():
+            dependent = read_state(dependent_id)
+            if (
+                dependent is not None
+                and dependent["mode"] == "routes"
+                and dependent["uid"] == uid
+                and dependent["hevUuid"] == lease_id
+            ):
+                raise HelperError("FPTN routes must be removed before its TUN device")
+        state["phase"] = "stopping"
+        write_state(state)
+        run_ip(["tuntap", "del", "dev", state["interfaceName"], "mode", "tun"], allow_missing=True)
+        remove_state(lease_id)
+        return
     if state["mode"] == "byedpi":
         state["phase"] = "stopping"
         write_state(state)
@@ -2801,10 +2948,10 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
 def main(arguments):
     try:
         if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|stop <lease-uuid>")
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|stop <lease-uuid>")
         operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|stop <lease-uuid>")
+        if operation not in {"start", "start-bydpi", "start-fptn-tun", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|stop <lease-uuid>")
         lease_id = validate_uuid(arguments[2])
         uid, gid = validate_caller_identity()
         validate_installation()
@@ -2816,6 +2963,11 @@ def main(arguments):
             return 0
 
         request = read_request()
+        if operation == "start-fptn-tun":
+            validate_fptn_tun_request(request)
+            with lease_lock():
+                start_fptn_tun(lease_id, uid, gid, request)
+            return 0
         if operation == "start-bydpi":
             if request["mode"] != "byedpi":
                 raise HelperError("start-bydpi requires a ByeDPI request")
