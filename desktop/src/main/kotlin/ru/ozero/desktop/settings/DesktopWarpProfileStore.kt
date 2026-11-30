@@ -19,8 +19,37 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
+private fun defaultWarpProfileFile(): Path {
+    val osName = System.getProperty("os.name", "").lowercase()
+    val home = System.getProperty("user.home")
+        ?.takeIf(String::isNotBlank)
+        ?.let { Paths.get(it).toAbsolutePath().normalize() }
+        ?: throw IllegalStateException("The user home directory is not configured")
+    val configRoot = when {
+        osName.startsWith("windows") -> {
+            val appData = System.getenv("APPDATA")
+                ?.takeIf(String::isNotBlank)
+                ?.let { Paths.get(it) }
+                ?.takeIf { it.isAbsolute }
+                ?: home.resolve("AppData/Roaming")
+            appData.resolve("Ozero")
+        }
+
+        osName.startsWith("linux") -> {
+            val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")
+                ?.takeIf(String::isNotBlank)
+                ?.let { Paths.get(it) }
+                ?.takeIf { it.isAbsolute }
+            (xdgConfigHome ?: home.resolve(".config")).resolve("ozero")
+        }
+
+        else -> throw UnsupportedOperationException("Desktop WARP profiles are configured for Windows and Linux only")
+    }
+    return configRoot.resolve("desktop").resolve("warp-profiles.json")
+}
+
 internal class DesktopWarpProfileStore(
-    file: Path = defaultProfileFile(),
+    file: Path = defaultWarpProfileFile(),
 ) {
     private val profileFile = file.toAbsolutePath().normalize()
     private val directory = profileFile.parent
@@ -160,43 +189,12 @@ internal class DesktopWarpProfileStore(
     private fun isProfileName(value: String): Boolean =
         value.isNotBlank() && value.length <= MAX_NAME_LENGTH && value.none { Character.isISOControl(it) }
 
-    private fun defaultProfileFile(): Path {
-        val osName = System.getProperty("os.name", "").lowercase()
-        val home = System.getProperty("user.home")
-            ?.takeIf(String::isNotBlank)
-            ?.let { Paths.get(it).toAbsolutePath().normalize() }
-            ?: throw IllegalStateException("The user home directory is not configured")
-        val configRoot = when {
-            osName.startsWith("windows") -> {
-                val appData = System.getenv("APPDATA")
-                    ?.takeIf(String::isNotBlank)
-                    ?.let { Paths.get(it) }
-                    ?.takeIf { it.isAbsolute }
-                    ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
-                appData.resolve("Ozero")
-            }
-
-            osName.startsWith("linux") -> {
-                val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")
-                    ?.takeIf(String::isNotBlank)
-                    ?.let { Paths.get(it) }
-                    ?.takeIf { it.isAbsolute }
-                (xdgConfigHome ?: home.resolve(".config")).resolve("ozero")
-            }
-
-            else -> throw UnsupportedOperationException("Desktop WARP profiles are configured for Windows and Linux only")
-        }
-        return configRoot.resolve("desktop").resolve(PROFILE_FILE_NAME)
-    }
-
     private companion object {
         private const val FORMAT_VERSION = 1
         private const val MAX_PROFILES = 50
         private const val MAX_NAME_LENGTH = 64
         private const val MAX_PROFILE_BYTES = 65_536
         private const val MAX_FILE_SIZE_BYTES = 4_194_304L
-        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Roaming"
-        private const val PROFILE_FILE_NAME = "warp-profiles.json"
         private const val TEMP_FILE_PREFIX = ".ozero-warp-profiles-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
         private val FILE_LOCK = Any()

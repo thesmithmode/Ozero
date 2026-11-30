@@ -199,18 +199,11 @@ private fun OzeroDesktopApp(
     var byeDpiOperationPending by remember { mutableStateOf(false) }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
-    val preferencesStore = remember { DesktopPreferencesStore() }
     val desktopLogStore = remember { DesktopLogStore() }
     var desktopLogEntries by remember(desktopLogStore) {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
-    var userPreferences by remember(preferencesStore) {
-        mutableStateOf(
-            runCatching { preferencesStore.load() }
-                .getOrDefault(DesktopUserPreferences()),
-        )
-    }
     val profileId = remember(profile) { profile?.desktopSelectionId() }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
