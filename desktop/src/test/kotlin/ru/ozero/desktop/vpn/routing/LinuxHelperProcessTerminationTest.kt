@@ -1,0 +1,64 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class LinuxHelperProcessTerminationTest {
+    @Test
+    fun `waits for forced termination before allowing route cleanup`() {
+        val process = FakeProcess(waitResults = listOf(false, true))
+
+        assertTrue(terminateLinuxHelperProcess(process, gracefulWaitMillis = 1, forcedWaitMillis = 1))
+        assertEquals(1, process.destroyCalls)
+        assertEquals(1, process.forceCalls)
+        assertFalse(process.isAlive())
+    }
+
+    @Test
+    fun `reports an unconfirmed helper process termination`() {
+        val process = FakeProcess(waitResults = listOf(false, false))
+
+        assertFalse(terminateLinuxHelperProcess(process, gracefulWaitMillis = 1, forcedWaitMillis = 1))
+        assertEquals(1, process.destroyCalls)
+        assertEquals(1, process.forceCalls)
+        assertTrue(process.isAlive())
+    }
+
+    private class FakeProcess(private val waitResults: List<Boolean>) : Process() {
+        private var waitCount = 0
+        var destroyCalls = 0
+            private set
+        var forceCalls = 0
+            private set
+        private var alive = true
+            private set
+
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = if (alive) throw InterruptedException() else 0
+        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+
+        override fun destroy() {
+            destroyCalls++
+        }
+
+        override fun destroyForcibly(): Process {
+            forceCalls++
+            return this
+        }
+
+        override fun isAlive(): Boolean = alive
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            val stopped = waitResults.getOrElse(waitCount++) { false }
+            if (stopped) alive = false
+            return stopped
+        }
+    }
+}
