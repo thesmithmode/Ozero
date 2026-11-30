@@ -52,6 +52,7 @@ internal fun SingboxProfileSettingsScreen(
     onRemoveSubscription: (String) -> Unit = {},
     onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
     onAllowInsecureTlsRetry: (String) -> Unit = {},
+    onDisableInsecureTls: (String) -> Unit = {},
     onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
     selectedSubscriptionProfileId: String? = null,
     onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
@@ -121,6 +122,7 @@ internal fun SingboxProfileSettingsScreen(
             onRemove = onRemoveSubscription,
             onMove = onMoveSubscription,
             onAllowInsecureTlsRetry = onAllowInsecureTlsRetry,
+            onDisableInsecureTls = onDisableInsecureTls,
             onToggleAutoUpdate = onToggleAutoUpdate,
             onSelectProfile = onSelectSubscriptionProfile,
         )
@@ -140,6 +142,7 @@ private fun DesktopSubscriptionsSection(
     onRemove: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAllowInsecureTlsRetry: (String) -> Unit,
+    onDisableInsecureTls: (String) -> Unit,
     onToggleAutoUpdate: (String, Boolean) -> Unit,
     onSelectProfile: (DesktopSubscriptionProfile) -> Unit,
 ) {
@@ -238,8 +241,19 @@ private fun DesktopSubscriptionsSection(
                             TextButton(onClick = { pendingInsecureRetry = group.id }, enabled = enabled) {
                                 Text("Повторить без проверки сертификата")
                             }
-                        } else if (group.allowInsecureTls) {
-                            Text("Проверка TLS отключена для этой подписки.", color = OzeroDesktopPalette.Text2)
+                        }
+                    }
+                    if (group.allowInsecureTls) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Не проверять сертификат TLS", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = true,
+                                onCheckedChange = { checked -> if (!checked) onDisableInsecureTls(group.id) },
+                                enabled = enabled,
+                            )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
