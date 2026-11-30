@@ -6,10 +6,13 @@ import org.json.JSONObject
 
 internal object DesktopSingboxChainConfig {
     fun build(selectedProfileJson: String, wrapperProfileJsons: List<String>): String {
-        if (wrapperProfileJsons.isEmpty()) return selectedProfileJson
         require(wrapperProfileJsons.size <= MAX_WRAPPERS) { "A desktop sing-box chain has too many wrapper profiles." }
-        val selected = parseProfile(selectedProfileJson)
-        val wrappers = wrapperProfileJsons.map(::parseProfile)
+        val selected = parseProfile(
+            selectedProfileJson,
+            requireChainOutbounds = wrapperProfileJsons.isNotEmpty(),
+        )
+        if (wrapperProfileJsons.isEmpty()) return selectedProfileJson
+        val wrappers = wrapperProfileJsons.map { parseProfile(it, requireChainOutbounds = true) }
         val selectedOutbound = proxyOutbound(selected)
         val wrapperOutbounds = wrappers.map(::proxyOutbound)
         val outbounds = JSONArray()
@@ -34,7 +37,7 @@ internal object DesktopSingboxChainConfig {
         return selected.toString()
     }
 
-    private fun parseProfile(value: String): JSONObject {
+    private fun parseProfile(value: String, requireChainOutbounds: Boolean): JSONObject {
         val root = try {
             JSONObject(value)
         } catch (_: RuntimeException) {
@@ -54,8 +57,10 @@ internal object DesktopSingboxChainConfig {
             outbounds.optJSONObject(index)?.optString("tag")
                 ?: throw IOException("A sing-box chain profile has an invalid outbound.")
         }
-        if (tags.count { it == "proxy" } != 1 || tags.count { it == "direct" } != 1 ||
-            tags.any { it !in setOf("proxy", "direct") }
+        if (
+            tags.count { it == "proxy" } != 1 ||
+            (requireChainOutbounds &&
+                (tags.count { it == "direct" } != 1 || tags.any { it !in setOf("proxy", "direct") }))
         ) {
             throw IOException("A sing-box chain profile must contain only proxy and direct outbounds.")
         }

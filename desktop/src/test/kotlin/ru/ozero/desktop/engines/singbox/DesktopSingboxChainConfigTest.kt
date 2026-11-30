@@ -30,6 +30,21 @@ class DesktopSingboxChainConfigTest {
     }
 
     @Test
+    fun `empty engine chain rejects routes that bypass the selected proxy`() {
+        val bypassing = JSONObject(profile("selected"))
+            .put("route", JSONObject()
+                .put("final", "proxy")
+                .put("rules", org.json.JSONArray().put(JSONObject()
+                    .put("action", "route")
+                    .put("outbound", "direct"))))
+            .toString()
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopSingboxChainConfig.build(bypassing, emptyList())
+        }
+    }
+
+    @Test
     fun `chain rejects profiles with extra outbounds or nested route bypass`() {
         val unsupported = JSONObject(profile("wrapper"))
             .put("outbounds", JSONObject(profile("wrapper")).getJSONArray("outbounds")

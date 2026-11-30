@@ -123,6 +123,9 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
+import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
 import ru.ozero.desktop.settings.selectDesktopConnectEngine
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
@@ -219,6 +222,7 @@ private fun startByeDpiSingboxChain(
     profile: SingboxDesktopProfile,
     connection: DesktopProxyConnection,
     bypassLan: Boolean,
+    byeDpiConfigJson: String = "{\"socksPort\":0}",
 ): String? {
     var byeDpi: BundledByeDpiRuntime? = null
     var singboxRuntime: BundledSingboxRuntime? = null
@@ -233,7 +237,7 @@ private fun startByeDpiSingboxChain(
         val chain = DesktopProxyChainEngine(
             head = headRuntime,
             tail = singbox,
-            headConfigJson = "{\"socksPort\":0}",
+            headConfigJson = byeDpiConfigJson,
             tailConfigJson = profile.sourceJson,
             ownedResources = listOf(tailRuntime),
         )
@@ -255,6 +259,7 @@ private fun startByeDpiSingboxChainWithOutcome(
     profile: SingboxDesktopProfile,
     connection: DesktopProxyConnection,
     bypassLan: Boolean,
+    byeDpiConfigJson: String = "{\"socksPort\":0}",
 ): CompletableFuture<DesktopEngineStartOutcome> {
     var head: BundledByeDpiRuntime? = null
     var tailRuntime: BundledSingboxRuntime? = null
@@ -267,7 +272,7 @@ private fun startByeDpiSingboxChainWithOutcome(
         chain = DesktopProxyChainEngine(
             head = headRuntime,
             tail = singbox,
-            headConfigJson = "{\"socksPort\":0}",
+            headConfigJson = byeDpiConfigJson,
             tailConfigJson = profile.sourceJson,
             ownedResources = listOf(singboxRuntime),
         )
@@ -442,6 +447,14 @@ private fun OzeroDesktopApp(
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
+    val byeDpiSettingsStore = remember { DesktopByeDpiSettingsStore() }
+    val loadedByeDpiSettings = remember(byeDpiSettingsStore) { runCatching { byeDpiSettingsStore.load() } }
+    var byeDpiSettings by remember(byeDpiSettingsStore) {
+        mutableStateOf(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
+    }
+    var byeDpiSettingsError by remember {
+        mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
+    }
     var autoConnectPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
     var urNetworkSnapshot by remember { mutableStateOf(urNetworkConnection.snapshot()) }
@@ -1578,7 +1591,7 @@ private fun OzeroDesktopApp(
                     withContext(Dispatchers.IO) {
                         byeDpiRuntime.connect(
                             LinuxDesktopEngineRegistry.BYEDPI_ID,
-                            "{\"socksPort\":0}",
+                            byeDpiSettings.runtimeConfig(),
                             bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                         )
                     }
@@ -1879,21 +1892,22 @@ private fun OzeroDesktopApp(
                         onSuccess = { chainProfiles ->
                             val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
                             if (userPreferences.desktopProxyChainEnabled) {
-                                val composedProfile = if (chainProfiles.isEmpty()) {
-                                    singboxProfile
-                                } else {
-                                    runCatching {
-                                        SingboxDesktopProfile.parse(
-                                            DesktopSingboxChainConfig.build(
-                                                singboxProfile.sourceJson,
-                                                chainProfiles.map(SingboxDesktopProfile::sourceJson),
-                                            ),
-                                        )
-                                    }.getOrElse {
-                                        return@fold failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
-                                    }
+                                val composedProfile = runCatching {
+                                    SingboxDesktopProfile.parse(
+                                        DesktopSingboxChainConfig.build(
+                                            singboxProfile.sourceJson,
+                                            chainProfiles.map(SingboxDesktopProfile::sourceJson),
+                                        ),
+                                    )
+                                }.getOrElse {
+                                    return@fold failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
                                 }
-                                startByeDpiSingboxChainWithOutcome(composedProfile, proxyConnection, bypassLan)
+                                startByeDpiSingboxChainWithOutcome(
+                                    composedProfile,
+                                    proxyConnection,
+                                    bypassLan,
+                                    byeDpiSettings.runtimeConfig(),
+                                )
                             } else {
                                 connection.connectWithOutcome(singboxProfile, chainProfiles, bypassLan)
                             }
@@ -2319,6 +2333,20 @@ private fun OzeroDesktopApp(
                                 state = byeDpiState,
                                 failure = byeDpiFailure,
                                 operationPending = byeDpiOperationPending,
+                                settings = byeDpiSettings,
+                                settingsError = byeDpiSettingsError,
+                                settingsEditable = byeDpiState == DesktopVpnController.State.STOPPED &&
+                                    !byeDpiOperationPending,
+                                onSaveSettings = { candidate ->
+                                    runCatching { byeDpiSettingsStore.save(candidate) }
+                                        .onSuccess {
+                                            byeDpiSettings = candidate
+                                            byeDpiSettingsError = null
+                                        }
+                                        .onFailure {
+                                            byeDpiSettingsError = it.message ?: "Не удалось сохранить параметры ByeDPI."
+                                        }
+                                },
                                 onConnect = connectByeDpi,
                                 onDisconnect = disconnectByeDpi,
                             )
@@ -2565,6 +2593,10 @@ private fun ByeDpiDesktopSettingsScreen(
     state: DesktopVpnController.State,
     failure: String?,
     operationPending: Boolean,
+    settings: DesktopByeDpiSettings,
+    settingsError: String?,
+    settingsEditable: Boolean,
+    onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -2575,7 +2607,7 @@ private fun ByeDpiDesktopSettingsScreen(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("ByeDPI для Linux", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text("ByeDPI", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
             text = when (state) {
                 DesktopVpnController.State.STOPPED -> "Отключено"
@@ -2593,6 +2625,12 @@ private fun ByeDpiDesktopSettingsScreen(
         }
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
         InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
+        DesktopByeDpiSettingsEditor(
+            settings = settings,
+            error = settingsError,
+            enabled = settingsEditable,
+            onSave = onSaveSettings,
+        )
         if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
