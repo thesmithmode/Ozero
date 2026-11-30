@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystems
@@ -38,11 +40,26 @@ class DesktopFptnTokenStore(
     fun load(): FptnStoredToken? {
         validateRegularFile()
         if (!Files.exists(tokenFile, LinkOption.NOFOLLOW_LINKS)) return null
-        if (Files.size(tokenFile) > MAX_FILE_BYTES) throw IOException("FPTN token file exceeds the size limit")
-        val root = try {
-            JSONObject(Files.readString(tokenFile, Charsets.UTF_8))
+        val bytes = try {
+            Files.newInputStream(tokenFile).use { it.readNBytes(MAX_FILE_BYTES + 1) }
         } catch (_: Exception) {
             throw IOException("FPTN token file is invalid")
+        }
+        if (bytes.size > MAX_FILE_BYTES) {
+            java.util.Arrays.fill(bytes, 0.toByte())
+            throw IOException("FPTN token file exceeds the size limit")
+        }
+        val root = try {
+            val text = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+            JSONObject(text)
+        } catch (_: Exception) {
+            throw IOException("FPTN token file is invalid")
+        } finally {
+            java.util.Arrays.fill(bytes, 0.toByte())
         }
         if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number ||
             root.optInt("version", -1) != FORMAT_VERSION || root.opt("token") !is String

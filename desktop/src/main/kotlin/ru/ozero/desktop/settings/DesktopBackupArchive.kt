@@ -39,7 +39,12 @@ internal data class DesktopBackupData(
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
     val fptnToken: String? = null,
-)
+) {
+    override fun toString(): String =
+        "DesktopBackupData(appMode=$appMode, warpProfiles=${warpProfiles.size}, " +
+            "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
+            "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null})"
+}
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
 internal object DesktopBackupArchive {

@@ -58,6 +58,8 @@ class DesktopBackupArchiveTest {
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(FPTN_USERNAME))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(FPTN_PASSWORD))
+        assertFalse(data.toString().contains(FPTN_TOKEN))
+        assertFalse(data.toString().contains(FPTN_PASSWORD))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
