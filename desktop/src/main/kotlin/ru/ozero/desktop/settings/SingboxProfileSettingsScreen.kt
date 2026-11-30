@@ -32,6 +32,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Composable
 internal fun SingboxProfileSettingsScreen(
@@ -336,7 +337,7 @@ private fun DesktopSubscriptionsSection(
 }
 
 private fun subscriptionHost(url: String): String = runCatching {
-    okhttp3.HttpUrl.get(url).host
+    url.toHttpUrl().host
 }.getOrDefault("Источник подписки")
 
 private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup): String = when {
