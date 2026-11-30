@@ -167,12 +167,25 @@ private fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    val preferencesStore = remember { DesktopPreferencesStore() }
+    var userPreferences by remember(preferencesStore) {
+        mutableStateOf(
+            runCatching { preferencesStore.load() }
+                .getOrDefault(DesktopUserPreferences()),
+        )
+    }
     val warpProfileStore = remember { DesktopWarpProfileStore() }
     val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
     var warpProfiles by remember(warpProfileStore) {
         mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
     }
-    var selectedWarpProfileId by remember { mutableStateOf(loadedWarpProfiles.getOrNull()?.firstOrNull()?.id) }
+    val savedWarpProfileId = userPreferences.selectedServerId
+        ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
+        ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+    var selectedWarpProfileId by remember(warpProfileStore, savedWarpProfileId) {
+        val savedProfile = loadedWarpProfiles.getOrNull()?.firstOrNull { it.id == savedWarpProfileId }
+        mutableStateOf(savedProfile?.id ?: loadedWarpProfiles.getOrNull()?.firstOrNull()?.id)
+    }
     var warpProfileError by remember {
         mutableStateOf(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
@@ -263,6 +276,20 @@ private fun OzeroDesktopApp(
             warpProfileError = null
         } catch (_: Exception) {
             warpProfileError = "Профиль доступен в этом сеансе, но не удалось сохранить его на устройстве."
+        }
+    }
+    val saveWarpProfileSelection: (String?) -> Unit = { id ->
+        selectedWarpProfileId = id
+        val updatedPreferences = userPreferences.copy(
+            lastEngineId = WARP_ENGINE_ID,
+            selectedServerId = id?.let { "$WARP_PROFILE_ID_PREFIX$it" },
+        )
+        try {
+            preferencesStore.save(updatedPreferences)
+            userPreferences = updatedPreferences
+            warpProfileError = null
+        } catch (_: Exception) {
+            warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
         }
     }
 
@@ -359,7 +386,7 @@ private fun OzeroDesktopApp(
                                         profile = result.profile,
                                     )
                                     saveWarpProfiles(warpProfiles + slot)
-                                    selectedWarpProfileId = slot.id
+                                    saveWarpProfileSelection(slot.id)
                                 }
                             }
                             DesktopWarpProfileResult.InvalidProfile -> {
@@ -389,7 +416,7 @@ private fun OzeroDesktopApp(
                     profile = selectedSlot.profile,
                 )
                 saveWarpProfiles(warpProfiles + slot)
-                selectedWarpProfileId = slot.id
+                saveWarpProfileSelection(slot.id)
             }
         }
     }
@@ -404,7 +431,7 @@ private fun OzeroDesktopApp(
     val deleteWarpProfile: (String) -> Unit = { id ->
         val remaining = warpProfiles.filterNot { it.id == id }
         saveWarpProfiles(remaining)
-        if (selectedWarpProfileId == id) selectedWarpProfileId = remaining.firstOrNull()?.id
+        if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
     }
 
     LaunchedEffect(connection) {
@@ -658,7 +685,7 @@ private fun OzeroDesktopApp(
                                 },
                                 onDisconnect = { warpConnection.disconnect() },
                                 onCreateCopy = createWarpProfileCopy,
-                                onSelect = { selectedWarpProfileId = it },
+                                onSelect = saveWarpProfileSelection,
                                 onRename = renameWarpProfile,
                                 onDelete = deleteWarpProfile,
                             )
@@ -1165,7 +1192,9 @@ private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
 private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
 private const val SINGBOX_ENGINE_ID = "singbox"
 private const val GFVPN_ENGINE_ID = "gfvpn"
+private const val WARP_ENGINE_ID = "warp"
 private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+private const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
 
 private fun SingboxDesktopProfile.desktopSelectionId(): String {
     val safeMetadata = buildString {
