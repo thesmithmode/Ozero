@@ -2994,7 +2994,7 @@ private fun HomeConnectionControls(
         if (appMode == DesktopAppMode.EXPERT) {
             DesktopEngineChipsRow(
                 selectedEngineId = manualEngineId,
-                engineOrder = engineAutoPriority + listOf("OPERA", "TGWSS"),
+                engineOrder = engineAutoPriority + listOf("OPERA", "URNETWORK", "TGWSS"),
                 enabledEngineIds = setOf(
                     DesktopEngineOption.SINGBOX.name,
                     DesktopEngineOption.WARP.name,
@@ -3003,6 +3003,7 @@ private fun HomeConnectionControls(
                     DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
                     DesktopEngineOption.MASTERDNS.name.takeIf { masterDnsConfigured },
                     DesktopEngineOption.FPTN.name,
+                    DesktopEngineOption.URNETWORK.name.takeIf { UrnetworkDesktopHostAdapter.isSupportedPlatform() },
                 ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
