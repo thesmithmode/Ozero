@@ -67,8 +67,9 @@ void SetError(fptn_host_error_v1* error,
   }
   error->struct_size = sizeof(*error);
   error->code = static_cast<std::int32_t>(code);
-  std::strncpy(error->message, message, sizeof(error->message) - 1U);
-  error->message[sizeof(error->message) - 1U] = '\0';
+  const auto length = std::min(std::strlen(message), sizeof(error->message) - 1U);
+  std::memcpy(error->message, message, length);
+  error->message[length] = '\0';
 }
 
 bool CopyInput(const char* data,
