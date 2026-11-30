@@ -32,6 +32,8 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Run Linux network helper tests
+        run: python -m unittest discover -s desktop/tests -p "test_*.py"
       - name: Run desktop unit tests
         run: ./gradlew -p desktop test
       - name: Install Debian packaging tools
