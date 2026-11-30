@@ -1,13 +1,21 @@
 package ru.ozero.desktop.settings
 
+import java.nio.file.Files
+import java.nio.file.FileSystems
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class DesktopBackupArchiveTest {
+    @TempDir
+    lateinit var directory: Path
+
     @Test
     fun `encrypted backup round trips settings and warp profile without exposing key`() {
         val password = "correct horse battery staple".toCharArray()
@@ -57,6 +65,25 @@ class DesktopBackupArchiveTest {
     fun `encrypt rejects short passwords`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopBackupArchive.encrypt(DesktopBackupData(DesktopUserPreferences(), emptyList()), "short".toCharArray())
+        }
+    }
+
+    @Test
+    fun `write and read use a private encrypted archive`() {
+        val target = directory.resolve("backup.ozbk")
+        val password = "correct horse battery staple".toCharArray()
+        val data = DesktopBackupData(DesktopUserPreferences(languageTag = "en"), listOf(warpSlot()))
+
+        DesktopBackupArchive.write(target, data, password)
+        val restored = DesktopBackupArchive.read(target, password)
+
+        assertEquals(data.preferences, restored.preferences)
+        assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
+        if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
+            assertEquals(
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                Files.getPosixFilePermissions(target),
+            )
         }
     }
 
