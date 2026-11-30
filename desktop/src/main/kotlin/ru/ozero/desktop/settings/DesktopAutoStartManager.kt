@@ -35,8 +35,8 @@ internal class JnaWindowsRunRegistry : WindowsRunRegistry {
 
 internal class DesktopAutoStartManager(
     private val osName: String = System.getProperty("os.name").orEmpty(),
-    private val launcherProvider: () -> Path? = { packagedLauncher() },
-    private val configHomeProvider: () -> Path = { xdgConfigHome() },
+    private val launcherProvider: () -> Path? = { defaultPackagedLauncher(osName) },
+    private val configHomeProvider: () -> Path = { defaultXdgConfigHome() },
     private val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
 ) {
     fun availabilityError(): String? = when {
@@ -125,23 +125,23 @@ internal class DesktopAutoStartManager(
         .replace("$", "\\$")
         .replace("`", "\\`")}\""
 
-    private fun packagedLauncher(): Path? {
-        val runtimeHome = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
-        val applicationRoot = runtimeHome.parent?.parent ?: return null
-        val launcherName = if (isWindows()) WINDOWS_LAUNCHER else LINUX_LAUNCHER
-        val candidate = applicationRoot.resolve("bin").resolve(launcherName)
-        return candidate.takeIf(::isExecutable)
-    }
-
     private fun isExecutable(path: Path): Boolean =
         Files.isRegularFile(path) && Files.isExecutable(path)
 
-    private fun xdgConfigHome(): Path = System.getenv("XDG_CONFIG_HOME")
-        ?.takeIf(String::isNotBlank)
-        ?.let(Path::of)
-        ?: Path.of(System.getProperty("user.home"), ".config")
-
     private companion object {
+        fun defaultPackagedLauncher(osName: String): Path? {
+            val runtimeHome = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
+            val applicationRoot = runtimeHome.parent?.parent ?: return null
+            val launcherName = if (osName.startsWith("Windows", ignoreCase = true)) WINDOWS_LAUNCHER else LINUX_LAUNCHER
+            val candidate = applicationRoot.resolve("bin").resolve(launcherName)
+            return candidate.takeIf { Files.isRegularFile(it) && Files.isExecutable(it) }
+        }
+
+        fun defaultXdgConfigHome(): Path = System.getenv("XDG_CONFIG_HOME")
+            ?.takeIf(String::isNotBlank)
+            ?.let(Path::of)
+            ?: Path.of(System.getProperty("user.home"), ".config")
+
         const val APP_VALUE_NAME = "Ozero VPN"
         const val DESKTOP_FILE_NAME = "ozero.desktop"
         const val MANAGED_MARKER = "X-Ozero-Managed=true"

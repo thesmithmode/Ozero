@@ -2,6 +2,15 @@ name: Gradle Wrapper Validation
 
 on:
   push:
+    branches:
+      - main
+      - dev
+      - PC
+  pull_request:
+    branches:
+      - main
+      - dev
+      - PC
 
 permissions:
   contents: read

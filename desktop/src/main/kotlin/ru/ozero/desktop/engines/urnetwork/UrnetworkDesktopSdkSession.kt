@@ -87,8 +87,9 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private fun monitorSession() {
         while (running.get()) {
             try {
-                if (packetBridgeFailure() != null) {
-                    exit.complete(packetBridgeFailure())
+                val bridgeFailure = packetBridgeFailure.getNow(null)
+                if (bridgeFailure != null) {
+                    exit.complete(bridgeFailure)
                     running.set(false)
                     return
                 }
