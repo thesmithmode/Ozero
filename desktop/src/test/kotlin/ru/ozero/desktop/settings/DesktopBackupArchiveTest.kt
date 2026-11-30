@@ -47,12 +47,15 @@ class DesktopBackupArchiveTest {
             masqueProfileJson = MASQUE_PROFILE_JSON,
             masqueTransport = "H3",
             fptnToken = FPTN_TOKEN,
+            masterDnsConfigToml = MASTER_DNS_TOML,
+            masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
         assertTrue(archive.isNotEmpty())
+        assertEquals(4, archive[4].toInt() and 0xff)
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
@@ -60,6 +63,7 @@ class DesktopBackupArchiveTest {
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(FPTN_PASSWORD))
         assertFalse(data.toString().contains(FPTN_TOKEN))
         assertFalse(data.toString().contains(FPTN_PASSWORD))
+        assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masterdns-encryption-secret"))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
@@ -68,6 +72,8 @@ class DesktopBackupArchiveTest {
         assertEquals(data.masqueProfileJson, restored.masqueProfileJson)
         assertEquals(data.masqueTransport, restored.masqueTransport)
         assertEquals(data.fptnToken, restored.fptnToken)
+        assertEquals(data.masterDnsConfigToml, restored.masterDnsConfigToml)
+        assertEquals(data.masterDnsResolvers, restored.masterDnsResolvers)
         assertEquals(
             data.warpProfiles.single().profile.runtimeConfig(),
             restored.warpProfiles.single().profile.runtimeConfig(),
@@ -108,7 +114,7 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
-    fun `version one and two archives remain readable without FPTN tokens`() {
+    fun `version one two and both version three archives remain readable`() {
         val password = "correct horse battery staple".toCharArray()
         val common = JSONObject()
             .put("appMode", "SIMPLE")
@@ -119,14 +125,33 @@ class DesktopBackupArchiveTest {
         val versionTwo = JSONObject(common.toString())
             .put("version", 2)
             .put("masqueProfile", JSONObject.NULL)
+        val versionThreeFptn = JSONObject(versionTwo.toString())
+            .put("version", 3)
+            .put("fptnToken", FPTN_TOKEN)
+        val versionThreeMasterDns = JSONObject(versionTwo.toString())
+            .put("version", 3)
+            .put("masterDns", JSONObject()
+                .put("configToml", MASTER_DNS_TOML)
+                .put("resolvers", JSONArray().put("1.1.1.1")))
 
         val restoredV1 = DesktopBackupArchive.decrypt(legacyArchive(versionOne.toString(), 1, password), password)
         val restoredV2 = DesktopBackupArchive.decrypt(legacyArchive(versionTwo.toString(), 2, password), password)
+        val restoredV3Fptn = DesktopBackupArchive.decrypt(
+            legacyArchive(versionThreeFptn.toString(), 3, password), password,
+        )
+        val restoredV3MasterDns = DesktopBackupArchive.decrypt(
+            legacyArchive(versionThreeMasterDns.toString(), 3, password), password,
+        )
 
         assertNull(restoredV1.fptnToken)
         assertNull(restoredV2.fptnToken)
         assertEquals(null, restoredV1.masqueProfileJson)
         assertEquals(null, restoredV2.masqueProfileJson)
+        assertEquals(FPTN_TOKEN, restoredV3Fptn.fptnToken)
+        assertEquals("", restoredV3Fptn.masterDnsConfigToml)
+        assertEquals(MASTER_DNS_TOML, restoredV3MasterDns.masterDnsConfigToml)
+        assertEquals(listOf("1.1.1.1"), restoredV3MasterDns.masterDnsResolvers)
+        assertNull(restoredV3MasterDns.fptnToken)
     }
 
     @Test
@@ -200,6 +225,7 @@ class DesktopBackupArchiveTest {
         const val FPTN_PASSWORD = "fptn-password-secret"
         val FPTN_TOKEN = fptnToken(FPTN_USERNAME, FPTN_PASSWORD)
         const val MASQUE_PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+        const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
         const val WARP_CONFIG = """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
