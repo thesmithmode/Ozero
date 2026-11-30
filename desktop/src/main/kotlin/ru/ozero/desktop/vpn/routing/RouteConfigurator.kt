@@ -112,7 +112,7 @@ internal object RouteInputs {
             bytes[index] = (bytes[index].toInt() and mask).toByte()
             remaining -= retainedBits
         }
-        val networkAddress = InetAddress.getByAddress(bytes).hostAddress.substringBefore('%')
+        val networkAddress = canonicalAddress(bytes)
         return IpNetwork("$networkAddress/$prefix", address)
     }
 
@@ -140,7 +140,34 @@ internal object RouteInputs {
                 number.toByte()
             }
         }
-        val literal = InetAddress.getByAddress(bytes).hostAddress.substringBefore('%')
+        val literal = canonicalAddress(bytes)
         return IpAddress(literal, if (bytes.size == 4) 4 else 6, bytes.size * Byte.SIZE_BITS)
+    }
+
+    private fun canonicalAddress(bytes: ByteArray): String {
+        if (bytes.size == 4) return InetAddress.getByAddress(bytes).hostAddress
+        val words = (0 until 8).map { index ->
+            ((bytes[index * 2].toInt() and 0xff) shl 8) or (bytes[index * 2 + 1].toInt() and 0xff)
+        }
+        var bestStart = -1
+        var bestLength = 0
+        var index = 0
+        while (index < words.size) {
+            if (words[index] != 0) {
+                index++
+                continue
+            }
+            val start = index
+            while (index < words.size && words[index] == 0) index++
+            val length = index - start
+            if (length >= 2 && length > bestLength) {
+                bestStart = start
+                bestLength = length
+            }
+        }
+        if (bestStart < 0) return words.joinToString(":") { it.toString(16) }
+        val left = words.take(bestStart).joinToString(":") { it.toString(16) }
+        val right = words.drop(bestStart + bestLength).joinToString(":") { it.toString(16) }
+        return "$left::$right"
     }
 }
