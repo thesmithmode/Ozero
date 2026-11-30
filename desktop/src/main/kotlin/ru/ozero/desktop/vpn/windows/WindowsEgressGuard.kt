@@ -892,7 +892,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("data1", "data2", "data3", "data4")
-    private class Guid : Structure {
+    internal class Guid : Structure {
         @JvmField var data1: Int = 0
         @JvmField var data2: Short = 0
         @JvmField var data3: Short = 0
