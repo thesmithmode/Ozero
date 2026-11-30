@@ -121,7 +121,7 @@ class MasterDnsDesktopAdapter(
                 resolversFile,
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
-            process = ProcessBuilder(
+            val builder = ProcessBuilder(
                 executable.toAbsolutePath().toString(),
                 "-config", configFile.toAbsolutePath().toString(),
                 "-resolvers", resolversFile.toAbsolutePath().toString(),
@@ -129,7 +129,8 @@ class MasterDnsDesktopAdapter(
                 .directory(dir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile())
-                .start()
+            clearProxyEnvironment(builder.environment())
+            process = builder.start()
         } catch (e: Exception) {
             cleanupFiles()
             return fail("Cannot start MasterDNS subprocess: ${e.message}")
@@ -239,6 +240,20 @@ class MasterDnsDesktopAdapter(
         )
     }
 }
+
+internal fun clearProxyEnvironment(environment: MutableMap<String, String>) {
+    val proxyVariables = environment.keys.filter { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
+    for (name in proxyVariables) environment.remove(name)
+}
+
+private val PROXY_ENVIRONMENT = setOf(
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "FTP_PROXY",
+    "SOCKS_PROXY",
+)
 
 data class MasterDnsDesktopConfig(
     val configToml: String,

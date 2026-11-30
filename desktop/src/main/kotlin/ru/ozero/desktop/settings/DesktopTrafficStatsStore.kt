@@ -1,0 +1,287 @@
+package ru.ozero.desktop.settings
+
+import java.io.IOException
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.nio.charset.CodingErrorAction
+import java.nio.file.attribute.PosixFilePermission
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class DesktopTrafficStatsStore(
+    private val file: Path = defaultFile(),
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val normalizedFile = file.toAbsolutePath().normalize()
+    private var sessions: MutableList<DesktopTrafficSession>? = null
+    private var recoveryChecked = false
+
+    @Synchronized
+    fun load(): List<DesktopTrafficSession> {
+        val current = ensureLoaded()
+        if (recoveryChecked) return current.toList()
+        recoveryChecked = true
+        val before = current.toList()
+        var recovered = false
+        val timestamp = now()
+        current.indices.forEach { index ->
+            val session = current[index]
+            if (session.status == DesktopSessionStatus.RUNNING) {
+                current[index] = session.copy(
+                    endedAt = timestamp.coerceAtLeast(session.startedAt),
+                    durationMs = (timestamp - session.startedAt).coerceAtLeast(0L),
+                    status = DesktopSessionStatus.FAILED,
+                )
+                recovered = true
+            }
+        }
+        if (recovered) {
+            try {
+                persistOrRestore(current, before)
+            } catch (failure: Exception) {
+                recoveryChecked = false
+                throw failure
+            }
+        }
+        return current.toList()
+    }
+
+    @Synchronized
+    fun startSession(engineId: String, startedAt: Long = now()): String {
+        require(ENGINE_ID.matches(engineId)) { "Invalid desktop traffic engine id" }
+        require(startedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        val current = ensureLoaded()
+        val before = current.toList()
+        val id = UUID.randomUUID().toString()
+        current += DesktopTrafficSession(
+            id = id,
+            engineId = engineId,
+            startedAt = startedAt,
+            endedAt = null,
+            rxBytes = null,
+            txBytes = null,
+            durationMs = 0L,
+            status = DesktopSessionStatus.RUNNING,
+        )
+        trimSessions(current)
+        persistOrRestore(current, before)
+        return id
+    }
+
+    @Synchronized
+    fun updateTraffic(id: String, rxBytes: Long, txBytes: Long) {
+        require(rxBytes >= 0L && txBytes >= 0L) { "Traffic counters must be nonnegative" }
+        val current = ensureLoaded()
+        val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
+        if (index < 0) return
+        val before = current.toList()
+        val session = current[index]
+        current[index] = session.copy(
+            rxBytes = maxOf(session.rxBytes ?: 0L, rxBytes),
+            txBytes = maxOf(session.txBytes ?: 0L, txBytes),
+        )
+        persistOrRestore(current, before)
+    }
+
+    @Synchronized
+    fun checkpoint() = persist(ensureLoaded())
+
+    @Synchronized
+    fun finishSession(id: String, endedAt: Long = now(), failed: Boolean = false) {
+        val current = ensureLoaded()
+        val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
+        if (index < 0) return
+        val before = current.toList()
+        val session = current[index]
+        val end = endedAt.coerceAtLeast(session.startedAt)
+        current[index] = session.copy(
+            endedAt = end,
+            durationMs = (end - session.startedAt).coerceAtLeast(0L),
+            status = if (failed) DesktopSessionStatus.FAILED else DesktopSessionStatus.DISCONNECTED,
+        )
+        persistOrRestore(current, before)
+    }
+
+    @Synchronized
+    fun deleteSession(id: String) {
+        val current = ensureLoaded()
+        val before = current.toList()
+        if (current.removeAll { it.id == id && it.status != DesktopSessionStatus.RUNNING }) {
+            persistOrRestore(current, before)
+        }
+    }
+
+    @Synchronized
+    fun clearCompleted() {
+        val current = ensureLoaded()
+        val before = current.toList()
+        if (current.removeAll { it.status != DesktopSessionStatus.RUNNING }) persistOrRestore(current, before)
+    }
+
+    private fun persistOrRestore(current: MutableList<DesktopTrafficSession>, previous: List<DesktopTrafficSession>) {
+        try {
+            persist(current)
+        } catch (failure: Exception) {
+            current.clear()
+            current.addAll(previous)
+            throw failure
+        }
+    }
+
+    private fun ensureLoaded(): MutableList<DesktopTrafficSession> {
+        sessions?.let { return it }
+        if (!Files.exists(normalizedFile, LinkOption.NOFOLLOW_LINKS)) {
+            return mutableListOf<DesktopTrafficSession>().also { sessions = it }
+        }
+        if (!Files.isRegularFile(normalizedFile, LinkOption.NOFOLLOW_LINKS) ||
+            Files.size(normalizedFile) !in 1L..MAX_FILE_BYTES
+        ) {
+            throw IOException("Desktop traffic history file is invalid")
+        }
+        val root = try {
+            val bytes = Files.newInputStream(normalizedFile).use { it.readNBytes((MAX_FILE_BYTES + 1L).toInt()) }
+            if (bytes.size.toLong() > MAX_FILE_BYTES) throw IOException("Desktop traffic history exceeds its size limit")
+            val decoded = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString()
+            JSONObject(decoded)
+        } catch (_: Exception) {
+            throw IOException("Desktop traffic history file is malformed")
+        }
+        if (root.optInt("version", -1) != FILE_VERSION) {
+            throw IOException("Desktop traffic history version is unsupported")
+        }
+        val array = root.optJSONArray("sessions") ?: throw IOException("Desktop traffic history is malformed")
+        if (array.length() > MAX_SESSIONS) throw IOException("Desktop traffic history exceeds its entry limit")
+        val parsed = ArrayList<DesktopTrafficSession>(array.length())
+        repeat(array.length()) { index -> parsed += parseSession(array.optJSONObject(index) ?: throw IOException("Desktop traffic session is malformed")) }
+        if (parsed.map { it.id }.distinct().size != parsed.size) throw IOException("Desktop traffic history has duplicate entries")
+        return parsed.also { sessions = it }
+    }
+
+    private fun parseSession(value: JSONObject): DesktopTrafficSession {
+        val id = value.optString("id", "")
+        val engineId = value.optString("engineId", "")
+        val startedAt = value.longOrNull("startedAt") ?: throw IOException("Desktop traffic session timestamp is invalid")
+        val endedAt = value.optionalLong("endedAt")
+        val rx = value.optionalLong("rxBytes")
+        val tx = value.optionalLong("txBytes")
+        val duration = value.longOrNull("durationMs") ?: throw IOException("Desktop traffic session duration is invalid")
+        val status = runCatching { DesktopSessionStatus.valueOf(value.optString("status")) }
+            .getOrElse { throw IOException("Desktop traffic session state is invalid") }
+        if (!SESSION_ID.matches(id) || !ENGINE_ID.matches(engineId) || startedAt < 0L ||
+            endedAt?.let { it < startedAt } == true || duration < 0L ||
+            (rx == null) != (tx == null) || rx?.let { it < 0L } == true || tx?.let { it < 0L } == true ||
+            (status == DesktopSessionStatus.RUNNING) != (endedAt == null) ||
+            (status == DesktopSessionStatus.RUNNING && duration != 0L) ||
+            runCatching { UUID.fromString(id).toString() != id }.getOrDefault(true)
+        ) {
+            throw IOException("Desktop traffic session data is invalid")
+        }
+        return DesktopTrafficSession(id, engineId, startedAt, endedAt, rx, tx, duration, status)
+    }
+
+    private fun JSONObject.longOrNull(key: String): Long? = optionalLong(key)
+
+    private fun JSONObject.optionalLong(key: String): Long? {
+        if (!has(key)) throw IOException("Desktop traffic history number is missing")
+        val value = opt(key)
+        if (value == null || value == JSONObject.NULL) return null
+        if (value !is Number) throw IOException("Desktop traffic history number is invalid")
+        val asDouble = value.toDouble()
+        val asLong = value.toLong()
+        if (!asDouble.isFinite() || asDouble != asLong.toDouble()) {
+            throw IOException("Desktop traffic history number is invalid")
+        }
+        return asLong
+    }
+
+    private fun trimSessions(values: MutableList<DesktopTrafficSession>) {
+        while (values.size > MAX_SESSIONS) {
+            val removable = values.indexOfFirst { it.status != DesktopSessionStatus.RUNNING }
+            if (removable < 0) break
+            values.removeAt(removable)
+        }
+    }
+
+    private fun persist(values: List<DesktopTrafficSession>) {
+        val parent = normalizedFile.parent ?: throw IOException("Desktop traffic history has no parent directory")
+        Files.createDirectories(parent)
+        if (supportsPosixPermissions()) Files.setPosixFilePermissions(parent, DIRECTORY_PERMISSIONS)
+        validateTarget(normalizedFile)
+        val root = JSONObject().put("version", FILE_VERSION).put(
+            "sessions",
+            JSONArray().apply {
+                values.forEach { session ->
+                    put(
+                        JSONObject()
+                            .put("id", session.id)
+                            .put("engineId", session.engineId)
+                            .put("startedAt", session.startedAt)
+                            .put("endedAt", session.endedAt ?: JSONObject.NULL)
+                            .put("rxBytes", session.rxBytes ?: JSONObject.NULL)
+                            .put("txBytes", session.txBytes ?: JSONObject.NULL)
+                            .put("durationMs", session.durationMs)
+                            .put("status", session.status.name),
+                    )
+                }
+            },
+        )
+        val contents = root.toString().toByteArray(Charsets.UTF_8)
+        if (contents.size > MAX_FILE_BYTES) throw IOException("Desktop traffic history exceeds its size limit")
+        val temporary = Files.createTempFile(parent, ".ozero-traffic-", ".tmp")
+        try {
+            if (supportsPosixPermissions()) Files.setPosixFilePermissions(temporary, FILE_PERMISSIONS)
+            Files.write(temporary, contents)
+            Files.move(temporary, normalizedFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    private fun validateTarget(target: Path) {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Desktop traffic history path is not a regular file")
+        }
+    }
+
+    private fun supportsPosixPermissions(): Boolean =
+        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
+    private companion object {
+        const val FILE_VERSION = 1
+        const val MAX_SESSIONS = 2_000
+        const val MAX_FILE_BYTES = 2_097_152L
+        val SESSION_ID = Regex("[0-9a-fA-F-]{36}")
+        val ENGINE_ID = Regex("[A-Za-z0-9:_-]{1,64}")
+        val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        val DIRECTORY_PERMISSIONS = setOf(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+
+        fun defaultFile(): Path {
+            val osName = System.getProperty("os.name", "").lowercase()
+            val home = System.getProperty("user.home")?.takeIf(String::isNotBlank)?.let { Paths.get(it) }
+                ?: throw IllegalStateException("The user home directory is not configured")
+            val root = when {
+                osName.startsWith("windows") -> System.getenv("LOCALAPPDATA")
+                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
+                    ?: home.resolve("AppData/Local")
+                osName.startsWith("linux") -> System.getenv("XDG_STATE_HOME")
+                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
+                    ?: home.resolve(".local/state")
+                else -> throw UnsupportedOperationException("Traffic history is configured for Windows and Linux only")
+            }
+            return root.resolve("ozero").resolve("traffic-history.json")
+        }
+    }
+}

@@ -1058,8 +1058,14 @@ def parse_numeric_endpoint(value):
         address = ipaddress.ip_address(host)
     except ValueError:
         raise HelperError("WARP peer endpoint must be a resolved numeric address") from None
-    if address.is_unspecified or address.is_multicast or address.is_loopback:
-        raise HelperError("WARP peer endpoint address is invalid")
+    if (
+        address.is_unspecified
+        or address.is_multicast
+        or address.is_loopback
+        or address.is_link_local
+        or (address.version == 4 and str(address) == "255.255.255.255")
+    ):
+        raise HelperError("WARP peer endpoint must be a usable unicast address")
     port = parse_decimal(raw_port, 1, 65535, "WARP peer endpoint port is invalid")
     return address, port
 
@@ -1565,7 +1571,9 @@ def add_route_operation(operation, plan):
 
 def remove_route_operation(operation, plan):
     if operation["kind"] == "dns":
-        revert_warp_dns(plan["interfaceName"])
+        interface_name = plan["interfaceName"]
+        if os.path.exists("/sys/class/net/" + interface_name):
+            revert_warp_dns(interface_name)
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]

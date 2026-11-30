@@ -25,6 +25,13 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.GFVPN.name,
 )
 
-/** Android app also appends TGWSS to the Home selection because it is manual-only. */
+/** TGWSS remains a visible but disabled desktop option until its runtime owns the routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
-    (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + DesktopEngineOption.OPERA.name + DesktopEngineOption.TGWSS.name).distinct()
+    (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + DesktopEngineOption.OPERA.name).distinct()
+
+const val DESKTOP_TGWSS_RELEASE_GATE =
+    "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route."
+
+const val DESKTOP_TGWSS_BLOCKER_UI =
+    "Telegram WSS отключён: desktop WARP пока не предоставляет SOCKS fallback, а Windows/Linux runtime " +
+        "не может безопасно вывести прямые WSS сокеты через underlay."

@@ -47,11 +47,15 @@ class WindowsRouteConfigurator : RouteConfigurator {
         }
 
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
+        require(plan.dnsServers.isEmpty() || fullTunnel) {
+            "Windows tunnel DNS requires a full-tunnel egress guard"
+        }
         if (!fullTunnel) recoverOrphanedEgressGuard()
 
         val runner = PowerShellRunner()
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
+        var dnsLease: AutoCloseable? = null
         try {
             val upstreams = mutableListOf<UpstreamRoute>()
             val plannedBypassRoutes = mutableListOf<RouteEntry>()
@@ -133,6 +137,15 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 )
             }
 
+            if (plan.dnsServers.isNotEmpty()) {
+                dnsLease = try {
+                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner)
+                } catch (failure: RouteConfigurationException) {
+                    dnsLease = failure.pendingCleanup
+                    throw failure
+                }
+            }
+
             plannedBypassRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
             plannedTunnelRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
 
@@ -150,22 +163,30 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 }
             }
 
-            return WindowsRouteLease(addedRoutes.toList(), runner, egressGuard)
+            return WindowsRouteLease(addedRoutes.toList(), runner, egressGuard, dnsLease)
         } catch (failure: Throwable) {
             val remainingRoutes = rollback(addedRoutes, runner, failure)
-            if (remainingRoutes.isEmpty() && egressGuard != null) {
+            if (remainingRoutes.isEmpty()) {
                 try {
-                    egressGuard?.close()
-                    egressGuard = null
+                    dnsLease?.close()
+                    dnsLease = null
                 } catch (cleanupFailure: Throwable) {
                     failure.addSuppressed(cleanupFailure)
                 }
+                if (dnsLease == null && egressGuard != null) {
+                    try {
+                        egressGuard?.close()
+                        egressGuard = null
+                    } catch (cleanupFailure: Throwable) {
+                        failure.addSuppressed(cleanupFailure)
+                    }
+                }
             }
-            if (remainingRoutes.isNotEmpty() || egressGuard != null) {
+            if (remainingRoutes.isNotEmpty() || dnsLease != null || egressGuard != null) {
                 throw RouteConfigurationException(
                     "Windows route activation failed and rollback is incomplete; cleanup is retained for retry",
                     failure,
-                    WindowsRouteLease(remainingRoutes, runner, egressGuard),
+                    WindowsRouteLease(remainingRoutes, runner, egressGuard, dnsLease),
                 )
             }
             if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
@@ -209,6 +230,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
         private val entries: List<RouteEntry>,
         private val runner: PowerShellRunner,
         private val egressGuard: AutoCloseable?,
+        private val dnsLease: AutoCloseable?,
     ) : AutoCloseable {
         private var closed = false
 
@@ -227,12 +249,13 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 failures.drop(1).forEach(error::addSuppressed)
                 throw error
             }
+            dnsLease?.close()
             egressGuard?.close()
             closed = true
         }
     }
 
-    private class PowerShellRunner {
+    private class PowerShellRunner : WindowsDnsBackend {
         private val systemDirectory = resolveSystemDirectory()
         private val windowsRoot = systemDirectory.parent
             ?: throw RouteConfigurationException("Windows system directory has no parent")
@@ -322,6 +345,47 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     "INTERFACE_INDEX" to entry.interfaceIndex.toString(),
                     "NEXT_HOP" to entry.nextHop,
                     "ROUTE_METRIC" to entry.routeMetric.toString(),
+                ),
+            )
+        }
+
+        override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
+            require(interfaceIndex > 0) { "Windows tunnel interface index must be positive" }
+            val output = run(GET_DNS, mapOf("INTERFACE_INDEX" to interfaceIndex.toString()))
+            val records = output.lineSequence().mapNotNull { line ->
+                val fields = line.split('|', limit = 3)
+                if (fields.size == 3 && fields[0] == "DNS") fields[1] to fields[2] else null
+            }.toList()
+            if (records.size != 2 || records.map { it.first }.toSet() != setOf("IPv4", "IPv6")) {
+                throw RouteConfigurationException("Windows DNS snapshot had an invalid shape")
+            }
+            val recordsByFamily = records.toMap()
+            fun parse(family: String): List<String> {
+                val value = recordsByFamily.getValue(family)
+                if (value.isEmpty()) return emptyList()
+                val expectedFamily = if (family == "IPv4") 4 else 6
+                return value.split(',').map { address ->
+                    val parsed = runCatching { RouteInputs.ip(address) }.getOrElse {
+                        throw RouteConfigurationException("Windows DNS snapshot contained an invalid address", it)
+                    }
+                    if (parsed.family != expectedFamily) {
+                        throw RouteConfigurationException("Windows DNS snapshot contained a mismatched address family")
+                    }
+                    parsed.literal
+                }
+            }
+            return WindowsDnsSnapshot(parse("IPv4"), parse("IPv6"))
+        }
+
+        override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
+            require(interfaceIndex > 0) { "Windows tunnel interface index must be positive" }
+            ipv4.forEach { require(RouteInputs.ip(it).family == 4) { "Expected an IPv4 DNS address" } }
+            ipv6.forEach { require(RouteInputs.ip(it).family == 6) { "Expected an IPv6 DNS address" } }
+            run(
+                SET_DNS,
+                mapOf(
+                    "INTERFACE_INDEX" to interfaceIndex.toString(),
+                    "DNS_SERVERS" to (ipv4.distinct() + ipv6.distinct()).joinToString(","),
                 ),
             )
         }
@@ -469,6 +533,36 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     Remove-NetRoute -InputObject __OZERO_DOLLAR__matches[0] -Confirm:__OZERO_DOLLAR__false -ErrorAction Stop
                 }
                 Write-Output 'REMOVED'
+                """,
+            )
+
+            private val GET_DNS = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+                foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
+                    __OZERO_DOLLAR__settings = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -AddressFamily __OZERO_DOLLAR__family -ErrorAction Stop)
+                    if (__OZERO_DOLLAR__settings.Count -ne 1) { throw 'Tunnel DNS interface family was not unique' }
+                    __OZERO_DOLLAR__addresses = @(__OZERO_DOLLAR__settings[0].ServerAddresses)
+                    Write-Output ('DNS|{0}|{1}' -f __OZERO_DOLLAR__family, (__OZERO_DOLLAR__addresses -join ','))
+                }
+                """,
+            )
+
+            private val SET_DNS = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+                __OZERO_DOLLAR__servers = @()
+                if (-not [string]::IsNullOrEmpty(__OZERO_DOLLAR__env:OZERO_DNS_SERVERS)) {
+                    __OZERO_DOLLAR__servers = @(__OZERO_DOLLAR__env:OZERO_DNS_SERVERS.Split(','))
+                }
+                if (__OZERO_DOLLAR__servers.Count -eq 0) {
+                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ResetServerAddresses -ErrorAction Stop
+                } else {
+                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ServerAddresses __OZERO_DOLLAR__servers -ErrorAction Stop
+                }
+                Write-Output 'DNS_UPDATED'
                 """,
             )
 

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
@@ -7,6 +8,7 @@ import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
 
 /**
@@ -14,8 +16,8 @@ import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
  * The engine stays unconnected until its SOCKS endpoint, HEV packet tunnel, and system
  * route lease have all become ready.
  */
-class DesktopProxyConnection(
-    private val controller: DesktopVpnController = DesktopVpnController(PlatformRouteConfigurator()),
+class DesktopProxyConnection internal constructor(
+    private val controller: DesktopProxyRuntimeController,
     private val tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
     private val privilegedProvider: HevPrivilegedProvider = currentPrivilegedProvider(),
 ) : AutoCloseable {
@@ -28,6 +30,18 @@ class DesktopProxyConnection(
         val engineId: String?,
         val errorMessage: String?,
     )
+
+    sealed interface StartOutcome {
+        data object Started : StartOutcome
+        data object Rejected : StartOutcome
+        data class Failed(val message: String, val cleanupComplete: Boolean) : StartOutcome
+    }
+
+    constructor(
+        controller: DesktopVpnController = DesktopVpnController(PlatformRouteConfigurator()),
+        tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
+        privilegedProvider: HevPrivilegedProvider = currentPrivilegedProvider(),
+    ) : this(DesktopVpnControllerAdapter(controller), tunnelConfig, privilegedProvider)
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
@@ -46,7 +60,7 @@ class DesktopProxyConnection(
     private var closed = false
 
     fun snapshot(): Snapshot {
-        val currentState = controller.state
+        val currentState = controller.currentState
         val cleanupPending = currentState == DesktopVpnController.State.STOPPED &&
             operation != Operation.CONNECT && activeEngine != null
         return Snapshot(
@@ -65,33 +79,62 @@ class DesktopProxyConnection(
 
     /** Callbacks are asynchronous; [engine] ownership transfers only when this returns `true`. */
     fun connect(engine: DesktopProxyEngine, configJson: String, upstreamHosts: List<String>): Boolean =
+        start(engine, configJson, upstreamHosts, null)
+
+    fun connectWithOutcome(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        upstreamHosts: List<String>,
+    ): CompletableFuture<StartOutcome> {
+        val outcome = CompletableFuture<StartOutcome>()
+        start(engine, configJson, upstreamHosts, outcome)
+        return outcome
+    }
+
+    private fun start(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        upstreamHosts: List<String>,
+        outcome: CompletableFuture<StartOutcome>?,
+    ): Boolean =
         synchronized(lock) {
-            if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
+            if (closed || operation != null || controller.currentState != DesktopVpnController.State.STOPPED ||
                 activeEngine != null
-            ) return@synchronized false
+            ) {
+                outcome?.complete(StartOutcome.Rejected)
+                return@synchronized false
+            }
             activeEngine = engine
             operation = Operation.CONNECT
             errorMessage = null
             executor.execute {
+                var startOutcome: StartOutcome? = null
                 try {
                     val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts)
-                    controller.connect(
+                    val state = controller.connect(
                         engine = engine,
                         configJson = configJson,
                         tunnelConfig = tunnelConfig,
                         routePlan = routePlan,
                         privilegedProvider = privilegedProvider,
                     )
+                    check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                        controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    ) { "Desktop proxy controller did not reach an active startup state" }
+                    startOutcome = StartOutcome.Started
                 } catch (failure: Throwable) {
                     val stopped = runCatching { controller.stop() }
                         .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
-                    if (stopped && closeEngineIfIdle()) {
+                    val cleanupComplete = stopped && closeEngineIfIdle()
+                    if (cleanupComplete) {
                         errorMessage = safeError(failure)
                     } else {
                         errorMessage = "${safeError(failure)} $CLEANUP_RETRY"
                     }
+                    startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete)
                 } finally {
                     operation = null
+                    startOutcome?.let { outcome?.complete(it) }
                 }
             }
             true
@@ -149,11 +192,11 @@ class DesktopProxyConnection(
         stopAndClose()
     }
 
-    private fun hasPendingCleanup(): Boolean = controller.state != DesktopVpnController.State.STOPPED ||
+    private fun hasPendingCleanup(): Boolean = controller.currentState != DesktopVpnController.State.STOPPED ||
         activeEngine != null
 
     private fun closeEngineIfIdle(): Boolean {
-        if (controller.state != DesktopVpnController.State.STOPPED) return false
+        if (controller.currentState != DesktopVpnController.State.STOPPED) return false
         val engine = activeEngine ?: return true
         return try {
             if (engine is AutoCloseable) engine.close()
@@ -187,5 +230,27 @@ class DesktopProxyConnection(
                 WindowsHevPrivilegedProvider()
             else -> throw UnsupportedOperationException("The desktop tunnel supports Windows and Linux only.")
         }
+    }
+
+    private class DesktopVpnControllerAdapter(
+        private val controller: DesktopVpnController,
+    ) : DesktopProxyRuntimeController {
+        override val currentState: DesktopVpnController.State get() = controller.state
+
+        override fun connect(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            tunnelConfig: HevSocksTunnelConfig,
+            routePlan: RoutePlan,
+            privilegedProvider: HevPrivilegedProvider,
+        ): DesktopVpnController.State = controller.connect(
+            engine,
+            configJson,
+            tunnelConfig,
+            routePlan,
+            privilegedProvider,
+        )
+
+        override fun stop(): DesktopVpnController.State = controller.stop()
     }
 }

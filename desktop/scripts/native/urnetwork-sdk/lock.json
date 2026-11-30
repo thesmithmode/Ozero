@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "sdk": {
+      "repository": "urnetwork/sdk",
+      "commit": "e3e8fb3db456d9d0c4927522c4e64d746409bd36",
+      "licensePath": "LICENSE",
+      "licenseCatalogPath": "license_data.json",
+      "licenseTextsPath": "licenses/texts",
+      "cgoModulePath": "cgo"
+    },
+    "modulePathCompatibility": {
+      "canonicalVersion": "v2026.0.0",
+      "modules": {
+        "github.com/urnetwork/glog": {
+          "canonicalPath": "github.com/urnetwork/glog/v2026",
+          "source": "glog"
+        },
+        "github.com/urnetwork/quic-go": {
+          "canonicalPath": "github.com/urnetwork/quic-go/v2026",
+          "source": "quic-go"
+        }
+      }
+    },
+    "buildSourceLock": {
+      "repository": "urnetwork/build",
+      "commit": "fdcdc5a0ab8fda36acdb6a7861e50d0e6a338945",
+      "note": "Only dependency submodule pins are used here. Its sdk submodule is older and is not used.",
+      "dependencies": {
+        "connect": "24a354b15a6466034d607d678bdfba60c7ccc316",
+        "glog": "6f83c4f3501aa834ba8d690b30cdf6adea6b4402",
+        "goidenticons": "02723c95f4505b5eebb1fa4013859a9f2b5dbd32",
+        "gvisor": "9666f1a857f1042853a0a50da2e5e338832b7136",
+        "proxy": "a420060f9df1925854713724a500e118bdadcc83",
+        "quic-go": "f1bc16aa2fc5300226559f6a8e0f0bf353878e77"
+      },
+      "sdkLocalReplacementOverrides": {
+        "connect": {
+          "commit": "1520fafe560adc96264cf8e237ee886169a87eec",
+          "reason": "The pinned SDK cgo/go.mod replaces ../../connect, but the build source lock's connect gitlink has no go.mod. This official immutable revision includes go.mod and the sctp submodule required by the SDK."
+        }
+      }
+    },
+    "windowsBuildScript": {
+      "repository": "urnetwork/windows",
+      "commit": "6f46bef1139f16edf7e1ecacbbebbc46492465c8",
+      "path": "build-sdk.ps1"
+    }
+  },
+  "toolchains": {
+    "go": {
+      "version": "1.27.4",
+      "linuxX64": {
+        "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
+        "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+      },
+      "windowsX64": {
+        "url": "https://go.dev/dl/go1.27.4.windows-amd64.zip",
+        "sha256": "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e"
+      }
+    },
+    "zig": {
+      "version": "0.17.1",
+      "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+      "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+      "linuxTarget": "x86_64-linux-gnu.2.35"
+    },
+    "llvmMingw": {
+      "version": "20260616",
+      "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-x86_64.zip",
+      "sha256": "b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35",
+      "runtime": "ucrt"
+    }
+  },
+  "sdkVersion": "0.0.0+ozero.1"
+}
