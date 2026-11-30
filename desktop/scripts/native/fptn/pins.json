@@ -1,0 +1,45 @@
+{
+  "upstream": {
+    "repository": "https://github.com/fptn-project/fptn.git",
+    "commit": "9c095428522e4b763cc1e5beeaa692079ae5f2b6",
+    "license": "MIT"
+  },
+  "dependencies": {
+    "base64": {
+      "repository": "https://github.com/tobiaslocker/base64.git",
+      "commit": "8d96a2a737ac1396304b1de289beb3a5ea0cb752"
+    },
+    "ntp_client": {
+      "repository": "https://github.com/fptn-project/NTP-client.git",
+      "commit": "7278762eaecccd865fd8502a7c93f7e0116fa830"
+    },
+    "camouflage_tls": {
+      "repository": "https://github.com/fptn-project/camouflage-tls.git",
+      "commit": "c4b054b741ab1fe8ac5d153c9c024231f8d22449"
+    },
+    "yaff": {
+      "repository": "https://github.com/fptn-project/yaff.git",
+      "commit": "d6f74675374b587ce24112c284abd54a92090221"
+    },
+    "boringssl": {
+      "repository": "https://github.com/fptn-project/boringssl.git",
+      "commit": "0a77b4f6e83e5621d772db0d4157f50cb26c6784"
+    },
+    "libtuntap": {
+      "repository": "https://github.com/BouleDeFeu/libtuntap.git",
+      "commit": "ec1213733eb2e66e033ff8864d9fd476f9e35ffe"
+    },
+    "wintun": {
+      "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+      "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
+      "license": "Included in the official distribution archive"
+    }
+  },
+  "conan": {
+    "version": "2.24.0",
+    "note": "Upstream conanfile.py pins package versions; Conan package revisions are resolved by the configured remote."
+  },
+  "cmake": {
+    "pythonPackageVersion": "4.4.5"
+  }
+}
