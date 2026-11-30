@@ -122,6 +122,7 @@ import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
+import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -1735,10 +1736,7 @@ private fun OzeroDesktopApp(
                             onSaveSelection = saveDesktopServerSelection,
                             onClearSelection = clearDesktopServerSelection,
                         )
-                        DesktopTab.SplitTunnel -> PlaceholderPage(
-                            message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
-                            modifier = Modifier.weight(1f),
-                        )
+                        DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(modifier = Modifier.weight(1f))
                         DesktopTab.Settings -> if (settingsDestination == null) {
                             SettingsPage(
                                 modifier = Modifier.weight(1f),
@@ -2918,21 +2916,6 @@ private fun DesktopBackupScreen(
             Text("Восстановить из копии")
         }
         message?.let { InfoCard(it) }
-    }
-}
-
-@Composable
-private fun PlaceholderPage(
-    message: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        InfoCard(message)
     }
 }
 
