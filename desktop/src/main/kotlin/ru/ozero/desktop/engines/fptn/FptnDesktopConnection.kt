@@ -290,7 +290,7 @@ class FptnDesktopConnection(
             tunnelRoutes = event.getJSONArray("tunnelRoutes").stringValues(),
             bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
             externalTunnel = !windows,
-            dnsServers = if (windows) emptyList() else FPTN_DNS_SERVERS,
+            dnsServers = event.getJSONArray("dnsServers").stringValues(),
         )
     }
 
@@ -376,7 +376,6 @@ class FptnDesktopConnection(
         private const val MAX_EVENT_LENGTH = 64 * 1024
         private const val MAX_SNI_LENGTH = 253
         private const val DEFAULT_MTU = 1420
-        private val FPTN_DNS_SERVERS = listOf("1.1.1.1", "8.8.8.8")
         private const val ERROR_RESOLVE = 2
         private const val ERROR_AUTH = 3
         private const val ERROR_TUN = 5
