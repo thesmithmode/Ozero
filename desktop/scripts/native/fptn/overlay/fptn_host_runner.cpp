@@ -1,0 +1,304 @@
+#include "fptn_host_api.h"
+
+#include <openssl/crypto.h>
+
+#include <condition_variable>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include <nlohmann/json.hpp>
+
+namespace {
+using nlohmann::json;
+
+constexpr std::size_t kMaxRequestBytes = 64U * 1024U;
+constexpr std::uint32_t kStartTimeoutMs = 30000U;
+
+struct ControlState {
+  std::mutex mutex;
+  std::condition_variable condition;
+  bool stop_requested = false;
+  bool terminal = false;
+};
+
+class SensitiveString final {
+ public:
+  explicit SensitiveString(std::string* value) : value_(value) {}
+  ~SensitiveString() {
+    clear();
+  }
+
+  void clear() {
+    if (value_ != nullptr && !value_->empty()) {
+      OPENSSL_cleanse(value_->data(), value_->size());
+      value_->clear();
+    }
+  }
+
+ private:
+  std::string* value_;
+};
+
+class RequestSecretScrubber final {
+ public:
+  explicit RequestSecretScrubber(json* request) : request_(request) {}
+  ~RequestSecretScrubber() {
+    clear();
+  }
+
+  void clear() {
+    if (request_ == nullptr || !request_->is_object()) {
+      return;
+    }
+    for (const char* key : {"username", "password"}) {
+      auto found = request_->find(key);
+      if (found != request_->end() && found->is_string()) {
+        auto& value = found->get_ref<std::string&>();
+        if (!value.empty()) {
+          OPENSSL_cleanse(value.data(), value.size());
+        }
+        value.clear();
+      }
+    }
+  }
+
+ private:
+  json* request_;
+};
+
+void ReadRequest(std::string* request) {
+  if (request == nullptr) {
+    throw std::runtime_error("request is unavailable");
+  }
+  request->reserve(4096);
+  char value = '\0';
+  while (std::cin.get(value)) {
+    if (value == '\n') {
+      return;
+    }
+    if (request->size() >= kMaxRequestBytes) {
+      throw std::runtime_error("request too large");
+    }
+    request->push_back(value);
+  }
+  throw std::runtime_error("request missing");
+}
+
+void WriteEvent(const json& event) {
+  std::cout << event.dump() << '\n' << std::flush;
+}
+
+void OnExit(void* user_data, fptn_host_state state) {
+  auto* control = static_cast<ControlState*>(user_data);
+  if (control == nullptr || state != FPTN_HOST_STATE_TERMINAL) {
+    return;
+  }
+  {
+    const std::scoped_lock lock(control->mutex);
+    control->terminal = true;
+  }
+  control->condition.notify_all();
+}
+
+void AwaitStopOrExit(const std::shared_ptr<ControlState>& control) {
+  std::thread([control]() {
+    char unexpected_input = '\0';
+    std::cin.get(unexpected_input);
+    {
+      const std::scoped_lock lock(control->mutex);
+      control->stop_requested = true;
+    }
+    control->condition.notify_all();
+  }).detach();
+
+  std::unique_lock<std::mutex> lock(control->mutex);
+  control->condition.wait(lock, [&control]() {
+    return control->stop_requested || control->terminal;
+  });
+}
+
+json RoutePlanJson(const fptn_host_route_plan_v1& plan) {
+  return json{
+      {"event", "READY"},
+      {"version", plan.version},
+      {"interfaceName", plan.interface_name},
+      {"mtu", plan.mtu},
+      {"addresses", {plan.interface_ipv4_cidr, plan.interface_ipv6_cidr}},
+      {"tunnelRoutes", {plan.tunnel_route_ipv4, plan.tunnel_route_ipv6}},
+      {"bypassRoutes", {plan.endpoint_bypass_ipv4}},
+      {"dnsServers", {plan.dns_ipv4, plan.dns_ipv6}},
+  };
+}
+
+int Fail(fptn_host_session* session, std::int32_t code, const char* message) {
+  if (session != nullptr) {
+    fptn_host_error_v1 cleanup{};
+    cleanup.struct_size = sizeof(cleanup);
+    if (!fptn_host_session_destroy(session, &cleanup)) {
+      WriteEvent({{"event", "ERROR"}, {"code", cleanup.code},
+          {"message", cleanup.message}});
+      return 1;
+    }
+  }
+  WriteEvent({{"event", "ERROR"}, {"code", code}, {"message", message}});
+  return 1;
+}
+
+int Run() {
+  std::string input;
+  SensitiveString input_scrubber(&input);
+  ReadRequest(&input);
+
+  json request;
+  try {
+    request = json::parse(input);
+  } catch (...) {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN start request is invalid"}});
+    return 1;
+  }
+  RequestSecretScrubber secret_scrubber(&request);
+  if (!request.is_object() || request.value("version", 0) != 1 ||
+      request.size() < 5U || request.size() > 9U) {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN start request is invalid"}});
+    return 1;
+  }
+  for (auto field = request.begin(); field != request.end(); ++field) {
+    const auto& key = field.key();
+    if (key != "version" && key != "serverHost" && key != "serverPort" &&
+        key != "sni" && key != "md5Fingerprint" && key != "username" &&
+        key != "password" && key != "interfaceName" && key != "mtu") {
+      WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+          {"message", "FPTN start request is invalid"}});
+      return 1;
+    }
+  }
+
+  std::string server_host;
+  std::string sni;
+  std::string fingerprint;
+  std::string username;
+  std::string password;
+  std::string interface_name;
+  SensitiveString server_host_scrubber(&server_host);
+  SensitiveString sni_scrubber(&sni);
+  SensitiveString fingerprint_scrubber(&fingerprint);
+  SensitiveString username_scrubber(&username);
+  SensitiveString password_scrubber(&password);
+  SensitiveString interface_name_scrubber(&interface_name);
+  try {
+    server_host = request.at("serverHost").get<std::string>();
+    sni = request.value("sni", std::string{});
+    fingerprint = request.value("md5Fingerprint", std::string{});
+    username = request.at("username").get<std::string>();
+    password = request.at("password").get<std::string>();
+    interface_name = request.value("interfaceName", std::string("ozero-fptn"));
+  } catch (...) {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN start request is invalid"}});
+    return 1;
+  }
+  if (interface_name != "ozero-fptn") {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN interface name is invalid"}});
+    return 1;
+  }
+
+  std::uint32_t mtu = 1420U;
+  std::uint16_t server_port = 0U;
+  try {
+    const auto port_value = request.at("serverPort").get<std::uint32_t>();
+    if (port_value > 65535U) {
+      throw std::runtime_error("invalid port");
+    }
+    server_port = static_cast<std::uint16_t>(port_value);
+    mtu = request.value("mtu", 1420U);
+  } catch (...) {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN start request is invalid"}});
+    return 1;
+  }
+
+  fptn_host_config_v1 config{};
+  config.struct_size = sizeof(config);
+  config.abi_version = FPTN_HOST_API_VERSION;
+  config.server_host = server_host.data();
+  config.server_host_size = server_host.size();
+  config.server_port = server_port;
+  config.sni = sni.data();
+  config.sni_size = sni.size();
+  config.md5_fingerprint = fingerprint.data();
+  config.md5_fingerprint_size = fingerprint.size();
+  config.username = username.data();
+  config.username_size = username.size();
+  config.password = password.data();
+  config.password_size = password.size();
+  config.interface_name = interface_name.data();
+  config.interface_name_size = interface_name.size();
+  config.mtu = mtu;
+
+  fptn_host_error_v1 error{};
+  error.struct_size = sizeof(error);
+  fptn_host_session* session = fptn_host_session_create(&config, &error);
+  server_host_scrubber.clear();
+  sni_scrubber.clear();
+  fingerprint_scrubber.clear();
+  username_scrubber.clear();
+  password_scrubber.clear();
+  interface_name_scrubber.clear();
+  secret_scrubber.clear();
+  input_scrubber.clear();
+  if (session == nullptr) {
+    WriteEvent({{"event", "ERROR"}, {"code", error.code}, {"message", error.message}});
+    return 1;
+  }
+
+  auto control = std::make_shared<ControlState>();
+  if (!fptn_host_session_set_exit_callback(session, OnExit, control.get())) {
+    return Fail(session, FPTN_HOST_ERROR_INTERNAL,
+        "FPTN exit monitoring could not start");
+  }
+
+  fptn_host_route_plan_v1 route_plan{};
+  route_plan.struct_size = sizeof(route_plan);
+  if (!fptn_host_session_start(session, kStartTimeoutMs, &route_plan, &error)) {
+    return Fail(session, error.code, error.message);
+  }
+  WriteEvent(RoutePlanJson(route_plan));
+  AwaitStopOrExit(control);
+
+  bool terminal = false;
+  {
+    const std::scoped_lock lock(control->mutex);
+    terminal = control->terminal;
+  }
+  if (terminal) {
+    WriteEvent({{"event", "TERMINAL"}});
+    return Fail(session, FPTN_HOST_ERROR_TERMINATED,
+        "FPTN session ended unexpectedly");
+  }
+
+  if (!fptn_host_session_destroy(session, &error)) {
+    WriteEvent({{"event", "ERROR"}, {"code", error.code}, {"message", error.message}});
+    return 1;
+  }
+  WriteEvent({{"event", "STOPPED"}});
+  return 0;
+}
+}  // namespace
+
+int main() {
+  try {
+    return Run();
+  } catch (...) {
+    WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
+        {"message", "FPTN host runner failed"}});
+    return 1;
+  }
+}
