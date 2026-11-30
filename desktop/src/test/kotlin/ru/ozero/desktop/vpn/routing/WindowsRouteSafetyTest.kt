@@ -1,11 +1,19 @@
 package ru.ozero.desktop.vpn.routing
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsRouteSafetyTest {
+    @Test
+    fun `IPv6 route addresses stay compressed and canonical`() {
+        assertEquals("::/0", RouteInputs.network("::/0").prefix)
+        assertEquals("2001:db8::/32", RouteInputs.network("2001:db8::/32").prefix)
+        assertEquals("2001:db8::1", RouteInputs.ip("2001:db8::1").literal)
+    }
+
     @Test
     fun `full tunnel is recognized across both IPv4 halves`() {
         assertTrue(isFullTunnel("0.0.0.0/1", "128.0.0.0/1"))

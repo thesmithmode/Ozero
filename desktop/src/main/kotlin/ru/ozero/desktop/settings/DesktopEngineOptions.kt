@@ -16,18 +16,22 @@ enum class DesktopEngineOption(val displayName: String) {
 
 val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.WARP.name,
-    DesktopEngineOption.URNETWORK.name,
     DesktopEngineOption.BYEDPI.name,
     DesktopEngineOption.MASTERDNS.name,
     DesktopEngineOption.SINGBOX.name,
     DesktopEngineOption.FPTN.name,
     DesktopEngineOption.MASQUE.name,
-    DesktopEngineOption.GFVPN.name,
 )
 
 /** TGWSS remains a visible but disabled desktop option until its runtime owns the routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + DesktopEngineOption.OPERA.name).distinct()
+
+val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
+    DesktopEngineOption.URNETWORK.name,
+    DesktopEngineOption.GFVPN.name,
+    DesktopEngineOption.TGWSS.name,
+)
 
 const val DESKTOP_TGWSS_RELEASE_GATE =
     "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route."
