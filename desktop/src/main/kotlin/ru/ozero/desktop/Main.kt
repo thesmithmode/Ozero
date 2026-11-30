@@ -87,6 +87,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
+import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -690,6 +691,11 @@ private fun OzeroDesktopApp(
                                 logLocation = desktopLogStore.location().toString(),
                                 onRefresh = refreshDesktopLogs,
                                 onClear = clearDesktopLogs,
+                            )
+                        } else if (settingsDestination == SettingsDestination.TrafficStats) {
+                            DesktopTrafficStatsScreen(
+                                modifier = Modifier.weight(1f),
+                                warpSnapshot = warpConnectionSnapshot,
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))

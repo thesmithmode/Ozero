@@ -4,6 +4,7 @@ import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
@@ -21,6 +22,8 @@ class DesktopWarpConnection : AutoCloseable {
         val operationPending: Boolean,
         val errorMessage: String?,
         val activeProfileName: String?,
+        val receivedBytes: Long?,
+        val sentBytes: Long?,
     )
 
     private enum class Operation { CONNECT, DISCONNECT }
@@ -29,6 +32,10 @@ class DesktopWarpConnection : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-warp").apply { isDaemon = false }
     }
+    private val trafficExecutor = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }
+    }
+    private val trafficSampler = DesktopWarpTrafficSampler()
 
     @Volatile
     private var state = State.STOPPED
@@ -40,12 +47,22 @@ class DesktopWarpConnection : AutoCloseable {
     private var errorMessage: String? = null
 
     private var session: AutoCloseable? = null
+    private var trafficTask: ScheduledFuture<*>? = null
+    @Volatile
+    private var trafficSample: DesktopWarpTrafficSample? = null
     @Volatile
     private var activeProfileName: String? = null
     private var closed = false
     private var generation = 0L
 
-    fun snapshot(): Snapshot = Snapshot(state, operation != null, errorMessage, activeProfileName)
+    fun snapshot(): Snapshot = Snapshot(
+        state = state,
+        operationPending = operation != null,
+        errorMessage = errorMessage,
+        activeProfileName = activeProfileName,
+        receivedBytes = trafficSample?.receivedBytes,
+        sentBytes = trafficSample?.sentBytes,
+    )
 
     fun connect(profile: DesktopWarpProfile, profileName: String) {
         synchronized(lock) {
@@ -90,6 +107,7 @@ class DesktopWarpConnection : AutoCloseable {
                             active.onExit.whenComplete { exitCode, failure ->
                                 onLinuxSessionExit(sessionGeneration, exitCode, failure)
                             }
+                            startTrafficSampling(resolved.interfaceName)
                         }
                     }
                 } catch (failure: Throwable) {
@@ -133,6 +151,7 @@ class DesktopWarpConnection : AutoCloseable {
                     val current = session
                     if (current != null) current.close()
                     synchronized(lock) { session = null }
+                    clearTrafficSample()
                     activeProfileName = null
                     state = State.STOPPED
                     errorMessage = null
@@ -153,6 +172,7 @@ class DesktopWarpConnection : AutoCloseable {
         }
         if (stopped) {
             executor.shutdown()
+            trafficExecutor.shutdownNow()
             runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
         } else {
             synchronized(lock) { closed = false }
@@ -169,6 +189,7 @@ class DesktopWarpConnection : AutoCloseable {
             val current = session
             if (current != null) current.close()
             synchronized(lock) { session = null }
+            clearTrafficSample()
             activeProfileName = null
             state = State.STOPPED
             errorMessage = null
@@ -183,6 +204,7 @@ class DesktopWarpConnection : AutoCloseable {
     private fun onLinuxSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
         synchronized(lock) {
             if (generation != generationAtStart || state != State.ACTIVE_UNVERIFIED) return
+            clearTrafficSample()
             state = State.FAILED
             errorMessage = if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
@@ -224,9 +246,33 @@ class DesktopWarpConnection : AutoCloseable {
         HostPlatform.UNSUPPORTED -> "Не удалось завершить очистку WARP runtime. Повторите отключение."
     }
 
+    private fun startTrafficSampling(interfaceName: String) {
+        synchronized(lock) {
+            trafficTask?.cancel(true)
+            trafficSample = null
+            trafficTask = trafficExecutor.scheduleAtFixedRate(
+                {
+                    trafficSampler.sample(interfaceName)?.let { trafficSample = it }
+                },
+                0,
+                TRAFFIC_SAMPLE_INTERVAL_SECONDS,
+                TimeUnit.SECONDS,
+            )
+        }
+    }
+
+    private fun clearTrafficSample() {
+        synchronized(lock) {
+            trafficTask?.cancel(true)
+            trafficTask = null
+            trafficSample = null
+        }
+    }
+
     private enum class HostPlatform { LINUX, WINDOWS, UNSUPPORTED }
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
+        const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
     }
 }
