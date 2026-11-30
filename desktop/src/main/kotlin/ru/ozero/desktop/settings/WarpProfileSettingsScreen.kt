@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +49,13 @@ internal fun WarpProfileSettingsScreen(
     selectedProfileId: String?,
     importError: String?,
     connectionSnapshot: DesktopWarpConnection.Snapshot,
+    registrationInProgress: Boolean,
+    registrationProgress: String?,
+    registrationCurrent: Int,
+    registrationTotal: Int,
+    cooldownRemainingMs: Long,
+    onGenerate: () -> Unit,
+    onCancelGenerate: () -> Unit,
     onImport: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -56,7 +66,8 @@ internal fun WarpProfileSettingsScreen(
 ) {
     val runtimeSupport = remember { DesktopWarpSupport.current() }
     val selectedSlot = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
-    val canManageProfiles = connectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+    val canManageProfiles = !registrationInProgress &&
+        connectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
         !connectionSnapshot.operationPending
     val canConnect = runtimeSupport.canConnect && selectedSlot != null && canManageProfiles
     val canDisconnect = !connectionSnapshot.operationPending &&
@@ -95,23 +106,6 @@ internal fun WarpProfileSettingsScreen(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onCreateCopy,
-                enabled = selectedSlot != null && canManageProfiles,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                Text("Создать копию")
-            }
-            WarpImportButton(
-                onImport = onImport,
-                label = "Импорт .conf",
-                modifier = Modifier.weight(1f),
-                enabled = canManageProfiles,
-            )
-        }
-
         if (profiles.isEmpty()) {
             WarpEmptyProfileCard()
         } else {
@@ -135,6 +129,55 @@ internal fun WarpProfileSettingsScreen(
                 )
             }
             selectedSlot?.let { WarpSelectedProfileCard(it) }
+        }
+
+        if (cooldownRemainingMs > 0L) {
+            Text(
+                text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
+        if (registrationInProgress) {
+            WarpRegistrationProgressCard(
+                progress = registrationProgress,
+                current = registrationCurrent,
+                total = registrationTotal,
+                onCancel = onCancelGenerate,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = if (registrationInProgress) onCancelGenerate else onGenerate,
+                enabled = registrationInProgress || cooldownRemainingMs == 0L,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                if (registrationInProgress) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Отменить генерацию")
+                    }
+                } else {
+                    Text("Сгенерировать")
+                }
+            }
+            WarpImportButton(
+                onImport = onImport,
+                label = "Импорт .conf",
+                modifier = Modifier.weight(1f),
+                enabled = canManageProfiles,
+            )
+        }
+        if (profiles.isNotEmpty()) {
+            OutlinedButton(
+                onClick = onCreateCopy,
+                enabled = selectedSlot != null && canManageProfiles,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                Text("Создать копию")
+            }
         }
     }
 
@@ -211,15 +254,15 @@ private fun WarpRuntimeCard(
             )
             Text(
                 text = if (runtimeSupport.canConnect) {
-                    "Подключение использует официальный AmneziaWG host runtime. На Linux готовность подтверждается handshake с peer; доступ внешнего трафика проверяется отдельно. Генерация новых WARP-ключей недоступна."
+                    "Новый WARP-профиль можно получить через HTTPS-источники регистрации. Конфигурация проверяется по ключу Cloudflare и маршрутам полного туннеля. Linux runtime подтверждает handshake с peer; доступ внешнего трафика проверяется отдельно."
                 } else {
-                    "WARP-профили можно импортировать, копировать и просматривать. Для подключения не выполнены системные требования; генерация новых ключей недоступна."
+                    "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. Для подключения не выполнены системные требования."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "Импортированные профили не сохраняются между запусками. На Windows во время подключения runtime использует временный конфиг, защищённый machine DPAPI; он удаляется после отключения.",
+                text = "Профили сохраняются в приватном локальном хранилище пользователя и входят в зашифрованные резервные копии. На Windows временный конфиг runtime защищён machine DPAPI и удаляется после отключения.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -266,14 +309,56 @@ private fun WarpEmptyProfileCard() {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Конфиг не импортирован", style = MaterialTheme.typography.titleMedium)
+            Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "Импортируйте WARP .conf, чтобы добавить профиль. После этого можно выбирать, переименовывать, удалять и создавать его копии.",
+                text = "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. После добавления можно выбирать, переименовывать и удалять профили.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
         }
     }
+}
+
+@Composable
+private fun WarpRegistrationProgressCard(
+    progress: String?,
+    current: Int,
+    total: Int,
+    onCancel: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = progress?.let { "Зеркало $it" } ?: "Получаем конфиг WARP с зеркал… (до 90 секунд)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text,
+            )
+            if (total > 0) {
+                LinearProgressIndicator(
+                    progress = { (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) {
+                Text("Отменить генерацию")
+            }
+        }
+    }
+}
+
+private fun formatWarpCooldown(milliseconds: Long): String {
+    val seconds = ((milliseconds + 999L) / 1_000L).coerceAtLeast(0L)
+    return "%02d:%02d".format(seconds / 60L, seconds % 60L)
 }
 
 @Composable
