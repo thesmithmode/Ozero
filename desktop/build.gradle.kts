@@ -18,7 +18,7 @@ kotlin {
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
-    implementation(libs.compose.material.icons.core)
+    implementation(compose.materialIconsExtended)
 
     implementation(libs.json)
     implementation(libs.brotli.dec)
