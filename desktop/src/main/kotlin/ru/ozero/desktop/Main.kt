@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +115,10 @@ import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
+import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
+import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
@@ -122,6 +127,13 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
+import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
@@ -204,6 +216,16 @@ private fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    val subscriptionStore = remember { DesktopSubscriptionStore() }
+    val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.load() } }
+    var subscriptionGroups by remember(subscriptionStore) {
+        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var refreshingSubscriptionId by remember { mutableStateOf<String?>(null) }
+    var subscriptionError by remember {
+        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    }
+    val subscriptionClient = remember { DesktopSubscriptionClient() }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
@@ -225,6 +247,20 @@ private fun OzeroDesktopApp(
     var masqueError by remember {
         mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
     }
+    val fptnTokenStore = remember { DesktopFptnTokenStore() }
+    val loadedFptnToken = remember(fptnTokenStore) { runCatching { fptnTokenStore.load() } }
+    var fptnRawToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+    }
+    val masterDnsConfigStore = remember { DesktopMasterDnsConfigStore() }
+    val loadedMasterDnsConfig = remember(masterDnsConfigStore) { runCatching { masterDnsConfigStore.load() } }
+    var masterDnsConfig by remember(masterDnsConfigStore) {
+        mutableStateOf(loadedMasterDnsConfig.getOrDefault(DesktopMasterDnsConfig()))
+    }
+    var masterDnsError by remember {
+        mutableStateOf(if (loadedMasterDnsConfig.isFailure) "Не удалось загрузить конфигурацию MasterDNS." else null)
+    }
+
     val savedWarpProfileId = userPreferences.selectedServerId
         ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
         ?.removePrefix(WARP_PROFILE_ID_PREFIX)
@@ -252,10 +288,16 @@ private fun OzeroDesktopApp(
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
-    var fptnToken by remember { mutableStateOf<FptnDesktopToken?>(null) }
-    var selectedFptnServer by remember { mutableStateOf<FptnDesktopServer?>(null) }
+    var fptnToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token)
+    }
+    var selectedFptnServer by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
+    }
     var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
-    var fptnImportError by remember { mutableStateOf<String?>(null) }
+    var fptnImportError by remember {
+        mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
+    }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -272,16 +314,37 @@ private fun OzeroDesktopApp(
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
-    val profileId = remember(profile) { profile?.desktopSelectionId() }
+    val profileId = remember(profile, subscriptionGroups) {
+        profile?.sourceJson?.let { source ->
+            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .firstOrNull { it.profileJson == source }
+                ?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+        } ?: profile?.desktopSelectionId()
+    }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
     }
+    val selectedSubscriptionProfileId = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
     val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
     val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
         userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
+        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+            val selectedId = selectedSubscriptionProfileId
+            val saved = selectedId?.let { id ->
+                subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
+            }
+            if (saved != null) {
+                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                    .onSuccess { profile = it }
+                    .onFailure { subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop." }
+            }
+        }
+    }
     val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
         coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -445,6 +508,232 @@ private fun OzeroDesktopApp(
             }
         }
     }
+    val setSubscriptionProfileSortByName: (Boolean) -> Unit = { enabled ->
+        val updatedPreferences = userPreferences.copy(singboxSortByName = enabled)
+        runCatching { preferencesStore.save(updatedPreferences) }
+            .onSuccess {
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            }
+            .onFailure { profileSaveError = "Не удалось сохранить порядок серверов sing-box." }
+    }
+    val refreshSubscription: (String, Boolean?) -> Unit = refresh@{ id, allowInsecureTls ->
+        if (refreshingSubscriptionId != null) return@refresh
+        val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+        val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
+        refreshingSubscriptionId = id
+        subscriptionError = null
+        coroutineScope.launch {
+            val attemptedAt = System.currentTimeMillis()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { subscriptionClient.refresh(group, attemptedAt) }
+            }
+            val updatedGroup = result.getOrElse { failure ->
+                val errorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown"
+                subscriptionError = failure.message ?: "Не удалось обновить подписку."
+                group.copy(lastAttemptAt = attemptedAt, lastRefreshErrorCode = errorCode)
+            }
+            val updatedGroups = subscriptionGroups.map { current -> if (current.id == id) updatedGroup else current }
+            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+            if (persisted.isSuccess) {
+                subscriptionGroups = updatedGroups
+                val selectedId = selectedSubscriptionProfileId
+                if (selectedId != null && group.profiles.any { it.id == selectedId } &&
+                    updatedGroup.profiles.none { it.id == selectedId }
+                ) {
+                    val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess { userPreferences = updatedPreferences; profile = null }
+                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                }
+            } else {
+                subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
+            }
+            refreshingSubscriptionId = null
+        }
+    }
+    val refreshAllSubscriptions: () -> Unit = refreshAll@{
+        if (refreshingSubscriptionId != null || subscriptionGroups.isEmpty()) return@refreshAll
+        val groupsToRefresh = subscriptionGroups
+        refreshingSubscriptionId = ALL_SUBSCRIPTIONS_REFRESH_ID
+        subscriptionError = null
+        coroutineScope.launch {
+            val attemptedAt = System.currentTimeMillis()
+            val updatedGroups = withContext(Dispatchers.IO) {
+                refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
+                    subscriptionClient.refresh(group, timestamp)
+                }
+            }
+            val failedCount = updatedGroups.count { it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null }
+            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+            if (persisted.isSuccess) {
+                subscriptionGroups = updatedGroups
+                if (failedCount > 0) {
+                    subscriptionError = "Не удалось обновить подписок: $failedCount из ${updatedGroups.size}."
+                }
+                val selectedId = selectedSubscriptionProfileId
+                if (selectedId != null && groupsToRefresh.any { old ->
+                        old.profiles.any { it.id == selectedId } && updatedGroups.none { current ->
+                            current.profiles.any { it.id == selectedId }
+                        }
+                    }
+                ) {
+                    val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess { userPreferences = updatedPreferences; profile = null }
+                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                }
+            } else {
+                subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
+            }
+            refreshingSubscriptionId = null
+        }
+    }
+    val addSubscription: (String, String) -> Unit = add@{ name, url ->
+        if (refreshingSubscriptionId != null) return@add
+        val group = DesktopSubscriptionGroup(
+            id = DesktopSubscriptionStore.newGroupId(),
+            name = name.trim(),
+            url = url.trim(),
+            userOrder = subscriptionGroups.size,
+        )
+        val updatedGroups = subscriptionGroups + group
+        val saved = runCatching { subscriptionStore.save(updatedGroups) }
+        if (saved.isFailure) {
+            subscriptionError = saved.exceptionOrNull()?.message ?: "Не удалось сохранить подписку."
+        } else {
+            subscriptionGroups = updatedGroups
+            subscriptionError = null
+            refreshSubscription(group.id, null)
+        }
+    }
+    val editSubscription: (String, String, String) -> Unit = { id, name, url ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val urlChanged = group.url != url.trim()
+            val updated = group.copy(
+                name = name.trim(),
+                url = url.trim(),
+                lastUpdated = if (urlChanged) 0 else group.lastUpdated,
+                lastRefreshErrorCode = if (urlChanged) null else group.lastRefreshErrorCode,
+                profiles = if (urlChanged) emptyList() else group.profiles,
+                serverCount = if (urlChanged) 0 else group.serverCount,
+            )
+            val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    subscriptionError = null
+                    if (urlChanged && selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
+                    }
+                    if (urlChanged) refreshSubscription(id, null)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
+        }
+    }
+    val removeSubscription: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val updatedGroups = subscriptionGroups.filterNot { it.id == id }
+                .mapIndexed { index, value -> value.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    if (selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось очистить выбор удалённой подписки." }
+                    }
+                    subscriptionError = null
+                }
+                .onFailure { subscriptionError = "Не удалось удалить подписку." }
+        }
+    }
+    val moveSubscription: (String, Int) -> Unit = { id, offset ->
+        val ordered = subscriptionGroups.sortedBy(DesktopSubscriptionGroup::userOrder).toMutableList()
+        val from = ordered.indexOfFirst { it.id == id }
+        val to = from + offset
+        if (from >= 0 && to in ordered.indices) {
+            val moved = ordered.removeAt(from)
+            ordered.add(to, moved)
+            val updatedGroups = ordered.mapIndexed { index, group -> group.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess { subscriptionGroups = updatedGroups }
+                .onFailure { subscriptionError = "Не удалось изменить порядок подписок." }
+        }
+    }
+    val allowInsecureTlsRetry: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null) {
+            val updatedGroups = subscriptionGroups.map {
+                if (it.id == id) it.copy(allowInsecureTls = true) else it
+            }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    refreshSubscription(id, true)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
+        }
+    }
+    val disableInsecureTls: (String) -> Unit = { id ->
+        val updatedGroups = subscriptionGroups.map {
+            if (it.id == id) it.copy(allowInsecureTls = false) else it
+        }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось включить проверку TLS." }
+    }
+    val toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit = { id, enabled ->
+        val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось сохранить Auto-обновление подписки." }
+    }
+    val selectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = { selected ->
+        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
+        ) {
+            runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
+                .onSuccess { selectedProfile ->
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = SINGBOX_ENGINE_ID,
+                        selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                    )
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess {
+                            profile = selectedProfile
+                            userPreferences = updatedPreferences
+                            profileSaveError = null
+                        }
+                        .onFailure { profileSaveError = "Не удалось сохранить выбор сервера подписки." }
+                }
+                .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }
+        } else {
+            subscriptionError = "Отключите sing-box перед сменой сервера подписки."
+        }
+    }
+    val currentRefreshSubscription = rememberUpdatedState(refreshSubscription)
+    val currentSubscriptionGroups = rememberUpdatedState(subscriptionGroups)
+    LaunchedEffect(subscriptionStore) {
+        while (isActive) {
+            val now = System.currentTimeMillis()
+            currentSubscriptionGroups.value.filter { group ->
+                group.autoUpdate && now - maxOf(group.lastAttemptAt, group.lastUpdated) >=
+                    group.autoUpdateDelayMinutes * 60_000L
+            }.forEach { group -> currentRefreshSubscription.value(group.id, null) }
+            delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
+        }
+    }
     val saveDesktopServerSelection = {
         val selectedId = selectedDesktopServerId
         if (selectedId != null && desktopGfVpnServers.any { it.id == selectedId }) {
@@ -555,30 +844,40 @@ private fun OzeroDesktopApp(
         if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
     }
     val exportDesktopBackup = {
-        val target = chooseDesktopBackupFile(save = true)
-        if (target != null) {
-            val password = requestDesktopBackupPassword(confirm = true)
-            if (password != null) {
-                val backup = DesktopBackupData(
-                    preferences = userPreferences,
-                    warpProfiles = warpProfiles,
-                    appMode = appMode.name,
-                    singboxProfileJson = profile?.sourceJson,
-                    masqueProfileJson = masqueSettings.profile?.exportJson(),
-                    masqueTransport = masqueSettings.transport.name,
-                )
-                desktopBackupBusy = true
-                desktopBackupMessage = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    val saved = runCatching { DesktopBackupArchive.write(target.toPath(), backup, password) }.isSuccess
-                    Arrays.fill(password, '\u0000')
-                    withContext(Dispatchers.Main) {
-                        desktopBackupMessage = if (saved) {
-                            "Зашифрованная резервная копия сохранена."
-                        } else {
-                            "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+        if (loadedSubscriptionGroups.isFailure) {
+            desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
+        } else {
+            val target = chooseDesktopBackupFile(save = true)
+            if (target != null) {
+                val password = requestDesktopBackupPassword(confirm = true)
+                if (password != null) {
+                    val backup = DesktopBackupData(
+                        preferences = userPreferences,
+                        warpProfiles = warpProfiles,
+                        appMode = appMode.name,
+                        singboxProfileJson = profile?.sourceJson,
+                        masqueProfileJson = masqueSettings.profile?.exportJson(),
+                        masqueTransport = masqueSettings.transport.name,
+                        fptnToken = fptnRawToken,
+                        masterDnsConfigToml = masterDnsConfig.configToml,
+                        masterDnsResolvers = masterDnsConfig.resolvers,
+                        subscriptionGroups = subscriptionGroups,
+                    )
+                    desktopBackupBusy = true
+                    desktopBackupMessage = null
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val saved = runCatching {
+                            DesktopBackupArchive.write(target.toPath(), backup, password)
+                        }.isSuccess
+                        Arrays.fill(password, '\u0000')
+                        withContext(Dispatchers.Main) {
+                            desktopBackupMessage = if (saved) {
+                                "Зашифрованная резервная копия сохранена."
+                            } else {
+                                "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+                            }
+                            desktopBackupBusy = false
                         }
-                        desktopBackupBusy = false
                     }
                 }
             }
@@ -600,6 +899,9 @@ private fun OzeroDesktopApp(
                 if (password != null) {
                     val originalProfiles = warpProfiles
                     val originalMasqueSettings = masqueSettings
+                    val originalFptnToken = fptnRawToken
+                    val originalMasterDnsConfig = masterDnsConfig
+                    val originalSubscriptionGroups = subscriptionGroups
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -610,6 +912,18 @@ private fun OzeroDesktopApp(
                             val restoredMasqueSettings = DesktopMasqueSettings(
                                 profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
                                 transport = MasqueTransport.valueOf(backup.masqueTransport),
+                            )
+                            val restoredFptnToken = backup.fptnToken?.let { rawToken ->
+                                when (val parsed = FptnDesktopTokenParser.parse(rawToken)) {
+                                    is FptnTokenParseResult.Parsed -> parsed.token
+                                    FptnTokenParseResult.InvalidToken,
+                                    FptnTokenParseResult.UnsupportedScheme ->
+                                        throw IllegalArgumentException("Backup FPTN token is invalid")
+                                }
+                            }
+                            val restoredMasterDnsConfig = DesktopMasterDnsConfig(
+                                backup.masterDnsConfigToml,
+                                backup.masterDnsResolvers,
                             )
                             val selectedId = backup.preferences.selectedServerId
                                 ?.takeIf {
@@ -627,28 +941,60 @@ private fun OzeroDesktopApp(
                             ) {
                                 preferences = preferences.copy(selectedServerId = null)
                             } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId
+                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId &&
+                                backup.subscriptionGroups.none { group ->
+                                    group.profiles.any { profile ->
+                                        preferences.selectedServerId == SINGBOX_PROFILE_ID_PREFIX + profile.id
+                                    }
+                                }
                             ) {
                                 preferences = preferences.copy(selectedServerId = null)
                             }
                             try {
                                 warpProfileStore.save(backup.warpProfiles)
+                                subscriptionStore.save(backup.subscriptionGroups)
                                 masqueProfileStore.save(restoredMasqueSettings)
+                                if (backup.fptnToken == null) fptnTokenStore.clear()
+                                else fptnTokenStore.save(backup.fptnToken)
+                                masterDnsConfigStore.save(restoredMasterDnsConfig)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
                                 runCatching { warpProfileStore.save(originalProfiles) }
+                                runCatching { subscriptionStore.save(originalSubscriptionGroups) }
                                 runCatching { masqueProfileStore.save(originalMasqueSettings) }
+                                runCatching {
+                                    if (originalFptnToken == null) fptnTokenStore.clear()
+                                    else fptnTokenStore.save(originalFptnToken)
+                                }
+                                runCatching { masterDnsConfigStore.save(originalMasterDnsConfig) }
                                 throw failure
                             }
-                            Triple(backup, preferences, restoredSingboxProfile to restoredMasqueSettings)
+                            Triple(
+                                backup,
+                                preferences,
+                                Triple(
+                                    restoredSingboxProfile,
+                                    restoredMasqueSettings,
+                                    restoredFptnToken to restoredMasterDnsConfig,
+                                ),
+                            )
                         }
                         Arrays.fill(password, '\u0000')
                         withContext(Dispatchers.Main) {
                             restored.onSuccess { (backup, preferences, restoredProfiles) ->
-                                val (restoredSingboxProfile, restoredMasqueSettings) = restoredProfiles
+                                val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) = restoredProfiles
+                                val (restoredFptnToken, restoredMasterDnsConfig) = restoredTokenAndDns
                                 warpProfiles = backup.warpProfiles
+                                subscriptionGroups = backup.subscriptionGroups
+                                subscriptionError = null
                                 masqueSettings = restoredMasqueSettings
                                 masqueError = null
+                                fptnRawToken = backup.fptnToken
+                                fptnToken = restoredFptnToken
+                                selectedFptnServer = restoredFptnToken?.servers?.firstOrNull()
+                                fptnImportError = null
+                                masterDnsConfig = restoredMasterDnsConfig
+                                masterDnsError = null
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
@@ -764,8 +1110,10 @@ private fun OzeroDesktopApp(
                 }
                 when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
                     is FptnTokenParseResult.Parsed -> {
-                        fptnToken = parsed.token
-                        selectedFptnServer = parsed.token.servers.firstOrNull()
+                        val storedToken = fptnTokenStore.save(raw.trim())
+                        fptnRawToken = storedToken.rawToken
+                        fptnToken = storedToken.token
+                        selectedFptnServer = storedToken.token.servers.firstOrNull()
                         fptnImportError = null
                     }
                     FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
@@ -895,6 +1243,26 @@ private fun OzeroDesktopApp(
             .onSuccess { userPreferences = updated; masqueError = null }
             .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
     }
+    val saveMasterDnsConfig: (String, List<String>) -> Unit = { toml, resolvers ->
+        runCatching {
+            DesktopMasterDnsConfig(toml, resolvers).also(masterDnsConfigStore::save)
+        }
+            .onSuccess { masterDnsConfig = it; masterDnsError = null }
+            .onFailure { masterDnsError = "Не удалось сохранить конфигурацию MasterDNS." }
+    }
+    val setMasterDnsAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.MASTERDNS.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.MASTERDNS.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess { userPreferences = updated; masterDnsError = null }
+            .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
+    }
 
     OzeroDesktopTheme {
         Surface(
@@ -953,6 +1321,8 @@ private fun OzeroDesktopApp(
                             engineAutoPriority = userPreferences.engineAutoPriority,
                             operaConfigured = userPreferences.operaServerAddress != null,
                             masqueConfigured = masqueSettings.profile != null,
+                            masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
+                                masterDnsConfig.resolvers.isNotEmpty(),
                             selectedEngineAvailable = when (userPreferences.manualEngineId) {
                                 null -> userPreferences.engineAutoPriority.any { candidate ->
                                     when (candidate) {
@@ -961,6 +1331,8 @@ private fun OzeroDesktopApp(
                                         DesktopEngineOption.SINGBOX.name -> profile != null
                                         DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                         DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                        DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                            masterDnsConfig.resolvers.isNotEmpty()
                                         DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
                                         else -> false
                                     }
@@ -970,6 +1342,8 @@ private fun OzeroDesktopApp(
                                 DesktopEngineOption.SINGBOX.name -> profile != null
                                 DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                 DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                    masterDnsConfig.resolvers.isNotEmpty()
                                 DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
                                 else -> false
                             },
@@ -1046,6 +1420,8 @@ private fun OzeroDesktopApp(
                                             DesktopEngineOption.SINGBOX.name -> profile != null
                                             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                             DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                                masterDnsConfig.resolvers.isNotEmpty()
                                             DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
                                             else -> false
                                         }
@@ -1166,6 +1542,42 @@ private fun OzeroDesktopApp(
                                             masqueError = "Сначала отключите другой VPN-сеанс."
                                         }
                                     }
+                                    DesktopEngineOption.MASTERDNS.name -> {
+                                        if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+                                            selectedTab = DesktopTab.Settings
+                                            settingsDestination = SettingsDestination.MasterDns
+                                            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
+                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !connectionSnapshot.operationPending &&
+                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !fptnSnapshot.operationPending &&
+                                            byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !byeDpiOperationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+                                            !warpConnectionSnapshot.operationPending &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending
+                                        ) {
+                                            val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                                            val config = org.json.JSONObject()
+                                                .put("configToml", masterDnsConfig.configToml)
+                                                .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                                                .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                                                .toString()
+                                            runCatching {
+                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+                                            }.onSuccess { engine ->
+                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                    masterDnsError = "MasterDNS не удалось запустить сейчас."
+                                                }
+                                            }.onFailure {
+                                                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
+                                            }
+                                        } else {
+                                            masterDnsError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
                                     DesktopEngineOption.FPTN.name -> {
                                         if (fptnToken == null || selectedFptnServer == null) {
                                             selectedTab = DesktopTab.Settings
@@ -1240,6 +1652,27 @@ private fun OzeroDesktopApp(
                                 importError = profileError,
                                 preferencesError = profileSaveError,
                                 connectionSnapshot = connectionSnapshot,
+                                subscriptions = subscriptionGroups,
+                                subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
+                                refreshingSubscriptionId = refreshingSubscriptionId,
+                                subscriptionError = subscriptionError,
+                                anotherSessionActive = warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
+                                    fptnSnapshot.operationPending || fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+                                onAddSubscription = addSubscription,
+                                onEditSubscription = editSubscription,
+                                onRefreshSubscription = { id -> refreshSubscription(id, null) },
+                                onRefreshAllSubscriptions = refreshAllSubscriptions,
+                                onRemoveSubscription = removeSubscription,
+                                onMoveSubscription = moveSubscription,
+                                onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+                                onDisableInsecureTls = disableInsecureTls,
+                                onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+                                selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+                                onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
+                                onSelectSubscriptionProfile = selectSubscriptionProfile,
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
@@ -1392,6 +1825,16 @@ private fun OzeroDesktopApp(
                                 onClear = clearMasqueProfile,
                                 onTransport = saveMasqueTransport,
                                 onAutoEnabled = setMasqueAutoEnabled,
+                            )
+                        } else if (settingsDestination == SettingsDestination.MasterDns) {
+                            DesktopMasterDnsSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                configToml = masterDnsConfig.configToml,
+                                resolvers = masterDnsConfig.resolvers,
+                                autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
+                                error = masterDnsError,
+                                onSave = saveMasterDnsConfig,
+                                onAutoEnabled = setMasterDnsAutoEnabled,
                             )
                         } else if (settingsDestination == SettingsDestination.Logs) {
                             DesktopLogsScreen(
@@ -1551,6 +1994,7 @@ private fun HomePage(
     selectedEngineAvailable: Boolean,
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
@@ -1621,6 +2065,7 @@ private fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1670,6 +2115,7 @@ private fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1847,6 +2293,7 @@ private fun HomeConnectionControls(
     engineAutoPriority: List<String>,
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
 ) {
     Column(
@@ -1864,6 +2311,7 @@ private fun HomeConnectionControls(
                     DesktopEngineOption.BYEDPI.name,
                     DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
                     DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
+                    DesktopEngineOption.MASTERDNS.name.takeIf { masterDnsConfigured },
                     DesktopEngineOption.FPTN.name,
                 ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
@@ -2087,6 +2535,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
@@ -2099,6 +2548,13 @@ private const val GFVPN_ENGINE_ID = "gfvpn"
 private const val WARP_ENGINE_ID = "warp"
 private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
 private const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
+
+private fun masterDnsResolverHost(value: String): String =
+    if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {
+        value.substringBefore(':')
+    } else {
+        value
+    }
 
 private fun SingboxDesktopProfile.desktopSelectionId(): String {
     val safeMetadata = buildString {
@@ -2339,8 +2795,11 @@ private fun DesktopBackupScreen(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Резервная копия настроек и WARP-профилей", style = MaterialTheme.typography.titleMedium)
-        InfoCard("Копия содержит секретные ключи и профили подключений, включая WARP и sing-box, и шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.")
+        Text("Зашифрованная резервная копия", style = MaterialTheme.typography.titleMedium)
+        InfoCard(
+            "Копия включает настройки, профили VPN и группы подписок с URL и учётными данными. " +
+                "Всё содержимое шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.",
+        )
         OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Обработка резервной копии…" else "Создать зашифрованную копию")
         }

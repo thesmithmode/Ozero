@@ -46,6 +46,7 @@ data class DesktopUserPreferences(
     val operaRegion: String = "EU",
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
+    val singboxSortByName: Boolean = false,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -141,6 +142,7 @@ class DesktopPreferencesStore(
                     OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
                 }.isSuccess
             },
+            singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
         )
     }
 
@@ -161,6 +163,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_OPERA_REGION, preferences.operaRegion)
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
+            setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -334,6 +337,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_REGION = "operaRegion"
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
+        private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
