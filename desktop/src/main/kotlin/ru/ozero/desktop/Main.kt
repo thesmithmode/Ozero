@@ -718,33 +718,40 @@ private fun OzeroDesktopApp(
         if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
     }
     val exportDesktopBackup = {
-        val target = chooseDesktopBackupFile(save = true)
-        if (target != null) {
-            val password = requestDesktopBackupPassword(confirm = true)
-            if (password != null) {
-                val backup = DesktopBackupData(
-                    preferences = userPreferences,
-                    warpProfiles = warpProfiles,
-                    appMode = appMode.name,
-                    singboxProfileJson = profile?.sourceJson,
-                    masqueProfileJson = masqueSettings.profile?.exportJson(),
-                    masqueTransport = masqueSettings.transport.name,
-                    fptnToken = fptnRawToken,
-                    masterDnsConfigToml = masterDnsConfig.configToml,
-                    masterDnsResolvers = masterDnsConfig.resolvers,
-                )
-                desktopBackupBusy = true
-                desktopBackupMessage = null
-                coroutineScope.launch(Dispatchers.IO) {
-                    val saved = runCatching { DesktopBackupArchive.write(target.toPath(), backup, password) }.isSuccess
-                    Arrays.fill(password, '\u0000')
-                    withContext(Dispatchers.Main) {
-                        desktopBackupMessage = if (saved) {
-                            "Зашифрованная резервная копия сохранена."
-                        } else {
-                            "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+        if (loadedSubscriptionGroups.isFailure) {
+            desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
+        } else {
+            val target = chooseDesktopBackupFile(save = true)
+            if (target != null) {
+                val password = requestDesktopBackupPassword(confirm = true)
+                if (password != null) {
+                    val backup = DesktopBackupData(
+                        preferences = userPreferences,
+                        warpProfiles = warpProfiles,
+                        appMode = appMode.name,
+                        singboxProfileJson = profile?.sourceJson,
+                        masqueProfileJson = masqueSettings.profile?.exportJson(),
+                        masqueTransport = masqueSettings.transport.name,
+                        fptnToken = fptnRawToken,
+                        masterDnsConfigToml = masterDnsConfig.configToml,
+                        masterDnsResolvers = masterDnsConfig.resolvers,
+                        subscriptionGroups = subscriptionGroups,
+                    )
+                    desktopBackupBusy = true
+                    desktopBackupMessage = null
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val saved = runCatching {
+                            DesktopBackupArchive.write(target.toPath(), backup, password)
+                        }.isSuccess
+                        Arrays.fill(password, '\u0000')
+                        withContext(Dispatchers.Main) {
+                            desktopBackupMessage = if (saved) {
+                                "Зашифрованная резервная копия сохранена."
+                            } else {
+                                "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+                            }
+                            desktopBackupBusy = false
                         }
-                        desktopBackupBusy = false
                     }
                 }
             }
@@ -768,6 +775,7 @@ private fun OzeroDesktopApp(
                     val originalMasqueSettings = masqueSettings
                     val originalFptnToken = fptnRawToken
                     val originalMasterDnsConfig = masterDnsConfig
+                    val originalSubscriptionGroups = subscriptionGroups
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -807,12 +815,18 @@ private fun OzeroDesktopApp(
                             ) {
                                 preferences = preferences.copy(selectedServerId = null)
                             } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId
+                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId &&
+                                backup.subscriptionGroups.none { group ->
+                                    group.profiles.any { profile ->
+                                        preferences.selectedServerId == SINGBOX_PROFILE_ID_PREFIX + profile.id
+                                    }
+                                }
                             ) {
                                 preferences = preferences.copy(selectedServerId = null)
                             }
                             try {
                                 warpProfileStore.save(backup.warpProfiles)
+                                subscriptionStore.save(backup.subscriptionGroups)
                                 masqueProfileStore.save(restoredMasqueSettings)
                                 if (backup.fptnToken == null) fptnTokenStore.clear()
                                 else fptnTokenStore.save(backup.fptnToken)
@@ -820,6 +834,7 @@ private fun OzeroDesktopApp(
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
                                 runCatching { warpProfileStore.save(originalProfiles) }
+                                runCatching { subscriptionStore.save(originalSubscriptionGroups) }
                                 runCatching { masqueProfileStore.save(originalMasqueSettings) }
                                 runCatching {
                                     if (originalFptnToken == null) fptnTokenStore.clear()
@@ -844,6 +859,8 @@ private fun OzeroDesktopApp(
                                 val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) = restoredProfiles
                                 val (restoredFptnToken, restoredMasterDnsConfig) = restoredTokenAndDns
                                 warpProfiles = backup.warpProfiles
+                                subscriptionGroups = backup.subscriptionGroups
+                                subscriptionError = null
                                 masqueSettings = restoredMasqueSettings
                                 masqueError = null
                                 fptnRawToken = backup.fptnToken
@@ -2640,8 +2657,11 @@ private fun DesktopBackupScreen(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Резервная копия настроек и WARP-профилей", style = MaterialTheme.typography.titleMedium)
-        InfoCard("Копия содержит секретные ключи и профили подключений, включая WARP и sing-box, и шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.")
+        Text("Зашифрованная резервная копия", style = MaterialTheme.typography.titleMedium)
+        InfoCard(
+            "Копия включает настройки, профили VPN и группы подписок с URL и учётными данными. " +
+                "Всё содержимое шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.",
+        )
         OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Обработка резервной копии…" else "Создать зашифрованную копию")
         }

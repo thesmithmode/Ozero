@@ -6,10 +6,10 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.nio.ByteBuffer
-import java.security.spec.PBEKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
@@ -49,13 +49,14 @@ class DesktopBackupArchiveTest {
             fptnToken = FPTN_TOKEN,
             masterDnsConfigToml = MASTER_DNS_TOML,
             masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
+            subscriptionGroups = listOf(subscriptionGroup()),
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
         assertTrue(archive.isNotEmpty())
-        assertEquals(4, archive[4].toInt() and 0xff)
+        assertEquals(5, archive[4].toInt() and 0xff)
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
@@ -64,6 +65,10 @@ class DesktopBackupArchiveTest {
         assertFalse(data.toString().contains(FPTN_TOKEN))
         assertFalse(data.toString().contains(FPTN_PASSWORD))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masterdns-encryption-secret"))
+        assertFalse(archive.toString(Charsets.ISO_8859_1).contains("subscription-url-secret"))
+        assertFalse(archive.toString(Charsets.ISO_8859_1).contains("subscription-profile-secret"))
+        assertFalse(data.toString().contains("subscription-url-secret"))
+        assertFalse(data.toString().contains("subscription-profile-secret"))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
@@ -74,6 +79,7 @@ class DesktopBackupArchiveTest {
         assertEquals(data.fptnToken, restored.fptnToken)
         assertEquals(data.masterDnsConfigToml, restored.masterDnsConfigToml)
         assertEquals(data.masterDnsResolvers, restored.masterDnsResolvers)
+        assertEquals(data.subscriptionGroups, restored.subscriptionGroups)
         assertEquals(
             data.warpProfiles.single().profile.runtimeConfig(),
             restored.warpProfiles.single().profile.runtimeConfig(),
@@ -114,7 +120,7 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
-    fun `version one two and both version three archives remain readable`() {
+    fun `version one through four archives remain readable`() {
         val password = "correct horse battery staple".toCharArray()
         val common = JSONObject()
             .put("appMode", "SIMPLE")
@@ -133,6 +139,11 @@ class DesktopBackupArchiveTest {
             .put("masterDns", JSONObject()
                 .put("configToml", MASTER_DNS_TOML)
                 .put("resolvers", JSONArray().put("1.1.1.1")))
+        val versionFour = JSONObject(versionThreeFptn.toString())
+            .put("version", 4)
+            .put("masterDns", JSONObject()
+                .put("configToml", MASTER_DNS_TOML)
+                .put("resolvers", JSONArray().put("1.1.1.1")))
 
         val restoredV1 = DesktopBackupArchive.decrypt(legacyArchive(versionOne.toString(), 1, password), password)
         val restoredV2 = DesktopBackupArchive.decrypt(legacyArchive(versionTwo.toString(), 2, password), password)
@@ -142,6 +153,7 @@ class DesktopBackupArchiveTest {
         val restoredV3MasterDns = DesktopBackupArchive.decrypt(
             legacyArchive(versionThreeMasterDns.toString(), 3, password), password,
         )
+        val restoredV4 = DesktopBackupArchive.decrypt(legacyArchive(versionFour.toString(), 4, password), password)
 
         assertNull(restoredV1.fptnToken)
         assertNull(restoredV2.fptnToken)
@@ -152,6 +164,51 @@ class DesktopBackupArchiveTest {
         assertEquals(MASTER_DNS_TOML, restoredV3MasterDns.masterDnsConfigToml)
         assertEquals(listOf("1.1.1.1"), restoredV3MasterDns.masterDnsResolvers)
         assertNull(restoredV3MasterDns.fptnToken)
+        assertEquals(FPTN_TOKEN, restoredV4.fptnToken)
+        assertEquals(MASTER_DNS_TOML, restoredV4.masterDnsConfigToml)
+        assertTrue(restoredV1.subscriptionGroups.isEmpty())
+        assertTrue(restoredV2.subscriptionGroups.isEmpty())
+        assertTrue(restoredV3Fptn.subscriptionGroups.isEmpty())
+        assertTrue(restoredV3MasterDns.subscriptionGroups.isEmpty())
+        assertTrue(restoredV4.subscriptionGroups.isEmpty())
+    }
+
+    @Test
+    fun `version five rejects malformed subscription groups`() {
+        val password = "correct horse battery staple".toCharArray()
+        val malformed = JSONObject()
+            .put("version", 5)
+            .put("appMode", "SIMPLE")
+            .put("preferences", JSONObject().put("autoConnect", false).put("engineAutoPriority", ""))
+            .put("warpProfiles", JSONArray())
+            .put("singboxProfile", JSONObject.NULL)
+            .put("masqueProfile", JSONObject.NULL)
+            .put("fptnToken", JSONObject.NULL)
+            .put("masterDns", JSONObject().put("configToml", "").put("resolvers", JSONArray()))
+            .put("subscriptionGroups", JSONArray().put(JSONObject().put("id", "missing-fields")))
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(malformed.toString(), 5, password), password)
+        }
+    }
+
+    @Test
+    fun `backup enforces subscription group count limit`() {
+        val groups = (0..DesktopSubscriptionStore.MAX_GROUPS).map { index ->
+            DesktopSubscriptionGroup(
+                id = "subscription-$index",
+                name = "Group $index",
+                url = "https://example.com/$index",
+                userOrder = index,
+            )
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList(), subscriptionGroups = groups),
+                "correct horse battery staple".toCharArray(),
+            )
+        }
     }
 
     @Test
@@ -179,6 +236,37 @@ class DesktopBackupArchiveTest {
             else -> error("Test WARP profile must parse")
         }
         return DesktopWarpProfileSlot(UUID.randomUUID().toString(), "Main", profile)
+    }
+
+    private fun subscriptionGroup(): DesktopSubscriptionGroup {
+        val profileJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
+             "uuid":"123e4567-e89b-12d3-a456-426614174000"}]}
+        """.trimIndent().replace("node.example", "subscription-profile-secret.example")
+        return DesktopSubscriptionGroup(
+            id = "subscription-group",
+            name = "Private subscription",
+            url = "https://example.com/sub?token=subscription-url-secret",
+            allowInsecureTls = true,
+            autoUpdate = false,
+            autoUpdateDelayMinutes = 720,
+            lastUpdated = 1_700_000_000_000L,
+            lastAttemptAt = 1_700_000_000_100L,
+            lastRefreshErrorCode = "tls_certificate",
+            serverCount = 1,
+            bytesUsed = 100,
+            bytesRemaining = 200,
+            expiryDate = 1_800_000_000L,
+            userOrder = 0,
+            profiles = listOf(
+                DesktopSubscriptionProfile(
+                    id = DesktopSubscriptionStore.profileId("subscription-group", profileJson),
+                    name = "Private node",
+                    profileJson = profileJson,
+                ),
+            ),
+        )
     }
 
     private fun legacyArchive(json: String, version: Int, password: CharArray): ByteArray {
