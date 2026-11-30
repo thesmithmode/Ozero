@@ -272,7 +272,31 @@ def clone_dependencies(root: Path) -> dict[str, Path]:
             pin["commit"],
             root / name,
         )
+    verify_yaff_compatibility(paths["yaff"])
     return paths
+
+
+def verify_yaff_compatibility(source: Path) -> None:
+    """Ensure the generated-code compiler and support headers share the pinned version."""
+    expected_version = DEPENDENCY_PINS["yaff"].get("compatibilityVersion")
+    actual_version = (source / "VERSION").read_text(encoding="utf-8").strip()
+    if not expected_version or actual_version != expected_version:
+        raise RuntimeError("Pinned YaFF source version does not match the compatibility pin")
+
+    cmake = (source / "CMakeLists.txt").read_text(encoding="utf-8")
+    version_template = (source / "include/yaff/version.h.in").read_text(encoding="utf-8")
+    generator = (source / "src/compilation/cpp_gen.cpp").read_text(encoding="utf-8")
+    cmake_markers = (
+        'file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" YAFF_VERSION_STRING)',
+        'project(yaff\n    VERSION ${YAFF_VERSION_STRING}',
+    )
+    if any(cmake.count(marker) != 1 for marker in cmake_markers):
+        raise RuntimeError("Pinned YaFF CMake version source changed")
+    if version_template.count("#define YAFF_VERSION @YAFF_VERSION_NUMBER@") != 1:
+        raise RuntimeError("Pinned YaFF support header version marker changed")
+    guard = 'Writer_ |= "#if YAFF_VERSION != " YAFF_STRINGIFY(YAFF_VERSION);'
+    if generator.count(guard) != 1:
+        raise RuntimeError("Pinned YaFF generated-code compatibility guard changed")
 
 
 def download_wintun(root: Path) -> tuple[Path, Path]:
@@ -448,6 +472,18 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
             1,
         )
     yaff_recipe.write_text(yaff_text, encoding="utf-8", newline="\n")
+
+    # Keep the runtime/compiler mismatch checks strict; only close an upstream
+    # diagnostic string which otherwise causes a warning in valid generated code.
+    yaff_generator = dependencies["yaff"] / "src/compilation/cpp_gen.cpp"
+    replace_once(
+        yaff_generator,
+        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler";',
+        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler\\"";',
+    )
+    generator_text = yaff_generator.read_text(encoding="utf-8")
+    if generator_text.count('Writer_ |= "#if YAFF_VERSION != " YAFF_STRINGIFY(YAFF_VERSION);') != 1:
+        raise RuntimeError("Pinned YaFF generated-code compatibility guard changed")
 
 
 def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path) -> None:
