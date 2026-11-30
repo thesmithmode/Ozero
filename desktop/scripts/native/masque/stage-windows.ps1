@@ -61,8 +61,8 @@ try {
     New-Item -ItemType Directory -Path $stagedOutput -Force | Out-Null
     $usqueArchive = Join-Path $stagingRoot 'usque.zip'
     $wintunArchive = Join-Path $stagingRoot 'wintun.zip'
-    Invoke-WebRequest -Uri $usqueUrl -OutFile $usqueArchive
-    Invoke-WebRequest -Uri $wintunUrl -OutFile $wintunArchive
+    Invoke-WebRequest -Uri $usqueUrl -OutFile $usqueArchive -TimeoutSec 300
+    Invoke-WebRequest -Uri $wintunUrl -OutFile $wintunArchive -TimeoutSec 300
     Assert-ArchiveHash -Path $usqueArchive -Expected $usqueSha256 -Name 'usque v4.2.1'
     Assert-ArchiveHash -Path $wintunArchive -Expected $wintunSha256 -Name 'Wintun 0.14.1'
 

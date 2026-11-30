@@ -14,7 +14,7 @@ class WindowsDnsLeaseTest {
         val lease = WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
 
         assertEquals(
-            WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700:0:0:0:0:1111")),
+            WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")),
             backend.current,
         )
         lease.close()

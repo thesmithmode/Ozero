@@ -23,7 +23,12 @@ class DesktopAutoStartManagerTest {
         manager.enable()
 
         val content = Files.readString(entry)
-        assertTrue(content.contains("Exec=\"${launcher}\""))
+        val escapedLauncher = launcher.toString()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+        assertTrue(content.contains("Exec=\"$escapedLauncher\""))
         assertTrue(content.contains("X-Ozero-Managed=true"))
         assertTrue(manager.isEnabled())
 

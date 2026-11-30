@@ -23,14 +23,14 @@ done
   exit 1
 }
 
-git clone --quiet https://github.com/amnezia-vpn/amneziawg-go.git "$work/amneziawg-go"
+timeout 5m git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=300 clone --quiet https://github.com/amnezia-vpn/amneziawg-go.git "$work/amneziawg-go"
 git -C "$work/amneziawg-go" checkout --quiet --detach "$awg_go_commit"
 [[ "$(git -C "$work/amneziawg-go" rev-parse HEAD)" == "$awg_go_commit" ]] || {
   echo 'Unexpected AmneziaWG Go source revision.' >&2
   exit 1
 }
 
-git clone --quiet https://github.com/amnezia-vpn/amneziawg-tools.git "$work/amneziawg-tools"
+timeout 5m git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=300 clone --quiet https://github.com/amnezia-vpn/amneziawg-tools.git "$work/amneziawg-tools"
 git -C "$work/amneziawg-tools" checkout --quiet --detach "$awg_tools_commit"
 [[ "$(git -C "$work/amneziawg-tools" rev-parse HEAD)" == "$awg_tools_commit" ]] || {
   echo 'Unexpected AmneziaWG tools source revision.' >&2

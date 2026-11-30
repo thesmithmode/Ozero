@@ -30,7 +30,7 @@ restore_previous_output() {
 trap restore_previous_output EXIT
 
 archive="$staging_root/usque.zip"
-curl --fail --location --silent --show-error --output "$archive" "$release_url"
+curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 300 --output "$archive" "$release_url"
 printf '%s  %s\n' "$release_sha256" "$archive" | sha256sum --check --status
 unzip -p "$archive" usque > "$staged_output/usque"
 unzip -p "$archive" LICENSE.md > "$staged_output/LICENSE.md"

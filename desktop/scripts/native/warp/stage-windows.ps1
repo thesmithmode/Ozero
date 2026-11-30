@@ -11,7 +11,7 @@ $wintunArchiveHash = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f
 
 try {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
-    git clone --quiet https://github.com/amnezia-vpn/amneziawg-windows-client.git (Join-Path $work 'source')
+    git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=300 clone --quiet https://github.com/amnezia-vpn/amneziawg-windows-client.git (Join-Path $work 'source')
     git -C (Join-Path $work 'source') checkout --quiet --detach $sourceCommit
     $actualCommit = (git -C (Join-Path $work 'source') rev-parse HEAD).Trim()
     if ($actualCommit -cne $sourceCommit) { throw 'Unexpected AmneziaWG Windows source revision.' }
@@ -22,7 +22,7 @@ try {
     if ([regex]::Matches($buildScriptText, [regex]::Escape($downloadMarker)).Count -ne 1) {
         throw 'Pinned AmneziaWG build download marker changed.'
     }
-    $retryDownload = 'curl --retry 5 --retry-all-errors --retry-delay 2 -#fLo %1 %2 || exit /b 1'
+    $retryDownload = 'curl --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 300 -#fLo %1 %2 || exit /b 1'
     $buildScriptText = $buildScriptText.Replace($downloadMarker, $retryDownload)
     [IO.File]::WriteAllText($buildScript, $buildScriptText, [System.Text.UTF8Encoding]::new($false))
     $buildScriptSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $buildScript).Hash.ToLowerInvariant()
@@ -54,7 +54,7 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $goRoot 'LICENSE') -Destination (Join-Path $staged 'GO-LICENSE.txt')
     $wintunArchive = Join-Path $work 'wintun-0.14.1.zip'
-    Invoke-WebRequest -Uri $wintunUrl -OutFile $wintunArchive
+    Invoke-WebRequest -Uri $wintunUrl -OutFile $wintunArchive -TimeoutSec 300
     $actualWintunArchiveHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $wintunArchive).Hash.ToLowerInvariant()
     if ($actualWintunArchiveHash -cne $wintunArchiveHash) { throw 'Wintun 0.14.1 archive SHA-256 mismatch.' }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

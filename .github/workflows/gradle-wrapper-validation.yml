@@ -3,14 +3,23 @@ name: Gradle Wrapper Validation
 on:
   push:
     branches:
-      - main
-      - dev
       - PC
+      - 'pc/**'
+    paths:
+      - .github/workflows/gradle-wrapper-validation.yml
+      - gradle/wrapper/**
+      - gradlew
+      - gradlew.bat
   pull_request:
     branches:
       - main
       - dev
       - PC
+    paths:
+      - .github/workflows/gradle-wrapper-validation.yml
+      - gradle/wrapper/**
+      - gradlew
+      - gradlew.bat
 
 permissions:
   contents: read
@@ -19,6 +28,7 @@ jobs:
   validate-wrapper:
     name: Validate Gradle Wrapper
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout code
