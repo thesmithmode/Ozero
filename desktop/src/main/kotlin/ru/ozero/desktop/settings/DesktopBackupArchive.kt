@@ -158,10 +158,15 @@ internal object DesktopBackupArchive {
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
+            .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
+            .put("operaRegion", preferences.operaRegion)
+            .put("operaSelection", preferences.operaSelection)
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
         preferences.selectedServerId?.let { preferenceJson.put("selectedServerId", it) }
+        preferences.manualEngineId?.let { preferenceJson.put("manualEngineId", it) }
+        preferences.operaServerAddress?.let { preferenceJson.put("operaServerAddress", it) }
         val profiles = JSONArray()
         data.warpProfiles.forEach { slot ->
             profiles.put(
@@ -212,6 +217,15 @@ internal object DesktopBackupArchive {
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
+                manualEngineId = preferencesJson.optString("manualEngineId")
+                    .takeIf { preferencesJson.has("manualEngineId") },
+                engineAutoPriority = preferencesJson.optString("engineAutoPriority")
+                    .takeIf { preferencesJson.has("engineAutoPriority") }
+                    ?.split(',') ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+                operaRegion = preferencesJson.optString("operaRegion", "EU"),
+                operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
+                operaServerAddress = preferencesJson.optString("operaServerAddress")
+                    .takeIf { preferencesJson.has("operaServerAddress") },
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -304,7 +318,10 @@ internal object DesktopBackupArchive {
     private const val MAX_ARCHIVE_BYTES = 6_300_128
     private val ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
-    private val PREFERENCE_FIELDS = setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect")
+    private val PREFERENCE_FIELDS = setOf(
+        "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+        "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+    )
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

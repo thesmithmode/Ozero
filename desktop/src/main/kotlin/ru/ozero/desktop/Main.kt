@@ -88,6 +88,8 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -97,6 +99,8 @@ import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
+import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
@@ -154,18 +158,20 @@ private enum class SettingsDestination(val title: String) {
 fun main() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
+    val proxyConnection = remember { DesktopProxyConnection() }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     Window(
         onCloseRequest = {
             val singboxStopped = connection.stopAndClose()
             val warpStopped = warpConnection.stopAndClose()
+            val proxyStopped = proxyConnection.stopAndClose()
             val byeDpiStopped = runCatching { byeDpiRuntime.close(); true }.getOrDefault(false)
-            if (singboxStopped && warpStopped && byeDpiStopped) exitApplication()
+            if (singboxStopped && warpStopped && proxyStopped && byeDpiStopped) exitApplication()
         },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp(connection, warpConnection, byeDpiRuntime)
+        OzeroDesktopApp(connection, warpConnection, proxyConnection, byeDpiRuntime)
     }
 }
 
@@ -173,6 +179,7 @@ fun main() = application {
 private fun OzeroDesktopApp(
     connection: SingboxDesktopConnection,
     warpConnection: DesktopWarpConnection,
+    proxyConnection: DesktopProxyConnection,
     byeDpiRuntime: LinuxDesktopVpnRuntime,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
@@ -207,6 +214,7 @@ private fun OzeroDesktopApp(
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
+    var proxyConnectionSnapshot by remember { mutableStateOf(proxyConnection.snapshot()) }
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
@@ -468,6 +476,7 @@ private fun OzeroDesktopApp(
         val vpnIsActive = connectionSnapshot.operationPending ||
             connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
             warpConnectionSnapshot.operationPending || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            proxyConnectionSnapshot.operationPending || proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
             byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
@@ -553,6 +562,7 @@ private fun OzeroDesktopApp(
         while (isActive) {
             val nextConnectionSnapshot = connection.snapshot()
             val nextWarpConnectionSnapshot = warpConnection.snapshot()
+            val nextProxyConnectionSnapshot = proxyConnection.snapshot()
             val nextByeDpiState = byeDpiRuntime.state
             val nextByeDpiFailure = byeDpiRuntime.failure?.message
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
@@ -583,6 +593,24 @@ private fun OzeroDesktopApp(
                     nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
                 )
             }
+            if (nextProxyConnectionSnapshot.state != proxyConnectionSnapshot.state ||
+                nextProxyConnectionSnapshot.errorMessage != proxyConnectionSnapshot.errorMessage
+            ) {
+                val level = if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                recordDesktopEvent(
+                    level,
+                    nextProxyConnectionSnapshot.engineId ?: "Proxy engine",
+                    nextProxyConnectionSnapshot.errorMessage ?: nextProxyConnectionSnapshot.state.name,
+                )
+                if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                    profileError = nextProxyConnectionSnapshot.errorMessage
+                        ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
+                }
+            }
             if (nextByeDpiState != byeDpiState || nextByeDpiFailure != byeDpiFailure) {
                 val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
                     DesktopLogStore.Level.ERROR
@@ -593,6 +621,7 @@ private fun OzeroDesktopApp(
             }
             connectionSnapshot = nextConnectionSnapshot
             warpConnectionSnapshot = nextWarpConnectionSnapshot
+            proxyConnectionSnapshot = nextProxyConnectionSnapshot
             byeDpiState = nextByeDpiState
             byeDpiFailure = nextByeDpiFailure
             delay(CONNECTION_STATE_POLL_MS)
@@ -602,8 +631,10 @@ private fun OzeroDesktopApp(
     val connectByeDpi: () -> Unit = {
         if (!byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
             !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
+            !proxyConnectionSnapshot.operationPending &&
             connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED
         ) {
             byeDpiOperationPending = true
             byeDpiFailure = null
@@ -649,6 +680,7 @@ private fun OzeroDesktopApp(
                         state = desktopHomeBackdropState(
                             connectionSnapshot,
                             warpConnectionSnapshot,
+                            proxyConnectionSnapshot,
                             byeDpiState,
                         ),
                         content = {},
@@ -692,18 +724,21 @@ private fun OzeroDesktopApp(
                             appMode = appMode,
                             manualEngineId = userPreferences.manualEngineId,
                             engineAutoPriority = userPreferences.engineAutoPriority,
+                            operaConfigured = userPreferences.operaServerAddress != null,
                             selectedEngineAvailable = when (userPreferences.manualEngineId) {
                                 null -> userPreferences.engineAutoPriority.any { candidate ->
                                     when (candidate) {
                                         DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
                                         DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                         DesktopEngineOption.SINGBOX.name -> profile != null
+                                        DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                         else -> false
                                     }
                                 }
                                 DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
                                 DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                 DesktopEngineOption.SINGBOX.name -> profile != null
+                                DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                 else -> false
                             },
                             onManualEngineSelect = { engineId ->
@@ -716,6 +751,8 @@ private fun OzeroDesktopApp(
                                 if (!connectionSnapshot.operationPending &&
                                     connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
+                                    !proxyConnectionSnapshot.operationPending &&
+                                    proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                     !warpConnectionSnapshot.operationPending &&
                                     warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                 ) {
@@ -733,22 +770,33 @@ private fun OzeroDesktopApp(
                             },
                             otherSessionActive = byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
-                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
+                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                             otherSessionLabel = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 "ByeDPI"
                             } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
                                 warpConnectionSnapshot.operationPending
                             ) {
                                 "WARP"
+                            } else if (proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+                            ) {
+                                proxyConnectionSnapshot.engineId ?: "Proxy"
                             } else {
                                 null
                             },
                             otherSessionState = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 byeDpiState
+                            } else if (proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+                            ) {
+                                proxyConnectionSnapshot.state
                             } else {
                                 warpConnectionSnapshot.state.toVpnControllerState()
                             },
-                            otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending,
+                            otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
                                 val engineId = userPreferences.manualEngineId ?: userPreferences.engineAutoPriority
@@ -757,6 +805,7 @@ private fun OzeroDesktopApp(
                                             DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
                                             DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                             DesktopEngineOption.SINGBOX.name -> profile != null
+                                            DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                             else -> false
                                         }
                                     }
@@ -765,6 +814,8 @@ private fun OzeroDesktopApp(
                                         if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                             !connectionSnapshot.operationPending && !byeDpiOperationPending &&
                                             byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                             !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
@@ -778,11 +829,48 @@ private fun OzeroDesktopApp(
                                     DesktopEngineOption.BYEDPI.name -> connectByeDpi()
                                     DesktopEngineOption.SINGBOX.name -> {
                                         if (byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending &&
                                             !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
                                             profile?.let(connection::connect)
                                                 ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
+                                        } else {
+                                            profileError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
+                                    DesktopEngineOption.OPERA.name -> {
+                                        val serverAddress = userPreferences.operaServerAddress
+                                        if (serverAddress == null) {
+                                            profileError = "Сначала закрепите сервер Opera в настройках движка."
+                                            selectedTab = DesktopTab.Settings
+                                            settingsDestination = SettingsDestination.Opera
+                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !connectionSnapshot.operationPending &&
+                                            byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !byeDpiOperationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+                                            !warpConnectionSnapshot.operationPending &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending
+                                        ) {
+                                            val config = org.json.JSONObject()
+                                                .put("region", userPreferences.operaRegion)
+                                                .put("selection", userPreferences.operaSelection)
+                                                .put("serverAddress", serverAddress)
+                                                .toString()
+                                            val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
+                                            runCatching {
+                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID)
+                                            }.onSuccess { engine ->
+                                                if (!proxyConnection.connect(engine, config, listOf(upstreamHost))) {
+                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                    profileError = "Opera Proxy не удалось запустить сейчас."
+                                                }
+                                            }.onFailure {
+                                                profileError = "Opera Proxy недоступен в этом desktop-пакете."
+                                            }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
                                         }
@@ -794,6 +882,10 @@ private fun OzeroDesktopApp(
                             onDisconnectOther = {
                                 if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                     disconnectByeDpi()
+                                } else if (proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending
+                                ) {
+                                    proxyConnection.disconnect()
                                 } else {
                                     warpConnection.disconnect()
                                 }
@@ -845,7 +937,9 @@ private fun OzeroDesktopApp(
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending ||
+                                    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                                 state = byeDpiState,
                                 failure = byeDpiFailure,
                                 operationPending = byeDpiOperationPending,
@@ -863,7 +957,9 @@ private fun OzeroDesktopApp(
                                 onConnect = {
                                     if (!connectionSnapshot.operationPending &&
                                         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED
+                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
+                                        !proxyConnectionSnapshot.operationPending &&
+                                        proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED
                                     ) {
                                         warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
                                             warpConnection.connect(slot.profile, slot.name)
@@ -896,6 +992,41 @@ private fun OzeroDesktopApp(
                                             .onSuccess { userPreferences = updatedPreferences }
                                             .onFailure { profileSaveError = "Не удалось сохранить порядок Auto-режима." }
                                     }
+                                },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Opera) {
+                            DesktopOperaSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                region = userPreferences.operaRegion,
+                                selection = userPreferences.operaSelection,
+                                serverAddress = userPreferences.operaServerAddress,
+                                autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
+                                saveError = profileSaveError,
+                                onAutoEnabledChange = { enabled ->
+                                    val priority = if (enabled) {
+                                        (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
+                                    } else {
+                                        userPreferences.engineAutoPriority
+                                            .filterNot { it == DesktopEngineOption.OPERA.name }
+                                            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+                                    }
+                                    val updatedPreferences = userPreferences.copy(engineAutoPriority = priority)
+                                    runCatching { preferencesStore.save(updatedPreferences) }
+                                        .onSuccess { userPreferences = updatedPreferences }
+                                        .onFailure { profileSaveError = "Не удалось сохранить Auto-приоритет Opera." }
+                                },
+                                onSave = { region, selection, address ->
+                                    val updatedPreferences = userPreferences.copy(
+                                        operaRegion = region,
+                                        operaSelection = selection,
+                                        operaServerAddress = address,
+                                    )
+                                    runCatching { preferencesStore.save(updatedPreferences) }
+                                        .onSuccess {
+                                            userPreferences = updatedPreferences
+                                            profileSaveError = null
+                                        }
+                                        .onFailure { profileSaveError = "Не удалось сохранить настройки Opera Proxy." }
                                 },
                             )
                         } else if (settingsDestination == SettingsDestination.Logs) {
@@ -1054,6 +1185,7 @@ private fun HomePage(
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     selectedEngineAvailable: Boolean,
+    operaConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
@@ -1122,6 +1254,7 @@ private fun HomePage(
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
+                    operaConfigured = operaConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1169,6 +1302,7 @@ private fun HomePage(
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
+                    operaConfigured = operaConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1344,6 +1478,7 @@ private fun HomeConnectionControls(
     appMode: DesktopAppMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
+    operaConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
 ) {
     Column(
@@ -1359,7 +1494,8 @@ private fun HomeConnectionControls(
                     DesktopEngineOption.SINGBOX.name,
                     DesktopEngineOption.WARP.name,
                     DesktopEngineOption.BYEDPI.name,
-                ),
+                    DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
+                ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1429,13 +1565,16 @@ private enum class DesktopPowerDiscState { Off, Connecting, Connected }
 private fun desktopHomeBackdropState(
     singbox: SingboxDesktopConnection.Snapshot,
     warp: DesktopWarpConnection.Snapshot,
+    proxy: DesktopProxyConnection.Snapshot,
     byeDpi: DesktopVpnController.State,
 ): OzeroDesktopBackdropState = when {
     byeDpi == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
         warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+        proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
         singbox.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> OzeroDesktopBackdropState.Connected
     byeDpi != DesktopVpnController.State.STOPPED ||
         warp.state != DesktopWarpConnection.State.STOPPED ||
+        proxy.state != DesktopVpnController.State.STOPPED || proxy.operationPending ||
         singbox.state != DesktopVpnController.State.STOPPED ||
         singbox.operationPending || warp.operationPending -> OzeroDesktopBackdropState.Connecting
     else -> OzeroDesktopBackdropState.Off
@@ -1634,7 +1773,7 @@ private fun SettingsPage(
             SettingsDestination.Backup,
             SettingsDestination.About,
         ).forEach { destination -> SettingsMenuItem(destination, onNavigate) }
-        InfoCard("Профиль sing-box можно импортировать здесь или на главном экране. Настройки других движков пока не подключены.")
+        InfoCard("Для безопасной маршрутизации Opera Proxy закрепите сервер в его настройках. Доступность остальных движков зависит от их desktop runtime и конфигурации.")
     }
 }
 
