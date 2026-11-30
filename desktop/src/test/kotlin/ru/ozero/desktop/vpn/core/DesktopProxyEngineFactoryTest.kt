@@ -52,7 +52,7 @@ class DesktopProxyEngineFactoryTest {
         assertTrue(DesktopEngineOption.URNETWORK.name in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertTrue(DesktopEngineOption.GFVPN.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertFalse(DesktopEngineOption.URNETWORK.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+        assertTrue(DesktopEngineOption.URNETWORK.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
         assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
         assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
     }
