@@ -10,7 +10,9 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.EnumSet
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
@@ -254,13 +256,30 @@ class SingboxDesktopConnection : AutoCloseable {
     }
 
     fun connect(profile: SingboxDesktopProfile) {
+        scheduleConnect(profile, null)
+    }
+
+    fun connectWithOutcome(profile: SingboxDesktopProfile): CompletableFuture<DesktopEngineStartOutcome> {
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+        scheduleConnect(profile, outcome)
+        return outcome
+    }
+
+    private fun scheduleConnect(
+        profile: SingboxDesktopProfile,
+        completion: CompletableFuture<DesktopEngineStartOutcome>?,
+    ) {
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 engine != null || runtime != null
-            ) return
+            ) {
+                completion?.complete(DesktopEngineStartOutcome.NotStarted)
+                return
+            }
             operation = Operation.CONNECT
             errorMessage = null
             executor.execute {
+                var outcome: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(cleanupComplete = false)
                 try {
                     val tunnelConfig = HevSocksTunnelConfig()
                     val routePlan = DesktopRoutePlanFactory.create(
@@ -276,6 +295,7 @@ class SingboxDesktopConnection : AutoCloseable {
                         routePlan = routePlan,
                         privilegedProvider = currentPrivilegedProvider(),
                     )
+                    outcome = DesktopEngineStartOutcome.Started
                 } catch (failure: Throwable) {
                     val stopState = if (controller.state == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
@@ -288,8 +308,10 @@ class SingboxDesktopConnection : AutoCloseable {
                     } else {
                         "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
                     }
+                    outcome = DesktopEngineStartOutcome.Failed(cleaned, errorMessage)
                 } finally {
                     operation = null
+                    completion?.complete(outcome)
                 }
             }
         }

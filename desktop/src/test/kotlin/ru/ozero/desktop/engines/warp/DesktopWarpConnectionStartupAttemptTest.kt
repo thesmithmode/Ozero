@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 class DesktopWarpConnectionStartupAttemptTest {
     @Test
@@ -27,14 +28,14 @@ class DesktopWarpConnectionStartupAttemptTest {
             val attempt = connection.connect(profile(), "Primary")
 
             assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
+                DesktopEngineStartOutcome.Started,
                 attempt.get(2, TimeUnit.SECONDS),
             )
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
             runtimeExit.complete(1)
             awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.FAILED }
 
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.getNow(null))
+            assertEquals(DesktopEngineStartOutcome.Started, attempt.getNow(null))
             assertFalse(connection.snapshot().peerHandshakeConfirmed)
         } finally {
             assertTrue(connection.stopAndClose())
@@ -54,10 +55,10 @@ class DesktopWarpConnectionStartupAttemptTest {
             val attempt = connection.connect(profile(), "Primary")
 
             assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                DesktopEngineStartOutcome.Failed(cleanupComplete = true),
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
             assertTrue(connection.stopAndClose())
         } finally {
             connection.stopAndClose()
@@ -80,7 +81,7 @@ class DesktopWarpConnectionStartupAttemptTest {
             val attempt = connection.connect(profile(), "Primary")
 
             assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                DesktopEngineStartOutcome.Failed(cleanupComplete = false),
                 attempt.get(2, TimeUnit.SECONDS),
             )
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
@@ -89,7 +90,7 @@ class DesktopWarpConnectionStartupAttemptTest {
 
             assertEquals(1, lease.closeCount.get())
             assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                DesktopEngineStartOutcome.Failed(cleanupComplete = false),
                 attempt.getNow(null),
             )
         } finally {

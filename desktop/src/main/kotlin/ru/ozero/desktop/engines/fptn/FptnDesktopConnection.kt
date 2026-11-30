@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.fptn
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -25,13 +26,6 @@ class FptnDesktopConnection(
         val operationPending: Boolean,
         val errorMessage: String?,
     )
-
-    enum class StartAttemptResult {
-        ACTIVE,
-        FAILED_CLEANED_UP,
-        FAILED_CLEANUP_LEASE_RETAINED,
-        NOT_STARTED,
-    }
 
     private enum class Operation { CONNECT, DISCONNECT }
 
@@ -73,7 +67,7 @@ class FptnDesktopConnection(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
         sni: String,
-    ): CompletableFuture<StartAttemptResult> {
+    ): CompletableFuture<DesktopEngineStartOutcome> {
         val completion = FptnStartAttemptCompletion()
         scheduleConnect(token, server, sni, completion)
         return completion.future
@@ -94,7 +88,7 @@ class FptnDesktopConnection(
                 state = DesktopVpnController.State.STARTING
                 errorMessage = null
                 executor.execute {
-                    var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
+                    var attemptResult: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(cleanupComplete = true)
                     try {
                         val active = startRunner(token, server, sni)
                         synchronized(lock) {
@@ -109,22 +103,26 @@ class FptnDesktopConnection(
                                 }
                             }
                         }
-                        attemptResult = StartAttemptResult.ACTIVE
+                        attemptResult = DesktopEngineStartOutcome.Started
                     } catch (failure: Throwable) {
                         errorMessage = safeFailure(failure)
-                        state = DesktopVpnController.State.FAILED
-                        attemptResult = classifyFptnStartupFailure(
-                            cleanupLeaseRetained = runner != null || pendingTunLease != null,
+                        val cleanupComplete = runner == null && pendingTunLease == null
+                        state = if (cleanupComplete) {
+                            DesktopVpnController.State.STOPPED
+                        } else {
+                            DesktopVpnController.State.FAILED
+                        }
+                        attemptResult = DesktopEngineStartOutcome.Failed(
+                            cleanupComplete = cleanupComplete,
+                            message = errorMessage,
                         )
                     } finally {
                         operation = null
                     }
-                    if (attemptResult == StartAttemptResult.ACTIVE) {
+                    if (attemptResult == DesktopEngineStartOutcome.Started) {
                         completion?.active()
                     } else {
-                        completion?.failed(
-                            cleanupLeaseRetained = attemptResult == StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
-                        )
+                        completion?.complete(attemptResult)
                     }
                 }
                 true
@@ -430,27 +428,19 @@ class FptnDesktopConnection(
     }
 }
 
-internal fun classifyFptnStartupFailure(
-    cleanupLeaseRetained: Boolean,
-): FptnDesktopConnection.StartAttemptResult = if (cleanupLeaseRetained) {
-    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
-} else {
-    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP
-}
-
 internal class FptnStartAttemptCompletion {
-    val future: CompletableFuture<FptnDesktopConnection.StartAttemptResult> = CompletableFuture()
+    val future: CompletableFuture<DesktopEngineStartOutcome> = CompletableFuture()
 
     fun active() {
-        future.complete(FptnDesktopConnection.StartAttemptResult.ACTIVE)
+        future.complete(DesktopEngineStartOutcome.Started)
     }
 
-    fun failed(cleanupLeaseRetained: Boolean) {
-        future.complete(classifyFptnStartupFailure(cleanupLeaseRetained))
+    fun complete(outcome: DesktopEngineStartOutcome) {
+        future.complete(outcome)
     }
 
     fun notStarted() {
-        future.complete(FptnDesktopConnection.StartAttemptResult.NOT_STARTED)
+        future.complete(DesktopEngineStartOutcome.NotStarted)
     }
 }
 

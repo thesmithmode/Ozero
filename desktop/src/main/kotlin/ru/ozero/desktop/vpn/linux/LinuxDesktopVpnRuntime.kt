@@ -4,6 +4,7 @@ import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngine
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
@@ -139,6 +140,23 @@ class LinuxDesktopVpnRuntime(
             localState = DesktopVpnController.State.FAILED
             throw startFailure
         }
+    }
+
+    @Synchronized
+    fun connectWithOutcome(engineId: String, configJson: String): DesktopEngineStartOutcome = try {
+        val connectedState = connect(engineId, configJson)
+        if (connectedState == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+            DesktopEngineStartOutcome.Started
+        } else {
+            DesktopEngineStartOutcome.Failed(cleanupComplete = false)
+        }
+    } catch (failure: Throwable) {
+        val cleanupComplete = activeEngine == null && controller.state == DesktopVpnController.State.STOPPED
+        if (cleanupComplete) localState = DesktopVpnController.State.STOPPED
+        DesktopEngineStartOutcome.Failed(
+            cleanupComplete = cleanupComplete,
+            message = failure.message,
+        )
     }
 
     @Synchronized

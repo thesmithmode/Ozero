@@ -20,9 +20,9 @@ class DesktopProxyConnectionStartOutcomeTest {
             val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
                 .get(5, TimeUnit.SECONDS)
 
-            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(DesktopEngineStartOutcome.Started, result)
             controller.currentState = DesktopVpnController.State.FAILED
-            assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
+            assertEquals(DesktopEngineStartOutcome.Started, result)
         } finally {
             assertTrue(connection.stopAndClose())
         }
@@ -41,7 +41,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
                 .get(5, TimeUnit.SECONDS)
 
-            val failure = result as DesktopProxyConnection.StartOutcome.Failed
+            val failure = result as DesktopEngineStartOutcome.Failed
             assertTrue(failure.cleanupComplete)
             assertTrue(engine.closed)
             assertFalse(failure.message.contains("untrusted detail"))
@@ -63,7 +63,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
                 .get(5, TimeUnit.SECONDS)
 
-            val failure = result as DesktopProxyConnection.StartOutcome.Failed
+            val failure = result as DesktopEngineStartOutcome.Failed
             assertFalse(failure.cleanupComplete)
             assertFalse(engine.closed)
             assertEquals(DesktopVpnController.State.FAILED, connection.snapshot().state)
@@ -86,7 +86,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
                 .get(5, TimeUnit.SECONDS)
 
-            val failure = result as DesktopProxyConnection.StartOutcome.Failed
+            val failure = result as DesktopEngineStartOutcome.Failed
             assertFalse(failure.cleanupComplete)
             assertFalse(engine.closed)
         } finally {
@@ -108,7 +108,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
                 .get(1, TimeUnit.SECONDS)
 
-            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, result)
+            assertEquals(DesktopEngineStartOutcome.NotStarted, result)
             assertFalse(engine.closed)
         } finally {
             assertTrue(connection.stopAndClose())

@@ -1,24 +1,18 @@
 package ru.ozero.desktop.engines.warp
 
-import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
-import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
-import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
 class DesktopWarpConnection : AutoCloseable {
     /** Immutable outcome for the initial connect attempt; later runtime failures stay in [Snapshot]. */
-    sealed interface StartupAttemptResult {
-        data object Active : StartupAttemptResult
-        data object FailedCleanupComplete : StartupAttemptResult
-        data object FailedCleanupLeasePending : StartupAttemptResult
-        data object NotStarted : StartupAttemptResult
-    }
-
     internal sealed interface StartupOutcome {
         data class Started(
             val session: AutoCloseable,
@@ -96,12 +90,12 @@ class DesktopWarpConnection : AutoCloseable {
         sentBytes = trafficSample?.sentBytes,
     )
 
-    fun connect(profile: DesktopWarpProfile, profileName: String): CompletableFuture<StartupAttemptResult> {
+    fun connect(profile: DesktopWarpProfile, profileName: String): CompletableFuture<DesktopEngineStartOutcome> {
         synchronized(lock) {
             if (closed || operation != null || state != State.STOPPED || session != null) {
-                return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
+                return CompletableFuture.completedFuture(DesktopEngineStartOutcome.NotStarted)
             }
-            val startupResult = CompletableFuture<StartupAttemptResult>()
+            val startupResult = CompletableFuture<DesktopEngineStartOutcome>()
             operation = Operation.CONNECT
             state = State.STARTING
             errorMessage = null
@@ -120,7 +114,7 @@ class DesktopWarpConnection : AutoCloseable {
                                     onLinuxSessionExit(sessionGeneration, exitCode, failure)
                                 }
                                 outcome.interfaceName?.let(::startTrafficSampling)
-                                startupResult.complete(StartupAttemptResult.Active)
+                                startupResult.complete(DesktopEngineStartOutcome.Started)
                             }
                         }
                         is StartupOutcome.Failed -> {
@@ -129,28 +123,33 @@ class DesktopWarpConnection : AutoCloseable {
                                 if (outcome.pendingCleanup != null) {
                                     session = outcome.pendingCleanup
                                     errorMessage = safeStopError()
+                                    state = State.FAILED
                                 } else {
                                     activeProfileName = null
                                     errorMessage = safeError(outcome.failure)
+                                    state = State.STOPPED
                                 }
-                                state = State.FAILED
                                 startupResult.complete(
-                                    if (outcome.pendingCleanup == null) {
-                                        StartupAttemptResult.FailedCleanupComplete
-                                    } else {
-                                        StartupAttemptResult.FailedCleanupLeasePending
-                                    },
+                                    DesktopEngineStartOutcome.Failed(cleanupComplete = outcome.pendingCleanup == null),
                                 )
                             }
                         }
                     }
                 } catch (failure: Throwable) {
                     synchronized(lock) {
+                        val cleanupComplete = try {
+                            session?.close()
+                            session = null
+                            clearTrafficSample()
+                            true
+                        } catch (_: Throwable) {
+                            false
+                        }
                         peerHandshakeConfirmed = false
-                        activeProfileName = null
-                        errorMessage = safeError(failure)
-                        state = State.FAILED
-                        startupResult.complete(StartupAttemptResult.FailedCleanupComplete)
+                        if (cleanupComplete) activeProfileName = null
+                        errorMessage = if (cleanupComplete) safeError(failure) else safeStopError()
+                        state = if (cleanupComplete) State.STOPPED else State.FAILED
+                        startupResult.complete(DesktopEngineStartOutcome.Failed(cleanupComplete = cleanupComplete))
                     }
                 } finally {
                     operation = null

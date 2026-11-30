@@ -31,12 +31,6 @@ class DesktopProxyConnection internal constructor(
         val errorMessage: String?,
     )
 
-    sealed interface StartOutcome {
-        data object Started : StartOutcome
-        data object Rejected : StartOutcome
-        data class Failed(val message: String, val cleanupComplete: Boolean) : StartOutcome
-    }
-
     constructor(
         controller: DesktopVpnController = DesktopVpnController(PlatformRouteConfigurator()),
         tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
@@ -85,8 +79,8 @@ class DesktopProxyConnection internal constructor(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
-    ): CompletableFuture<StartOutcome> {
-        val outcome = CompletableFuture<StartOutcome>()
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
         start(engine, configJson, upstreamHosts, outcome)
         return outcome
     }
@@ -95,20 +89,20 @@ class DesktopProxyConnection internal constructor(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
-        outcome: CompletableFuture<StartOutcome>?,
+        outcome: CompletableFuture<DesktopEngineStartOutcome>?,
     ): Boolean =
         synchronized(lock) {
             if (closed || operation != null || controller.currentState != DesktopVpnController.State.STOPPED ||
                 activeEngine != null
             ) {
-                outcome?.complete(StartOutcome.Rejected)
+                outcome?.complete(DesktopEngineStartOutcome.NotStarted)
                 return@synchronized false
             }
             activeEngine = engine
             operation = Operation.CONNECT
             errorMessage = null
             executor.execute {
-                var startOutcome: StartOutcome? = null
+                var startOutcome: DesktopEngineStartOutcome? = null
                 try {
                     val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts)
                     val state = controller.connect(
@@ -121,7 +115,7 @@ class DesktopProxyConnection internal constructor(
                     check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
                         controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
                     ) { "Desktop proxy controller did not reach an active startup state" }
-                    startOutcome = StartOutcome.Started
+                    startOutcome = DesktopEngineStartOutcome.Started
                 } catch (failure: Throwable) {
                     val stopped = runCatching { controller.stop() }
                         .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
@@ -131,7 +125,7 @@ class DesktopProxyConnection internal constructor(
                     } else {
                         errorMessage = "${safeError(failure)} $CLEANUP_RETRY"
                     }
-                    startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete)
+                    startOutcome = DesktopEngineStartOutcome.Failed(cleanupComplete, errorMessage.orEmpty())
                 } finally {
                     operation = null
                     startOutcome?.let { outcome?.complete(it) }
