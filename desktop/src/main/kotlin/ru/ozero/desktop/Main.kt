@@ -138,6 +138,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.editDesktopWarpProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -152,6 +153,7 @@ import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxDesktopEngineRegistry
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+import ru.ozero.enginewarp.WarpEditDraft
 
 private enum class DesktopTab(
     val simpleDockTitle: String?,
@@ -891,6 +893,30 @@ private fun OzeroDesktopApp(
             saveWarpProfiles(warpProfiles.map { slot ->
                 if (slot.id == id) slot.copy(name = safeName) else slot
             })
+        }
+    }
+    val editWarpProfile: (WarpEditDraft) -> Boolean = { draft ->
+        if (warpRegistrationInProgress || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            warpConnectionSnapshot.operationPending
+        ) {
+            warpProfileError = "Отключите WARP перед изменением профиля."
+            false
+        } else {
+            val existing = warpProfiles.firstOrNull { it.id == draft.slotId }
+            val edited = existing?.let { editDesktopWarpProfile(it, draft) }
+            if (edited == null) {
+                warpProfileError = "Проверьте поля профиля WARP и повторите сохранение."
+                false
+            } else {
+                val updatedProfiles = warpProfiles.map { if (it.id == edited.id) edited else it }
+                runCatching { warpProfileStore.save(updatedProfiles) }
+                    .onSuccess {
+                        warpProfiles = updatedProfiles
+                        warpProfileError = null
+                    }
+                    .onFailure { warpProfileError = "Не удалось безопасно сохранить профиль WARP." }
+                    .isSuccess
+            }
         }
     }
     val deleteWarpProfile: (String) -> Unit = { id ->
@@ -1867,6 +1893,7 @@ private fun OzeroDesktopApp(
                                 onCreateCopy = createWarpProfileCopy,
                                 onSelect = saveWarpProfileSelection,
                                 onRename = renameWarpProfile,
+                                onEdit = editWarpProfile,
                                 onDelete = deleteWarpProfile,
                             )
                         } else if (settingsDestination == SettingsDestination.AutoMode) {
