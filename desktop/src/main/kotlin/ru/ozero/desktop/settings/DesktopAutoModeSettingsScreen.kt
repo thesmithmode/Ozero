@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,6 +26,10 @@ import androidx.compose.ui.unit.dp
 fun DesktopAutoModeSettingsScreen(
     priority: List<String>,
     manualEngineId: String?,
+    autoStartAtLogin: Boolean,
+    autoStartUnavailableReason: String?,
+    autoStartError: String?,
+    onAutoStartToggle: (Boolean) -> Unit,
     onMove: (engineId: String, delta: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -33,6 +38,32 @@ fun DesktopAutoModeSettingsScreen(
         contentPadding = PaddingValues(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Запуск при входе в систему",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = autoStartAtLogin,
+                        onCheckedChange = onAutoStartToggle,
+                        enabled = autoStartUnavailableReason == null || autoStartAtLogin,
+                    )
+                }
+                Text(
+                    text = autoStartError ?: autoStartUnavailableReason
+                        ?: "После входа Ozero подключится через выбранный движок.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (autoStartError != null) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (manualEngineId != null) {
             item {
                 Text(
