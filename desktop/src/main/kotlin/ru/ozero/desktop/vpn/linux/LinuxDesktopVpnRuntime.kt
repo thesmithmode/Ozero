@@ -84,6 +84,9 @@ class LinuxDesktopVpnRuntime(
     val engineState: ByeDpiDesktopEngine.State?
         get() = activeEngine?.state()
 
+    val startupCleanupComplete: Boolean
+        get() = activeEngine == null && controller.state == DesktopVpnController.State.STOPPED
+
     fun availableEngines(): List<LinuxDesktopEngineAvailability> = LinuxDesktopEngineRegistry.availableEngines()
 
     /** Call on a worker thread; returns after the helper and loopback SOCKS handshake are ready. */

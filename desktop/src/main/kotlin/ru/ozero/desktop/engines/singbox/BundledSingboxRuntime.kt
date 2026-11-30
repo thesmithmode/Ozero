@@ -11,7 +11,9 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.EnumSet
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
@@ -254,13 +256,33 @@ class SingboxDesktopConnection : AutoCloseable {
     }
 
     fun connect(profile: SingboxDesktopProfile) {
+        scheduleConnect(profile, null)
+    }
+
+    fun connectWithOutcome(profile: SingboxDesktopProfile): CompletableFuture<DesktopEngineStartOutcome> {
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+        scheduleConnect(profile, outcome)
+        return outcome
+    }
+
+    private fun scheduleConnect(
+        profile: SingboxDesktopProfile,
+        outcome: CompletableFuture<DesktopEngineStartOutcome>?,
+    ) {
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 engine != null || runtime != null
-            ) return
+            ) {
+                outcome?.complete(DesktopEngineStartOutcome.Rejected)
+                return
+            }
             operation = Operation.CONNECT
             errorMessage = null
             executor.execute {
+                var startOutcome: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = false,
+                    message = "The sing-box startup result is unknown; cleanup could not be confirmed.",
+                )
                 try {
                     val tunnelConfig = HevSocksTunnelConfig()
                     val routePlan = DesktopRoutePlanFactory.create(
@@ -269,13 +291,17 @@ class SingboxDesktopConnection : AutoCloseable {
                     )
                     val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
                     val activeEngine = bundle.createEngine(profile).also { engine = it }
-                    controller.connect(
+                    val state = controller.connect(
                         engine = activeEngine,
                         configJson = profile.sourceJson,
                         tunnelConfig = tunnelConfig,
                         routePlan = routePlan,
                         privilegedProvider = currentPrivilegedProvider(),
                     )
+                    check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                        controller.state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    ) { "Sing-box did not reach an active startup state" }
+                    startOutcome = DesktopEngineStartOutcome.Started
                 } catch (failure: Throwable) {
                     val stopState = if (controller.state == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
@@ -288,8 +314,13 @@ class SingboxDesktopConnection : AutoCloseable {
                     } else {
                         "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
                     }
+                    startOutcome = DesktopEngineStartOutcome.Failed(
+                        cleanupComplete = cleaned,
+                        message = errorMessage.orEmpty(),
+                    )
                 } finally {
                     operation = null
+                    outcome?.complete(startOutcome)
                 }
             }
         }

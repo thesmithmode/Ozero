@@ -145,12 +145,24 @@ class DesktopWarpConnection : AutoCloseable {
                         }
                     }
                 } catch (failure: Throwable) {
+                    val uncommittedSession = synchronized(lock) {
+                        session.also { session = null }
+                    }
+                    val cleaned = uncommittedSession != null && runCatching { uncommittedSession.close() }.isSuccess
                     synchronized(lock) {
                         peerHandshakeConfirmed = false
-                        activeProfileName = null
-                        errorMessage = safeError(failure)
-                        state = State.FAILED
-                        startupResult.complete(StartupAttemptResult.FailedCleanupComplete)
+                        clearTrafficSample()
+                        if (cleaned) {
+                            activeProfileName = null
+                            errorMessage = safeError(failure)
+                            state = State.STOPPED
+                            startupResult.complete(StartupAttemptResult.FailedCleanupComplete)
+                        } else {
+                            if (uncommittedSession != null) session = uncommittedSession
+                            errorMessage = safeStopError()
+                            state = State.FAILED
+                            startupResult.complete(StartupAttemptResult.FailedCleanupLeasePending)
+                        }
                     }
                 } finally {
                     operation = null
