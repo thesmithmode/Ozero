@@ -53,14 +53,14 @@ internal class UrnetworkDesktopHostAdapter(
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
-            var routesClean = pendingRoutes == null
-            pendingRoutes?.let { lease ->
-                runCatching { lease.close() }
-                    .onSuccess { routesClean = true }
-                    .onFailure(failure::addSuppressed)
+            val routeAndTunCleanup = pendingRoutes?.let { CompositeRouteLease(it, tunLease) } ?: tunLease
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
             }
-            runCatching { tunnel?.close() }.onFailure(failure::addSuppressed)
-            if (routesClean) runCatching { tunLease?.close() }.onFailure(failure::addSuppressed)
             throw failure
         }
     }
@@ -311,5 +311,33 @@ internal class ManagedUrnetworkTunnel(
         } finally {
             cleanup()
         }
+    }
+}
+
+
+internal class UrnetworkStartupCleanupException(
+    cause: Throwable,
+    val pendingCleanup: AutoCloseable,
+) : IOException("URnetwork startup failed and cleanup must be retried", cause)
+
+private class RetryableUrnetworkStartupCleanup(
+    resources: List<AutoCloseable>,
+) : AutoCloseable {
+    private val pending = resources.toMutableList()
+
+    @Synchronized
+    override fun close() {
+        var failure: Throwable? = null
+        val stillPending = mutableListOf<AutoCloseable>()
+        pending.forEach { resource ->
+            runCatching { resource.close() }
+                .onFailure { error ->
+                    stillPending += resource
+                    if (failure == null) failure = error else failure?.addSuppressed(error)
+                }
+        }
+        pending.clear()
+        pending += stillPending
+        failure?.let { throw IOException("URnetwork startup cleanup is still pending", it) }
     }
 }

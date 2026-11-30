@@ -13,10 +13,11 @@ internal class UrnetworkDesktopConnection(
     private val state = AtomicReference(State.STOPPED)
     @Volatile private var session: UrnetworkDesktopSdkSession? = null
     @Volatile private var failureMessage: String? = null
+    @Volatile private var pendingStartupCleanup: AutoCloseable? = null
 
     @Synchronized
     fun connect(termsAccepted: Boolean) {
-        check(session == null) { "URnetwork cleanup must complete before another start" }
+        check(session == null && pendingStartupCleanup == null) { "URnetwork cleanup must complete before another start" }
         check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
             "URnetwork is already starting or connected"
         }
@@ -25,6 +26,7 @@ internal class UrnetworkDesktopConnection(
             session = hostAdapter.start(termsAccepted)
             state.set(State.CONNECTED)
         } catch (failure: Throwable) {
+            pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
             failureMessage = failure.message ?: "URnetwork could not connect"
             state.set(State.FAILED)
             throw failure
@@ -34,14 +36,16 @@ internal class UrnetworkDesktopConnection(
     @Synchronized
     fun disconnect() {
         val active = session
-        if (active == null) {
+        if (active == null && pendingStartupCleanup == null) {
             state.set(State.STOPPED)
             return
         }
         state.set(State.STOPPING)
         try {
-            active.close()
+            active?.close()
             session = null
+            pendingStartupCleanup?.close()
+            pendingStartupCleanup = null
             state.set(State.STOPPED)
         } catch (failure: Throwable) {
             failureMessage = failure.message ?: "URnetwork cleanup failed"
@@ -51,6 +55,8 @@ internal class UrnetworkDesktopConnection(
     }
 
     fun snapshot() = Snapshot(state.get(), failureMessage)
+
+    fun startupCleanupComplete() = pendingStartupCleanup == null
 
     fun exitSignal(): CompletableFuture<Throwable>? = session?.exitSignal()
 

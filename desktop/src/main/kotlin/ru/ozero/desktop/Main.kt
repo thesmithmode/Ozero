@@ -445,7 +445,6 @@ private fun OzeroDesktopApp(
     var autoConnectPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
     var urNetworkSnapshot by remember { mutableStateOf(urNetworkConnection.snapshot()) }
-    var urNetworkError by remember { mutableStateOf<String?>(null) }
     var fptnToken by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.token)
     }
@@ -1798,7 +1797,10 @@ private fun OzeroDesktopApp(
                         DesktopEngineStartOutcome.Started
                     } catch (failure: Throwable) {
                         urNetworkSnapshot = urNetworkConnection.snapshot()
-                        DesktopEngineStartOutcome.Failed(false, failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.")
+                        DesktopEngineStartOutcome.Failed(
+                            urNetworkConnection.startupCleanupComplete(),
+                            failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                        )
                     }
                 }
             }
