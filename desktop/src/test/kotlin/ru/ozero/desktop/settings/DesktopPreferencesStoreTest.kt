@@ -156,6 +156,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+                "singboxSortByName",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )
