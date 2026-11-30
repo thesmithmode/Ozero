@@ -328,6 +328,13 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
         'set_target_properties("${PROJECT_NAME}_static" PROPERTIES POSITION_INDEPENDENT_CODE ON)',
     )
 
+    replace_once(
+        protocol_cmake,
+        "set(protobuf_files protocol/protocol.proto)\\n",
+        'set(Protobuf_IMPORT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/protocol")\\n'
+        'set(protobuf_files "${CMAKE_CURRENT_SOURCE_DIR}/protocol/protocol.proto")\\n',
+    )
+
     base64_cmake = source / "depends/cmake/FetchBase64.cmake"
     replace_once(
         base64_cmake,
