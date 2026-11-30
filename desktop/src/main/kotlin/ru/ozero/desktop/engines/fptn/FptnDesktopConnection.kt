@@ -15,10 +15,13 @@ import java.nio.file.attribute.PosixFilePermission
 import java.util.Comparator
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 class FptnDesktopConnection(
     private val routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
+    private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
 ) : AutoCloseable {
     data class Snapshot(
         val state: DesktopVpnController.State,
@@ -39,6 +42,12 @@ class FptnDesktopConnection(
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-fptn").apply { isDaemon = true }
     }
+    private val tunMonitorExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "ozero-desktop-fptn-tun-monitor").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var tunMonitor: ScheduledFuture<*>? = null
 
     @Volatile
     private var operation: Operation? = null
@@ -85,11 +94,15 @@ class FptnDesktopConnection(
         sni: String,
         completion: FptnStartAttemptCompletion?,
     ) {
+        if (sni.length > MAX_SNI_LENGTH || !sni.matches(SNI_PATTERN)) {
+            if (completion == null) throw IllegalArgumentException("Invalid FPTN SNI domain")
+            completion.failed(cleanupLeaseRetained = false)
+            return
+        }
         val accepted = synchronized(lock) {
             if (closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null) {
                 false
             } else {
-                require(sni.length <= MAX_SNI_LENGTH && sni.matches(SNI_PATTERN)) { "Invalid FPTN SNI domain" }
                 operation = Operation.CONNECT
                 state = DesktopVpnController.State.STARTING
                 errorMessage = null
@@ -101,14 +114,8 @@ class FptnDesktopConnection(
                             runner = active
                             state = DesktopVpnController.State.ACTIVE_UNVERIFIED
                         }
-                        active.process.onExit().thenAccept {
-                            synchronized(lock) {
-                                if (runner === active && state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                                    state = DesktopVpnController.State.FAILED
-                                    errorMessage = CONNECTION_EXITED
-                                }
-                            }
-                        }
+                        watchUnexpectedExit(active)
+                        watchLinuxTun(active)
                         attemptResult = StartAttemptResult.ACTIVE
                     } catch (failure: Throwable) {
                         errorMessage = safeFailure(failure)
@@ -171,6 +178,7 @@ class FptnDesktopConnection(
         val stopped = runCatching { task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS) }.getOrDefault(false)
         if (stopped) {
             executor.shutdown()
+            tunMonitorExecutor.shutdownNow()
         } else {
             synchronized(lock) { closed = false }
         }
@@ -282,6 +290,8 @@ class FptnDesktopConnection(
     }
 
     private fun stopRunner() {
+        tunMonitor?.cancel(false)
+        tunMonitor = null
         val active = runner
         if (active == null) {
             pendingTunLease?.close()
@@ -296,6 +306,65 @@ class FptnDesktopConnection(
         runner = null
         state = DesktopVpnController.State.STOPPED
         errorMessage = null
+    }
+
+    private fun watchUnexpectedExit(active: RunnerSession) {
+        active.process.onExit().whenComplete { exitedProcess, exitFailure ->
+            val exitCode = if (exitFailure == null) runCatching { exitedProcess.exitValue() }.getOrNull() else null
+            scheduleUnexpectedExitCleanup(active, exitCode?.let { "$CONNECTION_EXITED (code $it)" }
+                ?: "$CONNECTION_EXITED (exit status unavailable)")
+        }
+    }
+
+    private fun watchLinuxTun(active: RunnerSession) {
+        if (isWindows()) return
+        tunMonitor?.cancel(false)
+        tunMonitor = tunMonitorExecutor.scheduleWithFixedDelay(
+            {
+                if (isFptnTunLost(
+                        isLinux = true,
+                        currentSession = runner === active,
+                        sessionActive = state == DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                        interfaceExists = runCatching(tunInterfaceExists).getOrDefault(true),
+                    )
+                ) {
+                    scheduleUnexpectedExitCleanup(active, FPTN_TUN_LOST)
+                }
+            },
+            TUN_MONITOR_INITIAL_DELAY_MS,
+            TUN_MONITOR_INTERVAL_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun scheduleUnexpectedExitCleanup(active: RunnerSession, reason: String) {
+        runCatching {
+            executor.execute {
+                val shouldClean = synchronized(lock) {
+                    if (runner !== active ||
+                        state != DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                        operation != null
+                    ) {
+                        false
+                    } else {
+                        operation = Operation.DISCONNECT
+                        state = DesktopVpnController.State.STOPPING
+                        true
+                    }
+                }
+                if (!shouldClean) return@execute
+
+                val cleanup = cleanupFptnRunnerAfterUnexpectedExit(reason) { stopRunner() }
+                if (cleanup.cleanupComplete) {
+                    state = DesktopVpnController.State.STOPPED
+                    errorMessage = cleanup.reason
+                } else {
+                    state = DesktopVpnController.State.FAILED
+                    errorMessage = CLEANUP_FAILED
+                }
+                operation = null
+            }
+        }
     }
 
     private fun readEvent(reader: BufferedReader, process: Process): JSONObject {
@@ -423,7 +492,11 @@ class FptnDesktopConnection(
         private const val ERROR_TUN = 5
         private const val ERROR_INTERNAL = 9
         private const val CONNECTION_EXITED = "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
+        private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
         private const val CLEANUP_FAILED = "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение."
+        private const val TUN_MONITOR_INITIAL_DELAY_MS = 500L
+        private const val TUN_MONITOR_INTERVAL_MS = 500L
+        private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
         private val NO_ROUTE_LEASE = AutoCloseable {}
         private val SNI_PATTERN = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
         private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
@@ -437,6 +510,29 @@ internal fun classifyFptnStartupFailure(
 } else {
     FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP
 }
+
+internal data class FptnUnexpectedExitCleanup(
+    val cleanupComplete: Boolean,
+    val reason: String,
+)
+
+internal fun cleanupFptnRunnerAfterUnexpectedExit(
+    reason: String,
+    cleanup: () -> Unit,
+): FptnUnexpectedExitCleanup = try {
+    cleanup()
+    FptnUnexpectedExitCleanup(cleanupComplete = true, reason = reason)
+} catch (_: Throwable) {
+    FptnUnexpectedExitCleanup(cleanupComplete = false, reason = reason)
+}
+
+internal fun isFptnTunLost(
+    isLinux: Boolean,
+    currentSession: Boolean,
+    sessionActive: Boolean,
+    interfaceExists: Boolean,
+): Boolean = isLinux && currentSession && sessionActive && !interfaceExists
+
 
 internal class FptnStartAttemptCompletion {
     val future: CompletableFuture<FptnDesktopConnection.StartAttemptResult> = CompletableFuture()
