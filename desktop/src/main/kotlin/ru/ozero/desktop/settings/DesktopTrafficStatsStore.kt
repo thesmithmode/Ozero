@@ -108,6 +108,27 @@ internal class DesktopTrafficStatsStore(
     }
 
     @Synchronized
+    fun finishRunningSessions(endedAt: Long = now(), failed: Boolean = false) {
+        require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        val current = ensureLoaded()
+        val before = current.toList()
+        var changed = false
+        current.indices.forEach { index ->
+            val session = current[index]
+            if (session.status == DesktopSessionStatus.RUNNING) {
+                val end = endedAt.coerceAtLeast(session.startedAt)
+                current[index] = session.copy(
+                    endedAt = end,
+                    durationMs = (end - session.startedAt).coerceAtLeast(0L),
+                    status = if (failed) DesktopSessionStatus.FAILED else DesktopSessionStatus.DISCONNECTED,
+                )
+                changed = true
+            }
+        }
+        if (changed) persistOrRestore(current, before)
+    }
+
+    @Synchronized
     fun deleteSession(id: String) {
         val current = ensureLoaded()
         val before = current.toList()

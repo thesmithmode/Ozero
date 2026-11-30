@@ -67,6 +67,36 @@ class DesktopTrafficStatsStoreTest {
     }
 
     @Test
+    fun `shutdown finalizes running sessions with outcome of engine cleanup`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+        store.startSession("WARP", startedAt = 1_000L)
+        store.startSession("MASTERDNS", startedAt = 1_500L)
+
+        store.finishRunningSessions(endedAt = 2_000L, failed = false)
+
+        val completed = DesktopTrafficStatsStore(file).load()
+        assertEquals(setOf(DesktopSessionStatus.DISCONNECTED), completed.map { it.status }.toSet())
+        assertEquals(setOf(1_000L, 500L), completed.map { it.durationMs }.toSet())
+        assertTrue(completed.all { it.endedAt == 2_000L && it.rxBytes == null && it.txBytes == null })
+    }
+
+    @Test
+    fun `shutdown marks sessions failed when an engine cleanup is incomplete`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+        store.startSession("FPTN", startedAt = 1_000L)
+
+        store.finishRunningSessions(endedAt = 2_000L, failed = true)
+
+        val completed = DesktopTrafficStatsStore(file).load().single()
+        assertEquals(DesktopSessionStatus.FAILED, completed.status)
+        assertEquals(1_000L, completed.durationMs)
+        assertEquals(null, completed.rxBytes)
+        assertEquals(null, completed.txBytes)
+    }
+
+    @Test
     fun `rejects symbolic link history without overwriting its target`() {
         val target = directory.resolve("other.json")
         val file = directory.resolve("history.json")
