@@ -204,6 +204,7 @@ class DesktopWarpConnection : AutoCloseable {
     private fun onLinuxSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
         synchronized(lock) {
             if (generation != generationAtStart || state != State.ACTIVE_UNVERIFIED) return
+            clearTrafficSample()
             state = State.FAILED
             errorMessage = if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
