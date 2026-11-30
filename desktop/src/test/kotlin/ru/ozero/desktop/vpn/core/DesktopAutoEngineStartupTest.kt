@@ -99,4 +99,30 @@ class DesktopAutoEngineStartupTest {
         )
         assertEquals(0, secondStarted.get())
     }
+
+    @Test
+    fun `does not try next engine when startup outcome is unavailable`() {
+        val secondStarted = AtomicInteger()
+        val failedStart = CompletableFuture<DesktopEngineStartOutcome>().apply {
+            completeExceptionally(IllegalStateException("startup result unavailable"))
+        }
+        val result = DesktopAutoEngineStartup.start(
+            listOf(
+                DesktopAutoEngineStartup.Attempt("first") { failedStart },
+                DesktopAutoEngineStartup.Attempt("second") {
+                    secondStarted.incrementAndGet()
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+            ),
+        ).get(1, TimeUnit.SECONDS)
+
+        assertEquals(
+            DesktopAutoEngineStartup.Result.Blocked(
+                "first",
+                DesktopEngineStartOutcome.Failed(cleanupComplete = false),
+            ),
+            result,
+        )
+        assertEquals(0, secondStarted.get())
+    }
 }
