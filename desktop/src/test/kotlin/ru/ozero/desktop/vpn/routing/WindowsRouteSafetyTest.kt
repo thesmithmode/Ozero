@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -20,6 +21,28 @@ class WindowsRouteSafetyTest {
         assertFalse(isFullTunnel("10.0.0.0/8"))
         assertFalse(isFullTunnel("0.0.0.0/1"))
         assertFalse(isFullTunnel("::/1"))
+    }
+
+    @Test
+    fun `Windows FPTN route plan accepts only numeric negotiated DNS`() {
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111"),
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+        )
+
+        assertTrue(plan.dnsServers.isNotEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+                dnsServers = listOf("resolver.example"),
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+            )
+        }
     }
 
     private fun isFullTunnel(vararg routes: String): Boolean = WindowsRouteSafety.isFullTunnel(

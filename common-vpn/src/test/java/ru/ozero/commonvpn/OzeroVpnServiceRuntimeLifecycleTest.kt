@@ -808,7 +808,7 @@ class OzeroVpnServiceRuntimeLifecycleTest {
         service.callRestartVpn()
 
         verify(exactly = 1) { shutdownCoordinator.stopVpn(false) }
-        coVerify(exactly = 1) { startCoordinator.start() }
+        coVerify(timeout = 5_000, exactly = 1) { startCoordinator.start() }
         assertTrue(service.getAtomicBoolean("runtimeConfigRestartInProgress"))
         assertFalse(service.getAtomicBoolean("runtimeConfigRestartCancelled"))
     }

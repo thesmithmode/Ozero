@@ -25,8 +25,8 @@ class DesktopLogStore(
 
     @Throws(IOException::class)
     fun append(level: Level, component: String, message: String) {
-        val safeComponent = sanitize(component).take(MAX_COMPONENT_LENGTH).ifBlank { "Desktop" }
-        val safeMessage = sanitize(message).take(MAX_MESSAGE_LENGTH).ifBlank { "(empty)" }
+        val safeComponent = sanitizeForDisplay(component).take(MAX_COMPONENT_LENGTH).ifBlank { "Desktop" }
+        val safeMessage = sanitizeForDisplay(message).take(MAX_MESSAGE_LENGTH).ifBlank { "(empty)" }
         val line = "${TIMESTAMP.format(Instant.now(clock))} ${level.name} [$safeComponent] $safeMessage\n"
             .toByteArray(Charsets.UTF_8)
 
@@ -106,15 +106,6 @@ class DesktopLogStore(
         }
     }
 
-    private fun sanitize(value: String): String = value
-        .replace(CONTROL_CHARACTERS, " ")
-        .replace(USERINFO_URI, "\$1<redacted>@\$2")
-        .replace(PROXY_URI, "<redacted-uri>")
-        .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
-        .replace(BEARER_TOKEN, "Bearer <redacted>")
-        .replace(JWT, "<redacted-token>")
-        .replace(LONG_TOKEN, "<redacted-token>")
-
     enum class Level { INFO, WARN, ERROR }
 
     companion object {
@@ -140,6 +131,15 @@ class DesktopLogStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
+
+        internal fun sanitizeForDisplay(value: String): String = value
+            .replace(CONTROL_CHARACTERS, " ")
+            .replace(USERINFO_URI, "\$1<redacted>@\$2")
+            .replace(PROXY_URI, "<redacted-uri>")
+            .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+            .replace(BEARER_TOKEN, "Bearer <redacted>")
+            .replace(JWT, "<redacted-token>")
+            .replace(LONG_TOKEN, "<redacted-token>")
 
         private fun supportsPosixPermissions(): Boolean =
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix")

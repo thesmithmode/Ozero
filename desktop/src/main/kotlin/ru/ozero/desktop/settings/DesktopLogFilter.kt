@@ -14,10 +14,11 @@ internal object DesktopLogFilter {
     private val linePattern = Regex("^(\\S+)\\s+(INFO|WARN|ERROR)\\s+\\[([^]]+)](?:\\s(.*))?$")
 
     fun parse(line: String): DesktopLogEntry? {
-        val match = linePattern.matchEntire(line) ?: return null
+        val sanitizedLine = DesktopLogStore.sanitizeForDisplay(line)
+        val match = linePattern.matchEntire(sanitizedLine) ?: return null
         val level = runCatching { DesktopLogStore.Level.valueOf(match.groupValues[2]) }.getOrNull() ?: return null
         return DesktopLogEntry(
-            source = line,
+            source = sanitizedLine,
             timestamp = match.groupValues[1],
             level = level,
             component = match.groupValues[3],

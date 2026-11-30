@@ -149,11 +149,6 @@ internal fun DesktopServersScreen(
 
 @Composable
 private fun DesktopServersInfoCard() {
-    val runtimeNote = if (GfVpnDesktopRuntimeSupport.AVAILABLE) {
-        "Этот экран сохраняет выбор сервера, но не запускает подключение."
-    } else {
-        "Desktop runtime gfVPN недоступен: выбор можно сохранить, но он не подключает VPN."
-    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -175,7 +170,7 @@ private fun DesktopServersInfoCard() {
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "$runtimeNote Парный маршрут Entry/Exit на desktop не поддерживается.",
+                text = "${GfVpnDesktopRuntimeSupport.USER_NOTICE} Парный маршрут Entry/Exit на desktop не поддерживается.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
