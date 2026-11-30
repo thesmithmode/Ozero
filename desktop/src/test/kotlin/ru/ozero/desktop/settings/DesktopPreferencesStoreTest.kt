@@ -26,13 +26,21 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "engine_singbox",
             selectedServerId = "server-42",
             autoConnect = true,
+            manualEngineId = DesktopEngineOption.BYEDPI.name,
+            engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
+            operaRegion = "AS",
+            operaSelection = "RANDOM",
+            operaServerAddress = "vpn.example,198.51.100.8:443",
         )
 
         store.save(preferences)
 
         val properties = readProperties(settingsFile)
         assertEquals(
-            setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect"),
+            setOf(
+                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+            ),
             properties.stringPropertyNames(),
         )
         assertEquals(preferences, store.load())
@@ -68,6 +76,30 @@ class DesktopPreferencesStoreTest {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(selectedServerId = "server with whitespace")
         }
+    }
+
+    @Test
+    fun enginePreferencesRequireKnownUniqueDesktopEngineIds() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(manualEngineId = "not-an-engine")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(engineAutoPriority = listOf("WARP", "WARP"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(engineAutoPriority = listOf("UNKNOWN"))
+        }
+    }
+
+    @Test
+    fun malformedEngineOrderFallsBackToAndroidDefaultPriority() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        Files.writeString(settingsFile, "manualEngineId=UNKNOWN\nengineAutoPriority=WARP,WARP\n")
+
+        val loaded = DesktopPreferencesStore(settingsFile).load()
+
+        assertEquals(null, loaded.manualEngineId)
+        assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, loaded.engineAutoPriority)
     }
 
     @Test
@@ -107,6 +139,9 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "new-engine",
             selectedServerId = "new-server",
             autoConnect = true,
+            manualEngineId = DesktopEngineOption.WARP.name,
+            engineAutoPriority = listOf(DesktopEngineOption.BYEDPI.name, DesktopEngineOption.SINGBOX.name),
+            operaServerAddress = "vpn.example,198.51.100.9:8443",
         )
         store.save(previous)
 
@@ -116,7 +151,10 @@ class DesktopPreferencesStoreTest {
         val persistedText = Files.readString(settingsFile)
         assertFalse(persistedText.contains("old.tab"))
         assertEquals(
-            setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect"),
+            setOf(
+                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+            ),
             readProperties(settingsFile).stringPropertyNames(),
         )
         val hasTemporaryFile = Files.list(temporaryDirectory).use { paths ->
