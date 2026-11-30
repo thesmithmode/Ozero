@@ -143,6 +143,116 @@ class DesktopPreferencesStore(
         }
     }
 
+    /**
+     * Exports the non-secret preference allowlist. VPN profiles and credentials are never included.
+     */
+    @Throws(IOException::class)
+    fun exportBackup(path: Path, preferences: DesktopUserPreferences = load()) {
+        val destination = path.toAbsolutePath().normalize()
+        if (destination == settingsFile) {
+            throw IOException("A backup cannot overwrite the live preferences file")
+        }
+
+        val properties = Properties().apply {
+            setProperty(KEY_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
+            preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
+            preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
+            preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
+            preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
+            setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+        }
+        val contents = ByteArrayOutputStream().also {
+            properties.store(it, "Ozero desktop preferences backup; non-secret values only")
+        }.toByteArray()
+        if (contents.size > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences backup exceeds the size limit")
+        }
+
+        val parent = destination.parent ?: throw IOException("Backup file must have a parent directory")
+        Files.createDirectories(parent)
+        val temporaryFile = createPrivateTempFile(parent)
+        try {
+            FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(contents)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            try {
+                Files.move(
+                    temporaryFile,
+                    destination,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                throw IOException("Filesystem does not support atomic backup replacement", unsupported)
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile)
+        }
+    }
+
+    /**
+     * Validates a versioned backup, imports only allowlisted non-secret preferences, and saves them.
+     */
+    @Throws(IOException::class)
+    fun importBackup(path: Path): DesktopUserPreferences {
+        val source = path.toAbsolutePath().normalize()
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Desktop preferences backup is not a regular file")
+        }
+        if (Files.size(source) > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences backup exceeds the size limit")
+        }
+        val bytes = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use {
+            it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
+        }
+        if (bytes.size > MAX_FILE_SIZE_BYTES) {
+            throw IOException("Desktop preferences backup exceeds the size limit")
+        }
+
+        val properties = Properties()
+        try {
+            properties.load(ByteArrayInputStream(bytes))
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Desktop preferences backup is malformed")
+        }
+
+        val allowedKeys = setOf(
+            KEY_BACKUP_SCHEMA_VERSION,
+            KEY_LANGUAGE_TAG,
+            KEY_LAST_TAB_ID,
+            KEY_LAST_ENGINE_ID,
+            KEY_SELECTED_SERVER_ID,
+            KEY_AUTO_CONNECT,
+        )
+        if (properties.stringPropertyNames().any { it !in allowedKeys }) {
+            throw IOException("Desktop preferences backup contains unsupported fields")
+        }
+        if (properties.getProperty(KEY_BACKUP_SCHEMA_VERSION) != BACKUP_SCHEMA_VERSION) {
+            throw IOException("Desktop preferences backup version is unsupported")
+        }
+        val autoConnect = when (properties.getProperty(KEY_AUTO_CONNECT)) {
+            "true" -> true
+            "false" -> false
+            else -> throw IOException("Desktop preferences backup has an invalid auto-connect value")
+        }
+
+        val preferences = try {
+            DesktopUserPreferences(
+                languageTag = properties.getProperty(KEY_LANGUAGE_TAG),
+                lastTabId = properties.getProperty(KEY_LAST_TAB_ID),
+                lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
+                selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
+                autoConnect = autoConnect,
+            )
+        } catch (invalid: IllegalArgumentException) {
+            throw IOException("Desktop preferences backup contains invalid values", invalid)
+        }
+        save(preferences)
+        return preferences
+    }
+
     private fun createPrivateTempFile(parent: Path): Path {
         return if (supportsPosixPermissions()) {
             Files.createTempFile(
@@ -169,6 +279,8 @@ class DesktopPreferencesStore(
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
         private const val KEY_AUTO_CONNECT = "autoConnect"
+        private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
+        private const val BACKUP_SCHEMA_VERSION = "1"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"

@@ -56,6 +56,13 @@ val desktopRuntimeFiles = when {
         "native/masque/windows-x86_64/LICENSE.md",
         "native/masque/windows-x86_64/wintun.dll",
         "native/masque/windows-x86_64/wintun-LICENSE.txt",
+        "native/fptn/windows-x86_64/fptn-desktop-host.exe",
+        "native/fptn/windows-x86_64/fptn_desktop_host.dll",
+        "native/fptn/windows-x86_64/wintun.dll",
+        "native/fptn/windows-x86_64/FPTN-LICENSE.txt",
+        "native/fptn/windows-x86_64/provenance.json",
+        "native/fptn/windows-x86_64/SHA256SUMS",
+        "native/fptn/windows-x86_64/licenses/libtuntap-README.md",
     )
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> listOf(
         "native/linux-x86_64/hev-socks5-tunnel",
@@ -77,6 +84,12 @@ val desktopRuntimeFiles = when {
         "native/opera/linux-x86_64/LICENSE",
         "native/masque/linux-x86_64/usque",
         "native/masque/linux-x86_64/LICENSE.md",
+        "native/fptn/linux-x86_64/fptn-desktop-host",
+        "native/fptn/linux-x86_64/libfptn_desktop_host.so",
+        "native/fptn/linux-x86_64/FPTN-LICENSE.txt",
+        "native/fptn/linux-x86_64/provenance.json",
+        "native/fptn/linux-x86_64/SHA256SUMS",
+        "native/fptn/linux-x86_64/licenses/libtuntap-README.md",
     )
     else -> emptyList()
 }
