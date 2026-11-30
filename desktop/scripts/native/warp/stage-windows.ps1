@@ -16,7 +16,7 @@ try {
     $actualCommit = (git -C (Join-Path $work 'source') rev-parse HEAD).Trim()
     if ($actualCommit -cne $sourceCommit) { throw 'Unexpected AmneziaWG Windows source revision.' }
 
-    $buildScript = Join-Path $work 'source\\build.bat'
+    $buildScript = Join-Path $work 'source\build.bat'
     $buildScriptText = [IO.File]::ReadAllText($buildScript)
     $downloadMarker = 'curl -#fLo %1 %2 || exit /b 1'
     if ([regex]::Matches($buildScriptText, [regex]::Escape($downloadMarker)).Count -ne 1) {
@@ -24,7 +24,7 @@ try {
     }
     $retryDownload = 'curl --retry 5 --retry-all-errors --retry-delay 2 -#fLo %1 %2 || exit /b 1'
     $buildScriptText = $buildScriptText.Replace($downloadMarker, $retryDownload)
-    [IO.File]::WriteAllText($buildScript, $buildScriptText, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($buildScript, $buildScriptText, [System.Text.UTF8Encoding]::new($false))
     $buildScriptSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $buildScript).Hash.ToLowerInvariant()
 
     Push-Location (Join-Path $work 'source')
