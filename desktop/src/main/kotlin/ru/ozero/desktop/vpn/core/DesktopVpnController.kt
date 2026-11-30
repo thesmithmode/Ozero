@@ -151,7 +151,7 @@ class DesktopVpnController(
         var stopFailure: Throwable? = null
         if (session != null) {
             var tunnelStopped = false
-            // Keep routes and their egress guard until the tunnel process has stopped.
+            // Keep the route lease until the tunnel process has stopped to avoid a physical-route window.
             try {
                 session.tunnel.close()
                 tunnelStopped = true
