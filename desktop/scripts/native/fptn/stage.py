@@ -306,6 +306,14 @@ def download_wintun(root: Path) -> tuple[Path, Path]:
 
 
 def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> None:
+    protocol_cmake = source / "src/fptn-protocol-lib/CMakeLists.txt"
+    replace_once(
+        protocol_cmake,
+        'add_library("${PROJECT_NAME}_static" STATIC ${FPTN_CLIENT_PROTOCOL_SOURCES})',
+        'add_library("${PROJECT_NAME}_static" STATIC ${FPTN_CLIENT_PROTOCOL_SOURCES})\n'
+        'set_target_properties("${PROJECT_NAME}_static" PROPERTIES POSITION_INDEPENDENT_CODE ON)',
+    )
+
     base64_cmake = source / "depends/cmake/FetchBase64.cmake"
     replace_once(
         base64_cmake,
