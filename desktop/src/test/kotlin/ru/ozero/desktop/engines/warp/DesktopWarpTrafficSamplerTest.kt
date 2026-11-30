@@ -20,7 +20,7 @@ class DesktopWarpTrafficSamplerTest {
 
         val sample = DesktopWarpTrafficSampler(directory).sample("ozero123456789")
 
-        assertEquals(DesktopWarpTrafficSample(receivedBytes = 4096, sentBytes = 2048), sample)
+        assertEquals(DesktopWarpTrafficSample(receivedBytes = 2048, sentBytes = 4096), sample)
     }
 
     @Test
