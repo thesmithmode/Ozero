@@ -1853,7 +1853,7 @@ private fun OzeroDesktopApp(
                 try {
                     val state = byeDpiRuntime.connect(
                         LinuxDesktopEngineRegistry.BYEDPI_ID,
-                        "{\"socksPort\":0}",
+                        byeDpiSettings.runtimeConfig(),
                         bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                     )
                     if (state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
@@ -1902,11 +1902,14 @@ private fun OzeroDesktopApp(
                                 }.getOrElse {
                                     return@fold failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
                                 }
+                                val byeDpiConfig = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
+                                    return@fold failedBeforeStart("Параметры ByeDPI некорректны.")
+                                }
                                 startByeDpiSingboxChainWithOutcome(
                                     composedProfile,
                                     proxyConnection,
                                     bypassLan,
-                                    byeDpiSettings.runtimeConfig(),
+                                    byeDpiConfig,
                                 )
                             } else {
                                 connection.connectWithOutcome(singboxProfile, chainProfiles, bypassLan)
