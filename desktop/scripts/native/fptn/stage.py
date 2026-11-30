@@ -589,7 +589,7 @@ def build(target: str, output: Path) -> None:
                 "fptn/*:with_gui_client=False",
                 "-c",
                 "tools.cmake.cmaketoolchain:generator="
-                + ("Ninja" if target.startswith("linux") else "Visual Studio 18 2026"),
+                + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),
             ],
             env=env,
         )
@@ -620,7 +620,7 @@ def build(target: str, output: Path) -> None:
         else:
             configure += [
                 "-G",
-                "Visual Studio 18 2026",
+                "Visual Studio 17 2022",
                 "-A",
                 "x64",
                 "-DFETCHCONTENT_SOURCE_DIR_WINTUN=" + str(wintun_root),
