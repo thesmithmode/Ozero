@@ -1,0 +1,390 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.EnumSet
+import java.util.Locale
+import java.util.concurrent.Executors
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
+import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
+import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
+
+class BundledSingboxRuntime private constructor(
+    private val executable: Path,
+    private val runtimeDirectory: Path,
+) : AutoCloseable {
+    fun createEngine(profile: SingboxDesktopProfile): SingboxDesktopProxyEngine {
+        require(profile.socksHost == LOOPBACK_SOCKS_HOST) {
+            "The sing-box profile must listen on 127.0.0.1."
+        }
+        return SingboxDesktopProxyEngine(
+            executable = executable,
+            privateDataDirectory = runtimeDirectory,
+            socksPort = profile.socksPort,
+            socksHost = profile.socksHost,
+        )
+    }
+
+    override fun close() {
+        deleteTree(runtimeDirectory)
+    }
+
+    companion object {
+        private const val LOOPBACK_SOCKS_HOST = "127.0.0.1"
+        private const val MAX_EXECUTABLE_BYTES = 256L * 1024 * 1024
+        private const val MAX_LIBRARY_BYTES = 256L * 1024 * 1024
+
+        fun extract(): BundledSingboxRuntime {
+            val target = runtimeTarget()
+            val directory = createPrivateDirectory()
+            try {
+                val executable = directory.resolve(target.executableName)
+                val library = directory.resolve(target.libraryName)
+                copyResource(target.executableResource, executable, MAX_EXECUTABLE_BYTES)
+                copyResource(target.libraryResource, library, MAX_LIBRARY_BYTES)
+                setPermissions(executable, EXECUTABLE_PERMISSIONS)
+                setPermissions(library, PRIVATE_FILE_PERMISSIONS)
+                return BundledSingboxRuntime(executable, directory)
+            } catch (failure: Throwable) {
+                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+                throw failure
+            }
+        }
+
+        private fun runtimeTarget(): RuntimeTarget {
+            val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+            val architecture = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+            require(architecture in setOf("amd64", "x86_64", "x64")) {
+                "The bundled sing-box runtime is available on x64 only."
+            }
+            return when {
+                os.startsWith("linux") -> RuntimeTarget(
+                    executableResource = "/native/singbox/linux-x86_64/sing-box",
+                    libraryResource = "/native/singbox/linux-x86_64/libcronet.so",
+                    executableName = "sing-box",
+                    libraryName = "libcronet.so",
+                )
+                os.startsWith("windows") -> RuntimeTarget(
+                    executableResource = "/native/singbox/windows-x86_64/sing-box.exe",
+                    libraryResource = "/native/singbox/windows-x86_64/libcronet.dll",
+                    executableName = "sing-box.exe",
+                    libraryName = "libcronet.dll",
+                )
+                else -> throw UnsupportedOperationException(
+                    "The bundled sing-box runtime is available on Windows and Linux x64 only.",
+                )
+            }
+        }
+
+        private fun createPrivateDirectory(): Path = try {
+            Files.createTempDirectory(
+                "ozero-singbox-",
+                PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS),
+            )
+        } catch (_: UnsupportedOperationException) {
+            Files.createTempDirectory("ozero-singbox-")
+        }
+
+        private fun copyResource(resource: String, target: Path, maxBytes: Long) {
+            val input = BundledSingboxRuntime::class.java.getResourceAsStream(resource)
+                ?: throw IOException("A bundled sing-box runtime file is missing.")
+            input.use { source ->
+                Files.createFile(target)
+                setPermissions(target, PRIVATE_FILE_PERMISSIONS)
+                Files.newOutputStream(target).use { destination ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > maxBytes) throw IOException("A bundled sing-box runtime file is too large.")
+                        destination.write(buffer, 0, count)
+                    }
+                    if (total == 0L) throw IOException("A bundled sing-box runtime file is empty.")
+                }
+            }
+        }
+
+        private fun setPermissions(path: Path, permissions: Set<PosixFilePermission>) {
+            try {
+                Files.setPosixFilePermissions(path, permissions)
+            } catch (_: UnsupportedOperationException) {
+            }
+        }
+
+        private fun deleteTree(root: Path) {
+            if (!Files.exists(root)) return
+            Files.walk(root).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+
+        private data class RuntimeTarget(
+            val executableResource: String,
+            val libraryResource: String,
+            val executableName: String,
+            val libraryName: String,
+        )
+
+        private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+        private val PRIVATE_FILE_PERMISSIONS = EnumSet.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+        )
+        private val EXECUTABLE_PERMISSIONS = EnumSet.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+    }
+}
+
+class SingboxDesktopProfile private constructor(
+    val socksHost: String,
+    val socksPort: Int,
+    val upstreamHosts: List<String>,
+    internal val sourceJson: String,
+) {
+    override fun toString(): String = "SingboxDesktopProfile(redacted)"
+
+    companion object {
+        private const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
+
+        fun read(path: Path): SingboxDesktopProfile {
+            val bytes = Files.newInputStream(path).use { input ->
+                val data = input.readNBytes(MAX_PROFILE_BYTES + 1)
+                require(data.size <= MAX_PROFILE_BYTES) { "The sing-box JSON profile is too large." }
+                data
+            }
+            require(bytes.isNotEmpty()) { "The sing-box JSON profile is empty." }
+            val json = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (failure: CharacterCodingException) {
+                throw IllegalArgumentException("The sing-box JSON profile must use UTF-8.", failure)
+            }
+            val inspected = SingboxDesktopConfigInspector.inspect(json)
+            require(inspected.socksHost == "127.0.0.1") {
+                "The sing-box profile must listen on 127.0.0.1."
+            }
+            return SingboxDesktopProfile(
+                socksHost = inspected.socksHost,
+                socksPort = inspected.socksPort,
+                upstreamHosts = inspected.upstreamHosts,
+                sourceJson = json,
+            )
+        }
+    }
+}
+
+class SingboxDesktopConnection : AutoCloseable {
+    private enum class Operation {
+        CONNECT,
+        DISCONNECT,
+    }
+
+    data class Snapshot(
+        val state: DesktopVpnController.State,
+        val operationPending: Boolean,
+        val disconnecting: Boolean,
+        val errorMessage: String?,
+    )
+
+    private val lock = Any()
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ozero-desktop-vpn").apply { isDaemon = false }
+    }
+    private val controller = DesktopVpnController()
+
+    @Volatile
+    private var operation: Operation? = null
+
+    @Volatile
+    private var errorMessage: String? = null
+
+    @Volatile
+    private var runtime: BundledSingboxRuntime? = null
+
+    @Volatile
+    private var engine: SingboxDesktopProxyEngine? = null
+
+    private var closed = false
+
+    fun snapshot(): Snapshot {
+        val controllerState = controller.state
+        val cleanupPending = controllerState == DesktopVpnController.State.STOPPED &&
+            operation != Operation.CONNECT && (engine != null || runtime != null)
+        val currentState = if (cleanupPending) DesktopVpnController.State.FAILED else controllerState
+        val fallbackError = if (currentState == DesktopVpnController.State.FAILED) {
+            "Туннель завершился с ошибкой или очистка не завершена. Нажмите «Отключить», чтобы повторить."
+        } else {
+            null
+        }
+        return Snapshot(
+            state = currentState,
+            operationPending = operation != null,
+            disconnecting = operation == Operation.DISCONNECT,
+            errorMessage = errorMessage ?: fallbackError,
+        )
+    }
+
+    fun connect(profile: SingboxDesktopProfile) {
+        synchronized(lock) {
+            if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
+                engine != null || runtime != null
+            ) return
+            operation = Operation.CONNECT
+            errorMessage = null
+            executor.execute {
+                try {
+                    val tunnelConfig = HevSocksTunnelConfig()
+                    val routePlan = DesktopRoutePlanFactory.create(
+                        tunnelConfig = tunnelConfig,
+                        upstreamHosts = profile.upstreamHosts,
+                    )
+                    val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
+                    val activeEngine = bundle.createEngine(profile).also { engine = it }
+                    controller.connect(
+                        engine = activeEngine,
+                        configJson = profile.sourceJson,
+                        tunnelConfig = tunnelConfig,
+                        routePlan = routePlan,
+                        privilegedProvider = currentPrivilegedProvider(),
+                    )
+                } catch (failure: Throwable) {
+                    val stopState = if (controller.state == DesktopVpnController.State.STOPPED) {
+                        DesktopVpnController.State.STOPPED
+                    } else {
+                        controller.stop()
+                    }
+                    val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
+                    errorMessage = if (cleaned) {
+                        safeConnectError(failure)
+                    } else {
+                        "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
+                    }
+                } finally {
+                    operation = null
+                }
+            }
+        }
+    }
+
+    fun disconnect() {
+        synchronized(lock) {
+            if (closed || operation != null || !hasPendingCleanup()) return
+            operation = Operation.DISCONNECT
+            errorMessage = null
+            executor.execute {
+                try {
+                    val state = controller.stop()
+                    if (state == DesktopVpnController.State.STOPPED) {
+                        if (!closeRuntimeIfIdle()) {
+                            errorMessage = "Не удалось полностью остановить sing-box или удалить его временные файлы. Повторите отключение."
+                        }
+                    } else {
+                        errorMessage = "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                    }
+                } catch (_: Throwable) {
+                    errorMessage = "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                } finally {
+                    operation = null
+                }
+            }
+        }
+    }
+
+    fun stopAndClose(): Boolean {
+        val stopTask = synchronized(lock) {
+            if (closed) return true
+            closed = true
+            executor.submit<Boolean> {
+                operation = Operation.DISCONNECT
+                try {
+                    val state = controller.stop()
+                    if (state != DesktopVpnController.State.STOPPED) {
+                        errorMessage = "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                        return@submit false
+                    }
+                    closeRuntimeIfIdle()
+                } catch (_: Throwable) {
+                    errorMessage = "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                    false
+                } finally {
+                    operation = null
+                }
+            }
+        }
+        val stopped = try {
+            stopTask.get()
+        } catch (_: Exception) {
+            false
+        }
+        if (stopped) {
+            executor.shutdown()
+        } else {
+            synchronized(lock) { closed = false }
+        }
+        return stopped
+    }
+
+    override fun close() {
+        stopAndClose()
+    }
+
+    private fun closeRuntimeIfIdle(): Boolean {
+        if (controller.state != DesktopVpnController.State.STOPPED) return false
+        try {
+            engine?.close()
+            engine = null
+            runtime?.close()
+            runtime = null
+            return true
+        } catch (_: Exception) {
+            errorMessage = "Не удалось полностью остановить sing-box или удалить его временные файлы."
+            return false
+        }
+    }
+
+    private fun hasPendingCleanup(): Boolean = controller.state != DesktopVpnController.State.STOPPED ||
+        engine != null || runtime != null
+
+    private fun currentPrivilegedProvider(): HevPrivilegedProvider = when {
+        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
+            LinuxHevPrivilegedProvider()
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
+            WindowsHevPrivilegedProvider()
+        else -> throw UnsupportedOperationException("The desktop tunnel supports Windows and Linux only.")
+    }
+
+    private fun safeConnectError(failure: Throwable): String = when (failure) {
+        is UnsupportedOperationException -> failure.message
+            ?: "Подключение на этой платформе недоступно."
+        is IllegalArgumentException -> failure.message
+            ?: "Профиль sing-box не поддерживается."
+        else -> when {
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
+                "Подключение не удалось. Запустите Ozero от имени администратора и проверьте профиль."
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
+                "Подключение не удалось. Проверьте права доступа к TUN и профиль sing-box."
+            else -> "Подключение на этой платформе недоступно."
+        }
+    }
+}

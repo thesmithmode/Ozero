@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.io.File
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -88,10 +89,13 @@ class DesktopSingboxProcess(
                 }
 
                 val process = try {
-                    ProcessBuilder(executable.toString(), "run", "-c", config.toString())
-                        .directory(privateDataDirectory.toAbsolutePath().normalize().toFile())
-                        .redirectErrorStream(true)
-                        .start()
+                    configuredProcessBuilder(
+                        privateDataDirectory,
+                        executable.toString(),
+                        "run",
+                        "-c",
+                        config.toString(),
+                    ).start()
                 } catch (error: Exception) {
                     deleteConfig(config)
                     return@synchronized fail("Could not start sing-box (${error.javaClass.simpleName}).")
@@ -205,9 +209,13 @@ class DesktopSingboxProcess(
     }
 
     private fun runCheck(config: Path): CheckResult {
-        val process = ProcessBuilder(executable.toString(), "check", "-c", config.toString())
-            .redirectErrorStream(true)
-            .start()
+        val process = configuredProcessBuilder(
+            config.parent,
+            executable.toString(),
+            "check",
+            "-c",
+            config.toString(),
+        ).start()
         drainWithoutLogging(process)
         if (!process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)) {
             process.destroy()
@@ -227,6 +235,25 @@ class DesktopSingboxProcess(
             isDaemon = true
             start()
         }
+    }
+
+    private fun configuredProcessBuilder(workingDirectory: Path, vararg command: String): ProcessBuilder {
+        val builder = ProcessBuilder(*command)
+            .directory(workingDirectory.toAbsolutePath().normalize().toFile())
+            .redirectErrorStream(true)
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            val libraryDirectory = executable.parent?.toAbsolutePath()?.normalize()?.toString()
+            if (libraryDirectory != null) {
+                val environment = builder.environment()
+                val previous = environment["LD_LIBRARY_PATH"].orEmpty()
+                    .split(File.pathSeparatorChar)
+                    .filter(String::isNotBlank)
+                environment["LD_LIBRARY_PATH"] = (listOf(libraryDirectory) + previous)
+                    .distinct()
+                    .joinToString(File.pathSeparator)
+            }
+        }
+        return builder
     }
 
     private fun deleteConfig(path: Path) {

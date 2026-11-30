@@ -1,0 +1,94 @@
+package ru.ozero.desktop.vpn.routing
+
+import ru.ozero.enginewarp.WarpConfig
+import java.util.UUID
+
+/** Resolves a WARP peer before tunnel activation and builds the route lease for its AllowedIPs. */
+data class DesktopWarpRoutePlan(
+    val interfaceName: String,
+    val config: WarpConfig,
+    val routePlan: RoutePlan,
+)
+
+object DesktopWarpRoutePlanFactory {
+    fun create(config: WarpConfig, linux: Boolean): DesktopWarpRoutePlan {
+        val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
+        val bypassRoutes = UpstreamBypassResolver().resolve(listOf(peerHost))
+        require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
+        val resolvedPeer = bypassRoutes.first().substringBeforeLast('/')
+        val endpointHost = if (resolvedPeer.contains(':')) "[$resolvedPeer]" else resolvedPeer
+        val dnsServers = config.dnsServers.map { RouteInputs.ip(it).literal }.distinct()
+        require(dnsServers.isNotEmpty() && dnsServers.size <= MAX_DNS_SERVERS) {
+            "The WARP profile must contain supported DNS servers."
+        }
+        val resolvedConfig = config.copy(
+            peerEndpoint = "$endpointHost:$peerPort",
+            dnsServers = dnsServers,
+        )
+
+        val addresses = listOfNotNull(
+            config.interfaceAddressV4.takeIf(String::isNotBlank),
+            config.interfaceAddressV6.takeIf(String::isNotBlank),
+        )
+        require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
+        val routes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
+        require(routes.isNotEmpty()) { "The WARP profile has no allowed routes." }
+
+        // Match the 14-character Wintun alias limit enforced by the Windows route backend.
+        val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
+        return DesktopWarpRoutePlan(
+            interfaceName = interfaceName,
+            config = resolvedConfig,
+            routePlan = RoutePlan(
+                interfaceName = interfaceName,
+                addresses = addresses,
+                mtu = config.mtu,
+                fwmark = if (linux) REQUIRED_FWMARK else null,
+                tunnelRoutes = routes,
+                bypassRoutes = bypassRoutes,
+            ),
+        )
+    }
+
+    private fun expandDefaultRoute(value: String): List<String> {
+        val route = RouteInputs.network(value)
+        val prefixLength = route.prefix.substringAfterLast('/').toInt()
+        return when {
+            route.address.family == 4 && prefixLength == 0 ->
+                listOf("0.0.0.0/1", "128.0.0.0/1")
+            route.address.family == 6 && prefixLength == 0 ->
+                listOf("::/1", "8000::/1")
+            else -> listOf(route.prefix)
+        }
+    }
+
+    private fun parseEndpoint(value: String): Pair<String, Int> {
+        require(value.isNotBlank() && value == value.trim()) { "The WARP peer endpoint is invalid." }
+        val host: String
+        val portText: String
+        if (value.startsWith('[')) {
+            val closing = value.indexOf(']')
+            require(closing > 1 && value.getOrNull(closing + 1) == ':') {
+                "The WARP peer endpoint is invalid."
+            }
+            host = value.substring(1, closing)
+            portText = value.substring(closing + 2)
+        } else {
+            val separator = value.lastIndexOf(':')
+            require(separator > 0 && value.indexOf(':') == separator) {
+                "The WARP peer endpoint is invalid."
+            }
+            host = value.substring(0, separator)
+            portText = value.substring(separator + 1)
+        }
+        require(host.isNotBlank() && host.none(Char::isWhitespace)) {
+            "The WARP peer endpoint is invalid."
+        }
+        val port = portText.toIntOrNull()
+        require(port != null && port in 1..65_535) { "The WARP peer endpoint port is invalid." }
+        return host to port
+    }
+
+    private const val REQUIRED_FWMARK = 438
+    private const val MAX_DNS_SERVERS = 8
+}
