@@ -262,9 +262,9 @@ object UrnetworkDesktopAvailability {
                 Diagnostic(
                     code = code,
                     target = target,
-                    message = "${parsed.message} Connection also requires an integrated $runtimeBlocker.",
+                    message = parsed.message,
                     missingAuthenticationFields = parsed.missingAuthenticationFields,
-                    missingRuntimeFields = parsed.missingRuntimeFields + runtimeBlocker,
+                    missingRuntimeFields = parsed.missingRuntimeFields,
                 )
             }
         }
