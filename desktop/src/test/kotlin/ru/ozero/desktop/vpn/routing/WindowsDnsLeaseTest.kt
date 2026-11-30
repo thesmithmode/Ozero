@@ -8,14 +8,17 @@ class WindowsDnsLeaseTest {
     @Test
     fun `install applies negotiated servers and close restores both address families`() {
         val backend = FakeWindowsDnsBackend(
-            WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53")),
+            WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8:0:0:0:0:0:53")),
         )
 
         val lease = WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
 
-        assertEquals(WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")), backend.current)
+        assertEquals(
+            WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700:0:0:0:0:1111")),
+            backend.current,
+        )
         lease.close()
-        assertEquals(WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53")), backend.current)
+        assertEquals(WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8:0:0:0:0:0:53")), backend.current)
     }
 
     @Test
