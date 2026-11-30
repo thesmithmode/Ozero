@@ -2883,11 +2883,25 @@ private fun SettingsDestinationPage(
     destination: SettingsDestination,
     modifier: Modifier = Modifier,
 ) {
+    val message = when (destination) {
+        SettingsDestination.GfVpn ->
+            "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
+                "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
+                "но выбор не запускает VPN."
+        SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
+        SettingsDestination.Urnetwork ->
+            "URnetwork пока недоступен для подключения в desktop: нужен host runtime, который создаёт туннель, " +
+                "проводит через него пакеты и защищает control-plane соединения. Одного SDK недостаточно."
+        else ->
+            "Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия " +
+                "ещё не перенесены в ПК-версию."
+    }
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        InfoCard("Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
+        Text(destination.title, style = MaterialTheme.typography.titleMedium)
+        InfoCard(message)
     }
 }
 
