@@ -599,7 +599,9 @@ private fun OzeroDesktopApp(
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    fptnSnapshot.operationPending ||
+                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED,
                                 state = byeDpiState,
                                 failure = byeDpiFailure,
                                 operationPending = byeDpiOperationPending,
@@ -617,7 +619,9 @@ private fun OzeroDesktopApp(
                                 onConnect = {
                                     if (!connectionSnapshot.operationPending &&
                                         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED
+                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
+                                        !fptnSnapshot.operationPending &&
+                                        fptnSnapshot.state == DesktopVpnController.State.STOPPED
                                     ) {
                                         warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
                                             warpConnection.connect(slot.profile, slot.name)
