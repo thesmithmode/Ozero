@@ -3,17 +3,8 @@ package ru.ozero.desktop.vpn.routing
 import java.math.BigInteger
 import java.net.InetAddress
 
-/** Windows full-tunnel routes require a fail-closed WFP egress guard, which is not available yet. */
+/** Classifies complete IP-family coverage so Windows routing can acquire the WFP egress guard. */
 internal object WindowsRouteSafety {
-    fun requireFailClosedGuardForFullTunnel(plan: RoutePlan) {
-        if (isFullTunnel(plan)) {
-            WindowsRouteConfigurator().recoverOrphanedEgressGuard()
-            throw RouteConfigurationException(
-                "Windows full-tunnel routing is disabled until a fail-closed WFP egress guard is available",
-            )
-        }
-    }
-
     fun isFullTunnel(plan: RoutePlan): Boolean =
         coversAddressFamily(plan.tunnelRoutes, 4) || coversAddressFamily(plan.tunnelRoutes, 6)
 
