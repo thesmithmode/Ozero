@@ -92,8 +92,11 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAboutScreen
+import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
@@ -686,6 +689,29 @@ private fun OzeroDesktopApp(
                             connectionSnapshot = connectionSnapshot,
                             warpSnapshot = warpConnectionSnapshot,
                             warpProfileName = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.name,
+                            appMode = appMode,
+                            manualEngineId = userPreferences.manualEngineId,
+                            engineAutoPriority = userPreferences.engineAutoPriority,
+                            selectedEngineAvailable = when (userPreferences.manualEngineId) {
+                                null -> userPreferences.engineAutoPriority.any { candidate ->
+                                    when (candidate) {
+                                        DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
+                                        DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+                                        DesktopEngineOption.SINGBOX.name -> profile != null
+                                        else -> false
+                                    }
+                                }
+                                DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
+                                DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+                                DesktopEngineOption.SINGBOX.name -> profile != null
+                                else -> false
+                            },
+                            onManualEngineSelect = { engineId ->
+                                val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
+                                runCatching { preferencesStore.save(updatedPreferences) }
+                                    .onSuccess { userPreferences = updatedPreferences }
+                                    .onFailure { profileSaveError = "Не удалось сохранить выбранный движок в настройках ПК." }
+                            },
                             onConnectWarp = {
                                 if (!connectionSnapshot.operationPending &&
                                     connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
@@ -725,13 +751,43 @@ private fun OzeroDesktopApp(
                             otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
-                                if (byeDpiState == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
-                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                ) {
-                                    profile?.let(connection::connect)
-                                } else {
-                                    profileError = "Сначала отключите другой VPN-сеанс."
+                                val engineId = userPreferences.manualEngineId ?: userPreferences.engineAutoPriority
+                                    .firstOrNull { candidate ->
+                                        when (candidate) {
+                                            DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
+                                            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+                                            DesktopEngineOption.SINGBOX.name -> profile != null
+                                            else -> false
+                                        }
+                                    }
+                                when (engineId) {
+                                    DesktopEngineOption.WARP.name -> {
+                                        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !connectionSnapshot.operationPending && !byeDpiOperationPending &&
+                                            byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !warpConnectionSnapshot.operationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
+                                        ) {
+                                            warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
+                                                warpConnection.connect(slot.profile, slot.name)
+                                            } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
+                                        } else {
+                                            warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
+                                    DesktopEngineOption.BYEDPI.name -> connectByeDpi()
+                                    DesktopEngineOption.SINGBOX.name -> {
+                                        if (byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
+                                        ) {
+                                            profile?.let(connection::connect)
+                                                ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
+                                        } else {
+                                            profileError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
+                                    else -> profileError = "Для этого движка на ПК ещё не подключён runtime."
                                 }
                             },
                             onDisconnect = connection::disconnect,
@@ -821,6 +877,26 @@ private fun OzeroDesktopApp(
                                 onSelect = saveWarpProfileSelection,
                                 onRename = renameWarpProfile,
                                 onDelete = deleteWarpProfile,
+                            )
+                        } else if (settingsDestination == SettingsDestination.AutoMode) {
+                            DesktopAutoModeSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                priority = userPreferences.engineAutoPriority,
+                                manualEngineId = userPreferences.manualEngineId,
+                                onMove = { engineId, delta ->
+                                    val current = userPreferences.engineAutoPriority
+                                    val index = current.indexOf(engineId)
+                                    val target = index + delta
+                                    if (index >= 0 && target in current.indices) {
+                                        val reordered = current.toMutableList().apply {
+                                            add(target, removeAt(index))
+                                        }
+                                        val updatedPreferences = userPreferences.copy(engineAutoPriority = reordered)
+                                        runCatching { preferencesStore.save(updatedPreferences) }
+                                            .onSuccess { userPreferences = updatedPreferences }
+                                            .onFailure { profileSaveError = "Не удалось сохранить порядок Auto-режима." }
+                                    }
+                                },
                             )
                         } else if (settingsDestination == SettingsDestination.Logs) {
                             DesktopLogsScreen(
@@ -974,6 +1050,11 @@ private fun HomePage(
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
     warpSnapshot: DesktopWarpConnection.Snapshot,
     warpProfileName: String?,
+    appMode: DesktopAppMode,
+    manualEngineId: String?,
+    engineAutoPriority: List<String>,
+    selectedEngineAvailable: Boolean,
+    onManualEngineSelect: (String?) -> Unit,
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
     onOpenWarpSettings: () -> Unit,
@@ -991,7 +1072,7 @@ private fun HomePage(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
         val powerDiscEnabled = !operationPending && !otherSessionOperationPending &&
-            (otherSessionActive || (profileLoaded && idle) || !idle)
+            (otherSessionActive || (selectedEngineAvailable && idle) || !idle)
         val powerDiscState = if (!otherSessionActive) {
             connectionSnapshot.powerDiscState()
         } else {
@@ -1038,6 +1119,10 @@ private fun HomePage(
                     onConnectWarp = onConnectWarp,
                     onDisconnectWarp = onDisconnectWarp,
                     onOpenWarpSettings = onOpenWarpSettings,
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    onManualEngineSelect = onManualEngineSelect,
                 )
             }
         } else {
@@ -1081,6 +1166,10 @@ private fun HomePage(
                     onConnectWarp = onConnectWarp,
                     onDisconnectWarp = onDisconnectWarp,
                     onOpenWarpSettings = onOpenWarpSettings,
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    onManualEngineSelect = onManualEngineSelect,
                 )
             }
         }
@@ -1252,12 +1341,29 @@ private fun HomeConnectionControls(
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
     onOpenWarpSettings: () -> Unit,
+    appMode: DesktopAppMode,
+    manualEngineId: String?,
+    engineAutoPriority: List<String>,
+    onManualEngineSelect: (String?) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (appMode == DesktopAppMode.EXPERT) {
+            DesktopEngineChipsRow(
+                selectedEngineId = manualEngineId,
+                engineOrder = engineAutoPriority + listOf("OPERA", "TGWSS"),
+                enabledEngineIds = setOf(
+                    DesktopEngineOption.SINGBOX.name,
+                    DesktopEngineOption.WARP.name,
+                    DesktopEngineOption.BYEDPI.name,
+                ),
+                onSelect = onManualEngineSelect,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         OutlinedButton(
             onClick = onImport,
             enabled = importEnabled,

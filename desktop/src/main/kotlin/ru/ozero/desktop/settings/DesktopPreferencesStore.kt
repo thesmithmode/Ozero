@@ -38,6 +38,8 @@ data class DesktopUserPreferences(
     val lastEngineId: String? = null,
     val selectedServerId: String? = null,
     val autoConnect: Boolean = false,
+    val manualEngineId: String? = null,
+    val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -47,6 +49,17 @@ data class DesktopUserPreferences(
         require(lastEngineId == null || isIdentifier(lastEngineId)) { "lastEngineId must be a bounded identifier" }
         require(selectedServerId == null || isIdentifier(selectedServerId)) {
             "selectedServerId must be a bounded identifier"
+        }
+        require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
+            "manualEngineId must match a desktop engine identifier"
+        }
+        require(engineAutoPriority.isNotEmpty() && engineAutoPriority.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size) {
+            "engineAutoPriority must contain a bounded non-empty engine order"
+        }
+        require(engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+            engineAutoPriority.distinct().size == engineAutoPriority.size
+        ) {
+            "engineAutoPriority must contain unique desktop engine identifiers"
         }
     }
 }
@@ -98,6 +111,15 @@ class DesktopPreferencesStore(
             lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf(::isIdentifier),
             selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf(::isIdentifier),
             autoConnect = properties.getProperty(KEY_AUTO_CONNECT) == "true",
+            manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
+                ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
+            engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
+                ?.split(',')
+                ?.takeIf { order ->
+                    order.isNotEmpty() && order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } && order.distinct().size == order.size
+                }
+                ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
         )
     }
 
@@ -113,6 +135,8 @@ class DesktopPreferencesStore(
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+            preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
+            setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -169,6 +193,8 @@ class DesktopPreferencesStore(
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
         private const val KEY_AUTO_CONNECT = "autoConnect"
+        private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+        private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
