@@ -211,7 +211,7 @@ private fun WarpRuntimeCard(
             )
             Text(
                 text = if (runtimeSupport.canConnect) {
-                    "Подключение использует официальный AmneziaWG host runtime для этой платформы. Генерация новых WARP-ключей недоступна. Статус туннеля не подтверждает handshake или доступ в интернет."
+                    "Подключение использует официальный AmneziaWG host runtime. На Linux готовность подтверждается handshake с peer; доступ внешнего трафика проверяется отдельно. Генерация новых WARP-ключей недоступна."
                 } else {
                     "WARP-профили можно импортировать, копировать и просматривать. Для подключения не выполнены системные требования; генерация новых ключей недоступна."
                 },
@@ -433,7 +433,7 @@ private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) 
 private fun DesktopWarpConnection.State.label(): String = when (this) {
     DesktopWarpConnection.State.STOPPED -> "отключён"
     DesktopWarpConnection.State.STARTING -> "запуск"
-    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "туннель запущен, handshake не проверяется"
+    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "туннель запущен, handshake подтверждён; внешний трафик не проверен"
     DesktopWarpConnection.State.STOPPING -> "остановка"
     DesktopWarpConnection.State.FAILED -> "ошибка или требуется очистка"
 }

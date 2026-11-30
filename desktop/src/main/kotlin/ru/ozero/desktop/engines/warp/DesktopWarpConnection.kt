@@ -101,7 +101,7 @@ class DesktopWarpConnection : AutoCloseable {
                             errorMessage = safeStopError()
                         } else {
                             activeProfileName = null
-                            errorMessage = safeError()
+                            errorMessage = safeError(failure)
                         }
                         state = State.FAILED
                     }
@@ -209,6 +209,13 @@ class DesktopWarpConnection : AutoCloseable {
         HostPlatform.WINDOWS ->
             "Подключение WARP не удалось. Запустите Ozero от имени администратора и проверьте профиль."
         HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
+    }
+
+    private fun safeError(failure: Throwable): String = when {
+        currentPlatform() == HostPlatform.LINUX &&
+            failure.message?.contains("peer did not complete a handshake", ignoreCase = true) == true ->
+            "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
+        else -> safeError()
     }
 
     private fun safeStopError(): String = when (currentPlatform()) {
