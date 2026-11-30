@@ -184,6 +184,7 @@ internal object DesktopBackupArchive {
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
             .put("splitTunnelMode", preferences.splitTunnelMode.name)
+            .put("desktopProxyChainEnabled", preferences.desktopProxyChainEnabled)
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
@@ -297,6 +298,7 @@ internal object DesktopBackupArchive {
                 }.getOrDefault(DesktopSplitTunnelMode.ALL),
                 manualEngineId = manualEngineId,
                 engineAutoPriority = engineAutoPriority,
+                desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
                 operaRegion = preferencesJson.optString("operaRegion", "EU"),
                 operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
@@ -630,11 +632,11 @@ internal object DesktopBackupArchive {
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-        "splitTunnelMode",
-        "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+        "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
+        "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName",
     )
-    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "singboxSortByName")
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

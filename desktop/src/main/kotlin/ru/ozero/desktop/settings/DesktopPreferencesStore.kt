@@ -44,6 +44,7 @@ data class DesktopUserPreferences(
     val splitTunnelMode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+    val desktopProxyChainEnabled: Boolean = false,
     val operaRegion: String = "EU",
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
@@ -138,6 +139,7 @@ class DesktopPreferencesStore(
                         order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } && order.distinct().size == order.size
                 }
                 ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+            desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
             operaRegion = properties.getProperty(KEY_OPERA_REGION)?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
             operaSelection = properties.getProperty(KEY_OPERA_SELECTION)
                 ?.takeIf { it in setOf("FIRST", "RANDOM", "FASTEST") } ?: "FASTEST",
@@ -165,6 +167,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_SPLIT_TUNNEL_MODE, preferences.splitTunnelMode.name)
             preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
             setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
+            setProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED, preferences.desktopProxyChainEnabled.toString())
             setProperty(KEY_OPERA_REGION, preferences.operaRegion)
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
@@ -340,6 +343,7 @@ class DesktopPreferencesStore(
         private const val BACKUP_SCHEMA_VERSION = "1"
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
+        private const val KEY_DESKTOP_PROXY_CHAIN_ENABLED = "desktopProxyChainEnabled"
         private const val KEY_OPERA_REGION = "operaRegion"
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"

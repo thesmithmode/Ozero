@@ -31,6 +31,8 @@ fun DesktopAutoModeSettingsScreen(
     autoStartError: String?,
     onAutoStartToggle: (Boolean) -> Unit,
     onMove: (engineId: String, delta: Int) -> Unit,
+    proxyChainEnabled: Boolean,
+    onProxyChainEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -110,6 +112,26 @@ fun DesktopAutoModeSettingsScreen(
                         }
                     }
                 }
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Цепочка ByeDPI → Sing-box",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = proxyChainEnabled, onCheckedChange = onProxyChainEnabledChange)
+                }
+                Text(
+                    text = "При подключении Sing-box сначала запускается ByeDPI, затем Sing-box направляет " +
+                        "proxy-трафик через локальный SOCKS ByeDPI.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
