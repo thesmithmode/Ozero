@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.byedpi
 
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -16,6 +17,12 @@ internal interface ByeDpiManagedProcess {
 internal fun interface ByeDpiProcessLauncher {
     fun start(executable: Path, port: Int, arguments: List<String>): ByeDpiManagedProcess
 }
+
+internal class ByeDpiLaunchException(
+    message: String,
+    cause: Throwable,
+    val pendingProcess: ByeDpiManagedProcess,
+) : IOException(message, cause)
 
 internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
     override fun start(executable: Path, port: Int, arguments: List<String>): ByeDpiManagedProcess {
