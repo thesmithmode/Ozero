@@ -56,6 +56,26 @@ class WarpRouteJournalTest(unittest.TestCase):
         self.assertEqual(persisted, [[operation]])
         self.assertEqual(state["applied"], [operation])
 
+    def test_dns_cleanup_skips_a_tunnel_interface_that_disappeared(self):
+        operation = {"kind": "dns", "servers": ["1.1.1.1"]}
+        plan = {"interfaceName": "ozero123456789"}
+
+        with mock.patch.object(helper.os.path, "exists", return_value=False), \
+             mock.patch.object(helper, "revert_warp_dns") as revert:
+            helper.remove_route_operation(operation, plan)
+
+        revert.assert_not_called()
+
+    def test_dns_cleanup_reverts_settings_while_the_tunnel_interface_exists(self):
+        operation = {"kind": "dns", "servers": ["1.1.1.1"]}
+        plan = {"interfaceName": "ozero123456789"}
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(helper, "revert_warp_dns") as revert:
+            helper.remove_route_operation(operation, plan)
+
+        revert.assert_called_once_with("ozero123456789")
+
 
 class WarpHandshakeTest(unittest.TestCase):
     def test_latest_handshakes_requires_a_valid_peer_key_and_timestamp(self):
