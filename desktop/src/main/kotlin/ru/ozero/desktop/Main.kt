@@ -382,7 +382,11 @@ private fun OzeroDesktopApp(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (selectedTab == DesktopTab.Home) {
                     OzeroDesktopBackground(
-                        state = connectionSnapshot.backdropState(),
+                        state = desktopHomeBackdropState(
+                            connectionSnapshot,
+                            warpConnectionSnapshot,
+                            byeDpiState,
+                        ),
                         content = {},
                     )
                 } else {
@@ -953,6 +957,21 @@ private fun HomeConnectionControls(
 }
 
 private enum class DesktopPowerDiscState { Off, Connecting, Connected }
+
+private fun desktopHomeBackdropState(
+    singbox: SingboxDesktopConnection.Snapshot,
+    warp: DesktopWarpConnection.Snapshot,
+    byeDpi: DesktopVpnController.State,
+): OzeroDesktopBackdropState = when {
+    byeDpi == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+        warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+        singbox.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> OzeroDesktopBackdropState.Connected
+    byeDpi != DesktopVpnController.State.STOPPED ||
+        warp.state != DesktopWarpConnection.State.STOPPED ||
+        singbox.state != DesktopVpnController.State.STOPPED ||
+        singbox.operationPending || warp.operationPending -> OzeroDesktopBackdropState.Connecting
+    else -> OzeroDesktopBackdropState.Off
+}
 
 private fun DesktopWarpConnection.State.toVpnControllerState(): DesktopVpnController.State = when (this) {
     DesktopWarpConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
