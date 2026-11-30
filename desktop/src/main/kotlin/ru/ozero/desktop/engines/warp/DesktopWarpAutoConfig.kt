@@ -198,6 +198,7 @@ internal class DesktopWarpAutoConfig(
         const val CLOUDFLARE_WARP_PEER_PUBKEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
         const val CLOUDFLARE_WARP_PEER_HOST = "engage.cloudflareclient.com"
         const val COOLDOWN_MS = 5 * 60 * 1000L
+        const val DEFAULT_CONCURRENCY = 8
         const val DEFAULT_TOTAL_BUDGET_MS = 90_000L
         const val PER_MIRROR_TIMEOUT_MS = 12_000L
         const val MAX_RESPONSE_BYTES = 512 * 1024

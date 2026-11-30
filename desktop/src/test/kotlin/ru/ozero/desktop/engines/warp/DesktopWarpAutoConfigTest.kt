@@ -150,6 +150,7 @@ class DesktopWarpAutoConfigTest {
 
     @Test
     fun `default mirrors use unique HTTPS endpoints and canonical request body`() {
+        assertEquals(8, DesktopWarpAutoConfig.DEFAULT_CONCURRENCY)
         val uris = DesktopWarpAutoConfig.DEFAULT_MIRRORS.map(::URI)
         assertEquals(DesktopWarpAutoConfig.DEFAULT_MIRRORS.size, uris.distinct().size)
         assertTrue(uris.all { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawQuery == null })
