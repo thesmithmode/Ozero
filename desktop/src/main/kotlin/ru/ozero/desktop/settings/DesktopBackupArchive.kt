@@ -36,6 +36,8 @@ internal data class DesktopBackupData(
     val singboxProfileJson: String? = null,
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
+    val masterDnsConfigToml: String = "",
+    val masterDnsResolvers: List<String> = emptyList(),
 )
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
@@ -159,6 +161,7 @@ internal object DesktopBackupArchive {
         require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
+        val masterDnsConfig = DesktopMasterDnsConfig(data.masterDnsConfigToml, data.masterDnsResolvers)
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
@@ -184,6 +187,9 @@ internal object DesktopBackupArchive {
             MasqueProfile.parse(json)
             JSONObject().put("profileJson", json).put("transport", MasqueTransport.valueOf(data.masqueTransport).name)
         } ?: JSONObject.NULL
+        val masterDns = JSONObject()
+            .put("configToml", masterDnsConfig.configToml)
+            .put("resolvers", JSONArray(masterDnsConfig.resolvers))
         return JSONObject()
             .put("version", FORMAT_VERSION)
             .put("appMode", data.appMode)
@@ -191,6 +197,7 @@ internal object DesktopBackupArchive {
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("masqueProfile", masque)
+            .put("masterDns", masterDns)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -306,6 +313,25 @@ internal object DesktopBackupArchive {
                 else -> throw IOException("Backup MASQUE profile is invalid")
             }
         }
+        val masterDns = if (version == LEGACY_FORMAT_VERSION) {
+            DesktopMasterDnsConfig()
+        } else {
+            val value = root.optJSONObject("masterDns") ?: throw IOException("Backup MasterDNS config is invalid")
+            if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
+                value.opt("configToml") !is String || value.opt("resolvers") !is JSONArray
+            ) throw IOException("Backup MasterDNS config is invalid")
+            val resolversJson = value.getJSONArray("resolvers")
+            val resolvers = (0 until resolversJson.length()).map { index ->
+                val resolver = resolversJson.opt(index)
+                if (resolver !is String) throw IOException("Backup MasterDNS resolver is invalid")
+                resolver
+            }
+            try {
+                DesktopMasterDnsConfig(value.getString("configToml"), resolvers)
+            } catch (_: IllegalArgumentException) {
+                throw IOException("Backup MasterDNS config is invalid")
+            }
+        }
         return DesktopBackupData(
             preferences = preferences,
             warpProfiles = profiles,
@@ -313,6 +339,8 @@ internal object DesktopBackupArchive {
             singboxProfileJson = singboxProfileJson,
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
+            masterDnsConfigToml = masterDns.configToml,
+            masterDnsResolvers = masterDns.resolvers,
         )
     }
 
@@ -359,8 +387,9 @@ internal object DesktopBackupArchive {
     private const val MAX_PLAINTEXT_BYTES = 6_300_000
     private const val MAX_ARCHIVE_BYTES = 6_300_128
     private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
-    private val ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
+    private val ROOT_FIELDS = LEGACY_ROOT_FIELDS + setOf("masqueProfile", "masterDns")
     private val MASQUE_FIELDS = setOf("profileJson", "transport")
+    private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",

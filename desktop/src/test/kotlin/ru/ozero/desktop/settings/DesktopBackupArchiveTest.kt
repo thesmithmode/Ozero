@@ -36,6 +36,8 @@ class DesktopBackupArchiveTest {
             singboxProfileJson = SINGBOX_JSON,
             masqueProfileJson = MASQUE_PROFILE_JSON,
             masqueTransport = "H3",
+            masterDnsConfigToml = MASTER_DNS_TOML,
+            masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
@@ -45,6 +47,7 @@ class DesktopBackupArchiveTest {
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
+        assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masterdns-encryption-secret"))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
@@ -52,6 +55,8 @@ class DesktopBackupArchiveTest {
         assertEquals(data.singboxProfileJson, restored.singboxProfileJson)
         assertEquals(data.masqueProfileJson, restored.masqueProfileJson)
         assertEquals(data.masqueTransport, restored.masqueTransport)
+        assertEquals(data.masterDnsConfigToml, restored.masterDnsConfigToml)
+        assertEquals(data.masterDnsResolvers, restored.masterDnsResolvers)
         assertEquals(
             data.warpProfiles.single().profile.runtimeConfig(),
             restored.warpProfiles.single().profile.runtimeConfig(),
@@ -112,6 +117,7 @@ class DesktopBackupArchiveTest {
         const val PRIVATE_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
         const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
         const val MASQUE_PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+        const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
         const val WARP_CONFIG = """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
