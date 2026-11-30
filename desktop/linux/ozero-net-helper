@@ -1708,6 +1708,15 @@ def apply_warp_dns(interface_name, dns_servers):
     run_resolvectl(["default-route", interface_name, "yes"])
 
 
+def apply_warp_routes(state, plan):
+    for operation in planned_route_operations(plan):
+        if STOP_REQUESTED:
+            raise HelperError("WARP route setup was interrupted")
+        state["applied"].append(operation)
+        write_state(state)
+        add_route_operation(operation, plan)
+
+
 def rollback_warp_routes(state):
     state["phase"] = "stopping"
     write_state(state)
@@ -1898,12 +1907,7 @@ def start_warp_lease(lease_id, uid, gid, request):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
         validate_route_network_state(interface_name)
 
-        for operation in planned_route_operations(plan):
-            if STOP_REQUESTED:
-                raise HelperError("WARP route setup was interrupted")
-            add_route_operation(operation, plan)
-            state["applied"].append(operation)
-            write_state(state)
+        apply_warp_routes(state, plan)
 
         state["dnsApplied"] = True
         write_state(state)
