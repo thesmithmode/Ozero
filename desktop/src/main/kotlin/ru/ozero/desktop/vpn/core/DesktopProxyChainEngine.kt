@@ -98,10 +98,7 @@ class DesktopProxyChainEngine(
                 val outbound = outbounds.opt(index) as? JSONObject
                     ?: throw IllegalArgumentException("sing-box outbound entries must be objects")
                 val type = outbound.optString("type")
-                if (type in DIRECT_TYPES || !outbound.has("server")) continue
-                require(!outbound.has("detour")) {
-                    "sing-box profiles with an existing outbound detour cannot be chained"
-                }
+                if (type in DIRECT_TYPES || !outbound.has("server") || outbound.has("detour")) continue
                 outbound.put("detour", UPSTREAM_TAG)
                 changed++
             }

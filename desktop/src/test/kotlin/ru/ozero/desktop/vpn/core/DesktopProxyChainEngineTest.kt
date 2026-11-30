@@ -24,14 +24,18 @@ class DesktopProxyChainEngineTest {
     }
 
     @Test
-    fun `rejects an outbound with a preexisting detour`() {
-        assertThrows(IllegalArgumentException::class.java) {
+    fun `adds upstream below existing outbound chain`() {
+        val chained = JSONObject(
             DesktopProxyChainEngine.withSocksUpstream(
-                """{"outbounds":[{"type":"vless","server":"proxy.example","detour":"existing"}]}""",
+                """{"outbounds":[{"type":"vless","tag":"first","server":"proxy.example"},{"type":"vless","tag":"last","server":"proxy.example","detour":"first"}]}""",
                 "127.0.0.1",
                 43127,
-            )
-        }
+            ),
+        )
+        val outbounds = chained.getJSONArray("outbounds")
+
+        assertEquals("ozero-chain-upstream", outbounds.getJSONObject(0).getString("detour"))
+        assertEquals("first", outbounds.getJSONObject(1).getString("detour"))
     }
 
     @Test
