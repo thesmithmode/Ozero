@@ -154,16 +154,15 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
     private fun buildYaml(request: HevPrivilegedStartRequest): String = buildString {
         val tunnel = request.tunnel
         append("tunnel:\n")
+        append("  name: ").append(yamlQuote(tunnel.interfaceName)).append('\n')
         append("  mtu: ").append(tunnel.mtu).append('\n')
         append("  ipv4: ").append(yamlQuote(tunnel.ipv4Address)).append('\n')
         tunnel.ipv6Address?.let {
             append("  ipv6: ").append(yamlQuote(it)).append('\n')
         }
-        append("  wintun:\n")
-        append("    interface_name: ").append(yamlQuote(tunnel.interfaceName)).append('\n')
-        append("    ring_capacity: ").append(tunnel.wintunRingCapacityBytes).append('\n')
         append("misc:\n")
         append("  task-stack-size: 81920\n")
+        append("  wintun-ring-capacity: ").append(tunnel.wintunRingCapacityBytes).append('\n')
         append("socks5:\n")
         append("  address: ").append(yamlQuote(request.proxyEndpoint.host)).append('\n')
         append("  port: ").append(request.proxyEndpoint.port).append('\n')
