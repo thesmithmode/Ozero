@@ -93,11 +93,17 @@ def run(command, *, check=True):
     return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
-def wait_for_interface(process, executable):
+def wait_for_interface(process, executable, process_log):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError("HEV exited before creating its TUN interface")
+            process_log.flush()
+            process_log.seek(max(0, process_log.tell() - 8192))
+            output = process_log.read().decode("utf-8", errors="replace").strip()
+            details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+            raise RuntimeError(
+                f"HEV exited with code {process.returncode} before creating its TUN interface.{details}"
+            )
         if os.name == "nt":
             result = run(
                 [
@@ -181,6 +187,7 @@ def main():
     socks = UpstreamServer(("127.0.0.1", 0), http_server.server_address)
     threading.Thread(target=socks.serve_forever, daemon=True).start()
     process = None
+    process_log = tempfile.TemporaryFile(mode="w+b")
     route_installed = False
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-hev-smoke-") as directory:
@@ -223,11 +230,11 @@ def main():
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=process_log,
+                stderr=subprocess.STDOUT,
                 cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
             )
-            wait_for_interface(process, args.ip)
+            wait_for_interface(process, args.ip, process_log)
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_route(args.ip)
@@ -249,6 +256,7 @@ def main():
         socks.server_close()
         http_server.shutdown()
         http_server.server_close()
+        process_log.close()
     print("Real HEV TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 
