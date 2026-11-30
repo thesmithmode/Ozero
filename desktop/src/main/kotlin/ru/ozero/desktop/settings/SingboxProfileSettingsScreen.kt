@@ -58,6 +58,8 @@ internal fun SingboxProfileSettingsScreen(
     onDisableInsecureTls: (String) -> Unit = {},
     onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
     selectedSubscriptionProfileId: String? = null,
+    sortSubscriptionProfilesByName: Boolean = false,
+    onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
@@ -119,6 +121,8 @@ internal fun SingboxProfileSettingsScreen(
             error = subscriptionError,
             enabled = canImport && refreshingSubscriptionId == null && subscriptionStoreAvailable,
             selectedProfileId = selectedSubscriptionProfileId,
+            sortProfilesByName = sortSubscriptionProfilesByName,
+            onSortProfilesByName = onSubscriptionProfileSortChanged,
             onAdd = onAddSubscription,
             onEdit = onEditSubscription,
             onRefresh = onRefreshSubscription,
@@ -140,6 +144,8 @@ private fun DesktopSubscriptionsSection(
     error: String?,
     enabled: Boolean,
     selectedProfileId: String?,
+    sortProfilesByName: Boolean,
+    onSortProfilesByName: (Boolean) -> Unit,
     onAdd: (String, String) -> Unit,
     onEdit: (String, String, String) -> Unit,
     onRefresh: (String) -> Unit,
@@ -198,6 +204,19 @@ private fun DesktopSubscriptionsSection(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
             ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
+        }
+        if (subscriptions.any { it.profiles.isNotEmpty() }) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Сортировать серверы по имени", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = sortProfilesByName,
+                    onCheckedChange = onSortProfilesByName,
+                    enabled = enabled,
+                )
+            }
         }
         if (editingId != null) {
             TextButton(
@@ -307,7 +326,7 @@ private fun DesktopSubscriptionsSection(
                             enabled = enabled,
                         )
                     }
-                    group.profiles.forEach { profile ->
+                    sortDesktopSubscriptionProfiles(group.profiles, sortProfilesByName).forEach { profile ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

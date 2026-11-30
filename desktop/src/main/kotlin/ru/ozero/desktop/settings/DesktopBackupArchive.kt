@@ -181,6 +181,7 @@ internal object DesktopBackupArchive {
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
+            .put("singboxSortByName", preferences.singboxSortByName)
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -250,7 +251,9 @@ internal object DesktopBackupArchive {
         }
         for (key in preferencesJson.keys()) {
             val value = preferencesJson.opt(key)
-            if ((key == "autoConnect" && value !is Boolean) || (key != "autoConnect" && value !is String)) {
+            if ((key in BOOLEAN_PREFERENCE_FIELDS && value !is Boolean) ||
+                (key !in BOOLEAN_PREFERENCE_FIELDS && value !is String)
+            ) {
                 throw IOException("Backup preferences are invalid")
             }
         }
@@ -271,6 +274,7 @@ internal object DesktopBackupArchive {
                 operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
                     .takeIf { preferencesJson.has("operaServerAddress") },
+                singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -600,7 +604,9 @@ internal object DesktopBackupArchive {
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
         "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+        "singboxSortByName",
     )
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "singboxSortByName")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

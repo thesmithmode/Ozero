@@ -430,6 +430,15 @@ private fun OzeroDesktopApp(
             }
         }
     }
+    val setSubscriptionProfileSortByName: (Boolean) -> Unit = { enabled ->
+        val updatedPreferences = userPreferences.copy(singboxSortByName = enabled)
+        runCatching { preferencesStore.save(updatedPreferences) }
+            .onSuccess {
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            }
+            .onFailure { profileSaveError = "Не удалось сохранить порядок серверов sing-box." }
+    }
     val refreshSubscription: (String, Boolean?) -> Unit = refresh@{ id, allowInsecureTls ->
         if (refreshingSubscriptionId != null) return@refresh
         val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
@@ -1583,6 +1592,8 @@ private fun OzeroDesktopApp(
                                 onDisableInsecureTls = disableInsecureTls,
                                 onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
                                 selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+                                onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
                                 onSelectSubscriptionProfile = selectSubscriptionProfile,
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
