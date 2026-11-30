@@ -69,7 +69,23 @@ class FptnDesktopConnection(
         sni: String,
     ): CompletableFuture<DesktopEngineStartOutcome> {
         val completion = FptnStartAttemptCompletion()
-        scheduleConnect(token, server, sni, completion)
+        try {
+            scheduleConnect(token, server, sni, completion)
+        } catch (failure: Throwable) {
+            val cleanupComplete = synchronized(lock) {
+                if (runner == null && pendingTunLease == null) {
+                    operation = null
+                    state = DesktopVpnController.State.STOPPED
+                    errorMessage = safeFailure(failure)
+                    true
+                } else {
+                    false
+                }
+            }
+            completion.complete(
+                DesktopEngineStartOutcome.Failed(cleanupComplete, errorMessage.orEmpty()),
+            )
+        }
         return completion.future
     }
 
