@@ -169,7 +169,7 @@ internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoC
                 lease.close()
             } catch (error: Throwable) {
                 cleanupFailure = error
-                failure.addSuppressed(error)
+                if (error !== failure) failure.addSuppressed(error)
             }
         } finally {
             if (wasInterrupted) Thread.currentThread().interrupt()
