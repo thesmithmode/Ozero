@@ -338,34 +338,92 @@ def publish_staged_directory(staged: Path, destination: Path) -> None:
         shutil.rmtree(backup)
 
 
-SDK_MODULE_PATH_COMPATIBILITY_PATCH = """require (
-	github.com/urnetwork/glog/v2026 v2026.0.0
-	github.com/urnetwork/quic-go/v2026 v2026.0.0
-)
-
-replace (
-	github.com/urnetwork/glog/v2026 => ../../glog
-	github.com/urnetwork/quic-go/v2026 => ../../quic-go
-)
+SDK_CANONICAL_MODULE_PATHS = {
+    "github.com/urnetwork/glog": "github.com/urnetwork/glog/v2026",
+    "github.com/urnetwork/quic-go": "github.com/urnetwork/quic-go/v2026",
+}
+SDK_CANONICAL_MODULE_VERSION = "v2026.0.0"
+SDK_MODULE_PATH_COMPATIBILITY_PATCH = """canonical modules: github.com/urnetwork/glog/v2026, github.com/urnetwork/quic-go/v2026
+canonical version: v2026.0.0
+module files: sdk/go.mod, sdk/cgo/go.mod, connect/go.mod
+source trees: sdk, connect
 """
 
 
-def apply_sdk_module_path_compatibility_patch(go_mod_path: Path) -> str:
-    contents = go_mod_path.read_text(encoding="utf-8")
-    patch_hash = hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest()
-    if SDK_MODULE_PATH_COMPATIBILITY_PATCH not in contents:
-        module_paths = (
-            "github.com/urnetwork/glog/v2026",
-            "github.com/urnetwork/quic-go/v2026",
+def canonicalize_urnetwork_module_paths(contents: str, *, go_mod: bool) -> str:
+    """Rewrite the old SDK paths to match the pinned modules' /v2026 module paths."""
+    for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items():
+        contents = re.sub(
+            re.escape(old_path) + r"(?!/v2026)",
+            canonical_path,
+            contents,
         )
-        if any(module_path in contents for module_path in module_paths):
-            fail("Pinned URnetwork SDK module path overrides are incomplete")
-        go_mod_path.write_text(
-            contents.rstrip() + "\n\n" + SDK_MODULE_PATH_COMPATIBILITY_PATCH,
-            encoding="utf-8",
-            newline="\n",
+        if go_mod:
+            contents = re.sub(
+                rf"(?m)^([ \t]*){re.escape(canonical_path)}[ \t]+v0\.0\.0([ \t]*(?://.*)?)$",
+                rf"\g<1>{canonical_path} {SDK_CANONICAL_MODULE_VERSION}\g<2>",
+                contents,
+            )
+    return contents
+
+
+def apply_sdk_module_path_compatibility_patch(sources: dict[str, Path], lock: dict) -> str:
+    """Normalize pinned SDK/connect sources to one canonical path per fork."""
+    expected_lock = {
+        "canonicalVersion": SDK_CANONICAL_MODULE_VERSION,
+        "modules": {
+            old_path: {"canonicalPath": canonical_path, "source": old_path.rsplit("/", 1)[-1]}
+            for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items()
+        },
+    }
+    configured_lock = lock.get("upstream", {}).get("modulePathCompatibility")
+    if configured_lock != expected_lock:
+        fail("URnetwork module path compatibility lock does not match the pinned fork modules")
+    module_files = {
+        sources["sdk"] / "go.mod": {"glog": "../glog", "quic-go": "../quic-go"},
+        sources["sdk"] / "cgo/go.mod": {"glog": "../../glog", "quic-go": "../../quic-go"},
+        sources["connect"] / "go.mod": {"glog": "../glog", "quic-go": "../quic-go"},
+    }
+    for go_mod_path, relative_replacements in module_files.items():
+        if not go_mod_path.is_file():
+            fail(f"Pinned URnetwork source is missing {go_mod_path.name}")
+        contents = canonicalize_urnetwork_module_paths(
+            go_mod_path.read_text(encoding="utf-8"), go_mod=True
         )
-    return patch_hash
+        for old_path, canonical_path in SDK_CANONICAL_MODULE_PATHS.items():
+            if f"{canonical_path} {SDK_CANONICAL_MODULE_VERSION}" not in contents:
+                fail(f"Pinned URnetwork module file is missing canonical requirement {canonical_path}")
+            dependency = "glog" if old_path.endswith("/glog") else "quic-go"
+            relative_path = relative_replacements[dependency]
+            if f"replace {canonical_path} => {relative_path}" not in contents:
+                fail(f"Pinned URnetwork module file has an unexpected replacement for {canonical_path}")
+            if re.search(re.escape(old_path) + r"(?!/v2026)", contents):
+                fail(f"Pinned URnetwork module file contains a non-canonical path for {old_path}")
+        go_mod_path.write_text(contents, encoding="utf-8", newline="\n")
+
+    source_roots = (sources["sdk"], sources["connect"])
+    for source_root in source_roots:
+        nested_modules = {
+            module_file.parent
+            for module_file in source_root.rglob("go.mod")
+            if module_file.parent != source_root
+            and not (source_root.name == "sdk" and module_file.parent == source_root / "cgo")
+        }
+        for source_path in source_root.rglob("*.go"):
+            if any(source_path.is_relative_to(module_root) for module_root in nested_modules):
+                continue
+            original = source_path.read_text(encoding="utf-8")
+            normalized = canonicalize_urnetwork_module_paths(original, go_mod=False)
+            if normalized != original:
+                source_path.write_text(normalized, encoding="utf-8", newline="\n")
+            for old_path in SDK_CANONICAL_MODULE_PATHS:
+                if re.search(re.escape(old_path) + r"(?!/v2026)", normalized):
+                    fail(f"Pinned URnetwork source retains a non-canonical import for {old_path}")
+
+    patch_description = SDK_MODULE_PATH_COMPATIBILITY_PATCH + json.dumps(
+        configured_lock, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(patch_description.encode("utf-8")).hexdigest()
 
 
 def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
@@ -387,7 +445,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
 
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
-    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -414,6 +472,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
     return output, {
         "go": {"version": tools["go"]["version"], **go_pin},
         "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
+        "modulePathCompatibilitySha256": module_path_patch_sha256,
     }
 
 
@@ -436,7 +495,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
 
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
-    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(sources, lock)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -484,6 +543,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
             "url": llvm_pin["url"],
             "sha256": llvm_pin["sha256"],
         },
+        "modulePathCompatibilitySha256": module_path_patch_sha256,
     }
 
 
@@ -542,9 +602,10 @@ def main() -> int:
         source_lock_root = sources["build-source-lock"]
         source_lock_modules = source_lock_root / ".gitmodules"
         source_files = {
-            "cgoVersionedModulePathCompatibilityPatchSha256": hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest(),
+            "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
+            "sdkGoModSha256": sha256_file(sdk_root / "go.mod"),
             "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
             "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
             "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),

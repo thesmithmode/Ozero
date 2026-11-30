@@ -20,6 +20,15 @@ manifest. The Linux build uses the pinned Go and Zig releases. The Windows
 build invokes the pinned official `urnetwork/windows/build-sdk.ps1` script with
 the pinned Go and UCRT llvm-mingw releases.
 
+The pinned `glog` and `quic-go` forks declare the canonical Go module paths
+`github.com/urnetwork/glog/v2026` and `github.com/urnetwork/quic-go/v2026`.
+The pinned SDK and `connect` source revisions still use their unsuffixed paths,
+which would make Go load the same local checkout as two modules. Staging
+rewrites those imports and the three locked `go.mod` files to the canonical
+`/v2026` paths and the immutable `v2026.0.0` local replacement version. The
+source lock validates the exact replacement directories; no dependency is
+resolved from a floating version.
+
 `stage.py` uses only the Python standard library, runs on the matching x64 CI
 runner, verifies toolchain archive SHA-256 values before extraction, checks the
 resulting binary format/architecture, and writes outputs atomically into the

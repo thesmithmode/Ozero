@@ -9,6 +9,19 @@
       "licenseTextsPath": "licenses/texts",
       "cgoModulePath": "cgo"
     },
+    "modulePathCompatibility": {
+      "canonicalVersion": "v2026.0.0",
+      "modules": {
+        "github.com/urnetwork/glog": {
+          "canonicalPath": "github.com/urnetwork/glog/v2026",
+          "source": "glog"
+        },
+        "github.com/urnetwork/quic-go": {
+          "canonicalPath": "github.com/urnetwork/quic-go/v2026",
+          "source": "quic-go"
+        }
+      }
+    },
     "buildSourceLock": {
       "repository": "urnetwork/build",
       "commit": "fdcdc5a0ab8fda36acdb6a7861e50d0e6a338945",
