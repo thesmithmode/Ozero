@@ -65,3 +65,9 @@ License: https://github.com/amnezia-vpn/amneziawg-windows-client/blob/800416d673
 The x64 tunnel service uses Wintun 0.14.1, fetched and SHA-256 checked by the pinned upstream build script.
 Wintun archive SHA-256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
 Wintun license notice: included as WINTUN-LICENSE.txt; source/archive: https://www.wintun.net/builds/wintun-0.14.1.zip
+
+FPTN desktop host runtime
+Upstream source commit: 9c095428522e4b763cc1e5beeaa692079ae5f2b6
+Source: https://github.com/fptn-project/fptn/tree/9c095428522e4b763cc1e5beeaa692079ae5f2b6
+License: MIT; bundled at native/fptn/<target>/FPTN-LICENSE.txt
+Dependency source revisions and licenses: desktop/scripts/native/fptn/pins.json and native/fptn/<target>/licenses/
