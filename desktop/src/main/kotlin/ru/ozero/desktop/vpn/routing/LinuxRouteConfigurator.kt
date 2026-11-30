@@ -25,23 +25,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
 
         val leaseId = UUID.randomUUID().toString()
         val helper = NetHelperRunner()
-        try {
-            helper.start(leaseId, plan.toHelperJson())
-            return LinuxRouteLease(leaseId, helper)
-        } catch (failure: Throwable) {
-            // The privileged start may have changed routes before interruption; let stop() run before restoring it.
-            val wasInterrupted = Thread.interrupted()
-            try {
-                runCatching { helper.stop(leaseId) }.onFailure(failure::addSuppressed)
-            } finally {
-                if (wasInterrupted) Thread.currentThread().interrupt()
-            }
-            if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
-            throw RouteConfigurationException(
-                "Linux route helper could not activate the lease; partial state was asked to roll back",
-                failure,
-            )
-        }
+        return activateLinuxRouteLease(
+            start = { helper.start(leaseId, plan.toHelperJson()) },
+            stop = { helper.stop(leaseId) },
+        )
     }
 
     private fun RoutePlan.toHelperJson(): String = buildString {
@@ -75,20 +62,6 @@ class LinuxRouteConfigurator : RouteConfigurator {
             }
         }
         append('"')
-    }
-
-    private class LinuxRouteLease(
-        private val leaseId: String,
-        private val helper: NetHelperRunner,
-    ) : AutoCloseable {
-        private var closed = false
-
-        @Synchronized
-        override fun close() {
-            if (closed) return
-            helper.stop(leaseId)
-            closed = true
-        }
     }
 
     private class NetHelperRunner {
@@ -171,5 +144,47 @@ class LinuxRouteConfigurator : RouteConfigurator {
 
     private companion object {
         const val REQUIRED_FWMARK = 438
+    }
+}
+
+internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoCloseable {
+    val lease = object : AutoCloseable {
+        private var closed = false
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            stop()
+            closed = true
+        }
+    }
+    try {
+        start()
+        return lease
+    } catch (failure: Throwable) {
+        val wasInterrupted = Thread.interrupted()
+        var cleanupFailure: Throwable? = null
+        try {
+            try {
+                lease.close()
+            } catch (error: Throwable) {
+                cleanupFailure = error
+                if (error !== failure) failure.addSuppressed(error)
+            }
+        } finally {
+            if (wasInterrupted) Thread.currentThread().interrupt()
+        }
+        if (cleanupFailure != null) {
+            throw RouteConfigurationException(
+                "Linux route activation failed and cleanup is incomplete; retry is required",
+                failure,
+                lease,
+            )
+        }
+        if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
+        throw RouteConfigurationException(
+            "Linux route helper could not activate the lease; partial state was rolled back",
+            failure,
+        )
     }
 }
