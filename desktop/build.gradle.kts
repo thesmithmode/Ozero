@@ -11,25 +11,8 @@ kotlin {
     sourceSets {
         main {
             kotlin.srcDir("../shared-warp-settings/src/main/kotlin")
-            kotlin.srcDir("../singbox-fmt/src/main/java")
-            kotlin.srcDir("../singbox-config/src/main/java")
-            kotlin.srcDir("../singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser")
         }
     }
-}
-
-// The shared sing-box config/format/parser sources are plain Kotlin. Pull in only their
-// small engine-core model dependencies; the Android services and Room implementation stay
-// outside the desktop source set.
-tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
-    source(
-        files(
-            "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
-            "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
-            "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
-            "../engines-core/src/main/java/ru/ozero/enginescore/settings/HostsMode.kt",
-        ),
-    )
 }
 
 dependencies {
@@ -39,12 +22,9 @@ dependencies {
     implementation(libs.json)
     implementation(libs.brotli.dec)
     implementation(libs.okhttp.core)
-    implementation(libs.kryo)
-    implementation(libs.snakeyaml)
     implementation("net.java.dev.jna:jna:5.17.0")
 
     testImplementation(libs.bundles.junit5)
-    testImplementation(libs.okhttp.mockwebserver)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 

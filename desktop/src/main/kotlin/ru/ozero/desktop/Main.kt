@@ -510,6 +510,14 @@ private fun OzeroDesktopApp(
                 .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
         }
     }
+    val disableInsecureTls: (String) -> Unit = { id ->
+        val updatedGroups = subscriptionGroups.map {
+            if (it.id == id) it.copy(allowInsecureTls = false) else it
+        }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось включить проверку TLS." }
+    }
     val toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit = { id, enabled ->
         val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
         runCatching { subscriptionStore.save(updatedGroups) }
@@ -1072,6 +1080,7 @@ private fun OzeroDesktopApp(
                                 onRemoveSubscription = removeSubscription,
                                 onMoveSubscription = moveSubscription,
                                 onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+                                onDisableInsecureTls = disableInsecureTls,
                                 onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
                                 selectedSubscriptionProfileId = selectedSubscriptionProfileId,
                                 onSelectSubscriptionProfile = selectSubscriptionProfile,
