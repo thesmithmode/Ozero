@@ -36,9 +36,20 @@ class DesktopSingleSessionGateTest {
         val gate = DesktopSingleSessionGate()
         val lease = assertNotNull(gate.acquire("FPTN"))
 
-        assertFalse(gate.releaseIfIdle(sessionsIdle = false))
+        assertFalse(gate.releaseIfIdle(lease, sessionsIdle = false))
         assertEquals(lease, gate.owner())
-        assertTrue(gate.releaseIfIdle(sessionsIdle = true))
+        assertTrue(gate.releaseIfIdle(lease, sessionsIdle = true))
         assertNull(gate.owner())
+    }
+
+    @Test
+    fun staleIdleObservationCannotReleaseANewerLease() {
+        val gate = DesktopSingleSessionGate()
+        val oldLease = assertNotNull(gate.acquire("WARP"))
+        assertTrue(gate.release(oldLease))
+        val currentLease = assertNotNull(gate.acquire("FPTN"))
+
+        assertFalse(gate.releaseIfIdle(oldLease, sessionsIdle = true))
+        assertEquals(currentLease, gate.owner())
     }
 }

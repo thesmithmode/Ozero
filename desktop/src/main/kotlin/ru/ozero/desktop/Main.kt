@@ -1152,6 +1152,7 @@ private fun OzeroDesktopApp(
 
     LaunchedEffect(connection) {
         while (isActive) {
+            val sessionLeaseBeforeSnapshot = singleSessionGate.owner()
             val nextConnectionSnapshot = connection.snapshot()
             val nextWarpConnectionSnapshot = warpConnection.snapshot()
             val nextProxyConnectionSnapshot = proxyConnection.snapshot()
@@ -1281,7 +1282,8 @@ private fun OzeroDesktopApp(
             val nextFptnSnapshot = fptnConnection.snapshot()
             fptnSnapshot = nextFptnSnapshot
             singleSessionGate.releaseIfIdle(
-                nextConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                lease = sessionLeaseBeforeSnapshot,
+                sessionsIdle = nextConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                     !nextConnectionSnapshot.operationPending &&
                     nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
                     !nextWarpConnectionSnapshot.operationPending &&
