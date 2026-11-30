@@ -45,12 +45,15 @@ class DesktopProxyEngineFactoryTest {
     }
 
     @Test
-    fun `engines without desktop runtimes remain visible but cannot be selected or auto-started`() {
+    fun `engines without safe desktop lifecycles remain visible but cannot be selected or auto-started`() {
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.URNETWORK })
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.GFVPN })
+        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
         assertFalse(DesktopEngineOption.URNETWORK.name in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse(DesktopEngineOption.GFVPN.name in DESKTOP_SELECTABLE_ENGINE_IDS)
+        assertFalse(DesktopEngineOption.TGWSS.name in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse(DesktopEngineOption.URNETWORK.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
         assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+        assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
     }
 }

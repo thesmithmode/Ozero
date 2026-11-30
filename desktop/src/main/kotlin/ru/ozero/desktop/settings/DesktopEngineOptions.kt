@@ -30,6 +30,7 @@ val DESKTOP_SELECTABLE_ENGINE_IDS =
 val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
     DesktopEngineOption.URNETWORK.name,
     DesktopEngineOption.GFVPN.name,
+    DesktopEngineOption.TGWSS.name,
 )
 
 const val DESKTOP_TGWSS_RELEASE_GATE =
