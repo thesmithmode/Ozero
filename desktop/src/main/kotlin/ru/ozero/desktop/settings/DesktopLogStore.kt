@@ -25,8 +25,8 @@ class DesktopLogStore(
 
     @Throws(IOException::class)
     fun append(level: Level, component: String, message: String) {
-        val safeComponent = sanitize(component).take(MAX_COMPONENT_LENGTH).ifBlank { "Desktop" }
-        val safeMessage = sanitize(message).take(MAX_MESSAGE_LENGTH).ifBlank { "(empty)" }
+        val safeComponent = sanitizeForDisplay(component).take(MAX_COMPONENT_LENGTH).ifBlank { "Desktop" }
+        val safeMessage = sanitizeForDisplay(message).take(MAX_MESSAGE_LENGTH).ifBlank { "(empty)" }
         val line = "${TIMESTAMP.format(Instant.now(clock))} ${level.name} [$safeComponent] $safeMessage\n"
             .toByteArray(Charsets.UTF_8)
 
@@ -106,13 +106,6 @@ class DesktopLogStore(
         }
     }
 
-    private fun sanitize(value: String): String = value
-        .replace(CONTROL_CHARACTERS, " ")
-        .replace(USERINFO_URI, "\$1<redacted>@\$2")
-        .replace(PROXY_URI, "<redacted-uri>")
-        .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
-        .replace(LONG_TOKEN, "<redacted-token>")
-
     enum class Level { INFO, WARN, ERROR }
 
     companion object {
@@ -127,8 +120,10 @@ class DesktopLogStore(
         private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
         private val PROXY_URI = Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
         private val SENSITIVE_ASSIGNMENT = Regex(
-            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential)\\b\\s*[:=]\\s*[^\\s,;]+",
+            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential|cookie|client[_-]?jwt|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
         )
+        private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
+        private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
         private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         private val DIRECTORY_PERMISSIONS = setOf(
@@ -136,6 +131,15 @@ class DesktopLogStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
+
+        internal fun sanitizeForDisplay(value: String): String = value
+            .replace(CONTROL_CHARACTERS, " ")
+            .replace(USERINFO_URI, "\$1<redacted>@\$2")
+            .replace(PROXY_URI, "<redacted-uri>")
+            .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+            .replace(BEARER_TOKEN, "Bearer <redacted>")
+            .replace(JWT, "<redacted-token>")
+            .replace(LONG_TOKEN, "<redacted-token>")
 
         private fun supportsPosixPermissions(): Boolean =
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
