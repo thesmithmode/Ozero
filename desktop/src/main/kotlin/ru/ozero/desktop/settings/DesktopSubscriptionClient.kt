@@ -10,6 +10,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
@@ -131,7 +132,7 @@ class DesktopSubscriptionClient(
     }
 
     private fun requireSupportedUrl(value: String) {
-        val parsed = runCatching { okhttp3.HttpUrl.get(value.trim()) }.getOrNull()
+        val parsed = runCatching { value.trim().toHttpUrl() }.getOrNull()
         if (parsed == null || parsed.host.isBlank() || parsed.scheme !in setOf("http", "https")) {
             throw DesktopSubscriptionRefreshException(ERROR_INVALID_URL, "Subscription URL must use HTTP or HTTPS.")
         }
