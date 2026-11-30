@@ -123,6 +123,7 @@ import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
+import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -312,6 +313,17 @@ private fun OzeroDesktopApp(
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
+    val desktopTrafficStatsStore = remember { DesktopTrafficStatsStore() }
+    val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
+    var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
+        mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
+    }
+    var desktopTrafficStatsError by remember {
+        mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
+    }
+    var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
+    var trafficStatsStartAttempted by remember { mutableStateOf(false) }
+    var lastTrafficCheckpointAt by remember { mutableStateOf(0L) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
     val profileId = remember(profile, subscriptionGroups) {
@@ -387,6 +399,38 @@ private fun OzeroDesktopApp(
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     desktopLogError = "Не удалось очистить журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val deleteDesktopTrafficSession: (String) -> Unit = { id ->
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                desktopTrafficStatsStore.deleteSession(id)
+                desktopTrafficStatsStore.load()
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось удалить сессию из истории статистики."
+                }
+            }
+        }
+    }
+    val clearDesktopTrafficSessions: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                desktopTrafficStatsStore.clearCompleted()
+                desktopTrafficStatsStore.load()
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось очистить историю статистики."
                 }
             }
         }
@@ -1061,6 +1105,68 @@ private fun OzeroDesktopApp(
                     "WARP",
                     nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
                 )
+            }
+            val nowMs = System.currentTimeMillis()
+            val warpActive = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+            val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
+            if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
+                trafficStatsStartAttempted = true
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        desktopTrafficStatsStore.startSession("WARP", nowMs)
+                    }
+                }.onSuccess {
+                    activeTrafficSessionId = it
+                    lastTrafficCheckpointAt = nowMs
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
+                }
+            }
+            val currentTrafficSessionId = activeTrafficSessionId
+            if (currentTrafficSessionId != null && warpSessionOpen) {
+                val received = nextWarpConnectionSnapshot.receivedBytes
+                val sent = nextWarpConnectionSnapshot.sentBytes
+                if (received != null && sent != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            desktopTrafficStatsStore.updateTraffic(currentTrafficSessionId, received, sent)
+                            if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
+                                desktopTrafficStatsStore.checkpoint()
+                            }
+                        }
+                    }.onSuccess {
+                        if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
+                            lastTrafficCheckpointAt = nowMs
+                        }
+                    }.onFailure {
+                        desktopTrafficStatsError = "Не удалось сохранить счётчики WARP в истории статистики."
+                    }
+                }
+            } else if (currentTrafficSessionId != null &&
+                nextWarpConnectionSnapshot.state in setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
+            ) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        desktopTrafficStatsStore.finishSession(
+                            id = currentTrafficSessionId,
+                            endedAt = nowMs,
+                            failed = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED,
+                        )
+                        desktopTrafficStatsStore.load()
+                    }
+                }.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                    activeTrafficSessionId = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось завершить WARP-сессию в истории статистики."
+                }
+            }
+            if (!warpActive && activeTrafficSessionId == null &&
+                nextWarpConnectionSnapshot.state in setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
+            ) {
+                trafficStatsStartAttempted = false
             }
             if (nextProxyConnectionSnapshot.state != proxyConnectionSnapshot.state ||
                 nextProxyConnectionSnapshot.errorMessage != proxyConnectionSnapshot.errorMessage
@@ -1848,7 +1954,11 @@ private fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.TrafficStats) {
                             DesktopTrafficStatsScreen(
                                 modifier = Modifier.weight(1f),
-                                warpSnapshot = warpConnectionSnapshot,
+                                sessions = desktopTrafficSessions,
+                                liveWarpSnapshot = warpConnectionSnapshot,
+                                error = desktopTrafficStatsError,
+                                onDeleteSession = deleteDesktopTrafficSession,
+                                onClearSessions = clearDesktopTrafficSessions,
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
@@ -2535,6 +2645,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
