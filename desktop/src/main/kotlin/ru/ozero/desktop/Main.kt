@@ -339,7 +339,7 @@ private fun OzeroDesktopApp(
         if (!byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
             !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
             connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            warpConnectionSnapshot.state == DesktopVpnController.State.STOPPED
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
         ) {
             byeDpiOperationPending = true
             byeDpiFailure = null
@@ -421,10 +421,10 @@ private fun OzeroDesktopApp(
                             connectionSnapshot = connectionSnapshot,
                             otherSessionActive = byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
-                                warpConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
                             otherSessionLabel = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 "ByeDPI"
-                            } else if (warpConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                            } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
                                 warpConnectionSnapshot.operationPending
                             ) {
                                 "WARP"
@@ -434,14 +434,14 @@ private fun OzeroDesktopApp(
                             otherSessionState = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 byeDpiState
                             } else {
-                                warpConnectionSnapshot.state
+                                warpConnectionSnapshot.state.toVpnControllerState()
                             },
                             otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
                                 if (byeDpiState == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
-                                    warpConnectionSnapshot.state == DesktopVpnController.State.STOPPED
+                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                 ) {
                                     profile?.let(connection::connect)
                                 } else {
@@ -503,7 +503,7 @@ private fun OzeroDesktopApp(
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
                                 state = byeDpiState,
                                 failure = byeDpiFailure,
                                 operationPending = byeDpiOperationPending,
@@ -953,6 +953,14 @@ private fun HomeConnectionControls(
 }
 
 private enum class DesktopPowerDiscState { Off, Connecting, Connected }
+
+private fun DesktopWarpConnection.State.toVpnControllerState(): DesktopVpnController.State = when (this) {
+    DesktopWarpConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
+    DesktopWarpConnection.State.STARTING -> DesktopVpnController.State.STARTING
+    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+    DesktopWarpConnection.State.STOPPING -> DesktopVpnController.State.STOPPING
+    DesktopWarpConnection.State.FAILED -> DesktopVpnController.State.FAILED
+}
 
 private fun SingboxDesktopConnection.Snapshot.powerDiscState(): DesktopPowerDiscState = when {
     state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopPowerDiscState.Connected
