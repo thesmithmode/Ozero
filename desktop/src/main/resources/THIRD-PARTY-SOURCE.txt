@@ -47,6 +47,25 @@ HEV SOCKS5 Tunnel 2.20.0; pin: desktop workflow staging steps
 Source: https://github.com/heiher/hev-socks5-tunnel/tree/2.20.0
 License: https://github.com/heiher/hev-socks5-tunnel/blob/2.20.0/LICENSE
 
+AmneziaWG Linux userspace runtime; pin: desktop/scripts/native/warp/manifest.json
+Source: https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8
+License: https://github.com/amnezia-vpn/amneziawg-go/blob/08fe3d33bbb116be09a6183d02609311b8b0c9e8/LICENSE
+
+AmneziaWG Linux configuration utility; pin: desktop/scripts/native/warp/manifest.json
+Source: https://github.com/amnezia-vpn/amneziawg-tools/tree/ee0f0a9aa34ff0a0da4b3433b9512781cfe02843
+License: https://github.com/amnezia-vpn/amneziawg-tools/blob/ee0f0a9aa34ff0a0da4b3433b9512781cfe02843/COPYING (GPL-2.0)
+
+Go runtime and standard library
+The Go toolchain version is pinned by the desktop workflow; the bundled notice is GO-LICENSE.txt.
+Source and license: https://go.dev/LICENSE
+
+AmneziaWG Windows client tunnel runtime; pin: desktop/scripts/native/warp/manifest.json
+Source: https://github.com/amnezia-vpn/amneziawg-windows-client/tree/800416d673d83ed90ede02ca2ccd3683fe107d12
+License: https://github.com/amnezia-vpn/amneziawg-windows-client/blob/800416d673d83ed90ede02ca2ccd3683fe107d12/COPYING
+The x64 tunnel service uses Wintun 0.14.1, fetched and SHA-256 checked by the pinned upstream build script.
+Wintun archive SHA-256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+Wintun license notice: included as WINTUN-LICENSE.txt; source/archive: https://www.wintun.net/builds/wintun-0.14.1.zip
+
 FPTN desktop host runtime
 Upstream source commit: 9c095428522e4b763cc1e5beeaa692079ae5f2b6
 Source: https://github.com/fptn-project/fptn/tree/9c095428522e4b763cc1e5beeaa692079ae5f2b6
