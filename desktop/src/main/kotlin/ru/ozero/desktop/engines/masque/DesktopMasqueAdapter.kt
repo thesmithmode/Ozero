@@ -29,11 +29,17 @@ import javax.net.ssl.SSLSocketFactory
  * endpoint; it does not itself create a system VPN tunnel. The desktop tunnel controller
  * must route traffic through this endpoint before presenting the VPN as connected.
  */
-class DesktopMasqueAdapter(
+class DesktopMasqueAdapter internal constructor(
     private val binary: Path,
     private val privateDirectory: Path,
-    private val readinessProbe: (Int) -> Boolean = ::probeTlsThroughSocks,
+    private val runtime: DesktopMasqueRuntime,
 ) : DesktopProxyEngine, AutoCloseable {
+    constructor(
+        binary: Path,
+        privateDirectory: Path,
+        readinessProbe: (Int) -> Boolean = ::probeTlsThroughSocks,
+    ) : this(binary, privateDirectory, DesktopMasqueRuntime.system(readinessProbe))
+
     override val id: String = "MASQUE"
 
     @Volatile
@@ -77,8 +83,11 @@ class DesktopMasqueAdapter(
         } catch (e: IOException) {
             throw MasqueException("MASQUE registration could not access its private workspace", e)
         } finally {
-            child?.let(::stopProcess)
-            deleteWorkspace(workspace)
+            try {
+                child?.let(::stopProcess)
+            } finally {
+                deleteWorkspace(workspace)
+            }
         }
     }
 
@@ -148,7 +157,7 @@ class DesktopMasqueAdapter(
     fun isReady(): Boolean {
         val session = active ?: return false
         return session.process.isAlive && Files.isRegularFile(session.readyMarker) &&
-            readinessProbe(session.port) && session.process.isAlive
+            runtime.readinessProbe(session.port) && session.process.isAlive
     }
 
     @Synchronized
@@ -165,34 +174,34 @@ class DesktopMasqueAdapter(
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
+        var keepWorkspace = false
         try {
             writePrivateFile(config, profile.json)
             val port = allocateLoopbackPort()
             child = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
             val marker = workspace.resolve(READY_NAME)
-            val deadline = System.nanoTime() + STARTUP_TIMEOUT_MS * 1_000_000
-            while (System.nanoTime() < deadline && child.isAlive) {
-                if (Files.isRegularFile(marker) && readinessProbe(port) && child.isAlive) {
+            val deadline = runtime.nanoTime() + STARTUP_TIMEOUT_MS * 1_000_000
+            while (runtime.nanoTime() < deadline && child.isAlive) {
+                if (Files.isRegularFile(marker) && runtime.readinessProbe(port) && child.isAlive) {
+                    keepWorkspace = true
                     return ActiveProcess(child, workspace, marker, port)
                 }
-                Thread.sleep(POLL_INTERVAL_MS)
+                runtime.sleep(POLL_INTERVAL_MS)
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            child?.let(::stopProcess)
-            deleteWorkspace(workspace)
             throw MasqueException("MASQUE startup interrupted", e)
         } catch (e: IOException) {
-            child?.let(::stopProcess)
-            deleteWorkspace(workspace)
             throw MasqueException("MASQUE could not create its private runtime config", e)
-        } catch (e: RuntimeException) {
-            child?.let(::stopProcess)
-            deleteWorkspace(workspace)
-            throw e
+        } finally {
+            if (!keepWorkspace) {
+                try {
+                    child?.let(::stopProcess)
+                } finally {
+                    deleteWorkspace(workspace)
+                }
+            }
         }
-        child?.let(::stopProcess)
-        deleteWorkspace(workspace)
         return null
     }
 
@@ -224,12 +233,7 @@ class DesktopMasqueAdapter(
     }
 
     private fun launch(command: List<String>, workspace: Path): Process {
-        val builder = ProcessBuilder(command).redirectErrorStream(true)
-        val environment = builder.environment()
-        environment.keys.removeAll { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
-        environment["OZERO_MASQUE_MANAGED"] = "1"
-        environment["OZERO_MASQUE_READY_FILE"] = workspace.resolve(READY_NAME).toString()
-        val process = builder.start()
+        val process = runtime.launch(command, workspace, workspace.resolve(READY_NAME))
         Thread(
             { process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) } },
             "ozero-masque-output",
@@ -241,11 +245,7 @@ class DesktopMasqueAdapter(
     }
 
     private fun allocateLoopbackPort(): Int =
-        ServerSocket().use { socket ->
-            socket.reuseAddress = false
-            socket.bind(InetSocketAddress(LOOPBACK, 0))
-            socket.localPort
-        }
+        runtime.allocateLoopbackPort()
 
     private fun newWorkspace(): Path {
         val root = privateDirectory.toAbsolutePath().normalize()
@@ -298,18 +298,29 @@ class DesktopMasqueAdapter(
 
     private fun stopLocked() {
         val session = active ?: return
-        active = null
         stopProcess(session.process)
         deleteWorkspace(session.workspace)
+        active = null
     }
 
     private fun stopProcess(process: Process) {
         if (!process.isAlive) return
         runCatching { process.outputStream.close() }
-        process.destroy()
-        if (!process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)
+        runCatching { process.destroy() }.onFailure { runCatching { process.destroyForcibly() } }
+        var interrupted = false
+        try {
+            while (process.isAlive) {
+                try {
+                    if (!process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS) && process.isAlive) {
+                        process.destroyForcibly()
+                    }
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    runCatching { process.destroyForcibly() }
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
@@ -336,7 +347,6 @@ class DesktopMasqueAdapter(
         private const val STARTUP_TIMEOUT_MS = 6_000L
         private const val STOP_GRACE_SECONDS = 1L
         private const val POLL_INTERVAL_MS = 100L
-        private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
         private val PRIVATE_DIRECTORY_PERMISSIONS = PosixFilePermissions.asFileAttribute(
             setOf(
                 PosixFilePermission.OWNER_READ,
@@ -347,6 +357,41 @@ class DesktopMasqueAdapter(
         private val PRIVATE_FILE_PERMISSIONS = PosixFilePermissions.asFileAttribute(
             setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
         )
+    }
+}
+
+internal class DesktopMasqueRuntime(
+    val launch: (List<String>, Path, Path) -> Process,
+    val allocateLoopbackPort: () -> Int,
+    val nanoTime: () -> Long,
+    val sleep: (Long) -> Unit,
+    val readinessProbe: (Int) -> Boolean,
+) {
+    companion object {
+        fun system(readinessProbe: (Int) -> Boolean): DesktopMasqueRuntime = DesktopMasqueRuntime(
+            launch = { command, workspace, readyFile ->
+                val builder = ProcessBuilder(command)
+                    .directory(workspace.toFile())
+                    .redirectErrorStream(true)
+                val environment = builder.environment()
+                environment.keys.removeAll { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
+                environment["OZERO_MASQUE_MANAGED"] = "1"
+                environment["OZERO_MASQUE_READY_FILE"] = readyFile.toString()
+                builder.start()
+            },
+            allocateLoopbackPort = {
+                ServerSocket().use { socket ->
+                    socket.reuseAddress = false
+                    socket.bind(InetSocketAddress("127.0.0.1", 0))
+                    socket.localPort
+                }
+            },
+            nanoTime = System::nanoTime,
+            sleep = Thread::sleep,
+            readinessProbe = readinessProbe,
+        )
+
+        private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
     }
 }
 
