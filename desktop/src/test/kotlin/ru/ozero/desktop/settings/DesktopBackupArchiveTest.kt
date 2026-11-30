@@ -205,7 +205,10 @@ class DesktopBackupArchiveTest {
         val legacyPreferences = JSONObject()
             .put("autoConnect", false)
             .put("manualEngineId", DesktopEngineOption.GFVPN.name)
-            .put("engineAutoPriority", listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN").joinToString(","))
+            .put(
+                "engineAutoPriority",
+                listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN", "TGWSS").joinToString(","),
+            )
         val archiveData = JSONObject()
             .put("version", 5)
             .put("appMode", "SIMPLE")
