@@ -31,6 +31,7 @@ class DesktopPreferencesStoreTest {
             operaRegion = "AS",
             operaSelection = "RANDOM",
             operaServerAddress = "vpn.example,198.51.100.8:443",
+            singboxSortByName = true,
         )
 
         store.save(preferences)
@@ -40,6 +41,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+                "singboxSortByName",
             ),
             properties.stringPropertyNames(),
         )

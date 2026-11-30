@@ -281,15 +281,8 @@ class FptnDesktopConnection(
     }
 
     internal fun parseRoutePlan(event: JSONObject, windows: Boolean = isWindows()): RoutePlan {
-        val dnsServers = if (windows) {
-            emptyList()
-        } else {
-            event.getJSONArray("dnsServers").let { values ->
-                require(values.length() == 2) { "FPTN host runner returned an incomplete DNS configuration" }
-                (0 until values.length()).map { index ->
-                    values.getString(index).also { require(it.isNotBlank()) { "FPTN DNS address is empty" } }
-                }
-            }
+        val dnsServers = event.getJSONArray("dnsServers").stringValues().also { values ->
+            require(values.size == 2) { "FPTN host runner returned an incomplete DNS configuration" }
         }
         return RoutePlan(
             interfaceName = event.getString("interfaceName"),

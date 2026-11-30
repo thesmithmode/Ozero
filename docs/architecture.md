@@ -31,6 +31,7 @@
 - WARP использует `RealWarpSdkBridge` → `RemoteAwgRuntime` → `WarpEngineService` в процессе `:engine_warp`. Библиотеки `libam*.so` загружаются в этом процессе.
 - ByeDPI загружает закреплённый JNI-бинарник; native-владелец закрывает listening socket, остановка использует отдельный управляющий дескриптор и не освобождает guard до завершения владельца.
 - URnetwork использует `RealUrnetworkSdkBridge` и SDK `DeviceLocal`/`IoLoop` для передачи пакетов через TUN. Самостоятельный `userwireguard.aar` не входит в текущий app release pipeline. Consumer VPN маршрутизирует собственный трафик, а отдельный [relay-координатор](../app/src/main/java/ru/ozero/app/relay/UrnetworkRelayCoordinator.kt) поддерживает фоновую передачу при подключении другого движка. Relay прекращается при отключении туннеля; при выборе URnetwork второй экземпляр не запускается. Выплаты не гарантируются локальным состоянием VPN.
+- На desktop URnetwork остаётся недоступен: модель профиля и валидатор bootstrap не реализуют host session, OS tunnel, socket routing или cleanup. Требования к включению описаны в [контракте desktop runtime](desktop-urnetwork.md).
 - sing-box использует runtime-модуль `singbox-process`, libbox и сервис в процессе `:engine_singbox`. URnetwork и sing-box используют общую подготовку `go.Seq`; классы `go/*` удаляются из дублирующих SDK-артефактов.
 - FPTN использует Kotlin-обвязку HTTPS/WebSocket и JNI-библиотеку `libfptn_native_lib.so`.
 - MasterDNS запускает нативный клиент как subprocess.

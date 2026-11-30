@@ -7,8 +7,13 @@ object GfVpnDesktopRuntimeSupport {
     const val AVAILABLE: Boolean = false
 
     const val REASON: String =
-        "gfVPN desktop runtime is unavailable: the bundled SDK is Android ARM64 only and requires " +
-            "Android service/ParcelFileDescriptor TUN integration"
+        "gfVPN desktop runtime is unavailable: the bundled SDK is Android-only (DEX plus Android ARM64 " +
+            "libgojni.so); no vendor-supported Windows x64 or Linux x64 runtime/API provides session " +
+            "start/stop and callbacks, and desktop HEV accepts only a loopback SOCKS host/port without " +
+            "the authentication credentials returned by the Android runtime"
+
+    const val USER_NOTICE =
+        "Desktop runtime gfVPN недоступен: выбор можно сохранить, но он не подключает VPN."
 
     fun requireAvailable(): Nothing = throw UnsupportedOperationException(REASON)
 }
