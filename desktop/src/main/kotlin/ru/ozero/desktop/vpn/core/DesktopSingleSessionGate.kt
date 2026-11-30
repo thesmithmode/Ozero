@@ -18,8 +18,8 @@ internal class DesktopSingleSessionGate {
         true
     }
 
-    fun releaseIfIdle(sessionsIdle: Boolean): Boolean = synchronized(lock) {
-        if (!sessionsIdle || owner == null) return@synchronized false
+    fun releaseIfIdle(lease: Lease?, sessionsIdle: Boolean): Boolean = synchronized(lock) {
+        if (!sessionsIdle || lease == null || owner != lease) return@synchronized false
         owner = null
         true
     }
