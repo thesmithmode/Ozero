@@ -70,6 +70,7 @@ internal fun DesktopTrafficStatsScreen(
     modifier: Modifier = Modifier,
     sessions: List<DesktopTrafficSession>,
     liveWarpSnapshot: DesktopWarpConnection.Snapshot,
+    liveEngineId: String? = null,
     error: String? = null,
     onDeleteSession: (String) -> Unit = {},
     onClearSessions: () -> Unit = {},
@@ -94,6 +95,14 @@ internal fun DesktopTrafficStatsScreen(
                 } else {
                     TrafficInfoCard("Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.")
                 }
+            }
+        }
+        if (liveEngineId != null && !liveEngineId.equals("WARP", ignoreCase = true)) {
+            item {
+                TrafficInfoCard(
+                    "Сеанс ${liveEngineId.uppercase(Locale.ROOT)} активен; доступна длительность, " +
+                        "но runtime не предоставляет счётчики трафика.",
+                )
             }
         }
         item { TimeframeRow(timeframe) { selected -> timeframe = selected; engineFilter = emptySet() } }

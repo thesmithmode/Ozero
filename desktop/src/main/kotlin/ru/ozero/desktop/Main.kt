@@ -2033,6 +2033,18 @@ private fun OzeroDesktopApp(
                             DesktopTrafficStatsScreen(
                                 modifier = Modifier.weight(1f),
                                 sessions = desktopTrafficSessions,
+                                liveEngineId = when {
+                                    connectionSnapshot.state ==
+                                        DesktopVpnController.State.ACTIVE_UNVERIFIED -> "SINGBOX"
+                                    warpConnectionSnapshot.state ==
+                                        DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "WARP"
+                                    proxyConnectionSnapshot.state ==
+                                        DesktopVpnController.State.ACTIVE_UNVERIFIED ->
+                                        proxyConnectionSnapshot.engineId ?: "PROXY"
+                                    byeDpiState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "BYEDPI"
+                                    fptnSnapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "FPTN"
+                                    else -> null
+                                },
                                 liveWarpSnapshot = warpConnectionSnapshot,
                                 error = desktopTrafficStatsError,
                                 onDeleteSession = deleteDesktopTrafficSession,
