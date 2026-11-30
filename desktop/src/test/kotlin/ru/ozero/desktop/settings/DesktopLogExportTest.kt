@@ -25,6 +25,18 @@ class DesktopLogExportTest {
     }
 
     @Test
+    fun `sanitizes existing log content again at export and copy boundaries`() {
+        val target = directory.resolve("ozero.log")
+        val source = "INFO [Proxy] password=secret-value\nERROR [FPTN] https://user:pass@example.invalid/path\n"
+
+        DesktopLogExport.write(target, source)
+
+        val sanitized = "INFO [Proxy] password=<redacted>\nERROR [FPTN] https://<redacted>@example.invalid/path\n"
+        assertEquals(sanitized, Files.readString(target))
+        assertEquals(sanitized, DesktopLogExport.sanitize(source))
+    }
+
+    @Test
     fun `refuses to replace symbolic link target`() {
         val protected = directory.resolve("protected.txt")
         val target = directory.resolve("ozero.log")

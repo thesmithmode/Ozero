@@ -2132,7 +2132,7 @@ private fun OzeroDesktopApp(
                                 onCopy = { text ->
                                     runCatching {
                                         Toolkit.getDefaultToolkit().systemClipboard
-                                            .setContents(StringSelection(text), null)
+                                            .setContents(StringSelection(DesktopLogExport.sanitize(text)), null)
                                     }.onSuccess {
                                         desktopLogActionMessage = "Журнал скопирован в буфер обмена."
                                     }.onFailure {
