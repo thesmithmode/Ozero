@@ -201,6 +201,7 @@ fun main() = application {
     val proxyConnection = remember { DesktopProxyConnection() }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
+    val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     Window(
         onCloseRequest = {
             val singboxStopped = connection.stopAndClose()
@@ -208,12 +209,17 @@ fun main() = application {
             val proxyStopped = proxyConnection.stopAndClose()
             val byeDpiStopped = runCatching { byeDpiRuntime.close(); true }.getOrDefault(false)
             val fptnStopped = fptnConnection.stopAndClose()
-            if (singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped) exitApplication()
+            val allEnginesStopped = singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped
+            val historyStopped = runCatching {
+                trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
+                true
+            }.getOrDefault(false)
+            if (allEnginesStopped && historyStopped) exitApplication()
         },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp(connection, warpConnection, proxyConnection, byeDpiRuntime, fptnConnection)
+        OzeroDesktopApp(connection, warpConnection, proxyConnection, byeDpiRuntime, fptnConnection, trafficStatsStore)
     }
 }
 
@@ -224,6 +230,7 @@ private fun OzeroDesktopApp(
     proxyConnection: DesktopProxyConnection,
     byeDpiRuntime: LinuxDesktopVpnRuntime,
     fptnConnection: FptnDesktopConnection,
+    desktopTrafficStatsStore: DesktopTrafficStatsStore,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
@@ -327,7 +334,6 @@ private fun OzeroDesktopApp(
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
-    val desktopTrafficStatsStore = remember { DesktopTrafficStatsStore() }
     val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
         DesktopTrafficSessionRecorder(desktopTrafficStatsStore)
     }
