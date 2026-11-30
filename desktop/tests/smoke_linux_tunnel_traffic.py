@@ -194,19 +194,14 @@ def main():
             config_path = os.path.join(directory, "hev.yaml")
             config_lines = [
                     "tunnel:",
+                    f"  name: '{INTERFACE}'",
                     "  mtu: 1500",
                     "  ipv4: '198.18.0.1'",
             ]
             if os.name == "nt":
-                config_lines.extend(
-                    [
-                        "  wintun:",
-                        f"    interface_name: '{INTERFACE}'",
-                        "    ring_capacity: 4194304",
-                    ]
-                )
+                config_lines.append("  icmp: 'off'")
             else:
-                config_lines.extend([f"  name: '{INTERFACE}'", "  icmp: 'off'"])
+                config_lines.append("  icmp: 'off'")
             config_lines.extend(
                 [
                     "socks5:",
@@ -220,6 +215,7 @@ def main():
             config_lines.extend(["misc:"])
             if os.name == "nt":
                 config_lines.append("  task-stack-size: 81920")
+                config_lines.append("  wintun-ring-capacity: 4194304")
                 config_lines.append("  log-file: stdout")
                 config_lines.append("  log-level: debug")
             else:
