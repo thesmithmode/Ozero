@@ -8,6 +8,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
+import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -36,7 +38,18 @@ internal data class DesktopBackupData(
     val singboxProfileJson: String? = null,
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
-)
+    val fptnToken: String? = null,
+    val masterDnsConfigToml: String = "",
+    val masterDnsResolvers: List<String> = emptyList(),
+    val subscriptionGroups: List<DesktopSubscriptionGroup> = emptyList(),
+) {
+    override fun toString(): String =
+        "DesktopBackupData(appMode=$appMode, warpProfiles=${warpProfiles.size}, " +
+            "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
+            "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null}, " +
+            "hasMasterDnsConfig=${masterDnsConfigToml.isNotEmpty()}, " +
+            "subscriptionGroups=${subscriptionGroups.size})"
+}
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
 internal object DesktopBackupArchive {
@@ -81,7 +94,7 @@ internal object DesktopBackupArchive {
         val version = buffer.get().toInt() and 0xff
         val salt = ByteArray(SALT_BYTES).also(buffer::get)
         val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
-        if (!magic.contentEquals(MAGIC) || version !in setOf(LEGACY_FORMAT_VERSION, FORMAT_VERSION)) {
+        if (!magic.contentEquals(MAGIC) || version !in SUPPORTED_FORMAT_VERSIONS) {
             throw IOException("Backup archive format is not supported")
         }
         val header = archive.copyOfRange(0, HEADER_BYTES)
@@ -158,13 +171,17 @@ internal object DesktopBackupArchive {
     private fun encode(data: DesktopBackupData): ByteArray {
         require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
+        DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
+        data.fptnToken?.let(::validateFptnToken)
+        val masterDnsConfig = DesktopMasterDnsConfig(data.masterDnsConfigToml, data.masterDnsResolvers)
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
+            .put("singboxSortByName", preferences.singboxSortByName)
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -184,13 +201,20 @@ internal object DesktopBackupArchive {
             MasqueProfile.parse(json)
             JSONObject().put("profileJson", json).put("transport", MasqueTransport.valueOf(data.masqueTransport).name)
         } ?: JSONObject.NULL
+        val masterDns = JSONObject()
+            .put("configToml", masterDnsConfig.configToml)
+            .put("resolvers", JSONArray(masterDnsConfig.resolvers))
+        val subscriptions = encodeSubscriptionGroups(data.subscriptionGroups)
         return JSONObject()
-            .put("version", FORMAT_VERSION)
+            .put("version", SUBSCRIPTION_FORMAT_VERSION)
             .put("appMode", data.appMode)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("masqueProfile", masque)
+            .put("fptnToken", data.fptnToken ?: JSONObject.NULL)
+            .put("masterDns", masterDns)
+            .put("subscriptionGroups", subscriptions)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -202,12 +226,20 @@ internal object DesktopBackupArchive {
             throw IOException("Backup data is invalid")
         }
         val version = root.optInt("version", -1)
+        val rootFields = root.keys().asSequence().toSet()
         val expectedRootFields = when (version) {
             LEGACY_FORMAT_VERSION -> LEGACY_ROOT_FIELDS
-            FORMAT_VERSION -> ROOT_FIELDS
+            MASQUE_FORMAT_VERSION -> MASQUE_ROOT_FIELDS
+            EXTENDED_FORMAT_VERSION -> when (rootFields) {
+                FPTN_ROOT_FIELDS -> FPTN_ROOT_FIELDS
+                MASTER_DNS_ROOT_FIELDS -> MASTER_DNS_ROOT_FIELDS
+                else -> emptySet()
+            }
+            PREVIOUS_FORMAT_VERSION -> ROOT_FIELDS
+            SUBSCRIPTION_FORMAT_VERSION -> SUBSCRIPTION_ROOT_FIELDS
             else -> emptySet()
         }
-        if (root.keys().asSequence().toSet() != expectedRootFields || root.opt("version") !is Number ||
+        if (rootFields != expectedRootFields || root.opt("version") !is Number ||
             root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES
         ) {
             throw IOException("Backup data format is not supported")
@@ -219,7 +251,9 @@ internal object DesktopBackupArchive {
         }
         for (key in preferencesJson.keys()) {
             val value = preferencesJson.opt(key)
-            if ((key == "autoConnect" && value !is Boolean) || (key != "autoConnect" && value !is String)) {
+            if ((key in BOOLEAN_PREFERENCE_FIELDS && value !is Boolean) ||
+                (key !in BOOLEAN_PREFERENCE_FIELDS && value !is String)
+            ) {
                 throw IOException("Backup preferences are invalid")
             }
         }
@@ -240,6 +274,7 @@ internal object DesktopBackupArchive {
                 operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
                     .takeIf { preferencesJson.has("operaServerAddress") },
+                singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -286,7 +321,7 @@ internal object DesktopBackupArchive {
             }
             else -> throw IOException("Backup sing-box profile is invalid")
         }
-        val masqueFields = if (version == LEGACY_FORMAT_VERSION) {
+        val masqueFields = if (version < MASQUE_FORMAT_VERSION) {
             null
         } else {
             when (val value = root.opt("masqueProfile")) {
@@ -306,6 +341,40 @@ internal object DesktopBackupArchive {
                 else -> throw IOException("Backup MASQUE profile is invalid")
             }
         }
+        val fptnToken = if (root.has("fptnToken")) {
+            when (val value = root.opt("fptnToken")) {
+                JSONObject.NULL -> null
+                is String -> validateFptnToken(value)
+                else -> throw IOException("Backup FPTN token is invalid")
+            }
+        } else {
+            null
+        }
+        val masterDns = if (!root.has("masterDns")) {
+            DesktopMasterDnsConfig()
+        } else {
+            val value = root.optJSONObject("masterDns") ?: throw IOException("Backup MasterDNS config is invalid")
+            if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
+                value.opt("configToml") !is String || value.opt("resolvers") !is JSONArray
+            ) throw IOException("Backup MasterDNS config is invalid")
+            val resolversJson = value.getJSONArray("resolvers")
+            val resolvers = (0 until resolversJson.length()).map { index ->
+                val resolver = resolversJson.opt(index)
+                if (resolver !is String) throw IOException("Backup MasterDNS resolver is invalid")
+                resolver
+            }
+            try {
+                DesktopMasterDnsConfig(value.getString("configToml"), resolvers)
+            } catch (_: IllegalArgumentException) {
+                throw IOException("Backup MasterDNS config is invalid")
+            }
+        }
+        val subscriptionGroups = if (version < SUBSCRIPTION_FORMAT_VERSION) {
+            emptyList()
+        } else {
+            decodeSubscriptionGroups(root.optJSONArray("subscriptionGroups")
+                ?: throw IOException("Backup subscription list is invalid"))
+        }
         return DesktopBackupData(
             preferences = preferences,
             warpProfiles = profiles,
@@ -313,7 +382,152 @@ internal object DesktopBackupArchive {
             singboxProfileJson = singboxProfileJson,
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
+            fptnToken = fptnToken,
+            masterDnsConfigToml = masterDns.configToml,
+            masterDnsResolvers = masterDns.resolvers,
+            subscriptionGroups = subscriptionGroups,
         )
+    }
+
+    private fun encodeSubscriptionGroups(groups: List<DesktopSubscriptionGroup>): JSONArray {
+        val profileBytes = groups.sumOf { group ->
+            group.profiles.sumOf { it.profileJson.toByteArray(Charsets.UTF_8).size.toLong() }
+        }
+        require(profileBytes <= MAX_BACKUP_SUBSCRIPTION_BYTES) {
+            "Subscription profiles exceed the backup size limit"
+        }
+        val result = JSONArray()
+        groups.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
+            val profiles = JSONArray()
+            group.profiles.forEach { profile ->
+                profiles.put(
+                    JSONObject()
+                        .put("id", profile.id)
+                        .put("name", profile.name)
+                        .put("profileJson", profile.profileJson),
+                )
+            }
+            result.put(
+                JSONObject()
+                    .put("id", group.id)
+                    .put("name", group.name)
+                    .put("url", group.url)
+                    .put("allowInsecureTls", group.allowInsecureTls)
+                    .put("autoUpdate", group.autoUpdate)
+                    .put("autoUpdateDelayMinutes", group.autoUpdateDelayMinutes)
+                    .put("lastUpdated", group.lastUpdated)
+                    .put("lastAttemptAt", group.lastAttemptAt)
+                    .put("lastRefreshErrorCode", group.lastRefreshErrorCode ?: JSONObject.NULL)
+                    .put("serverCount", group.serverCount)
+                    .put("bytesUsed", group.bytesUsed)
+                    .put("bytesRemaining", group.bytesRemaining)
+                    .put("expiryDate", group.expiryDate)
+                    .put("userOrder", group.userOrder)
+                    .put("profiles", profiles),
+            )
+        }
+        require(result.toString().toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_SUBSCRIPTION_BYTES) {
+            "Subscription data exceeds the backup size limit"
+        }
+        return result
+    }
+
+    private fun decodeSubscriptionGroups(array: JSONArray): List<DesktopSubscriptionGroup> {
+        if (array.length() > DesktopSubscriptionStore.MAX_GROUPS) {
+            throw IOException("Backup has too many subscription groups")
+        }
+        if (array.toString().toByteArray(Charsets.UTF_8).size > MAX_BACKUP_SUBSCRIPTION_BYTES) {
+            throw IOException("Backup subscription data exceeds the size limit")
+        }
+        val groups = buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: throw IOException("Backup subscription group is invalid")
+                if (item.keys().asSequence().toSet() != SUBSCRIPTION_GROUP_FIELDS) {
+                    throw IOException("Backup subscription group format is not supported")
+                }
+                val profilesJson = item.optJSONArray("profiles")
+                    ?: throw IOException("Backup subscription profiles are invalid")
+                if (profilesJson.length() > DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP) {
+                    throw IOException("Backup has too many profiles in a subscription group")
+                }
+                val profiles = buildList {
+                    for (profileIndex in 0 until profilesJson.length()) {
+                        val profile = profilesJson.optJSONObject(profileIndex)
+                            ?: throw IOException("Backup subscription profile is invalid")
+                        if (profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS ||
+                            profile.opt("id") !is String || profile.opt("name") !is String ||
+                            profile.opt("profileJson") !is String
+                        ) throw IOException("Backup subscription profile format is not supported")
+                        add(
+                            DesktopSubscriptionProfile(
+                                id = profile.getString("id"),
+                                name = profile.getString("name"),
+                                profileJson = profile.getString("profileJson"),
+                            ),
+                        )
+                    }
+                }
+                add(
+                    DesktopSubscriptionGroup(
+                        id = requiredString(item, "id"),
+                        name = requiredString(item, "name"),
+                        url = requiredString(item, "url"),
+                        allowInsecureTls = requiredBoolean(item, "allowInsecureTls"),
+                        autoUpdate = requiredBoolean(item, "autoUpdate"),
+                        autoUpdateDelayMinutes = requiredInt(item, "autoUpdateDelayMinutes"),
+                        lastUpdated = requiredLong(item, "lastUpdated"),
+                        lastAttemptAt = requiredLong(item, "lastAttemptAt"),
+                        lastRefreshErrorCode = when (val value = item.opt("lastRefreshErrorCode")) {
+                            JSONObject.NULL -> null
+                            is String -> value
+                            else -> throw IOException("Backup subscription error code is invalid")
+                        },
+                        serverCount = requiredInt(item, "serverCount"),
+                        bytesUsed = requiredLong(item, "bytesUsed"),
+                        bytesRemaining = requiredLong(item, "bytesRemaining"),
+                        expiryDate = requiredLong(item, "expiryDate"),
+                        userOrder = requiredInt(item, "userOrder"),
+                        profiles = profiles,
+                    ),
+                )
+            }
+        }
+        try {
+            DesktopSubscriptionStore().validateForBackup(groups)
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Backup subscription data is invalid")
+        }
+        return groups
+    }
+
+    private fun requiredString(value: JSONObject, key: String): String = value.opt(key) as? String
+        ?: throw IOException("Backup subscription string is invalid")
+
+    private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
+        ?: throw IOException("Backup subscription boolean is invalid")
+
+    private fun requiredInt(value: JSONObject, key: String): Int = exactLong(value, key).let {
+        if (it < Int.MIN_VALUE || it > Int.MAX_VALUE) throw IOException("Backup subscription number is invalid")
+        it.toInt()
+    }
+
+    private fun requiredLong(value: JSONObject, key: String): Long = exactLong(value, key)
+
+    private fun exactLong(value: JSONObject, key: String): Long {
+        val number = value.opt(key) as? Number ?: throw IOException("Backup subscription number is invalid")
+        return number.toString().toLongOrNull()
+            ?: throw IOException("Backup subscription number is invalid")
+    }
+
+    private fun validateFptnToken(rawToken: String): String {
+        if (rawToken.toByteArray(Charsets.UTF_8).size > MAX_FPTN_TOKEN_BYTES) {
+            throw IOException("Backup FPTN token exceeds the size limit")
+        }
+        when (FptnDesktopTokenParser.parse(rawToken)) {
+            is FptnTokenParseResult.Parsed -> return rawToken
+            FptnTokenParseResult.InvalidToken,
+            FptnTokenParseResult.UnsupportedScheme -> throw IOException("Backup FPTN token is invalid")
+        }
     }
 
     private fun deriveKey(password: CharArray, salt: ByteArray): ByteArray {
@@ -342,7 +556,19 @@ internal object DesktopBackupArchive {
         java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
     private const val LEGACY_FORMAT_VERSION = 1
-    private const val FORMAT_VERSION = 2
+    private const val MASQUE_FORMAT_VERSION = 2
+    private const val EXTENDED_FORMAT_VERSION = 3
+    private const val PREVIOUS_FORMAT_VERSION = 4
+    private const val SUBSCRIPTION_FORMAT_VERSION = 5
+    private const val FORMAT_VERSION = SUBSCRIPTION_FORMAT_VERSION
+    private val SUPPORTED_FORMAT_VERSIONS =
+        setOf(
+            LEGACY_FORMAT_VERSION,
+            MASQUE_FORMAT_VERSION,
+            EXTENDED_FORMAT_VERSION,
+            PREVIOUS_FORMAT_VERSION,
+            FORMAT_VERSION,
+        )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -356,16 +582,31 @@ internal object DesktopBackupArchive {
     private const val MAX_PROFILES = 50
     private const val MAX_NAME_LENGTH = 64
     private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
+    private const val MAX_FPTN_TOKEN_BYTES = 2 * 1024 * 1024
+    private const val MAX_BACKUP_SUBSCRIPTION_BYTES = 4 * 1024 * 1024
     private const val MAX_PLAINTEXT_BYTES = 6_300_000
     private const val MAX_ARCHIVE_BYTES = 6_300_128
     private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
-    private val ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
+    private val MASQUE_ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
+    private val FPTN_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "fptnToken"
+    private val MASTER_DNS_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "masterDns"
+    private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + setOf("fptnToken", "masterDns")
+    private val SUBSCRIPTION_ROOT_FIELDS = ROOT_FIELDS + "subscriptionGroups"
     private val MASQUE_FIELDS = setOf("profileJson", "transport")
+    private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
+    private val SUBSCRIPTION_GROUP_FIELDS = setOf(
+        "id", "name", "url", "allowInsecureTls", "autoUpdate", "autoUpdateDelayMinutes", "lastUpdated",
+        "lastAttemptAt", "lastRefreshErrorCode", "serverCount", "bytesUsed", "bytesRemaining", "expiryDate",
+        "userOrder", "profiles",
+    )
+    private val SUBSCRIPTION_PROFILE_FIELDS = setOf("id", "name", "profileJson")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
         "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+        "singboxSortByName",
     )
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "singboxSortByName")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

@@ -19,7 +19,8 @@
     },
     "yaff": {
       "repository": "https://github.com/fptn-project/yaff.git",
-      "commit": "d6f74675374b587ce24112c284abd54a92090221"
+      "commit": "d6f74675374b587ce24112c284abd54a92090221",
+      "compatibilityVersion": "0.1.0"
     },
     "boringssl": {
       "repository": "https://github.com/fptn-project/boringssl.git",
