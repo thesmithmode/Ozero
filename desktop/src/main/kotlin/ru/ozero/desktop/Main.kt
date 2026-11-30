@@ -113,6 +113,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
+import ru.ozero.desktop.settings.selectDesktopConnectEngine
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
@@ -139,6 +140,7 @@ import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -249,12 +251,16 @@ private fun OzeroDesktopApp(
     }
     val subscriptionClient = remember { DesktopSubscriptionClient() }
     val preferencesStore = remember { DesktopPreferencesStore() }
+    val autoStartManager = remember { DesktopAutoStartManager() }
+    var autoStartError by remember { mutableStateOf<String?>(null) }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
             runCatching { preferencesStore.load() }
                 .getOrDefault(DesktopUserPreferences()),
         )
     }
+    val autoConnectAtLaunch = remember { userPreferences.autoConnect }
+    var autoConnectStartupHandled by remember { mutableStateOf(false) }
     val warpProfileStore = remember { DesktopWarpProfileStore() }
     val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
     var warpProfiles by remember(warpProfileStore) {
@@ -327,6 +333,15 @@ private fun OzeroDesktopApp(
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
             delay(WARP_COOLDOWN_POLL_MS)
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (autoConnectAtLaunch) {
+            runCatching {
+                if (!autoStartManager.isEnabled()) autoStartManager.enable()
+            }.onFailure {
+                autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
+            }
         }
     }
     val desktopLogStore = remember { DesktopLogStore() }
@@ -1537,6 +1552,11 @@ private fun OzeroDesktopApp(
                                 DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
                                 else -> false
                             },
+                            autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
+                            onAutoConnectHandled = { autoConnectStartupHandled = true },
+                            onAutoConnectUnavailable = {
+                                autoStartError = "Автоподключение не выполнено: настройте выбранный движок и его профиль."
+                            },
                             onManualEngineSelect = { engineId ->
                                 val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
                                 runCatching { preferencesStore.save(updatedPreferences) }
@@ -1602,8 +1622,10 @@ private fun OzeroDesktopApp(
                                 warpConnectionSnapshot.operationPending || proxyConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
-                                val engineId = userPreferences.manualEngineId ?: userPreferences.engineAutoPriority
-                                    .firstOrNull { candidate ->
+                                val engineId = selectDesktopConnectEngine(
+                                    manualEngineId = userPreferences.manualEngineId,
+                                    autoPriority = userPreferences.engineAutoPriority,
+                                ) { candidate ->
                                         when (candidate) {
                                             DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
                                             DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
@@ -1947,6 +1969,26 @@ private fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 priority = userPreferences.engineAutoPriority,
                                 manualEngineId = userPreferences.manualEngineId,
+                                autoStartAtLogin = userPreferences.autoConnect,
+                                autoStartUnavailableReason = autoStartManager.availabilityError(),
+                                autoStartError = autoStartError,
+                                onAutoStartToggle = { enabled ->
+                                    val previous = userPreferences
+                                    runCatching {
+                                        if (enabled) autoStartManager.enable() else autoStartManager.disable()
+                                        val updated = previous.copy(autoConnect = enabled)
+                                        preferencesStore.save(updated)
+                                        updated
+                                    }.onSuccess { updated ->
+                                        userPreferences = updated
+                                        autoStartError = null
+                                    }.onFailure { failure ->
+                                        runCatching {
+                                            if (enabled) autoStartManager.disable() else autoStartManager.enable()
+                                        }
+                                        autoStartError = failure.message ?: "Не удалось сохранить настройку запуска при входе."
+                                    }
+                                },
                                 onMove = { engineId, delta ->
                                     val current = userPreferences.engineAutoPriority
                                     val index = current.indexOf(engineId)
@@ -2213,6 +2255,9 @@ private fun HomePage(
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     selectedEngineAvailable: Boolean,
+    autoConnectAtLaunch: Boolean,
+    onAutoConnectHandled: () -> Unit,
+    onAutoConnectUnavailable: () -> Unit,
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
     masterDnsConfigured: Boolean,
@@ -2229,6 +2274,21 @@ private fun HomePage(
     onDisconnect: () -> Unit,
     onDisconnectOther: () -> Unit,
 ) {
+    val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
+    val latestOnConnect by rememberUpdatedState(onConnect)
+    LaunchedEffect(autoConnectAtLaunch) {
+        if (!autoConnectAtLaunch) return@LaunchedEffect
+        repeat(40) {
+            if (latestEngineAvailability) {
+                onAutoConnectHandled()
+                latestOnConnect()
+                return@LaunchedEffect
+            }
+            delay(250)
+        }
+        onAutoConnectHandled()
+        onAutoConnectUnavailable()
+    }
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val operationPending = connectionSnapshot.operationPending
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
