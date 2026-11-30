@@ -55,8 +55,11 @@ class DesktopSubscriptionRefreshBatchTest {
         val now = 2_000_000L
         val dueFirst = group("first", order = 0).copy(autoUpdateDelayMinutes = 15)
         val manualOnly = group("manual", order = 1).copy(autoUpdate = false)
-        val notDue = group("later", order = 2).copy(lastAttemptAt = now - 15 * 60_000L + 1)
-        val dueLast = group("last", order = 3).copy(lastUpdated = 0)
+        val notDue = group("later", order = 2).copy(
+            autoUpdateDelayMinutes = 15,
+            lastAttemptAt = now - 15 * 60_000L + 1,
+        )
+        val dueLast = group("last", order = 3).copy(autoUpdateDelayMinutes = 15, lastUpdated = 0)
 
         val due = dueDesktopSubscriptions(listOf(dueLast, notDue, manualOnly, dueFirst), now)
 
