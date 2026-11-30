@@ -239,6 +239,42 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `version six rejects invalid ByeDPI whitelist settings`() {
+        val password = "correct horse battery staple".toCharArray()
+        val invalidSettings = DesktopByeDpiSettings(
+            hostsMode = DesktopByeDpiHostsMode.WHITELIST,
+            hosts = emptyList(),
+        )
+        val malformed = JSONObject()
+            .put("version", 6)
+            .put("appMode", "SIMPLE")
+            .put("preferences", JSONObject().put("autoConnect", false))
+            .put("warpProfiles", JSONArray())
+            .put("singboxProfile", JSONObject.NULL)
+            .put("masqueProfile", JSONObject.NULL)
+            .put("fptnToken", JSONObject.NULL)
+            .put("masterDns", JSONObject().put("configToml", "").put("resolvers", JSONArray()))
+            .put("subscriptionGroups", JSONArray())
+            .put(
+                "byeDpiSettings",
+                JSONObject()
+                    .put("args", invalidSettings.args)
+                    .put("hostsMode", invalidSettings.hostsMode.name)
+                    .put("hosts", JSONArray(invalidSettings.hosts)),
+            )
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(malformed.toString(), 6, password), password)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList(), byeDpiSettings = invalidSettings),
+                password,
+            )
+        }
+    }
+
+    @Test
     fun `backup enforces subscription group count limit`() {
         val groups = (0..DesktopSubscriptionStore.MAX_GROUPS).map { index ->
             DesktopSubscriptionGroup(
