@@ -13,10 +13,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,10 +42,23 @@ internal fun SingboxProfileSettingsScreen(
     importError: String?,
     preferencesError: String?,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
+    subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
+    refreshingSubscriptionId: String? = null,
+    subscriptionError: String? = null,
+    anotherSessionActive: Boolean = false,
+    onAddSubscription: (String, String) -> Unit = { _, _ -> },
+    onEditSubscription: (String, String, String) -> Unit = { _, _, _ -> },
+    onRefreshSubscription: (String) -> Unit = {},
+    onRemoveSubscription: (String) -> Unit = {},
+    onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
+    onAllowInsecureTlsRetry: (String) -> Unit = {},
+    onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
+    selectedSubscriptionProfileId: String? = null,
+    onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val canImport = connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+    val canImport = !anotherSessionActive && connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
 
     Column(
@@ -52,7 +73,8 @@ internal fun SingboxProfileSettingsScreen(
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
         )
         Text(
-            text = "Импортируйте JSON-профиль. Исходный JSON и секреты остаются в памяти и не сохраняются.",
+            text = "Импортируйте JSON-профиль или добавьте подписку. Ручной JSON хранится только в памяти. " +
+                "Данные подписок сохраняются в приватном файле пользователя.",
             style = MaterialTheme.typography.bodyMedium,
             color = OzeroDesktopPalette.Text2,
         )
@@ -74,22 +96,256 @@ internal fun SingboxProfileSettingsScreen(
             SingboxProfileSummary(
                 profile = profile,
                 selectionSaved = savedProfileId == profileId,
+                subscriptionProfile = subscriptions.any { group ->
+                    group.profiles.any { it.profileJson == profile.sourceJson }
+                },
                 onSaveSelection = onSaveSelection,
             )
         } else if (savedProfileId != null) {
             ProfileMessageCard(
-                "Ранее выбран профиль sing-box. Для подключения импортируйте JSON снова: профиль с секретами не хранится в настройках.",
+                "Ранее выбран профиль sing-box. Для подключения импортируйте JSON снова: ручной профиль не хранится.",
             )
         } else {
             ProfileMessageCard("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.")
         }
+
+        DesktopSubscriptionsSection(
+            subscriptions = subscriptions,
+            busyGroupId = refreshingSubscriptionId,
+            error = subscriptionError,
+            enabled = canImport && refreshingSubscriptionId == null,
+            selectedProfileId = selectedSubscriptionProfileId,
+            onAdd = onAddSubscription,
+            onEdit = onEditSubscription,
+            onRefresh = onRefreshSubscription,
+            onRemove = onRemoveSubscription,
+            onMove = onMoveSubscription,
+            onAllowInsecureTlsRetry = onAllowInsecureTlsRetry,
+            onToggleAutoUpdate = onToggleAutoUpdate,
+            onSelectProfile = onSelectSubscriptionProfile,
+        )
     }
+}
+
+@Composable
+private fun DesktopSubscriptionsSection(
+    subscriptions: List<DesktopSubscriptionGroup>,
+    busyGroupId: String?,
+    error: String?,
+    enabled: Boolean,
+    selectedProfileId: String?,
+    onAdd: (String, String) -> Unit,
+    onEdit: (String, String, String) -> Unit,
+    onRefresh: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onAllowInsecureTlsRetry: (String) -> Unit,
+    onToggleAutoUpdate: (String, Boolean) -> Unit,
+    onSelectProfile: (DesktopSubscriptionProfile) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var pendingInsecureRetry by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Подписки sing-box", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+        Text(
+            "Добавляйте источники VLESS, VMess, Trojan, Shadowsocks, sing-box JSON или Clash YAML.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = OzeroDesktopPalette.Text2,
+        )
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(128) },
+            enabled = enabled,
+            label = { Text("Название") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it.take(4096) },
+            enabled = enabled,
+            label = { Text("URL подписки") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                val currentEditId = editingId
+                if (currentEditId == null) onAdd(name.trim(), url.trim())
+                else onEdit(currentEditId, name.trim(), url.trim())
+                name = ""
+                url = ""
+                editingId = null
+            },
+            enabled = enabled && name.isNotBlank() && url.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+        ) { Text(if (editingId == null) "Добавить подписку" else "Сохранить подписку") }
+        if (editingId != null) {
+            TextButton(
+                onClick = { editingId = null; name = ""; url = "" },
+                enabled = enabled,
+            ) { Text("Отменить изменение") }
+        }
+        error?.let { ProfileMessageCard(it) }
+        if (subscriptions.isEmpty()) {
+            ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
+        }
+        subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        group.name,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                    Text(
+                        subscriptionHost(group.url),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                    Text(
+                        "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                    if (group.lastUpdated > 0) {
+                        Text(
+                            "Обновлено: ${java.time.Instant.ofEpochMilli(group.lastUpdated)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                    if (group.expiryDate > 0) {
+                        Text(
+                            "Подписка до: ${java.time.Instant.ofEpochSecond(group.expiryDate)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                    group.lastRefreshErrorCode?.let { code ->
+                        ProfileMessageCard(subscriptionErrorLabel(code))
+                        if (code == "tls_certificate" && !group.allowInsecureTls) {
+                            TextButton(onClick = { pendingInsecureRetry = group.id }, enabled = enabled) {
+                                Text("Повторить без проверки сертификата")
+                            }
+                        } else if (group.allowInsecureTls) {
+                            Text("Проверка TLS отключена для этой подписки.", color = OzeroDesktopPalette.Text2)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { editingId = group.id; name = group.name; url = group.url },
+                            enabled = enabled && busyGroupId == null,
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text("Изменить") }
+                        OutlinedButton(
+                            onClick = { onMove(group.id, -1) },
+                            enabled = enabled && group.userOrder > 0,
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text("↑") }
+                        OutlinedButton(
+                            onClick = { onMove(group.id, 1) },
+                            enabled = enabled && group.userOrder < subscriptions.size - 1,
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text("↓") }
+                        OutlinedButton(
+                            onClick = { onRefresh(group.id) },
+                            enabled = enabled && busyGroupId == null,
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+                        OutlinedButton(
+                            onClick = { onRemove(group.id) },
+                            enabled = enabled && busyGroupId == null,
+                            shape = RoundedCornerShape(14.dp),
+                        ) { Text("Удалить") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Обновлять автоматически", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = group.autoUpdate,
+                            onCheckedChange = { onToggleAutoUpdate(group.id, it) },
+                            enabled = enabled,
+                        )
+                    }
+                    group.profiles.forEach { profile ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                profile.name,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(
+                                onClick = { onSelectProfile(profile) },
+                                enabled = enabled && selectedProfileId != profile.id,
+                            ) { Text(if (selectedProfileId == profile.id) "Выбран" else "Выбрать") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pendingInsecureRetry?.let { id ->
+        AlertDialog(
+            onDismissRequest = { pendingInsecureRetry = null },
+            title = { Text("Отключить проверку TLS?") },
+            text = {
+                Text(
+                    "Сертификат источника не прошёл проверку. Продолжайте только если доверяете этому URL. " +
+                        "Трафик к серверу подписки может быть подменён.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onAllowInsecureTlsRetry(id); pendingInsecureRetry = null }) {
+                    Text("Доверять и повторить")
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingInsecureRetry = null }) { Text("Отмена") } },
+        )
+    }
+}
+
+private fun subscriptionHost(url: String): String = runCatching {
+    okhttp3.HttpUrl.get(url).host
+}.getOrDefault("Источник подписки")
+
+private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup): String = when {
+    group.bytesRemaining > 0L -> " · осталось ${group.bytesRemaining / (1024 * 1024)} МБ"
+    group.bytesUsed > 0L -> " · использовано ${group.bytesUsed / (1024 * 1024)} МБ"
+    else -> ""
+}
+
+private fun subscriptionErrorLabel(code: String): String = when (code) {
+    "tls_certificate" -> "Не удалось проверить TLS-сертификат подписки."
+    "timeout" -> "Истекло время ожидания ответа подписки."
+    "dns" -> "Не удалось найти сервер подписки."
+    "http" -> "Сервер подписки вернул ошибку HTTP."
+    "no_profiles" -> "В подписке не найдены поддерживаемые серверы."
+    "body_too_large" -> "Ответ подписки превышает допустимый размер."
+    "invalid_url" -> "URL подписки некорректен."
+    else -> "Не удалось обновить подписку."
 }
 
 @Composable
 private fun SingboxProfileSummary(
     profile: SingboxDesktopProfile,
     selectionSaved: Boolean,
+    subscriptionProfile: Boolean,
     onSaveSelection: () -> Unit,
 ) {
     Card(
@@ -103,7 +359,7 @@ private fun SingboxProfileSummary(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Импортированный профиль",
+                text = if (subscriptionProfile) "Сервер из подписки" else "Импортированный профиль",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -126,8 +382,10 @@ private fun SingboxProfileSummary(
                 )
             }
             Text(
-                text = if (selectionSaved) {
-                    "Выбор профиля сохранён. Для восстановления подключения потребуется повторный импорт JSON."
+                text = if (subscriptionProfile) {
+                    "Данные этого сервера хранятся в приватном файле подписок."
+                } else if (selectionSaved) {
+                    "Сохранён только безопасный идентификатор. Для восстановления потребуется повторный импорт JSON."
                 } else {
                     "Будет сохранён только безопасный идентификатор выбора; JSON и ключи не сохраняются."
                 },
