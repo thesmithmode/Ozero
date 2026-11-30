@@ -22,6 +22,7 @@ class DesktopWarpConnection : AutoCloseable {
         val operationPending: Boolean,
         val errorMessage: String?,
         val activeProfileName: String?,
+        val peerHandshakeConfirmed: Boolean,
         val receivedBytes: Long?,
         val sentBytes: Long?,
     )
@@ -51,6 +52,8 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     private var trafficSample: DesktopWarpTrafficSample? = null
     @Volatile
+    private var peerHandshakeConfirmed = false
+    @Volatile
     private var activeProfileName: String? = null
     private var closed = false
     private var generation = 0L
@@ -60,6 +63,7 @@ class DesktopWarpConnection : AutoCloseable {
         operationPending = operation != null,
         errorMessage = errorMessage,
         activeProfileName = activeProfileName,
+        peerHandshakeConfirmed = peerHandshakeConfirmed,
         receivedBytes = trafficSample?.receivedBytes,
         sentBytes = trafficSample?.sentBytes,
     )
@@ -67,15 +71,10 @@ class DesktopWarpConnection : AutoCloseable {
     fun connect(profile: DesktopWarpProfile, profileName: String) {
         synchronized(lock) {
             if (closed || operation != null || state != State.STOPPED || session != null) return
-            if (currentPlatform() == HostPlatform.WINDOWS) {
-                activeProfileName = null
-                errorMessage = "Windows WARP is disabled until fail-closed WFP egress protection is integrated."
-                state = State.FAILED
-                return
-            }
             operation = Operation.CONNECT
             state = State.STARTING
             errorMessage = null
+            peerHandshakeConfirmed = false
             activeProfileName = profileName
             val sessionGeneration = ++generation
             executor.execute {
@@ -104,6 +103,7 @@ class DesktopWarpConnection : AutoCloseable {
                         session = active
                         state = State.ACTIVE_UNVERIFIED
                         if (active is LinuxWarpSessionProvider.LinuxWarpSession) {
+                            peerHandshakeConfirmed = true
                             active.onExit.whenComplete { exitCode, failure ->
                                 onLinuxSessionExit(sessionGeneration, exitCode, failure)
                             }
@@ -112,6 +112,7 @@ class DesktopWarpConnection : AutoCloseable {
                     }
                 } catch (failure: Throwable) {
                     synchronized(lock) {
+                        peerHandshakeConfirmed = false
                         val pendingCleanup = linuxProvider?.takePendingCleanupSession()
                             ?: windowsProvider?.takePendingCleanupSession()
                         if (pendingCleanup != null) {
@@ -152,6 +153,7 @@ class DesktopWarpConnection : AutoCloseable {
                     if (current != null) current.close()
                     synchronized(lock) { session = null }
                     clearTrafficSample()
+                    peerHandshakeConfirmed = false
                     activeProfileName = null
                     state = State.STOPPED
                     errorMessage = null
@@ -190,6 +192,7 @@ class DesktopWarpConnection : AutoCloseable {
             if (current != null) current.close()
             synchronized(lock) { session = null }
             clearTrafficSample()
+            peerHandshakeConfirmed = false
             activeProfileName = null
             state = State.STOPPED
             errorMessage = null
@@ -205,6 +208,7 @@ class DesktopWarpConnection : AutoCloseable {
         synchronized(lock) {
             if (generation != generationAtStart || state != State.ACTIVE_UNVERIFIED) return
             clearTrafficSample()
+            peerHandshakeConfirmed = false
             state = State.FAILED
             errorMessage = if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
