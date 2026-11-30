@@ -37,6 +37,7 @@ class DesktopBackupArchiveTest {
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${selectedSubscriptionProfile.id}",
                 autoConnect = true,
+                singboxChainProfileIds = listOf("wrapper-profile-1", "wrapper-profile-2"),
                 manualEngineId = DesktopEngineOption.OPERA.name,
                 engineAutoPriority = listOf(DesktopEngineOption.MASQUE.name, DesktopEngineOption.WARP.name),
                 operaRegion = "AS",

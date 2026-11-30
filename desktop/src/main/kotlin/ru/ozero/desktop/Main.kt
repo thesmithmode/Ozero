@@ -700,13 +700,21 @@ private fun OzeroDesktopApp(
             runCatching { subscriptionStore.save(updatedGroups) }
                 .onSuccess {
                     subscriptionGroups = updatedGroups
-                    if (selectedSubscriptionProfileId != null &&
-                        group.profiles.any { it.id == selectedSubscriptionProfileId }
-                    ) {
-                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    val removedProfileIds = group.profiles.map(DesktopSubscriptionProfile::id).toSet()
+                    val selectedProfileRemoved = selectedSubscriptionProfileId != null &&
+                        selectedSubscriptionProfileId in removedProfileIds
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = if (selectedProfileRemoved) null else userPreferences.lastEngineId,
+                        selectedServerId = if (selectedProfileRemoved) null else userPreferences.selectedServerId,
+                        singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot { it in removedProfileIds },
+                    )
+                    if (updatedPreferences != userPreferences) {
                         runCatching { preferencesStore.save(updatedPreferences) }
-                            .onSuccess { userPreferences = updatedPreferences; profile = null }
-                            .onFailure { profileSaveError = "Не удалось очистить выбор удалённой подписки." }
+                            .onSuccess {
+                                userPreferences = updatedPreferences
+                                if (selectedProfileRemoved) profile = null
+                            }
+                            .onFailure { profileSaveError = "Не удалось очистить удалённые профили из цепочки sing-box." }
                     }
                     subscriptionError = null
                 }
@@ -763,6 +771,7 @@ private fun OzeroDesktopApp(
                     val updatedPreferences = userPreferences.copy(
                         lastEngineId = SINGBOX_ENGINE_ID,
                         selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                        singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot { it == selected.id },
                     )
                     runCatching { preferencesStore.save(updatedPreferences) }
                         .onSuccess {
@@ -1576,8 +1585,32 @@ private fun OzeroDesktopApp(
                                             !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
-                                            profile?.let(connection::connect)
-                                                ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
+                                            profile?.let { selectedProfile ->
+                                                val wrapperIds = if (selectedSubscriptionProfileId == null) {
+                                                    emptyList()
+                                                } else {
+                                                    userPreferences.singboxChainProfileIds.filterNot {
+                                                        it == selectedSubscriptionProfileId
+                                                    }
+                                                }
+                                                val wrappers = subscriptionGroups.asSequence()
+                                                    .flatMap { it.profiles.asSequence() }
+                                                    .filter { it.id in wrapperIds }
+                                                    .associateBy(DesktopSubscriptionProfile::id)
+                                                if (wrappers.size != wrapperIds.size) {
+                                                    profileError = "Обновите подписку: один из узлов цепочки больше недоступен."
+                                                } else {
+                                                    runCatching {
+                                                        wrapperIds.map { wrapperId ->
+                                                            SingboxDesktopProfile.parse(wrappers.getValue(wrapperId).profileJson)
+                                                        }
+                                                    }.onSuccess { chainProfiles ->
+                                                        connection.connect(selectedProfile, chainProfiles)
+                                                    }.onFailure {
+                                                        profileError = "Не удалось собрать цепочку sing-box из выбранных профилей."
+                                                    }
+                                                }
+                                            } ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
                                         }
@@ -1784,6 +1817,18 @@ private fun OzeroDesktopApp(
                                 onDisableInsecureTls = disableInsecureTls,
                                 onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
                                 selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                chainProfileIds = userPreferences.singboxChainProfileIds,
+                                onChainProfileToggle = { profileId, enabled ->
+                                    val ids = if (enabled) {
+                                        (userPreferences.singboxChainProfileIds + profileId).distinct()
+                                    } else {
+                                        userPreferences.singboxChainProfileIds.filterNot { it == profileId }
+                                    }
+                                    val updated = userPreferences.copy(singboxChainProfileIds = ids)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess { userPreferences = updated; profileSaveError = null }
+                                        .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
+                                },
                                 sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
                                 onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
                                 onSelectSubscriptionProfile = selectSubscriptionProfile,
