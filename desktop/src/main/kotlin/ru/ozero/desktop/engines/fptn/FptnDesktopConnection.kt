@@ -1,0 +1,352 @@
+package ru.ozero.desktop.engines.fptn
+
+import org.json.JSONArray
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import java.io.BufferedReader
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.util.Comparator
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class FptnDesktopConnection(
+    private val routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
+) : AutoCloseable {
+    data class Snapshot(
+        val state: DesktopVpnController.State,
+        val operationPending: Boolean,
+        val errorMessage: String?,
+    )
+
+    private enum class Operation { CONNECT, DISCONNECT }
+
+    private val lock = Any()
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ozero-desktop-fptn").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var operation: Operation? = null
+
+    @Volatile
+    private var state = DesktopVpnController.State.STOPPED
+
+    @Volatile
+    private var errorMessage: String? = null
+
+    @Volatile
+    private var runner: RunnerSession? = null
+
+    @Volatile
+    private var closed = false
+
+    fun snapshot(): Snapshot = Snapshot(
+        state = state,
+        operationPending = operation != null,
+        errorMessage = errorMessage,
+    )
+
+    fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String) {
+        synchronized(lock) {
+            if (closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null) return
+            require(sni.length <= MAX_SNI_LENGTH && sni.matches(SNI_PATTERN)) { "Invalid FPTN SNI domain" }
+            operation = Operation.CONNECT
+            state = DesktopVpnController.State.STARTING
+            errorMessage = null
+            executor.execute {
+                try {
+                    val active = startRunner(token, server, sni)
+                    synchronized(lock) {
+                        runner = active
+                        state = if (active.process.isAlive) {
+                            DesktopVpnController.State.ACTIVE_UNVERIFIED
+                        } else {
+                            DesktopVpnController.State.FAILED
+                        }
+                        if (state == DesktopVpnController.State.FAILED) errorMessage = CONNECTION_EXITED
+                    }
+                    active.process.onExit().thenAccept {
+                        synchronized(lock) {
+                            if (runner === active && state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+                                state = DesktopVpnController.State.FAILED
+                                errorMessage = CONNECTION_EXITED
+                            }
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    errorMessage = safeFailure(failure)
+                    state = DesktopVpnController.State.FAILED
+                } finally {
+                    operation = null
+                }
+            }
+        }
+    }
+
+    fun disconnect() {
+        synchronized(lock) {
+            if (closed || operation != null || (runner == null && state == DesktopVpnController.State.STOPPED)) return
+            operation = Operation.DISCONNECT
+            state = DesktopVpnController.State.STOPPING
+            errorMessage = null
+            executor.execute {
+                try {
+                    stopRunner()
+                } catch (_: Throwable) {
+                    state = DesktopVpnController.State.FAILED
+                    errorMessage = CLEANUP_FAILED
+                } finally {
+                    operation = null
+                }
+            }
+        }
+    }
+
+    fun stopAndClose(): Boolean {
+        val task = synchronized(lock) {
+            if (closed) return true
+            closed = true
+            executor.submit<Boolean> {
+                operation = Operation.DISCONNECT
+                try {
+                    stopRunner()
+                    true
+                } catch (_: Throwable) {
+                    false
+                } finally {
+                    operation = null
+                }
+            }
+        }
+        val stopped = runCatching { task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (stopped) {
+            executor.shutdown()
+        } else {
+            synchronized(lock) { closed = false }
+        }
+        return stopped
+    }
+
+    override fun close() {
+        check(stopAndClose()) { CLEANUP_FAILED }
+    }
+
+    private fun startRunner(token: FptnDesktopToken, server: FptnDesktopServer, sni: String): RunnerSession {
+        val workspace = Files.createTempDirectory("ozero-fptn-")
+        var process: Process? = null
+        var routeLease: AutoCloseable? = null
+        try {
+            val runnerPath = stageRuntime(workspace)
+            val builder = ProcessBuilder(runnerPath.toString())
+                .directory(workspace.toFile())
+                .redirectErrorStream(false)
+            if (isWindows()) {
+                val path = builder.environment()["PATH"].orEmpty()
+                builder.environment()["PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + path
+            } else {
+                val libraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
+                builder.environment()["LD_LIBRARY_PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + libraryPath
+            }
+            val child = builder.start()
+            process = child
+            Thread({ child.errorStream.use { input -> input.transferTo(java.io.OutputStream.nullOutputStream()) } }, "ozero-fptn-stderr")
+                .apply { isDaemon = true; start() }
+            val request = JSONObject()
+                .put("version", 1)
+                .put("serverHost", server.host)
+                .put("serverPort", server.port)
+                .put("sni", sni)
+                .put("md5Fingerprint", server.md5Fingerprint)
+                .put("username", token.username)
+                .put("password", token.password)
+                .put("interfaceName", "ozero-fptn")
+                .put("mtu", DEFAULT_MTU)
+            child.outputStream.write((request.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
+            child.outputStream.flush()
+            val output = child.inputStream.bufferedReader(StandardCharsets.UTF_8)
+            val ready = readEvent(output, child)
+            if (ready.optString("event") != "READY") {
+                throw IllegalStateException(errorForCode(ready.optInt("code", ERROR_INTERNAL)))
+            }
+            val routePlan = parseRoutePlan(ready)
+            routeLease = try {
+                routeConfigurator.activate(routePlan)
+            } catch (failure: RouteConfigurationException) {
+                routeLease = failure.pendingCleanup
+                throw failure
+            }
+            val active = RunnerSession(child, output, child.outputStream, routeLease, workspace)
+            runner = active
+            routeLease = null
+            check(child.isAlive) { "FPTN host runner exited during route activation" }
+            return active
+        } catch (failure: Throwable) {
+            if (runner?.process === process) throw failure
+            var cleanupFailure: Throwable? = null
+            try {
+                process?.let { stopProcess(it) }
+            } catch (error: Throwable) {
+                cleanupFailure = error
+            }
+            if (cleanupFailure == null) {
+                try {
+                    routeLease?.close()
+                    deleteTree(workspace)
+                } catch (error: Throwable) {
+                    cleanupFailure = error
+                }
+            }
+            if (cleanupFailure != null) {
+                process?.let { child ->
+                    runner = RunnerSession(
+                        child,
+                        child.inputStream.bufferedReader(StandardCharsets.UTF_8),
+                        child.outputStream,
+                        routeLease ?: NO_ROUTE_LEASE,
+                        workspace,
+                    )
+                    routeLease = null
+                }
+                failure.addSuppressed(cleanupFailure)
+                throw IllegalStateException(CLEANUP_FAILED, failure)
+            }
+            throw failure
+        }
+    }
+
+    private fun stopRunner() {
+        val active = runner
+        if (active == null) {
+            state = DesktopVpnController.State.STOPPED
+            return
+        }
+        stopProcess(active.process, active.controlInput)
+        active.routeLease.close()
+        deleteTree(active.workspace)
+        runner = null
+        state = DesktopVpnController.State.STOPPED
+        errorMessage = null
+    }
+
+    private fun readEvent(reader: BufferedReader, process: Process): JSONObject {
+        if (!process.isAlive) throw IllegalStateException("FPTN host runner exited before readiness")
+        val line = reader.readLine() ?: throw IllegalStateException("FPTN host runner closed its event stream")
+        require(line.length <= MAX_EVENT_LENGTH) { "FPTN host runner event is too large" }
+        val event = runCatching { JSONObject(line) }.getOrElse {
+            throw IllegalStateException("FPTN host runner returned an invalid event")
+        }
+        if (event.optString("event") != "READY" && event.optString("event") != "ERROR") {
+            throw IllegalStateException("FPTN host runner returned an unexpected event")
+        }
+        return event
+    }
+
+    private fun parseRoutePlan(event: JSONObject): RoutePlan {
+        val windows = isWindows()
+        return RoutePlan(
+            interfaceName = event.getString("interfaceName"),
+            addresses = event.getJSONArray("addresses").stringValues(),
+            mtu = event.getInt("mtu"),
+            fwmark = if (windows) null else RoutePlan.MARKED_PROXY_FWMARK,
+            tunnelRoutes = event.getJSONArray("tunnelRoutes").stringValues(),
+            bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
+        )
+    }
+
+    private fun JSONArray.stringValues(): List<String> = (0 until length())
+        .mapNotNull { index -> optString(index).takeIf(String::isNotBlank) }
+
+    private fun stageRuntime(workspace: Path): Path {
+        val windows = isWindows()
+        val arch = System.getProperty("os.arch").lowercase()
+        require(arch in setOf("amd64", "x86_64", "x64")) { "FPTN desktop runtime supports x64 only" }
+        val platform = if (windows) "windows-x86_64" else {
+            require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                "FPTN desktop runtime supports Windows and Linux only"
+            }
+            "linux-x86_64"
+        }
+        val runnerName = if (windows) "fptn-desktop-host.exe" else "fptn-desktop-host"
+        val libraryName = if (windows) "fptn_desktop_host.dll" else "libfptn_desktop_host.so"
+        val resources = listOf(runnerName, libraryName) + if (windows) listOf("wintun.dll") else emptyList()
+        resources.forEach { name ->
+            val resource = "/native/fptn/$platform/$name"
+            val bytes = javaClass.getResourceAsStream(resource)?.use { it.readBytes() }
+                ?: throw IllegalStateException("FPTN desktop runtime resource is missing")
+            val target = workspace.resolve(name)
+            Files.write(target, bytes)
+            if (!windows && name == runnerName) {
+                Files.setPosixFilePermissions(target, setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ))
+            }
+        }
+        return workspace.resolve(runnerName)
+    }
+
+    private fun stopProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {
+        if (!process.isAlive) return
+        controlInput.write(0)
+        controlInput.flush()
+        controlInput.close()
+        if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            throw IllegalStateException("FPTN host runner did not stop cleanly")
+        }
+    }
+
+    private fun deleteTree(root: Path) {
+        if (!Files.exists(root)) return
+        Files.walk(root).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+        }
+    }
+
+    private fun safeFailure(failure: Throwable): String = when (failure.message) {
+        "FPTN authentication failed" -> "Проверьте токен и выбранный сервер FPTN."
+        "FPTN server could not be reached" -> "Не удалось подключиться к серверу FPTN."
+        "FPTN tunnel could not start" -> "Не удалось запустить FPTN туннель."
+        CLEANUP_FAILED -> CLEANUP_FAILED
+        else -> "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."
+    }
+
+    private fun errorForCode(code: Int): String = when (code) {
+        ERROR_AUTH -> "FPTN authentication failed"
+        ERROR_RESOLVE -> "FPTN server could not be reached"
+        ERROR_TUN -> "FPTN tunnel could not start"
+        else -> "FPTN connection failed"
+    }
+
+    private fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+    private data class RunnerSession(
+        val process: Process,
+        val eventReader: BufferedReader,
+        val controlInput: java.io.OutputStream,
+        val routeLease: AutoCloseable,
+        val workspace: Path,
+    )
+
+    companion object {
+        private const val STOP_TIMEOUT_SECONDS = 10L
+        private const val MAX_EVENT_LENGTH = 64 * 1024
+        private const val MAX_SNI_LENGTH = 253
+        private const val DEFAULT_MTU = 1420
+        private const val ERROR_RESOLVE = 2
+        private const val ERROR_AUTH = 3
+        private const val ERROR_TUN = 5
+        private const val ERROR_INTERNAL = 9
+        private const val CONNECTION_EXITED = "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
+        private const val CLEANUP_FAILED = "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение."
+        private val NO_ROUTE_LEASE = AutoCloseable {}
+        private val SNI_PATTERN = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+        private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
+    }
+}
