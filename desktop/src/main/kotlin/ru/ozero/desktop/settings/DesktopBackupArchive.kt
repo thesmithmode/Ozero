@@ -178,6 +178,7 @@ internal object DesktopBackupArchive {
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
+            .put("desktopProxyChainEnabled", preferences.desktopProxyChainEnabled)
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
@@ -265,6 +266,7 @@ internal object DesktopBackupArchive {
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
+                desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
                 manualEngineId = preferencesJson.optString("manualEngineId")
                     .takeIf { preferencesJson.has("manualEngineId") },
                 engineAutoPriority = preferencesJson.optString("engineAutoPriority")
@@ -603,10 +605,10 @@ internal object DesktopBackupArchive {
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-        "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+        "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName",
     )
-    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "singboxSortByName")
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

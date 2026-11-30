@@ -95,6 +95,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
+import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
@@ -103,9 +104,11 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -190,6 +193,41 @@ private enum class SettingsDestination(val title: String) {
     TrafficStats("Статистика трафика"),
     Backup("Резервная копия"),
     About("О приложении"),
+}
+
+private fun startByeDpiSingboxChain(
+    profile: SingboxDesktopProfile,
+    connection: DesktopProxyConnection,
+): String? {
+    var byeDpi: BundledByeDpiRuntime? = null
+    var singboxRuntime: BundledSingboxRuntime? = null
+    try {
+        val headRuntime = BundledByeDpiRuntime()
+        byeDpi = headRuntime
+        val availability = headRuntime.availability()
+        check(availability.availableForFullTunnel) { availability.reason }
+        val tailRuntime = BundledSingboxRuntime.extract()
+        singboxRuntime = tailRuntime
+        val singbox = tailRuntime.createEngine(profile)
+        val chain = DesktopProxyChainEngine(
+            head = headRuntime,
+            tail = singbox,
+            headConfigJson = "{\"socksPort\":0}",
+            tailConfigJson = profile.sourceJson,
+            ownedResources = listOf(tailRuntime),
+        )
+        byeDpi = null
+        singboxRuntime = null
+        if (!connection.connect(chain, "", profile.upstreamHosts)) {
+            chain.close()
+            return "Сначала отключите другой VPN-сеанс."
+        }
+        return null
+    } catch (_: Throwable) {
+        runCatching { singboxRuntime?.close() }
+        runCatching { byeDpi?.close() }
+        return "Не удалось запустить цепочку ByeDPI → Sing-box. Проверьте профиль и доступность TUN."
+    }
 }
 
 fun main() = application {
@@ -1576,8 +1614,16 @@ private fun OzeroDesktopApp(
                                             !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
-                                            profile?.let(connection::connect)
-                                                ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
+                                            val selectedProfile = profile
+                                            if (selectedProfile == null) {
+                                                profileError = "Импортируйте профиль sing-box в настройках движка."
+                                            } else if (userPreferences.desktopProxyChainEnabled) {
+                                                startByeDpiSingboxChain(selectedProfile, proxyConnection)?.let { error ->
+                                                    profileError = error
+                                                }
+                                            } else {
+                                                connection.connect(selectedProfile)
+                                            }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
                                         }
@@ -1874,6 +1920,13 @@ private fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 priority = userPreferences.engineAutoPriority,
                                 manualEngineId = userPreferences.manualEngineId,
+                                proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
+                                onProxyChainEnabledChange = { enabled ->
+                                    val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess { userPreferences = updated }
+                                        .onFailure { profileSaveError = "Не удалось сохранить настройку цепочки." }
+                                },
                                 onMove = { engineId, delta ->
                                     val current = userPreferences.engineAutoPriority
                                     val index = current.indexOf(engineId)
