@@ -126,7 +126,12 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val common = JSONObject()
             .put("appMode", "SIMPLE")
-            .put("preferences", JSONObject().put("autoConnect", false).put("engineAutoPriority", ""))
+            .put(
+                "preferences",
+                JSONObject()
+                    .put("autoConnect", false)
+                    .put("engineAutoPriority", DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY.joinToString(",")),
+            )
             .put("warpProfiles", JSONArray())
             .put("singboxProfile", JSONObject.NULL)
         val versionOne = JSONObject(common.toString()).put("version", 1)
