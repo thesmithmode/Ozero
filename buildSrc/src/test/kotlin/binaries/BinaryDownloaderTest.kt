@@ -214,6 +214,21 @@ class BinaryDownloaderTest {
     }
 
     @Test
+    fun `GitHub 618 asset response is retried and verified`() {
+        val data = "pinned-release-binary".toByteArray()
+        server.enqueue(MockResponse().setResponseCode(618))
+        server.enqueue(bodyResponse(data))
+        val cache = tmp.resolve("cache")
+        val dst = tmp.resolve("out/libmdnsvpn.so")
+        val downloader = BinaryDownloader(cacheDir = cache, retryDelaysMs = listOf(0))
+
+        downloader.download(server.url("/x.so").toString(), sha256(data), dst)
+
+        assertThat(Files.readAllBytes(dst)).isEqualTo(data)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
     fun `single retry delay allows one retry before final failure`() {
         repeat(2) { server.enqueue(MockResponse().setResponseCode(500)) }
         val cache = tmp.resolve("cache")

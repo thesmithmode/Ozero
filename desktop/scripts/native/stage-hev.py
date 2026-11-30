@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+LINUX_URL = "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-linux-x86_64"
+LINUX_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
+WINDOWS_URL = "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-win-x64.zip"
+WINDOWS_SHA256 = "34fb2bef8000c2c6f948694caeaaf90ee0c307a124e8e436485953804b06c99d"
+LICENSE = """Copyright (c) 2022 hev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+
+def download(url: str, expected_hash: str, destination: Path) -> None:
+    request = urllib.request.Request(url, headers={"User-Agent": "Ozero-Desktop-HEV-Stager/1"})
+    hasher = hashlib.sha256()
+    total = 0
+    with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as output:
+        while block := response.read(1024 * 1024):
+            total += len(block)
+            if total > 500 * 1024 * 1024:
+                raise RuntimeError("HEV download exceeded the size limit.")
+            hasher.update(block)
+            output.write(block)
+    if hasher.hexdigest() != expected_hash:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("HEV archive SHA-256 mismatch.")
+
+
+def stage(target: str) -> None:
+    temporary = ROOT / ".gradle" / "hev-stage"
+    temporary.mkdir(parents=True, exist_ok=True)
+    archive_path = temporary / ("hev-windows.zip" if target == "windows-x86_64" else "hev-linux")
+    destination = ROOT / "desktop" / "src" / "main" / "resources" / "native"
+    if target == "linux-x86_64":
+        download(LINUX_URL, LINUX_SHA256, archive_path)
+        output = destination / target
+        output.mkdir(parents=True, exist_ok=True)
+        runtime = output / "hev-socks5-tunnel"
+        shutil.copyfile(archive_path, runtime)
+        runtime.chmod(0o755)
+    elif target == "windows-x86_64":
+        download(WINDOWS_URL, WINDOWS_SHA256, archive_path)
+        expected = {
+            "hev-socks5-tunnel/hev-socks5-tunnel.exe": "hev-socks5-tunnel.exe",
+            "hev-socks5-tunnel/wintun.dll": "wintun.dll",
+        }
+        with zipfile.ZipFile(archive_path) as archive:
+            actual = {item.filename for item in archive.infolist() if not item.is_dir()}
+            if actual != set(expected):
+                raise RuntimeError("Unexpected files in HEV Windows archive.")
+            output = destination / target
+            output.mkdir(parents=True, exist_ok=True)
+            for entry, name in expected.items():
+                with archive.open(entry) as source, (output / name).open("wb") as target_file:
+                    shutil.copyfileobj(source, target_file)
+    else:
+        raise ValueError(f"Unsupported HEV desktop target: {target}")
+    (output / "HEV-LICENSE.txt").write_text(LICENSE, encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", required=True, choices=("linux-x86_64", "windows-x86_64"))
+    arguments = parser.parse_args()
+    try:
+        stage(arguments.target)
+    except Exception as error:
+        print(f"HEV staging failed: {type(error).__name__}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -73,7 +73,7 @@ class BinaryDownloader(
                                 "Run: gh workflow run binaries.yml --ref dev",
                         )
                     }
-                    in 500..599 -> {
+                    in 500..599, 618 -> {
                         Files.deleteIfExists(tmp)
                         attemptIndex = nextAttemptOrThrow(
                             url,

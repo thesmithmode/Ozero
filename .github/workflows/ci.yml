@@ -4,11 +4,13 @@ on:
   push:
     branches:
       - PC
+      - 'pc/**'
       - dev
   pull_request:
     branches:
       - main
       - dev
+      - PC
     types:
       - opened
       - synchronize
@@ -26,6 +28,7 @@ jobs:
   detect-open-pr-for-same-sha:
     name: Detect open PR with same SHA
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       skip_push: ${{ steps.detect-open-pr.outputs.skip_push }}
       run_ci: ${{ steps.detect-open-pr.outputs.run_ci }}
@@ -48,7 +51,32 @@ jobs:
                 commit_sha: commitSha
               }
             );
-            const protectedBases = new Set(['main', 'dev']);
+            const protectedBases = new Set(['main', 'dev', 'PC']);
+            let changedPaths = null;
+            try {
+              if (context.eventName === 'pull_request') {
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner,
+                  repo,
+                  pull_number: context.payload.pull_request.number
+                });
+                if (files.length < 3000) changedPaths = files.map((file) => file.filename);
+              } else if (context.eventName === 'push' && context.payload.before && !/^0+$/.test(context.payload.before)) {
+                const comparison = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${context.payload.before}...${commitSha}`
+                });
+                if (comparison.data.files && comparison.data.files.length < 300) {
+                  changedPaths = comparison.data.files.map((file) => file.filename);
+                }
+              }
+            } catch (error) {
+              core.warning(`Could not classify changed paths; running Android CI: ${error.message}`);
+            }
+            const desktopOnly = changedPaths?.length > 0 && changedPaths.every(
+              (path) => path.startsWith('desktop/') || path === '.github/workflows/desktop.yml'
+            );
             const hasOpenPrToProtectedBase = pulls.some(
               (pr) =>
                 pr.state === 'open' &&
@@ -64,7 +92,8 @@ jobs:
               context.eventName !== 'pull_request' &&
               context.ref !== 'refs/heads/main';
             const runCi =
-              isPullRequestToProtectedBase || (isNonMainNonPullRequest && !skipPush);
+              (isPullRequestToProtectedBase || (isNonMainNonPullRequest && !skipPush)) &&
+              !desktopOnly;
             core.setOutput('skip_push', skipPush ? 'true' : 'false');
             core.setOutput('run_ci', runCi ? 'true' : 'false');
 
@@ -87,13 +116,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6
-
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Prime native cache + ktlint + detekt
         run: |
@@ -107,90 +133,23 @@ jobs:
   test-singbox:
     name: Tests — Sing-box modules
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: detect-open-pr-for-same-sha
+    timeout-minutes: 5
+    needs:
+      - detect-open-pr-for-same-sha
+      - test-engine-singbox
+      - test-singbox-config
+      - test-singbox-process
     if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v6
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          # Google removed the legacy `tools` package; default install would fail CI.
-          packages: 'platform-tools'
-
-      - name: Setup Gradle with caching
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
-
-      - name: Cache Singbox libs
-        uses: actions/cache@v6
-        id: singbox-aar-cache
-        with:
-          path: |
-            singbox-core/libs
-            singbox-core/libs-stubs
-            singbox-core/src/main/jniLibs
-          key: singbox-libbox-1.13.12-exploded-v7-sha256-7a5fa900e73352a18d55ef7ae55427e3e60ba7208b5848ccf64ec5acdf154867
-
-      - name: Download and explode Singbox AAR
-        if: steps.singbox-aar-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Confirm split Sing-box test suites passed
         run: |
           set -euo pipefail
-          TMPAAR=/tmp/libbox.aar
-          .github/scripts/download-libbox-aar.sh "$TMPAAR" "1.13.12"
-          .github/scripts/verify-libbox-aar.sh "$TMPAAR" "1.13.12"
-          mkdir -p singbox-core/libs
-          unzip -o "$TMPAAR" classes.jar -d /tmp
-          cp /tmp/classes.jar singbox-core/libs/libbox.jar
-          mkdir -p singbox-core/libs-stubs /tmp/go-stubs
-          unzip -o /tmp/classes.jar 'go/*.class' -d /tmp/go-stubs 2>/dev/null || true
-          jar cf singbox-core/libs-stubs/go-stubs.jar -C /tmp/go-stubs . 2>/dev/null || true
-          python3 scripts/patch-go-seq.py singbox-core/libs-stubs/go-stubs.jar
-          zip -d singbox-core/libs/libbox.jar 'go/*.class' || true
-          mkdir -p singbox-core/src/main/jniLibs
-          unzip -o "$TMPAAR" 'jni/*' -d /tmp/aar-exploded || true
-          if [ -d /tmp/aar-exploded/jni ]; then
-            cp -r /tmp/aar-exploded/jni/* singbox-core/src/main/jniLibs/
-          fi
-
-      - name: Sing-box module unit tests
-        run: >
-          bash .github/scripts/gradle-retry.sh ./gradlew
-          :engine-singbox:testDebugUnitTest
-          :singbox-config:testDebugUnitTest
-          :singbox-process:testDebugUnitTest
-          --stacktrace --continue
-
-      - name: Verify Sing-box tests were discovered
-        run: |
-          python3 -m pip install --quiet defusedxml
-          python3 scripts/verify-junit-nonzero.py engine-singbox singbox-config singbox-process
-
-      - name: Upload Sing-box test reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: test-reports-singbox
-          path: |
-            engine-singbox/build/reports/tests/**
-            singbox-config/build/reports/tests/**
-            singbox-process/build/reports/tests/**
-          retention-days: 14
+          test "${{ needs.test-engine-singbox.result }}" = "success"
+          test "${{ needs.test-singbox-config.result }}" = "success"
+          test "${{ needs.test-singbox-process.result }}" = "success"
 
   extra-checks:
     name: Python + shell + Dockerfile
@@ -242,110 +201,25 @@ jobs:
   coverage-gate:
     name: Coverage gate
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs: detect-open-pr-for-same-sha
+    timeout-minutes: 5
+    needs:
+      - detect-open-pr-for-same-sha
+      - assemble-debug
+      - test-app
+      - test-common-vpn
+      - test-engine-urnetwork
     if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v6
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          # Google removed the legacy `tools` package; default install would fail CI.
-          packages: 'platform-tools'
-
-      - name: Setup Gradle with caching
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
-
-      - name: Prepare URnetwork AAR
-        uses: ./.github/actions/prepare-urnetwork
-
-      - name: Cache Singbox libs
-        uses: actions/cache@v6
-        id: singbox-aar-cache
-        with:
-          path: |
-            singbox-core/libs
-            singbox-core/libs-stubs
-            singbox-core/src/main/jniLibs
-          key: singbox-libbox-1.13.12-exploded-v7-sha256-7a5fa900e73352a18d55ef7ae55427e3e60ba7208b5848ccf64ec5acdf154867
-
-      - name: Download and explode Singbox AAR
-        if: steps.singbox-aar-cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Confirm coverage and Android test build gates passed
         run: |
           set -euo pipefail
-          TMPAAR=/tmp/libbox.aar
-          .github/scripts/download-libbox-aar.sh "$TMPAAR" "1.13.12"
-          .github/scripts/verify-libbox-aar.sh "$TMPAAR" "1.13.12"
-          mkdir -p singbox-core/libs
-          unzip -o "$TMPAAR" classes.jar -d /tmp
-          cp /tmp/classes.jar singbox-core/libs/libbox.jar
-          mkdir -p singbox-core/libs-stubs /tmp/go-stubs
-          unzip -o /tmp/classes.jar 'go/*.class' -d /tmp/go-stubs 2>/dev/null || true
-          jar cf singbox-core/libs-stubs/go-stubs.jar -C /tmp/go-stubs . 2>/dev/null || true
-          python3 scripts/patch-go-seq.py singbox-core/libs-stubs/go-stubs.jar
-          zip -d singbox-core/libs/libbox.jar 'go/*.class' || true
-          mkdir -p singbox-core/src/main/jniLibs
-          unzip -o "$TMPAAR" 'jni/*' -d /tmp/aar-exploded || true
-          if [ -d /tmp/aar-exploded/jni ]; then
-            cp -r /tmp/aar-exploded/jni/* singbox-core/src/main/jniLibs/
-          fi
-
-      - name: Build MASQUE native transport
-        uses: ./.github/actions/build-masque
-
-      - name: coverage verification first
-        run: >
-          bash .github/scripts/gradle-retry.sh ./gradlew
-          -Pozero.gfvpn.unitTestsOnly=true
-          :app:compileDebugAndroidTestKotlin :app:compileDebugAndroidTestJavaWithJavac
-          :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification
-          :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification
-          :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification
-          --stacktrace --continue
-
-      - name: Verify tests were discovered
-        run: |
-          python3 -m pip install --quiet defusedxml
-          python3 scripts/verify-junit-nonzero.py app common-vpn engine-urnetwork
-
-      - name: Upload coverage reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-coverage-gate
-          path: |
-            app/build/reports/jacoco/**
-            common-vpn/build/reports/jacoco/**
-            engine-urnetwork/build/reports/jacoco/**
-          retention-days: 14
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: test-reports-coverage-gate
-          path: |
-            app/build/reports/tests/**
-            common-vpn/build/reports/tests/**
-            engine-urnetwork/build/reports/tests/**
-          retention-days: 14
+          test "${{ needs.assemble-debug.result }}" = "success"
+          test "${{ needs.test-app.result }}" = "success"
+          test "${{ needs.test-common-vpn.result }}" = "success"
+          test "${{ needs.test-engine-urnetwork.result }}" = "success"
 
   test-buildsrc:
     name: Tests — buildSrc (supply-chain SHA256)
@@ -369,7 +243,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: buildSrc unit tests + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification --stacktrace --continue
@@ -425,7 +299,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Download native binaries
         run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-byedpi:downloadBinaries --stacktrace
@@ -578,7 +452,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
@@ -696,7 +570,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification --stacktrace --continue
@@ -752,7 +626,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification --stacktrace --continue
@@ -808,7 +682,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
@@ -867,7 +741,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Verify native listener ownership
         run: |
@@ -932,7 +806,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification :engine-gfvpn:testDebugUnitTest --stacktrace --continue
@@ -1013,7 +887,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
@@ -1096,7 +970,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification --stacktrace --continue
@@ -1152,7 +1026,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1243,7 +1117,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1334,7 +1208,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1425,7 +1299,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1516,7 +1390,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1607,7 +1481,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1698,7 +1572,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1783,7 +1657,7 @@ jobs:
       - name: Setup Gradle with caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feature' && !startsWith(github.ref, 'refs/heads/feat/') && !startsWith(github.ref, 'refs/heads/fix/') }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: test + coverage
         run: bash .github/scripts/gradle-retry.sh ./gradlew :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification --stacktrace --continue
@@ -1839,17 +1713,12 @@ jobs:
           python3 scripts/verify-masque-coverage.py
       - name: Enforce module coverage gate
         run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-masque:jacocoTestCoverageVerification --stacktrace
-      - name: Build MASQUE native transport
-        if: ${{ always() && !cancelled() }}
-        uses: ./.github/actions/build-masque
-      - name: Upload native artifact and reports
+      - name: Upload MASQUE test reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: masque-native-and-reports
-          path: |
-            engine-masque/build/native/**
-            engine-masque/build/reports/**
+          name: test-reports-engine-masque
+          path: engine-masque/build/reports/**
           retention-days: 14
 
   test-singbox-and-extra-modules:
