@@ -261,7 +261,7 @@ class SingboxDesktopConnection : AutoCloseable {
         bypassLan: Boolean = false,
     ) = scheduleConnect(profile, wrapperProfiles, bypassLan, null)
 
-    fun connectWithOutcome(
+    internal fun connectWithOutcome(
         profile: SingboxDesktopProfile,
         wrapperProfiles: List<SingboxDesktopProfile> = emptyList(),
         bypassLan: Boolean = false,
