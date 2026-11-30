@@ -12,6 +12,7 @@ class GfVpnDesktopRuntimeSupportTest {
         assertTrue(GfVpnDesktopRuntimeSupport.REASON.contains("Android ARM64"))
         assertTrue(GfVpnDesktopRuntimeSupport.REASON.contains("Windows x64"))
         assertTrue(GfVpnDesktopRuntimeSupport.REASON.contains("Linux x64"))
+        assertTrue(GfVpnDesktopRuntimeSupport.REASON.contains("without the authentication credentials"))
         assertThrows(UnsupportedOperationException::class.java) {
             GfVpnDesktopRuntimeSupport.requireAvailable()
         }
