@@ -421,17 +421,8 @@ class WindowsRouteConfigurator : RouteConfigurator {
             val outputFuture = CompletableFuture.supplyAsync {
                 process.inputStream.reader(StandardCharsets.UTF_8).use(::readBoundedOutput)
             }
-            try {
-                if (!process.waitFor(COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS)) {
-                    process.destroyForcibly()
-                    process.waitFor(2, TimeUnit.SECONDS)
-                    outputFuture.cancel(true)
-                    throw RouteConfigurationException("Windows route command timed out")
-                }
-            } catch (failure: InterruptedException) {
-                process.destroyForcibly()
-                Thread.currentThread().interrupt()
-                throw RouteConfigurationException("Windows route command was interrupted", failure)
+            WindowsPowerShellProcess.awaitCompletion(process, COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS) {
+                outputFuture.cancel(true)
             }
 
             val output = runCatching { outputFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("").trim()
