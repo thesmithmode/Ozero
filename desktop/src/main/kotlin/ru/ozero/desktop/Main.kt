@@ -205,6 +205,35 @@ private fun OzeroDesktopApp(
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+    var desktopBackupStatus by remember { mutableStateOf<String?>(null) }
+    var desktopBackupError by remember { mutableStateOf<String?>(null) }
+    val exportDesktopBackup = {
+        desktopBackupStatus = null
+        desktopBackupError = null
+        chooseDesktopBackupFile(FileDialog.SAVE)?.let { file ->
+            runCatching { preferencesStore.exportBackup(file.toPath(), userPreferences) }
+                .onSuccess { desktopBackupStatus = "Резервная копия настроек сохранена." }
+                .onFailure { desktopBackupError = "Не удалось сохранить резервную копию настроек." }
+        }
+    }
+    val importDesktopBackup = {
+        desktopBackupStatus = null
+        desktopBackupError = null
+        chooseDesktopBackupFile(FileDialog.LOAD)?.let { file ->
+            runCatching { preferencesStore.importBackup(file.toPath()) }
+                .onSuccess { restored ->
+                    userPreferences = restored
+                    selectedDesktopServerId = restored.selectedServerId?.takeIf { selectedId ->
+                        restored.lastEngineId == GFVPN_ENGINE_ID &&
+                            desktopGfVpnServers.any { it.id == selectedId }
+                    }
+                    desktopBackupStatus = "Настройки восстановлены из резервной копии."
+                }
+                .onFailure { desktopBackupError = "Резервная копия недействительна или не поддерживается." }
+        }
+    }
+
+
 
     val importSingboxProfile = {
         val selectedFile = chooseSingboxProfileFile()
@@ -635,6 +664,14 @@ private fun OzeroDesktopApp(
                                 onSelect = { selectedWarpProfileId = it },
                                 onRename = renameWarpProfile,
                                 onDelete = deleteWarpProfile,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Backup) {
+                            DesktopBackupSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                statusMessage = desktopBackupStatus,
+                                errorMessage = desktopBackupError,
+                                onExport = exportDesktopBackup,
+                                onImport = importDesktopBackup,
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
@@ -1110,6 +1147,25 @@ private fun chooseSingboxProfileFile(): File? {
     return File(directory, selected)
 }
 
+private fun chooseDesktopBackupFile(mode: Int): File? {
+    val isExport = mode == FileDialog.SAVE
+    val dialog = FileDialog(
+        null as Frame?,
+        if (isExport) "Экспорт настроек Ozero" else "Восстановление настроек Ozero",
+        mode,
+    ).apply {
+        filenameFilter = FilenameFilter { _, name ->
+            name.endsWith(".ozero-backup", ignoreCase = true) ||
+                name.endsWith(".properties", ignoreCase = true)
+        }
+        if (isExport) file = "ozero-desktop.ozero-backup"
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
 private fun chooseWarpProfileFile(): File? {
     val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
         filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
@@ -1275,6 +1331,37 @@ private fun SettingsMenuItem(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(destination.title)
             Text("›", color = OzeroDesktopPalette.Text2)
+        }
+    }
+}
+
+@Composable
+private fun DesktopBackupSettingsScreen(
+    statusMessage: String?,
+    errorMessage: String?,
+    modifier: Modifier = Modifier,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Резервная копия", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        InfoCard(
+            "Копируются только настройки приложения: язык, режим запуска и выбранные идентификаторы. " +
+                "Профили VPN, токены и учётные данные в резервную копию не входят.",
+        )
+        statusMessage?.let { InfoCard(it) }
+        errorMessage?.let { InfoCard(it) }
+        Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+            Text("Экспортировать настройки")
+        }
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Text("Восстановить настройки")
         }
     }
 }
