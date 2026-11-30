@@ -11,7 +11,9 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.EnumSet
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
@@ -257,14 +259,38 @@ class SingboxDesktopConnection : AutoCloseable {
         profile: SingboxDesktopProfile,
         wrapperProfiles: List<SingboxDesktopProfile> = emptyList(),
         bypassLan: Boolean = false,
+    ) = scheduleConnect(profile, wrapperProfiles, bypassLan, null)
+
+    fun connectWithOutcome(
+        profile: SingboxDesktopProfile,
+        wrapperProfiles: List<SingboxDesktopProfile> = emptyList(),
+        bypassLan: Boolean = false,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+        scheduleConnect(profile, wrapperProfiles, bypassLan, outcome)
+        return outcome
+    }
+
+    private fun scheduleConnect(
+        profile: SingboxDesktopProfile,
+        wrapperProfiles: List<SingboxDesktopProfile>,
+        bypassLan: Boolean,
+        outcome: CompletableFuture<DesktopEngineStartOutcome>?,
     ) {
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 engine != null || runtime != null
-            ) return
+            ) {
+                outcome?.complete(DesktopEngineStartOutcome.Rejected)
+                return
+            }
             operation = Operation.CONNECT
             errorMessage = null
             executor.execute {
+                var startOutcome: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = false,
+                    message = "The sing-box startup result is unknown; cleanup could not be confirmed.",
+                )
                 try {
                     val connectionProfile = if (wrapperProfiles.isEmpty()) {
                         profile
@@ -283,13 +309,17 @@ class SingboxDesktopConnection : AutoCloseable {
                     )
                     val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
                     val activeEngine = bundle.createEngine(connectionProfile).also { engine = it }
-                    controller.connect(
+                    val state = controller.connect(
                         engine = activeEngine,
                         configJson = connectionProfile.sourceJson,
                         tunnelConfig = tunnelConfig,
                         routePlan = routePlan,
                         privilegedProvider = currentPrivilegedProvider(),
                     )
+                    check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                        controller.state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    ) { "Sing-box did not reach an active startup state" }
+                    startOutcome = DesktopEngineStartOutcome.Started
                 } catch (failure: Throwable) {
                     val stopState = if (controller.state == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
@@ -302,8 +332,13 @@ class SingboxDesktopConnection : AutoCloseable {
                     } else {
                         "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
                     }
+                    startOutcome = DesktopEngineStartOutcome.Failed(
+                        cleanupComplete = cleaned,
+                        message = errorMessage.orEmpty(),
+                    )
                 } finally {
                     operation = null
+                    outcome?.complete(startOutcome)
                 }
             }
         }

@@ -82,11 +82,13 @@ import java.security.MessageDigest
 import java.util.Arrays
 import java.util.Locale
 import java.util.prefs.Preferences
+import java.util.concurrent.CompletableFuture
 import kotlin.math.min
 import javax.swing.JPasswordField
 import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -111,6 +113,8 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -252,6 +256,7 @@ fun main() = application {
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
+    val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     Window(
         onCloseRequest = {
             val singboxStopped = connection.stopAndClose()
@@ -264,12 +269,23 @@ fun main() = application {
                 trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
                 true
             }.getOrDefault(false)
-            if (allEnginesStopped && historyStopped) exitApplication()
+            if (allEnginesStopped && historyStopped) {
+                autoConnectCoordinator.close()
+                exitApplication()
+            }
         },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp(connection, warpConnection, proxyConnection, byeDpiRuntime, fptnConnection, trafficStatsStore)
+        OzeroDesktopApp(
+            connection,
+            warpConnection,
+            proxyConnection,
+            byeDpiRuntime,
+            fptnConnection,
+            trafficStatsStore,
+            autoConnectCoordinator,
+        )
     }
 }
 
@@ -281,6 +297,7 @@ private fun OzeroDesktopApp(
     byeDpiRuntime: LinuxDesktopVpnRuntime,
     fptnConnection: FptnDesktopConnection,
     desktopTrafficStatsStore: DesktopTrafficStatsStore,
+    autoConnectCoordinator: DesktopAutoConnectCoordinator,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
@@ -363,6 +380,7 @@ private fun OzeroDesktopApp(
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
+    var autoConnectPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
     var fptnToken by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.token)
@@ -1440,7 +1458,7 @@ private fun OzeroDesktopApp(
     val connectFptn: () -> Unit = {
         val token = fptnToken
         val server = selectedFptnServer
-        if (token != null && server != null &&
+        if (!autoConnectPending && token != null && server != null &&
             connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
             byeDpiState == DesktopVpnController.State.STOPPED &&
@@ -1465,7 +1483,7 @@ private fun OzeroDesktopApp(
     }
 
     val connectByeDpi: () -> Unit = {
-        if (!byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
+        if (!autoConnectPending && !byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
             !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
             !proxyConnectionSnapshot.operationPending &&
             fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
@@ -1639,6 +1657,233 @@ private fun OzeroDesktopApp(
         }
     }
     val disconnectMasterDns: () -> Unit = { proxyConnection.disconnect() }
+    val desktopEngineAvailable: (String) -> Boolean = { engineId ->
+        when (engineId) {
+            DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.SINGBOX.name -> profile != null
+            DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
+            DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                masterDnsConfig.resolvers.isNotEmpty()
+            DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
+            else -> false
+        }
+    }
+    fun failedBeforeStart(message: String): CompletableFuture<DesktopEngineStartOutcome> = CompletableFuture.completedFuture(
+        DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = message),
+    )
+    fun connectProxyEngine(
+        engineId: String,
+        config: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        val engine = try {
+            DesktopProxyEngineFactory.create(engineId)
+        } catch (failure: Throwable) {
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(true, failure.message ?: "Движок недоступен в этом desktop-пакете."),
+            )
+        }
+        return proxyConnection.connectWithOutcome(engine, config, upstreamHosts, bypassLan).thenApply { result ->
+            when (result) {
+                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+                DesktopProxyConnection.StartOutcome.Rejected -> {
+                    val closed = runCatching { (engine as? AutoCloseable)?.close(); true }.getOrDefault(false)
+                    if (closed) DesktopEngineStartOutcome.Rejected
+                    else DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованный runtime движка.")
+                }
+                is DesktopProxyConnection.StartOutcome.Failed ->
+                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+            }
+        }
+    }
+    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+        when (engineId) {
+            DesktopEngineOption.WARP.name -> {
+                val slot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
+                if (slot == null) {
+                    failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+                } else {
+                    warpConnection.connect(
+                        slot.profile,
+                        slot.name,
+                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    ).thenApply { result ->
+                        when (result) {
+                            DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
+                            DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
+                                DesktopEngineStartOutcome.Failed(true, "Не удалось запустить WARP.")
+                            DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
+                                DesktopEngineStartOutcome.Failed(false, "Не удалось очистить WARP route lease.")
+                            DesktopWarpConnection.StartupAttemptResult.NotStarted -> DesktopEngineStartOutcome.Rejected
+                        }
+                    }
+                }
+            }
+            DesktopEngineOption.BYEDPI.name -> CompletableFuture.supplyAsync {
+                try {
+                    val state = byeDpiRuntime.connect(
+                        LinuxDesktopEngineRegistry.BYEDPI_ID,
+                        "{\"socksPort\":0}",
+                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    )
+                    if (state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+                        DesktopEngineStartOutcome.Started
+                    } else {
+                        DesktopEngineStartOutcome.Failed(
+                            byeDpiRuntime.startupCleanupComplete,
+                            "ByeDPI не достиг состояния активного подключения.",
+                        )
+                    }
+                } catch (failure: Throwable) {
+                    DesktopEngineStartOutcome.Failed(
+                        byeDpiRuntime.startupCleanupComplete,
+                        failure.message ?: "Не удалось запустить ByeDPI.",
+                    )
+                }
+            }
+            DesktopEngineOption.SINGBOX.name -> profile?.let { singboxProfile ->
+                val wrapperIds = if (selectedSubscriptionProfileId == null) {
+                    emptyList()
+                } else {
+                    userPreferences.singboxChainProfileIds.filterNot { it == selectedSubscriptionProfileId }
+                }
+                val wrappers = subscriptionGroups.asSequence()
+                    .flatMap { it.profiles.asSequence() }
+                    .filter { it.id in wrapperIds }
+                    .associateBy(DesktopSubscriptionProfile::id)
+                if (wrappers.size != wrapperIds.size) {
+                    failedBeforeStart("Обновите подписку: один из узлов цепочки больше недоступен.")
+                } else {
+                    runCatching {
+                        wrapperIds.map { wrapperId ->
+                            SingboxDesktopProfile.parse(wrappers.getValue(wrapperId).profileJson)
+                        }
+                    }.fold(
+                        onSuccess = { chainProfiles ->
+                            connection.connectWithOutcome(
+                                singboxProfile,
+                                chainProfiles,
+                                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            )
+                        },
+                        onFailure = { failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.") },
+                    )
+                }
+            } ?: failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
+            DesktopEngineOption.FPTN.name -> {
+                val token = fptnToken
+                val server = selectedFptnServer
+                if (token == null || server == null) {
+                    failedBeforeStart("Импортируйте токен и выберите сервер FPTN перед подключением.")
+                } else {
+                    fptnConnection.connectAsync(
+                        token,
+                        server,
+                        fptnSni,
+                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    ).thenApply { result ->
+                        when (result) {
+                            FptnDesktopConnection.StartAttemptResult.ACTIVE -> DesktopEngineStartOutcome.Started
+                            FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
+                                DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN.")
+                            FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
+                                DesktopEngineStartOutcome.Failed(false, "Не удалось очистить FPTN route lease.")
+                            FptnDesktopConnection.StartAttemptResult.NOT_STARTED -> DesktopEngineStartOutcome.Rejected
+                        }
+                    }
+                }
+            }
+            DesktopEngineOption.OPERA.name -> {
+                userPreferences.operaServerAddress?.let { serverAddress ->
+                    val config = org.json.JSONObject()
+                        .put("region", userPreferences.operaRegion)
+                        .put("selection", userPreferences.operaSelection)
+                        .put("serverAddress", serverAddress)
+                        .toString()
+                    val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
+                    connectProxyEngine(
+                        DesktopProxyEngineFactory.OPERA_ID,
+                        config,
+                        listOf(upstreamHost),
+                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    )
+                } ?: failedBeforeStart("Закрепите сервер Opera перед подключением.")
+            }
+            DesktopEngineOption.MASQUE.name -> {
+                val masqueProfile = masqueSettings.profile
+                if (masqueProfile == null) {
+                    failedBeforeStart("Зарегистрируйте MASQUE-профиль перед подключением.")
+                } else {
+                    val profileJson = masqueProfile.exportJson()
+                    val profileFields = org.json.JSONObject(profileJson)
+                    val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
+                        .mapNotNull { field -> profileFields.optString(field).takeIf(String::isNotBlank) }
+                    val config = org.json.JSONObject()
+                        .put("profileJson", profileJson)
+                        .put("transport", masqueSettings.transport.name)
+                        .put("ipv6Enabled", false)
+                        .toString()
+                    connectProxyEngine(
+                        DesktopProxyEngineFactory.MASQUE_ID,
+                        config,
+                        upstreamHosts,
+                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    )
+                }
+            }
+            DesktopEngineOption.MASTERDNS.name -> {
+                if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+                    failedBeforeStart("Добавьте конфигурацию MasterDNS перед подключением.")
+                } else {
+                    val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                    val config = org.json.JSONObject()
+                        .put("configToml", masterDnsConfig.configToml)
+                        .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                        .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                        .toString()
+                    connectProxyEngine(
+                        DesktopProxyEngineFactory.MASTER_DNS_ID,
+                        config,
+                        upstreamHosts,
+                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    )
+                }
+            }
+            else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+        }
+    }
+    val connectDesktopEngine: () -> Unit = {
+        if (!autoConnectPending) {
+            val manualEngineId = userPreferences.manualEngineId
+            val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
+            autoConnectPending = true
+            profileError = null
+            autoConnectCoordinator.connect(
+                priority = priority,
+                eligible = desktopEngineAvailable,
+                allowFallback = manualEngineId == null,
+                start = startDesktopEngine,
+            ).whenComplete { result, failure ->
+                SwingUtilities.invokeLater {
+                    autoConnectPending = false
+                    profileError = when {
+                        failure != null -> "Не удалось получить безопасный результат подключения. Очистите текущий сеанс перед повтором."
+                        result is DesktopAutoConnectCoordinator.Result.Connected -> null
+                        result is DesktopAutoConnectCoordinator.Result.Exhausted ->
+                            "Не удалось подключиться: ${result.lastFailure}"
+                        result is DesktopAutoConnectCoordinator.Result.Blocked ->
+                            "Auto остановлен на ${result.engineId}: ${result.message} Сначала завершите очистку."
+                        result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
+                            "Auto-подключение уже выполняется."
+                        else -> "Не удалось подключиться."
+                    }
+                }
+            }
+        }
+    }
 
     OzeroDesktopTheme {
         Surface(
@@ -1699,30 +1944,8 @@ private fun OzeroDesktopApp(
                             masqueConfigured = masqueSettings.profile != null,
                             masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
                                 masterDnsConfig.resolvers.isNotEmpty(),
-                            selectedEngineAvailable = when (userPreferences.manualEngineId) {
-                                null -> userPreferences.engineAutoPriority.any { candidate ->
-                                    when (candidate) {
-                                        DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-                                        DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
-                                        DesktopEngineOption.SINGBOX.name -> profile != null
-                                        DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
-                                        DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
-                                        DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
-                                            masterDnsConfig.resolvers.isNotEmpty()
-                                        DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
-                                        else -> false
-                                    }
-                                }
-                                DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-                                DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
-                                DesktopEngineOption.SINGBOX.name -> profile != null
-                                DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
-                                DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
-                                DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
-                                    masterDnsConfig.resolvers.isNotEmpty()
-                                DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
-                                else -> false
-                            },
+                            selectedEngineAvailable = userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                                ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
                             autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
                             onAutoConnectHandled = { autoConnectStartupHandled = true },
                             onAutoConnectUnavailable = {
@@ -1735,7 +1958,7 @@ private fun OzeroDesktopApp(
                                     .onFailure { profileSaveError = "Не удалось сохранить выбранный движок в настройках ПК." }
                             },
                             onConnectWarp = {
-                                if (!connectionSnapshot.operationPending &&
+                                if (!autoConnectPending && !connectionSnapshot.operationPending &&
                                     connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                     !fptnSnapshot.operationPending &&
                                     fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
@@ -1757,13 +1980,16 @@ private fun OzeroDesktopApp(
                                 selectedTab = DesktopTab.Settings
                                 settingsDestination = SettingsDestination.Warp
                             },
-                            otherSessionActive = fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                            otherSessionActive = autoConnectPending ||
+                                fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
                                 fptnSnapshot.operationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
                                 warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
                                 proxyConnectionSnapshot.operationPending ||
                                 proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
-                            otherSessionLabel = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                            otherSessionLabel = if (autoConnectPending) {
+                                "Auto"
+                            } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
                                 "FPTN"
                             } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 "ByeDPI"
@@ -1778,7 +2004,9 @@ private fun OzeroDesktopApp(
                             } else {
                                 null
                             },
-                            otherSessionState = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                            otherSessionState = if (autoConnectPending) {
+                                DesktopVpnController.State.STARTING
+                            } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
                                 fptnSnapshot.state
                             } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 byeDpiState
@@ -1790,229 +2018,10 @@ private fun OzeroDesktopApp(
                                 warpConnectionSnapshot.state.toVpnControllerState()
                             },
                             otherSessionOperationPending = fptnSnapshot.operationPending || byeDpiOperationPending ||
-                                warpConnectionSnapshot.operationPending || proxyConnectionSnapshot.operationPending,
+                                warpConnectionSnapshot.operationPending || proxyConnectionSnapshot.operationPending ||
+                                autoConnectPending,
                             onImport = importSingboxProfile,
-                            onConnect = {
-                                val engineId = selectDesktopConnectEngine(
-                                    manualEngineId = userPreferences.manualEngineId,
-                                    autoPriority = userPreferences.engineAutoPriority,
-                                ) { candidate ->
-                                        when (candidate) {
-                                            DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-                                            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
-                                            DesktopEngineOption.SINGBOX.name -> profile != null
-                                            DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
-                                            DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
-                                            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
-                                                masterDnsConfig.resolvers.isNotEmpty()
-                                            DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
-                                            else -> false
-                                        }
-                                    }
-                                when (engineId) {
-                                    DesktopEngineOption.WARP.name -> {
-                                        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            !byeDpiOperationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !warpConnectionSnapshot.operationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                        ) {
-                                            warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                                warpConnection.connect(
-                                                    slot.profile,
-                                                    slot.name,
-                                                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                                )
-                                            } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
-                                        } else {
-                                            warpProfileError = "Сначала отключите другой VPN-сеанс."
-                                        }
-                                    }
-                                    DesktopEngineOption.BYEDPI.name -> connectByeDpi()
-                                    DesktopEngineOption.SINGBOX.name -> {
-                                        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !byeDpiOperationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending &&
-                                            !warpConnectionSnapshot.operationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                        ) {
-                                            val selectedProfile = profile
-                                            if (selectedProfile == null) {
-                                                profileError = "Импортируйте профиль sing-box в настройках движка."
-                                            } else {
-                                                val wrapperIds = if (selectedSubscriptionProfileId == null) {
-                                                    emptyList()
-                                                } else {
-                                                    userPreferences.singboxChainProfileIds.filterNot {
-                                                        it == selectedSubscriptionProfileId
-                                                    }
-                                                }
-                                                val wrappers = subscriptionGroups.asSequence()
-                                                    .flatMap { it.profiles.asSequence() }
-                                                    .filter { it.id in wrapperIds }
-                                                    .associateBy(DesktopSubscriptionProfile::id)
-                                                if (wrappers.size != wrapperIds.size) {
-                                                    profileError = "Обновите подписку: один из узлов цепочки больше недоступен."
-                                                } else {
-                                                    runCatching {
-                                                        wrapperIds.map { wrapperId ->
-                                                            SingboxDesktopProfile.parse(wrappers.getValue(wrapperId).profileJson)
-                                                        }
-                                                    }.onSuccess { chainProfiles ->
-                                                        val composedProfile = if (chainProfiles.isEmpty()) {
-                                                            selectedProfile
-                                                        } else {
-                                                            SingboxDesktopProfile.parse(
-                                                                DesktopSingboxChainConfig.build(
-                                                                    selectedProfile.sourceJson,
-                                                                    chainProfiles.map(SingboxDesktopProfile::sourceJson),
-                                                                ),
-                                                            )
-                                                        }
-                                                        if (userPreferences.desktopProxyChainEnabled) {
-                                                            startByeDpiSingboxChain(
-                                                                composedProfile,
-                                                                proxyConnection,
-                                                                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                                            )?.let { error -> profileError = error }
-                                                        } else {
-                                                            connection.connect(
-                                                                selectedProfile,
-                                                                chainProfiles,
-                                                                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                                            )
-                                                        }
-                                                    }.onFailure {
-                                                        profileError = "Не удалось собрать цепочку sing-box из выбранных профилей."
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            profileError = "Сначала отключите другой VPN-сеанс."
-                                        }
-                                    }
-                                    DesktopEngineOption.OPERA.name -> {
-                                        val serverAddress = userPreferences.operaServerAddress
-                                        if (serverAddress == null) {
-                                            profileError = "Сначала закрепите сервер Opera в настройках движка."
-                                            selectedTab = DesktopTab.Settings
-                                            settingsDestination = SettingsDestination.Opera
-                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !byeDpiOperationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-                                            !warpConnectionSnapshot.operationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending
-                                        ) {
-                                            val config = org.json.JSONObject()
-                                                .put("region", userPreferences.operaRegion)
-                                                .put("selection", userPreferences.operaSelection)
-                                                .put("serverAddress", serverAddress)
-                                                .toString()
-                                            val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
-                                            runCatching {
-                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID)
-                                            }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(
-                                                        engine, config, listOf(upstreamHost),
-                                                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                                    )
-                                                ) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
-                                                    profileError = "Opera Proxy не удалось запустить сейчас."
-                                                }
-                                            }.onFailure {
-                                                profileError = "Opera Proxy недоступен в этом desktop-пакете."
-                                            }
-                                        } else {
-                                            profileError = "Сначала отключите другой VPN-сеанс."
-                                        }
-                                    }
-                                    DesktopEngineOption.MASQUE.name -> {
-                                        val masqueProfile = masqueSettings.profile
-                                        if (masqueProfile == null) {
-                                            selectedTab = DesktopTab.Settings
-                                            settingsDestination = SettingsDestination.Masque
-                                            masqueError = "Сначала зарегистрируйте MASQUE-профиль."
-                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !byeDpiOperationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-                                            !warpConnectionSnapshot.operationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending
-                                        ) {
-                                            val profileJson = masqueProfile.exportJson()
-                                            val profileFields = org.json.JSONObject(profileJson)
-                                            val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
-                                                .mapNotNull { field -> profileFields.optString(field).takeIf(String::isNotBlank) }
-                                            val config = org.json.JSONObject()
-                                                .put("profileJson", profileJson)
-                                                .put("transport", masqueSettings.transport.name)
-                                                .put("ipv6Enabled", false)
-                                                .toString()
-                                            runCatching {
-                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID)
-                                            }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(
-                                                        engine, config, upstreamHosts,
-                                                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                                    )
-                                                ) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
-                                                    masqueError = "MASQUE не удалось запустить сейчас."
-                                                }
-                                            }.onFailure {
-                                                masqueError = "MASQUE недоступен в этом desktop-пакете."
-                                            }
-                                        } else {
-                                            masqueError = "Сначала отключите другой VPN-сеанс."
-                                        }
-                                    }
-                                    DesktopEngineOption.MASTERDNS.name -> {
-                                        connectMasterDns()
-                                    }
-                                    DesktopEngineOption.FPTN.name -> {
-                                        if (fptnToken == null || selectedFptnServer == null) {
-                                            selectedTab = DesktopTab.Settings
-                                            settingsDestination = SettingsDestination.Fptn
-                                            fptnImportError = "Сначала импортируйте FPTN-токен и выберите сервер."
-                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !byeDpiOperationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-                                            !warpConnectionSnapshot.operationPending
-                                        ) {
-                                            connectFptn()
-                                        } else {
-                                            fptnImportError = "Сначала отключите другой VPN-сеанс."
-                                        }
-                                    }
-                                    else -> profileError = "Для этого движка на ПК ещё не подключён runtime."
-                                }
-                            },
+onConnect = connectDesktopEngine,
                             onDisconnect = connection::disconnect,
                             onDisconnectOther = {
                                 if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
@@ -2164,7 +2173,7 @@ private fun OzeroDesktopApp(
                                 onCancelGenerate = cancelWarpProfileGeneration,
                                 onImport = importWarpProfile,
                                 onConnect = {
-                                    if (!connectionSnapshot.operationPending &&
+                                    if (!autoConnectPending && !connectionSnapshot.operationPending &&
                                         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
                                         fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
                                         !fptnSnapshot.operationPending &&
