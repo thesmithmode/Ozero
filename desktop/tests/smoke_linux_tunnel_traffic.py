@@ -220,9 +220,12 @@ def main():
             config_lines.extend(["misc:"])
             if os.name == "nt":
                 config_lines.append("  task-stack-size: 81920")
+                config_lines.append("  log-file: stdout")
+                config_lines.append("  log-level: debug")
             else:
                 config_lines.append("  log-file: null")
-            config_lines.extend(["  log-level: error", ""])
+                config_lines.append("  log-level: error")
+            config_lines.append("")
             config = "\n".join(config_lines)
             with open(config_path, "w", encoding="utf-8") as output:
                 output.write(config)
