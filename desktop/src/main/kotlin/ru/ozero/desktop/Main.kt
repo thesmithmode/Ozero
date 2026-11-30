@@ -111,6 +111,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.desktop.vpn.core.DesktopSingleSessionGate
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -316,6 +317,68 @@ private fun OzeroDesktopApp(
     }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
+    val singleSessionGate = remember { DesktopSingleSessionGate() }
+
+    val desktopSessionsIdle: () -> Boolean = {
+        connection.snapshot().let { it.state == DesktopVpnController.State.STOPPED && !it.operationPending } &&
+            warpConnection.snapshot().let { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending } &&
+            proxyConnection.snapshot().let { it.state == DesktopVpnController.State.STOPPED && !it.operationPending } &&
+            byeDpiRuntime.state == DesktopVpnController.State.STOPPED && !byeDpiOperationPending &&
+            fptnConnection.snapshot().let { it.state == DesktopVpnController.State.STOPPED && !it.operationPending } &&
+            !autoConnectBusy
+    }
+    val startManualSession: (String, () -> CompletableFuture<DesktopEngineStartOutcome>) -> Boolean =
+        { engineId, start ->
+            val lease = singleSessionGate.acquire(engineId)
+            if (lease == null) {
+                false
+            } else {
+                try {
+                    start().whenComplete { outcome, failure ->
+                        if (failure == null && desktopSessionsIdle() &&
+                            (outcome == DesktopEngineStartOutcome.NotStarted ||
+                                outcome is DesktopEngineStartOutcome.Failed && outcome.cleanupComplete)
+                        ) {
+                            singleSessionGate.release(lease)
+                        }
+                    }
+                    true
+                } catch (_: Throwable) {
+                    if (desktopSessionsIdle()) singleSessionGate.release(lease)
+                    false
+                }
+            }
+        }
+
+    val connectWarpWithGate: (DesktopWarpProfile, String) -> Boolean = { warpProfile, name ->
+        startManualSession("WARP") { warpConnection.connect(warpProfile, name) }
+    }
+    val connectSingboxWithGate: (SingboxDesktopProfile) -> Boolean = { singboxProfile ->
+        startManualSession("SINGBOX") { connection.connectWithOutcome(singboxProfile) }
+    }
+    val connectProxyWithGate: (DesktopProxyEngine, String, List<String>) -> Boolean = { engine, config, hosts ->
+        val lease = singleSessionGate.acquire(engine.id)
+        if (lease == null) {
+            runCatching { (engine as? AutoCloseable)?.close() }
+            false
+        } else {
+            try {
+                proxyConnection.connectWithOutcome(engine, config, hosts).whenComplete { outcome, failure ->
+                    val cleanupComplete = when {
+                        failure != null -> false
+                        outcome == DesktopEngineStartOutcome.NotStarted ->
+                            runCatching { (engine as? AutoCloseable)?.close() }.isSuccess
+                        outcome is DesktopEngineStartOutcome.Failed -> outcome.cleanupComplete
+                        else -> false
+                    }
+                    if (cleanupComplete && desktopSessionsIdle()) singleSessionGate.release(lease)
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
 
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
@@ -1215,7 +1278,21 @@ private fun OzeroDesktopApp(
             proxyConnectionSnapshot = nextProxyConnectionSnapshot
             byeDpiState = nextByeDpiState
             byeDpiFailure = nextByeDpiFailure
-            fptnSnapshot = fptnConnection.snapshot()
+            val nextFptnSnapshot = fptnConnection.snapshot()
+            fptnSnapshot = nextFptnSnapshot
+            singleSessionGate.releaseIfIdle(
+                nextConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                    !nextConnectionSnapshot.operationPending &&
+                    nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+                    !nextWarpConnectionSnapshot.operationPending &&
+                    nextProxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                    !nextProxyConnectionSnapshot.operationPending &&
+                    nextByeDpiState == DesktopVpnController.State.STOPPED &&
+                    !byeDpiOperationPending &&
+                    nextFptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+                    !nextFptnSnapshot.operationPending &&
+                    !autoConnectBusy,
+            )
             delay(CONNECTION_STATE_POLL_MS)
         }
     }
@@ -1257,10 +1334,11 @@ private fun OzeroDesktopApp(
             !proxyConnectionSnapshot.operationPending && proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
             !byeDpiOperationPending
         ) {
-            runCatching {
-                fptnConnection.connect(token, server, fptnSni)
+            if (!startManualSession("FPTN") { fptnConnection.connectAsync(token, server, fptnSni) }) {
+                fptnImportError = "Сначала отключите другой VPN-сеанс."
+            } else {
                 fptnSnapshot = fptnConnection.snapshot()
-            }.onFailure { fptnImportError = it.message ?: "Не удалось подключить FPTN." }
+            }
         }
     }
     val disconnectFptn: () -> Unit = {
@@ -1277,19 +1355,32 @@ private fun OzeroDesktopApp(
             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
             proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED
         ) {
-            byeDpiOperationPending = true
-            byeDpiFailure = null
-            coroutineScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        byeDpiRuntime.connect(LinuxDesktopEngineRegistry.BYEDPI_ID, "{\"socksPort\":0}")
+            val completion = CompletableFuture<DesktopEngineStartOutcome>()
+            if (startManualSession("BYEDPI") { completion }) {
+                byeDpiOperationPending = true
+                byeDpiFailure = null
+                coroutineScope.launch {
+                    val outcome = try {
+                        withContext(Dispatchers.IO) {
+                            byeDpiRuntime.connectWithOutcome(
+                                LinuxDesktopEngineRegistry.BYEDPI_ID,
+                                "{\"socksPort\":0}",
+                            )
+                        }
+                    } catch (failure: Exception) {
+                        byeDpiFailure = failure.message ?: "Не удалось запустить ByeDPI."
+                        DesktopEngineStartOutcome.Failed(
+                            cleanupComplete = byeDpiRuntime.state == DesktopVpnController.State.STOPPED,
+                            message = failure.message.orEmpty(),
+                        )
+                    } finally {
+                        byeDpiState = byeDpiRuntime.state
+                        byeDpiOperationPending = false
                     }
-                } catch (failure: Exception) {
-                    byeDpiFailure = failure.message ?: "Не удалось запустить ByeDPI."
-                } finally {
-                    byeDpiState = byeDpiRuntime.state
-                    byeDpiOperationPending = false
+                    completion.complete(outcome)
                 }
+            } else {
+                byeDpiFailure = "Сначала отключите другой VPN-сеанс."
             }
         }
     }
@@ -1448,35 +1539,48 @@ private fun OzeroDesktopApp(
             if (autoAttempts.isEmpty()) {
                 profileError = "Нет настроенного и доступного VPN-движка для автоматического подключения."
             } else {
-                autoConnectBusy = true
-                profileError = null
-                coroutineScope.launch {
-                    try {
-                        val startResult = DesktopAutoEngineStartup.start(autoAttempts)
-                        val result = withContext(Dispatchers.IO) { startResult.get() }
-                        when (result) {
-                            is DesktopAutoEngineStartup.Result.Started -> profileError = null
-                            DesktopAutoEngineStartup.Result.Exhausted ->
-                                profileError = "Все доступные VPN-движки завершили запуск с ошибкой."
-                            is DesktopAutoEngineStartup.Result.Blocked -> {
-                                profileError = when (result.outcome) {
-                                    is DesktopEngineStartOutcome.Failed -> if (result.outcome.cleanupComplete) {
-                                        "Автоподключение остановлено после ошибки ${result.engineId}."
-                                    } else {
-                                        "Автоподключение остановлено: не удалось очистить ресурсы ${result.engineId}. Нажмите «Отключить» для повтора."
+                val autoLease = singleSessionGate.acquire("AUTO")
+                if (autoLease == null) {
+                    profileError = "Сначала отключите другой VPN-сеанс."
+                } else {
+                    autoConnectBusy = true
+                    profileError = null
+                    coroutineScope.launch {
+                        var releaseAfterCompletion = false
+                        try {
+                            val startResult = DesktopAutoEngineStartup.start(autoAttempts)
+                            val result = withContext(Dispatchers.IO) { startResult.get() }
+                            when (result) {
+                                is DesktopAutoEngineStartup.Result.Started -> profileError = null
+                                DesktopAutoEngineStartup.Result.Exhausted -> {
+                                    profileError = "Все доступные VPN-движки завершили запуск с ошибкой."
+                                    releaseAfterCompletion = true
+                                }
+                                is DesktopAutoEngineStartup.Result.Blocked -> {
+                                    releaseAfterCompletion = result.outcome == DesktopEngineStartOutcome.NotStarted ||
+                                        result.outcome is DesktopEngineStartOutcome.Failed && result.outcome.cleanupComplete
+                                    profileError = when (result.outcome) {
+                                        is DesktopEngineStartOutcome.Failed -> if (result.outcome.cleanupComplete) {
+                                            "Автоподключение остановлено после ошибки ${result.engineId}."
+                                        } else {
+                                            "Автоподключение остановлено: не удалось очистить ресурсы ${result.engineId}. Нажмите «Отключить» для повтора."
+                                        }
+                                        DesktopEngineStartOutcome.NotStarted ->
+                                            "Автоподключение остановлено: ${result.engineId} не начал запуск."
+                                        DesktopEngineStartOutcome.Started -> null
                                     }
-                                    DesktopEngineStartOutcome.NotStarted ->
-                                        "Автоподключение остановлено: ${result.engineId} не начал запуск."
-                                    DesktopEngineStartOutcome.Started -> null
                                 }
                             }
+                        } catch (canceled: CancellationException) {
+                            throw canceled
+                        } catch (_: Exception) {
+                            profileError = "Автоподключение прервано до подтверждения безопасного запуска."
+                        } finally {
+                            autoConnectBusy = false
+                            if (releaseAfterCompletion && desktopSessionsIdle()) {
+                                singleSessionGate.release(autoLease)
+                            }
                         }
-                    } catch (canceled: CancellationException) {
-                        throw canceled
-                    } catch (_: Exception) {
-                        profileError = "Автоподключение прервано до подтверждения безопасного запуска."
-                    } finally {
-                        autoConnectBusy = false
                     }
                 }
             }
@@ -1659,7 +1763,9 @@ private fun OzeroDesktopApp(
                                     warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                 ) {
                                     warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                        warpConnection.connect(slot.profile, slot.name)
+                                        if (!connectWarpWithGate(slot.profile, slot.name)) {
+                                            warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                        }
                                     } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
                                 } else {
                                     warpProfileError = "Сначала отключите другой VPN-сеанс."
@@ -1727,7 +1833,9 @@ private fun OzeroDesktopApp(
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
                                             warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                                warpConnection.connect(slot.profile, slot.name)
+                                                if (!connectWarpWithGate(slot.profile, slot.name)) {
+                                                    warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                                }
                                             } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
                                         } else {
                                             warpProfileError = "Сначала отключите другой VPN-сеанс."
@@ -1746,8 +1854,11 @@ private fun OzeroDesktopApp(
                                             !warpConnectionSnapshot.operationPending &&
                                             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                         ) {
-                                            profile?.let(connection::connect)
-                                                ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
+                                            profile?.let { singboxProfile ->
+                                                if (!connectSingboxWithGate(singboxProfile)) {
+                                                    profileError = "Сначала отключите другой VPN-сеанс."
+                                                }
+                                            } ?: run { profileError = "Импортируйте профиль sing-box в настройках движка." }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
                                         }
@@ -1778,8 +1889,7 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, listOf(upstreamHost))) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                if (!connectProxyWithGate(engine, config, listOf(upstreamHost))) {
                                                     profileError = "Opera Proxy не удалось запустить сейчас."
                                                 }
                                             }.onFailure {
@@ -1818,8 +1928,7 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                if (!connectProxyWithGate(engine, config, upstreamHosts)) {
                                                     masqueError = "MASQUE не удалось запустить сейчас."
                                                 }
                                             }.onFailure {
@@ -1854,8 +1963,7 @@ private fun OzeroDesktopApp(
                                             runCatching {
                                                 DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
                                             }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                if (!connectProxyWithGate(engine, config, upstreamHosts)) {
                                                     masterDnsError = "MasterDNS не удалось запустить сейчас."
                                                 }
                                             }.onFailure {
@@ -2027,7 +2135,9 @@ private fun OzeroDesktopApp(
                                         proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED
                                     ) {
                                         warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                            warpConnection.connect(slot.profile, slot.name)
+                                            if (!connectWarpWithGate(slot.profile, slot.name)) {
+                                                warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                            }
                                         }
                                     } else {
                                         warpProfileError = "Сначала отключите другой VPN-сеанс."
