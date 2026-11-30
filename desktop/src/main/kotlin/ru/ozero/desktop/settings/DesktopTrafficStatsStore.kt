@@ -85,6 +85,7 @@ internal class DesktopTrafficStatsStore(
             rxBytes = maxOf(session.rxBytes ?: 0L, rxBytes),
             txBytes = maxOf(session.txBytes ?: 0L, txBytes),
         )
+        persistOrRestore(current, before)
     }
 
     @Synchronized
@@ -95,6 +96,7 @@ internal class DesktopTrafficStatsStore(
         val current = ensureLoaded()
         val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
         if (index < 0) return
+        val before = current.toList()
         val session = current[index]
         val end = endedAt.coerceAtLeast(session.startedAt)
         current[index] = session.copy(
@@ -253,22 +255,6 @@ internal class DesktopTrafficStatsStore(
     private fun supportsPosixPermissions(): Boolean =
         FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
-    private fun defaultFile(): Path {
-        val osName = System.getProperty("os.name", "").lowercase()
-        val home = System.getProperty("user.home")?.takeIf(String::isNotBlank)?.let { Paths.get(it) }
-            ?: throw IllegalStateException("The user home directory is not configured")
-        val root = when {
-            osName.startsWith("windows") -> System.getenv("LOCALAPPDATA")
-                ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
-                ?: home.resolve("AppData/Local")
-            osName.startsWith("linux") -> System.getenv("XDG_STATE_HOME")
-                ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
-                ?: home.resolve(".local/state")
-            else -> throw UnsupportedOperationException("Traffic history is configured for Windows and Linux only")
-        }
-        return root.resolve("ozero").resolve("traffic-history.json")
-    }
-
     private companion object {
         const val FILE_VERSION = 1
         const val MAX_SESSIONS = 2_000
@@ -281,5 +267,21 @@ internal class DesktopTrafficStatsStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
+
+        fun defaultFile(): Path {
+            val osName = System.getProperty("os.name", "").lowercase()
+            val home = System.getProperty("user.home")?.takeIf(String::isNotBlank)?.let { Paths.get(it) }
+                ?: throw IllegalStateException("The user home directory is not configured")
+            val root = when {
+                osName.startsWith("windows") -> System.getenv("LOCALAPPDATA")
+                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
+                    ?: home.resolve("AppData/Local")
+                osName.startsWith("linux") -> System.getenv("XDG_STATE_HOME")
+                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
+                    ?: home.resolve(".local/state")
+                else -> throw UnsupportedOperationException("Traffic history is configured for Windows and Linux only")
+            }
+            return root.resolve("ozero").resolve("traffic-history.json")
+        }
     }
 }
