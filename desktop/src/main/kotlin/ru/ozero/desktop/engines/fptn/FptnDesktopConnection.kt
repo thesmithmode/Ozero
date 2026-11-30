@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Comparator
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -24,6 +25,13 @@ class FptnDesktopConnection(
         val operationPending: Boolean,
         val errorMessage: String?,
     )
+
+    enum class StartAttemptResult {
+        ACTIVE,
+        FAILED_CLEANED_UP,
+        FAILED_CLEANUP_LEASE_RETAINED,
+        NOT_STARTED,
+    }
 
     private enum class Operation { CONNECT, DISCONNECT }
 
@@ -57,40 +65,72 @@ class FptnDesktopConnection(
     )
 
     fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String) {
-        synchronized(lock) {
-            if (closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null) return
-            require(sni.length <= MAX_SNI_LENGTH && sni.matches(SNI_PATTERN)) { "Invalid FPTN SNI domain" }
-            operation = Operation.CONNECT
-            state = DesktopVpnController.State.STARTING
-            errorMessage = null
-            executor.execute {
-                try {
-                    val active = startRunner(token, server, sni)
-                    synchronized(lock) {
-                        runner = active
-                        state = if (active.process.isAlive) {
-                            DesktopVpnController.State.ACTIVE_UNVERIFIED
-                        } else {
-                            DesktopVpnController.State.FAILED
-                        }
-                        if (state == DesktopVpnController.State.FAILED) errorMessage = CONNECTION_EXITED
-                    }
-                    active.process.onExit().thenAccept {
+        scheduleConnect(token, server, sni, completion = null)
+    }
+
+    /** Completes once the startup attempt either reaches ACTIVE or reports its cleanup disposition. */
+    fun connectAsync(
+        token: FptnDesktopToken,
+        server: FptnDesktopServer,
+        sni: String,
+    ): CompletableFuture<StartAttemptResult> {
+        val completion = FptnStartAttemptCompletion()
+        scheduleConnect(token, server, sni, completion)
+        return completion.future
+    }
+
+    private fun scheduleConnect(
+        token: FptnDesktopToken,
+        server: FptnDesktopServer,
+        sni: String,
+        completion: FptnStartAttemptCompletion?,
+    ) {
+        val accepted = synchronized(lock) {
+            if (closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null) {
+                false
+            } else {
+                require(sni.length <= MAX_SNI_LENGTH && sni.matches(SNI_PATTERN)) { "Invalid FPTN SNI domain" }
+                operation = Operation.CONNECT
+                state = DesktopVpnController.State.STARTING
+                errorMessage = null
+                executor.execute {
+                    var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
+                    try {
+                        val active = startRunner(token, server, sni)
                         synchronized(lock) {
-                            if (runner === active && state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                                state = DesktopVpnController.State.FAILED
-                                errorMessage = CONNECTION_EXITED
+                            runner = active
+                            state = DesktopVpnController.State.ACTIVE_UNVERIFIED
+                        }
+                        active.process.onExit().thenAccept {
+                            synchronized(lock) {
+                                if (runner === active && state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+                                    state = DesktopVpnController.State.FAILED
+                                    errorMessage = CONNECTION_EXITED
+                                }
                             }
                         }
+                        attemptResult = StartAttemptResult.ACTIVE
+                    } catch (failure: Throwable) {
+                        errorMessage = safeFailure(failure)
+                        state = DesktopVpnController.State.FAILED
+                        attemptResult = classifyFptnStartupFailure(
+                            cleanupLeaseRetained = runner != null || pendingTunLease != null,
+                        )
+                    } finally {
+                        operation = null
                     }
-                } catch (failure: Throwable) {
-                    errorMessage = safeFailure(failure)
-                    state = DesktopVpnController.State.FAILED
-                } finally {
-                    operation = null
+                    if (attemptResult == StartAttemptResult.ACTIVE) {
+                        completion?.active()
+                    } else {
+                        completion?.failed(
+                            cleanupLeaseRetained = attemptResult == StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
+                        )
+                    }
                 }
+                true
             }
         }
+        if (!accepted) completion?.notStarted()
     }
 
     fun disconnect() {
@@ -387,6 +427,30 @@ class FptnDesktopConnection(
         private val NO_ROUTE_LEASE = AutoCloseable {}
         private val SNI_PATTERN = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
         private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
+    }
+}
+
+internal fun classifyFptnStartupFailure(
+    cleanupLeaseRetained: Boolean,
+): FptnDesktopConnection.StartAttemptResult = if (cleanupLeaseRetained) {
+    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
+} else {
+    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP
+}
+
+internal class FptnStartAttemptCompletion {
+    val future: CompletableFuture<FptnDesktopConnection.StartAttemptResult> = CompletableFuture()
+
+    fun active() {
+        future.complete(FptnDesktopConnection.StartAttemptResult.ACTIVE)
+    }
+
+    fun failed(cleanupLeaseRetained: Boolean) {
+        future.complete(classifyFptnStartupFailure(cleanupLeaseRetained))
+    }
+
+    fun notStarted() {
+        future.complete(FptnDesktopConnection.StartAttemptResult.NOT_STARTED)
     }
 }
 
