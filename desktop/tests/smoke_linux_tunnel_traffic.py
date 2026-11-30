@@ -176,9 +176,9 @@ def main():
     elif os.geteuid() != 0:
         raise SystemExit("Run the Linux TUN smoke test as root")
 
-    http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ResponseHandler)
-    threading.Thread(target=http.serve_forever, daemon=True).start()
-    socks = UpstreamServer(("127.0.0.1", 0), http.server_address)
+    http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ResponseHandler)
+    threading.Thread(target=http_server.serve_forever, daemon=True).start()
+    socks = UpstreamServer(("127.0.0.1", 0), http_server.server_address)
     threading.Thread(target=socks.serve_forever, daemon=True).start()
     process = None
     route_installed = False
@@ -232,7 +232,7 @@ def main():
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_route(args.ip)
             route_installed = True
-            request_through_tun(http.server_address[1])
+            request_through_tun(http_server.server_address[1])
     finally:
         if route_installed:
             remove_test_route(args.ip)
@@ -247,8 +247,8 @@ def main():
             run([args.ip, "link", "del", "dev", INTERFACE], check=False)
         socks.shutdown()
         socks.server_close()
-        http.shutdown()
-        http.server_close()
+        http_server.shutdown()
+        http_server.server_close()
     print("Real HEV TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 

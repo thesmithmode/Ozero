@@ -238,6 +238,17 @@ jobs:
           if (Get-Command go -ErrorAction SilentlyContinue) {
             $lines.Add("go $((& go version 2>&1 | Out-String).Trim())")
           }
+          if ('${{ matrix.component }}' -eq 'fptn') {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+              throw 'Visual Studio installation metadata was not found for the FPTN cache fingerprint.'
+            }
+            $visualStudioVersion = (& $vswhere -latest -products '*' -property installationVersion | Out-String).Trim()
+            if (-not $visualStudioVersion) {
+              throw 'Visual Studio version was not found for the FPTN cache fingerprint.'
+            }
+            $lines.Add("visual-studio $visualStudioVersion")
+          }
           New-Item -ItemType Directory -Force .gradle | Out-Null
           $lines | Set-Content -LiteralPath .gradle/native-toolchain.txt
           $fingerprint = (Get-FileHash -Algorithm SHA256 -LiteralPath .gradle/native-toolchain.txt).Hash.ToLowerInvariant()

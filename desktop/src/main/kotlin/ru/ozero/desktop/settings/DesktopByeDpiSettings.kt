@@ -1,0 +1,218 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import org.json.JSONArray
+import org.json.JSONObject
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
+
+enum class DesktopByeDpiHostsMode { DISABLED, WHITELIST, BLACKLIST }
+
+private fun defaultByeDpiSettingsFile(): Path {
+    val os = System.getProperty("os.name", "").lowercase()
+    val home = Paths.get(System.getProperty("user.home")).toAbsolutePath().normalize()
+    val base = when {
+        os.startsWith("windows") -> Paths.get(System.getenv("APPDATA") ?: home.resolve("AppData/Roaming").toString())
+        os.startsWith("linux") -> Paths.get(System.getenv("XDG_CONFIG_HOME") ?: home.resolve(".config").toString())
+        else -> home.resolve(".config")
+    }
+    return base.resolve("Ozero").resolve("desktop").resolve("byedpi-settings.json")
+}
+
+data class DesktopByeDpiSettings(
+    val args: String = DEFAULT_ARGS,
+    val hostsMode: DesktopByeDpiHostsMode = DesktopByeDpiHostsMode.DISABLED,
+    val hosts: List<String> = emptyList(),
+) {
+    fun runtimeConfig(): String {
+        val validatedArgs = ByeDpiDesktopArguments.parse(args)
+            ?: throw IllegalArgumentException("Параметры ByeDPI содержат неподдерживаемые аргументы.")
+        require(validatedArgs.joinToString(" ") == args.trim()) {
+            "Параметры ByeDPI должны быть разделены пробелами без shell-кавычек."
+        }
+        val validatedHosts = validateHosts(hosts)
+        require(hostsMode != DesktopByeDpiHostsMode.WHITELIST || validatedHosts.isNotEmpty()) {
+            "Для списка разрешённых доменов укажите хотя бы один host."
+        }
+        return JSONObject()
+            .put("args", validatedArgs.joinToString(" "))
+            .put("socksPort", 0)
+            .put("hostsMode", hostsMode.name)
+            .put("hosts", JSONArray(validatedHosts))
+            .toString()
+    }
+
+    companion object {
+        const val DEFAULT_ARGS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
+        const val MAX_HOSTS = 256
+        const val MAX_FILE_BYTES = 65_536L
+
+        fun validateHosts(hosts: List<String>): List<String> {
+            require(hosts.size <= MAX_HOSTS) { "Слишком много записей hosts для ByeDPI." }
+            val normalized = hosts.map { it.trim() }
+            require(normalized.all(::isHostname)) { "Список hosts содержит некорректный домен." }
+            return normalized.distinct()
+        }
+
+        private fun isHostname(host: String): Boolean =
+            host.length in 1..253 && !host.startsWith('.') && !host.endsWith('.') &&
+                host.split('.').all { label ->
+                    label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+                        label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
+                }
+    }
+}
+
+internal class DesktopByeDpiSettingsStore(
+    file: Path = defaultByeDpiSettingsFile(),
+) {
+    private val settingsFile = file.toAbsolutePath().normalize()
+    private val directory = settingsFile.parent ?: throw IllegalArgumentException("Settings file needs a parent")
+
+    fun load(): DesktopByeDpiSettings {
+        validatePath()
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return DesktopByeDpiSettings()
+        if (Files.size(settingsFile) > DesktopByeDpiSettings.MAX_FILE_BYTES) throw IOException("ByeDPI settings exceed size limit")
+        return try {
+            val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
+            require(root.keys().asSequence().toSet() == setOf("version", "args", "hostsMode", "hosts"))
+            require(root.optInt("version", -1) == 1)
+            val args = root.opt("args") as? String ?: throw IllegalArgumentException()
+            val mode = DesktopByeDpiHostsMode.valueOf(root.optString("hostsMode"))
+            val array = root.optJSONArray("hosts") ?: throw IllegalArgumentException()
+            val hosts = (0 until array.length()).map { array.get(it) as? String ?: throw IllegalArgumentException() }
+            DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts)).also { it.runtimeConfig() }
+        } catch (_: Exception) {
+            throw IOException("ByeDPI settings file is invalid")
+        }
+    }
+
+    fun save(settings: DesktopByeDpiSettings) {
+        settings.runtimeConfig()
+        val contents = JSONObject()
+            .put("version", 1)
+            .put("args", settings.args)
+            .put("hostsMode", settings.hostsMode.name)
+            .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(settings.hosts)))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        if (contents.size > DesktopByeDpiSettings.MAX_FILE_BYTES) throw IOException("ByeDPI settings exceed size limit")
+        synchronized(LOCK) {
+            Files.createDirectories(directory)
+            setPrivate(directory, DIRECTORY_PERMISSIONS)
+            validatePath()
+            val temporary = if (supportsPosix()) {
+                Files.createTempFile(directory, ".ozero-bydpi-", ".tmp", PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS))
+            } else Files.createTempFile(directory, ".ozero-bydpi-", ".tmp")
+            try {
+                FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
+                    val buffer = ByteBuffer.wrap(contents)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                try {
+                    Files.move(temporary, settingsFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (failure: AtomicMoveNotSupportedException) {
+                    throw IOException("Filesystem does not support atomic ByeDPI settings replacement", failure)
+                }
+                setPrivate(settingsFile, FILE_PERMISSIONS)
+            } finally {
+                Files.deleteIfExists(temporary)
+            }
+        }
+    }
+
+    private fun validatePath() {
+        if (Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)
+        ) throw IOException("ByeDPI settings path is not a regular file")
+    }
+
+    private fun setPrivate(path: Path, permissions: Set<PosixFilePermission>) {
+        if (supportsPosix()) Files.setPosixFilePermissions(path, permissions)
+    }
+
+    private fun supportsPosix() = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
+    private companion object {
+        val LOCK = Any()
+        val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        val DIRECTORY_PERMISSIONS = FILE_PERMISSIONS + PosixFilePermission.OWNER_EXECUTE
+    }
+}
+
+@Composable
+fun DesktopByeDpiSettingsEditor(
+    settings: DesktopByeDpiSettings,
+    error: String?,
+    enabled: Boolean,
+    onSave: (DesktopByeDpiSettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var args by remember(settings) { mutableStateOf(settings.args) }
+    var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
+    var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
+    var validationError by remember(settings) { mutableStateOf<String?>(null) }
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
+        Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
+        OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
+        Text("Фильтр hosts")
+        DesktopByeDpiHostsMode.entries.forEach { option ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = mode == option, onClick = { mode = option }, enabled = enabled)
+                Text(when (option) {
+                    DesktopByeDpiHostsMode.DISABLED -> "Выключен"
+                    DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
+                    DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
+                })
+            }
+        }
+        OutlinedTextField(
+            hostsText, { hostsText = it }, Modifier.fillMaxWidth(), label = { Text("Домены, по одному на строку") },
+            enabled = enabled, minLines = 3,
+        )
+        (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(onClick = {
+            runCatching {
+                val candidate = DesktopByeDpiSettings(args.trim(), mode, hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList())
+                candidate.runtimeConfig()
+                candidate
+            }.onSuccess {
+                validationError = null
+                onSave(it)
+            }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
+        }, enabled = enabled) { Text("Сохранить параметры") }
+    }
+}
