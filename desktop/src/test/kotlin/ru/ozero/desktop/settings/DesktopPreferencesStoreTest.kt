@@ -28,6 +28,9 @@ class DesktopPreferencesStoreTest {
             autoConnect = true,
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
+            operaRegion = "AS",
+            operaSelection = "RANDOM",
+            operaServerAddress = "vpn.example,198.51.100.8:443",
         )
 
         store.save(preferences)
@@ -36,7 +39,7 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "manualEngineId", "engineAutoPriority",
+                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
             ),
             properties.stringPropertyNames(),
         )
@@ -138,6 +141,7 @@ class DesktopPreferencesStoreTest {
             autoConnect = true,
             manualEngineId = DesktopEngineOption.WARP.name,
             engineAutoPriority = listOf(DesktopEngineOption.BYEDPI.name, DesktopEngineOption.SINGBOX.name),
+            operaServerAddress = "vpn.example,198.51.100.9:8443",
         )
         store.save(previous)
 
@@ -149,7 +153,7 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "manualEngineId", "engineAutoPriority",
+                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )
