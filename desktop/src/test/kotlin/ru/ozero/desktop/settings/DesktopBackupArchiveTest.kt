@@ -55,13 +55,18 @@ class DesktopBackupArchiveTest {
             masterDnsConfigToml = MASTER_DNS_TOML,
             masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
             subscriptionGroups = listOf(subscription),
+            byeDpiSettings = DesktopByeDpiSettings(
+                args = "-Kt,h -s2+h -An",
+                hostsMode = DesktopByeDpiHostsMode.BLACKLIST,
+                hosts = listOf("private.example", "internal.example"),
+            ),
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
         assertTrue(archive.isNotEmpty())
-        assertEquals(5, archive[4].toInt() and 0xff)
+        assertEquals(6, archive[4].toInt() and 0xff)
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
@@ -74,6 +79,8 @@ class DesktopBackupArchiveTest {
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("subscription-profile-secret"))
         assertFalse(data.toString().contains("subscription-url-secret"))
         assertFalse(data.toString().contains("subscription-profile-secret"))
+        assertFalse(data.toString().contains("private.example"))
+        assertFalse(data.toString().contains("-Kt,h"))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
@@ -85,6 +92,7 @@ class DesktopBackupArchiveTest {
         assertEquals(data.masterDnsConfigToml, restored.masterDnsConfigToml)
         assertEquals(data.masterDnsResolvers, restored.masterDnsResolvers)
         assertEquals(data.subscriptionGroups, restored.subscriptionGroups)
+        assertEquals(data.byeDpiSettings, restored.byeDpiSettings)
         assertEquals(
             data.warpProfiles.single().profile.runtimeConfig(),
             restored.warpProfiles.single().profile.runtimeConfig(),
@@ -227,6 +235,7 @@ class DesktopBackupArchiveTest {
 
         assertNull(restored.preferences.manualEngineId)
         assertEquals(listOf("WARP", "URNETWORK", "BYEDPI"), restored.preferences.engineAutoPriority)
+        assertEquals(DesktopByeDpiSettings(), restored.byeDpiSettings)
     }
 
     @Test
