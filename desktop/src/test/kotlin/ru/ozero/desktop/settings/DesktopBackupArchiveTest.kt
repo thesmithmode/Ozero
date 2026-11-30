@@ -200,6 +200,30 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `version five backups remove engines whose desktop runtimes are unavailable`() {
+        val password = "correct horse battery staple".toCharArray()
+        val legacyPreferences = JSONObject()
+            .put("autoConnect", false)
+            .put("manualEngineId", DesktopEngineOption.GFVPN.name)
+            .put("engineAutoPriority", listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN").joinToString(","))
+        val archiveData = JSONObject()
+            .put("version", 5)
+            .put("appMode", "SIMPLE")
+            .put("preferences", legacyPreferences)
+            .put("warpProfiles", JSONArray())
+            .put("singboxProfile", JSONObject.NULL)
+            .put("masqueProfile", JSONObject.NULL)
+            .put("fptnToken", JSONObject.NULL)
+            .put("masterDns", JSONObject().put("configToml", "").put("resolvers", JSONArray()))
+            .put("subscriptionGroups", JSONArray())
+
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(archiveData.toString(), 5, password), password)
+
+        assertNull(restored.preferences.manualEngineId)
+        assertEquals(listOf("WARP", "BYEDPI"), restored.preferences.engineAutoPriority)
+    }
+
+    @Test
     fun `backup enforces subscription group count limit`() {
         val groups = (0..DesktopSubscriptionStore.MAX_GROUPS).map { index ->
             DesktopSubscriptionGroup(

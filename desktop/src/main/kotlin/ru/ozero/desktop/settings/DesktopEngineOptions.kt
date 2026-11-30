@@ -27,6 +27,11 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + DesktopEngineOption.OPERA.name).distinct()
 
+val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
+    DesktopEngineOption.URNETWORK.name,
+    DesktopEngineOption.GFVPN.name,
+)
+
 const val DESKTOP_TGWSS_RELEASE_GATE =
     "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route."
 

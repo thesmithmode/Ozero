@@ -258,6 +258,27 @@ internal object DesktopBackupArchive {
             }
         }
         val preferences = try {
+            val manualEngineId = preferencesJson.optString("manualEngineId")
+                .takeIf { preferencesJson.has("manualEngineId") }
+                ?.let { engineId ->
+                    when {
+                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS -> null
+                        engineId in DESKTOP_SELECTABLE_ENGINE_IDS -> engineId
+                        else -> throw IllegalArgumentException("Unsupported desktop engine")
+                    }
+                }
+            val engineAutoPriority = preferencesJson.optString("engineAutoPriority")
+                .takeIf { preferencesJson.has("engineAutoPriority") }
+                ?.split(',')
+                ?.let { priority ->
+                    if (priority.any { it !in DESKTOP_SELECTABLE_ENGINE_IDS + DESKTOP_UNAVAILABLE_ENGINE_IDS } ||
+                        priority.distinct().size != priority.size
+                    ) {
+                        throw IllegalArgumentException("Unsupported desktop engine priority")
+                    }
+                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS }
+                        .takeIf { it.isNotEmpty() } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
+                } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
             DesktopUserPreferences(
                 languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
                 lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
@@ -265,11 +286,8 @@ internal object DesktopBackupArchive {
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
-                manualEngineId = preferencesJson.optString("manualEngineId")
-                    .takeIf { preferencesJson.has("manualEngineId") },
-                engineAutoPriority = preferencesJson.optString("engineAutoPriority")
-                    .takeIf { preferencesJson.has("engineAutoPriority") }
-                    ?.split(',') ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+                manualEngineId = manualEngineId,
+                engineAutoPriority = engineAutoPriority,
                 operaRegion = preferencesJson.optString("operaRegion", "EU"),
                 operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
