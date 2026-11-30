@@ -22,6 +22,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = 512
+private const val MAX_SINGBOX_CHAIN_PROFILES = 8
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 
@@ -43,6 +44,7 @@ data class DesktopUserPreferences(
     val autoConnect: Boolean = false,
     val splitTunnelMode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
     val manualEngineId: String? = null,
+    val singboxChainProfileIds: List<String> = emptyList(),
     val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
     val desktopProxyChainEnabled: Boolean = false,
     val operaRegion: String = "EU",
@@ -62,6 +64,9 @@ data class DesktopUserPreferences(
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
         }
+        require(singboxChainProfileIds.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+            singboxChainProfileIds.all(::isIdentifier) && singboxChainProfileIds.distinct().size == singboxChainProfileIds.size
+        ) { "singboxChainProfileIds must be a bounded unique list of profile IDs" }
         require(engineAutoPriority.isNotEmpty() && engineAutoPriority.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size) {
             "engineAutoPriority must contain a bounded non-empty engine order"
         }
@@ -132,6 +137,10 @@ class DesktopPreferencesStore(
                 ?: DesktopSplitTunnelMode.ALL,
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
+            singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
+                ?.split(',')
+                ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+                ?: emptyList(),
             engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
                 ?.split(',')
                 ?.takeIf { order ->
@@ -165,6 +174,9 @@ class DesktopPreferencesStore(
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
             setProperty(KEY_SPLIT_TUNNEL_MODE, preferences.splitTunnelMode.name)
+            if (preferences.singboxChainProfileIds.isNotEmpty()) {
+                setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
+            }
             preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
             setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
             setProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED, preferences.desktopProxyChainEnabled.toString())
@@ -219,6 +231,9 @@ class DesktopPreferencesStore(
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+            if (preferences.singboxChainProfileIds.isNotEmpty()) {
+                setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
+            }
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -284,6 +299,7 @@ class DesktopPreferencesStore(
             KEY_LAST_ENGINE_ID,
             KEY_SELECTED_SERVER_ID,
             KEY_AUTO_CONNECT,
+            KEY_SINGBOX_CHAIN_PROFILE_IDS,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
             throw IOException("Desktop preferences backup contains unsupported fields")
@@ -296,6 +312,14 @@ class DesktopPreferencesStore(
             "false" -> false
             else -> throw IOException("Desktop preferences backup has an invalid auto-connect value")
         }
+        val chainIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
+            ?.split(',')
+            ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+            ?: if (properties.containsKey(KEY_SINGBOX_CHAIN_PROFILE_IDS)) {
+                throw IOException("Desktop preferences backup has an invalid sing-box chain")
+            } else {
+                emptyList()
+            }
 
         val preferences = try {
             DesktopUserPreferences(
@@ -304,6 +328,7 @@ class DesktopPreferencesStore(
                 lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
                 autoConnect = autoConnect,
+                singboxChainProfileIds = chainIds,
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -342,6 +367,7 @@ class DesktopPreferencesStore(
         private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
         private const val BACKUP_SCHEMA_VERSION = "1"
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+        private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
         private const val KEY_DESKTOP_PROXY_CHAIN_ENABLED = "desktopProxyChainEnabled"
         private const val KEY_OPERA_REGION = "operaRegion"

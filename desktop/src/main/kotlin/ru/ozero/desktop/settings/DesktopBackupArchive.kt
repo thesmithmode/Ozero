@@ -194,6 +194,9 @@ internal object DesktopBackupArchive {
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
         preferences.selectedServerId?.let { preferenceJson.put("selectedServerId", it) }
         preferences.manualEngineId?.let { preferenceJson.put("manualEngineId", it) }
+        if (preferences.singboxChainProfileIds.isNotEmpty()) {
+            preferenceJson.put("singboxChainProfileIds", preferences.singboxChainProfileIds.joinToString(","))
+        }
         preferences.operaServerAddress?.let { preferenceJson.put("operaServerAddress", it) }
         val profiles = JSONArray()
         data.warpProfiles.forEach { slot ->
@@ -299,6 +302,9 @@ internal object DesktopBackupArchive {
                 manualEngineId = manualEngineId,
                 engineAutoPriority = engineAutoPriority,
                 desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
+                singboxChainProfileIds = preferencesJson.optString("singboxChainProfileIds")
+                    .takeIf { preferencesJson.has("singboxChainProfileIds") }
+                    ?.split(',') ?: emptyList(),
                 operaRegion = preferencesJson.optString("operaRegion", "EU"),
                 operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
@@ -632,8 +638,8 @@ internal object DesktopBackupArchive {
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-        "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
-        "operaRegion", "operaSelection", "operaServerAddress",
+        "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
+        "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName")
