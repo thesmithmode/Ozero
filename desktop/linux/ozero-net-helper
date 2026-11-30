@@ -1565,7 +1565,9 @@ def add_route_operation(operation, plan):
 
 def remove_route_operation(operation, plan):
     if operation["kind"] == "dns":
-        revert_warp_dns(plan["interfaceName"])
+        interface_name = plan["interfaceName"]
+        if os.path.exists("/sys/class/net/" + interface_name):
+            revert_warp_dns(interface_name)
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
