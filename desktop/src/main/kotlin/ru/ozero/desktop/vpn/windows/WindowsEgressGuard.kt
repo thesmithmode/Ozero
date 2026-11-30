@@ -47,7 +47,7 @@ internal object WindowsEgressGuard {
     private const val FWPM_FILTER_FLAG_DISABLED = 0x20
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
-    private const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
+    internal const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
     private const val MAX_RECOVERY_BYTES = 1_000_000
     private const val MAX_FILTERS = 1024
     private const val MAX_ROUTES = 1024
@@ -56,7 +56,8 @@ internal object WindowsEgressGuard {
 
     private val providerKey = Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
     private val subLayerKey = Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
-    private val markerFilterKey = Guid.from("c5099349-905b-49ce-a765-58b77f2b48a1")
+    internal const val MARKER_FILTER_KEY = "c5099349-905b-49ce-a765-58b77f2b48a1"
+    private val markerFilterKey = Guid.from(MARKER_FILTER_KEY)
 
     private val layerOutboundV4 = Guid.from("1e5c9fae-8a84-4135-a331-950b54229ecd")
     private val layerOutboundV6 = Guid.from("a3b3ab6b-3564-488c-9117-f34e82142763")
@@ -802,7 +803,7 @@ internal object WindowsEgressGuard {
         val retained: List<Any>,
     )
 
-    private data class RecoveryRecord(
+    internal data class RecoveryRecord(
         val owner: UUID,
         val filterKeys: List<String>,
         val routes: List<OwnedRoute>,
