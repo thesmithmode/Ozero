@@ -2974,8 +2974,8 @@ private fun DesktopLogsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onRefresh) { Text("Обновить") }
             Text("${filteredEntries.size} / ${entries.size}", modifier = Modifier.weight(1f), color = OzeroDesktopPalette.Text3, fontSize = 11.sp)
-            TextButton(onClick = { onCopy(filteredEntries.joinToString("\n") { it.source }) }, enabled = filteredEntries.isNotEmpty()) { Text("Копировать") }
-            TextButton(onClick = { onExport(filteredEntries.joinToString("\n", postfix = "\n") { it.source }) }, enabled = filteredEntries.isNotEmpty()) { Text("Экспорт") }
+            TextButton(onClick = { onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source })) }, enabled = filteredEntries.isNotEmpty()) { Text("Копировать") }
+            TextButton(onClick = { onExport(DesktopLogExport.sanitize(filteredEntries.joinToString("\n", postfix = "\n") { it.source })) }, enabled = filteredEntries.isNotEmpty()) { Text("Экспорт") }
             TextButton(onClick = onClear, enabled = entries.isNotEmpty()) { Text("Очистить", color = OzeroDesktopPalette.StateDanger) }
         }
         actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
