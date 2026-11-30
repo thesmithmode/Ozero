@@ -207,7 +207,7 @@ private fun OzeroDesktopApp(
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
     var desktopBackupStatus by remember { mutableStateOf<String?>(null) }
     var desktopBackupError by remember { mutableStateOf<String?>(null) }
-    val exportDesktopBackup = {
+    val exportDesktopBackup: () -> Unit = {
         desktopBackupStatus = null
         desktopBackupError = null
         chooseDesktopBackupFile(FileDialog.SAVE)?.let { file ->
@@ -216,7 +216,7 @@ private fun OzeroDesktopApp(
                 .onFailure { desktopBackupError = "Не удалось сохранить резервную копию настроек." }
         }
     }
-    val importDesktopBackup = {
+    val importDesktopBackup: () -> Unit = {
         desktopBackupStatus = null
         desktopBackupError = null
         chooseDesktopBackupFile(FileDialog.LOAD)?.let { file ->
