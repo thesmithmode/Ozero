@@ -226,7 +226,10 @@ def main():
             config = "\n".join(config_lines)
             with open(config_path, "w", encoding="utf-8") as output:
                 output.write(config)
-            command = [args.hev, "-c", config_path] if os.name == "nt" else [args.hev, config_path]
+            if os.name == "nt":
+                command = [os.path.abspath(args.hev), "-c", os.path.abspath(config_path)]
+            else:
+                command = [args.hev, config_path]
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
