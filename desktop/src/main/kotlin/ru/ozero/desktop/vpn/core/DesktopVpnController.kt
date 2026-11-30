@@ -8,6 +8,20 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
+internal interface DesktopProxyRuntimeController {
+    val currentState: DesktopVpnController.State
+
+    fun connect(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        tunnelConfig: HevSocksTunnelConfig,
+        routePlan: RoutePlan,
+        privilegedProvider: HevPrivilegedProvider,
+    ): DesktopVpnController.State
+
+    fun stop(): DesktopVpnController.State
+}
+
 class DesktopVpnController(
     private val routeConfigurator: RouteConfigurator = PlatformRouteConfigurator(),
 ) : AutoCloseable {
