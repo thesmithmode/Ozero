@@ -38,6 +38,7 @@ class DesktopBackupArchiveTest {
                 selectedServerId = "sb-${selectedSubscriptionProfile.id}",
                 autoConnect = true,
                 splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN,
+                desktopProxyChainEnabled = true,
                 manualEngineId = DesktopEngineOption.OPERA.name,
                 engineAutoPriority = listOf(DesktopEngineOption.MASQUE.name, DesktopEngineOption.WARP.name),
                 operaRegion = "AS",

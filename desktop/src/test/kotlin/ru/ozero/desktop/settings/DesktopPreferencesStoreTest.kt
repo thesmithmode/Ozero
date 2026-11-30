@@ -38,6 +38,7 @@ class DesktopPreferencesStoreTest {
             autoConnect = true,
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
+            desktopProxyChainEnabled = true,
             operaRegion = "AS",
             operaSelection = "RANDOM",
             operaServerAddress = "vpn.example,198.51.100.8:443",
@@ -49,8 +50,9 @@ class DesktopPreferencesStoreTest {
         val properties = readProperties(settingsFile)
         assertEquals(
             setOf(
-                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect", "splitTunnelMode",
-                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+                "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+                "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
+                "operaRegion", "operaSelection", "operaServerAddress",
                 "singboxSortByName",
             ),
             properties.stringPropertyNames(),
@@ -165,7 +167,7 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+                "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
                 "singboxSortByName",
             ),
             readProperties(settingsFile).stringPropertyNames(),
