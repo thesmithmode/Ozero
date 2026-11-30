@@ -52,7 +52,6 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
 
             val started = ProcessBuilder(
                 executablePath.toAbsolutePath().toString(),
-                "-c",
                 configPath.toAbsolutePath().toString(),
             )
                 .directory(runtimeDirectory.toFile())
