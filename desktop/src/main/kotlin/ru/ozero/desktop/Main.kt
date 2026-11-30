@@ -86,6 +86,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopToken
+import ru.ozero.desktop.engines.fptn.FptnDesktopServer
+import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
+import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
@@ -152,17 +158,19 @@ fun main() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
+    val fptnConnection = remember { FptnDesktopConnection() }
     Window(
         onCloseRequest = {
             val singboxStopped = connection.stopAndClose()
             val warpStopped = warpConnection.stopAndClose()
             val byeDpiStopped = runCatching { byeDpiRuntime.close(); true }.getOrDefault(false)
-            if (singboxStopped && warpStopped && byeDpiStopped) exitApplication()
+            val fptnStopped = fptnConnection.stopAndClose()
+            if (singboxStopped && warpStopped && byeDpiStopped && fptnStopped) exitApplication()
         },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp(connection, warpConnection, byeDpiRuntime)
+        OzeroDesktopApp(connection, warpConnection, byeDpiRuntime, fptnConnection)
     }
 }
 
@@ -171,6 +179,7 @@ private fun OzeroDesktopApp(
     connection: SingboxDesktopConnection,
     warpConnection: DesktopWarpConnection,
     byeDpiRuntime: LinuxDesktopVpnRuntime,
+    fptnConnection: FptnDesktopConnection,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
@@ -207,6 +216,11 @@ private fun OzeroDesktopApp(
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
+    var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
+    var fptnToken by remember { mutableStateOf<FptnDesktopToken?>(null) }
+    var selectedFptnServer by remember { mutableStateOf<FptnDesktopServer?>(null) }
+    var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
+    var fptnImportError by remember { mutableStateOf<String?>(null) }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
     val desktopLogStore = remember { DesktopLogStore() }
@@ -226,7 +240,6 @@ private fun OzeroDesktopApp(
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
-
     val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
         coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -465,7 +478,8 @@ private fun OzeroDesktopApp(
         val vpnIsActive = connectionSnapshot.operationPending ||
             connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
             warpConnectionSnapshot.operationPending || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-            byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED
+            byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
+            fptnSnapshot.operationPending || fptnSnapshot.state != DesktopVpnController.State.STOPPED
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
         } else {
@@ -592,13 +606,60 @@ private fun OzeroDesktopApp(
             warpConnectionSnapshot = nextWarpConnectionSnapshot
             byeDpiState = nextByeDpiState
             byeDpiFailure = nextByeDpiFailure
+            fptnSnapshot = fptnConnection.snapshot()
             delay(CONNECTION_STATE_POLL_MS)
         }
+    }
+
+    val importFptnToken: () -> Unit = {
+        val file = chooseFptnTokenFile()
+        if (file != null) {
+            try {
+                require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+                val raw = file.inputStream().use { input ->
+                    val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
+                    require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+                    String(bytes, Charsets.UTF_8)
+                }
+                when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
+                    is FptnTokenParseResult.Parsed -> {
+                        fptnToken = parsed.token
+                        selectedFptnServer = parsed.token.servers.firstOrNull()
+                        fptnImportError = null
+                    }
+                    FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
+                    FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
+                }
+            } catch (failure: Exception) {
+                fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
+            }
+        }
+    }
+    val connectFptn: () -> Unit = {
+        val token = fptnToken
+        val server = selectedFptnServer
+        if (token != null && server != null &&
+            connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+            byeDpiState == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
+            !byeDpiOperationPending
+        ) {
+            runCatching {
+                fptnConnection.connect(token, server, fptnSni)
+                fptnSnapshot = fptnConnection.snapshot()
+            }.onFailure { fptnImportError = it.message ?: "Не удалось подключить FPTN." }
+        }
+    }
+    val disconnectFptn: () -> Unit = {
+        fptnConnection.disconnect()
+        fptnSnapshot = fptnConnection.snapshot()
     }
 
     val connectByeDpi: () -> Unit = {
         if (!byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
             !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
+            fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
             connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
             warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
         ) {
@@ -689,6 +750,8 @@ private fun OzeroDesktopApp(
                             onConnectWarp = {
                                 if (!connectionSnapshot.operationPending &&
                                     connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                    !fptnSnapshot.operationPending &&
+                                    fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
                                     !warpConnectionSnapshot.operationPending &&
                                     warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
@@ -705,10 +768,13 @@ private fun OzeroDesktopApp(
                                 selectedTab = DesktopTab.Settings
                                 settingsDestination = SettingsDestination.Warp
                             },
-                            otherSessionActive = byeDpiState != DesktopVpnController.State.STOPPED ||
+                            otherSessionActive = fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                fptnSnapshot.operationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
                                 warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
-                            otherSessionLabel = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                            otherSessionLabel = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                                "FPTN"
+                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 "ByeDPI"
                             } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
                                 warpConnectionSnapshot.operationPending
@@ -717,15 +783,19 @@ private fun OzeroDesktopApp(
                             } else {
                                 null
                             },
-                            otherSessionState = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                            otherSessionState = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                                fptnSnapshot.state
+                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 byeDpiState
                             } else {
                                 warpConnectionSnapshot.state.toVpnControllerState()
                             },
-                            otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending,
+                            otherSessionOperationPending = fptnSnapshot.operationPending || byeDpiOperationPending ||
+                                warpConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
-                                if (byeDpiState == DesktopVpnController.State.STOPPED &&
+                                if (fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
+                                    byeDpiState == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
                                     warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
                                 ) {
@@ -736,7 +806,9 @@ private fun OzeroDesktopApp(
                             },
                             onDisconnect = connection::disconnect,
                             onDisconnectOther = {
-                                if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                                    disconnectFptn()
+                                } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                     disconnectByeDpi()
                                 } else {
                                     warpConnection.disconnect()
@@ -781,6 +853,27 @@ private fun OzeroDesktopApp(
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
+                        } else if (settingsDestination == SettingsDestination.Fptn) {
+                            FptnDesktopSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                servers = fptnToken?.servers.orEmpty(),
+                                selectedServer = selectedFptnServer,
+                                sni = fptnSni,
+                                state = fptnSnapshot.state,
+                                operationPending = fptnSnapshot.operationPending,
+                                anotherSessionActive = connectionSnapshot.operationPending ||
+                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED,
+                                failure = fptnSnapshot.errorMessage,
+                                importError = fptnImportError,
+                                onImport = importFptnToken,
+                                onSelectServer = { selectedFptnServer = it },
+                                onSniChange = { fptnSni = it },
+                                onConnect = connectFptn,
+                                onDisconnect = disconnectFptn,
+                            )
                         } else if (settingsDestination == SettingsDestination.ByeDpi) {
                             ByeDpiDesktopSettingsScreen(
                                 modifier = Modifier.weight(1f),
@@ -789,7 +882,9 @@ private fun OzeroDesktopApp(
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    fptnSnapshot.operationPending ||
+                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED,
                                 state = byeDpiState,
                                 failure = byeDpiFailure,
                                 operationPending = byeDpiOperationPending,
@@ -807,7 +902,9 @@ private fun OzeroDesktopApp(
                                 onConnect = {
                                     if (!connectionSnapshot.operationPending &&
                                         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED
+                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
+                                        !fptnSnapshot.operationPending &&
+                                        fptnSnapshot.state == DesktopVpnController.State.STOPPED
                                     ) {
                                         warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
                                             warpConnection.connect(slot.profile, slot.name)
@@ -1356,9 +1453,36 @@ private fun SingboxDesktopConnection.Snapshot.backdropState(): OzeroDesktopBackd
     DesktopPowerDiscState.Connected -> OzeroDesktopBackdropState.Connected
 }
 
+private fun chooseFptnTokenFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт токена FPTN", FileDialog.LOAD)
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
 private fun chooseSingboxProfileFile(): File? {
     val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
         filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseDesktopBackupFile(mode: Int): File? {
+    val isExport = mode == FileDialog.SAVE
+    val dialog = FileDialog(
+        null as Frame?,
+        if (isExport) "Экспорт настроек Ozero" else "Восстановление настроек Ozero",
+        mode,
+    ).apply {
+        filenameFilter = FilenameFilter { _, name ->
+            name.endsWith(".ozero-backup", ignoreCase = true) ||
+                name.endsWith(".properties", ignoreCase = true)
+        }
+        if (isExport) file = "ozero-desktop.ozero-backup"
     }
     dialog.isVisible = true
     val selected = dialog.file ?: return null
@@ -1445,6 +1569,8 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
+private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val MAX_DESKTOP_WARP_PROFILES = 50
 private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
@@ -1589,6 +1715,37 @@ private fun SettingsMenuItem(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(destination.title)
             Text("›", color = OzeroDesktopPalette.Text2)
+        }
+    }
+}
+
+@Composable
+private fun DesktopBackupSettingsScreen(
+    statusMessage: String?,
+    errorMessage: String?,
+    modifier: Modifier = Modifier,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Резервная копия", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        InfoCard(
+            "Копируются только настройки приложения: язык, режим запуска и выбранные идентификаторы. " +
+                "Профили VPN, токены и учётные данные в резервную копию не входят.",
+        )
+        statusMessage?.let { InfoCard(it) }
+        errorMessage?.let { InfoCard(it) }
+        Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+            Text("Экспортировать настройки")
+        }
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Text("Восстановить настройки")
         }
     }
 }
