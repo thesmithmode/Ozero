@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 data class DesktopSubscriptionProfile(
     val id: String,
@@ -319,7 +320,7 @@ class DesktopSubscriptionStore(
 private const val DEFAULT_SUBSCRIPTION_UPDATE_MINUTES = 360
 
 private fun isSupportedSubscriptionUrl(value: String): Boolean = try {
-    val url = okhttp3.HttpUrl.get(value.trim())
+    val url = value.trim().toHttpUrl()
     url.host.isNotBlank() && url.scheme in setOf("http", "https")
 } catch (_: IllegalArgumentException) {
     false

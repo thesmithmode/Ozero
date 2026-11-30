@@ -129,6 +129,8 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
+import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
@@ -459,6 +461,43 @@ private fun OzeroDesktopApp(
                 }
             } else {
                 subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
+            }
+            refreshingSubscriptionId = null
+        }
+    }
+    val refreshAllSubscriptions: () -> Unit = refreshAll@{
+        if (refreshingSubscriptionId != null || subscriptionGroups.isEmpty()) return@refreshAll
+        val groupsToRefresh = subscriptionGroups
+        refreshingSubscriptionId = ALL_SUBSCRIPTIONS_REFRESH_ID
+        subscriptionError = null
+        coroutineScope.launch {
+            val attemptedAt = System.currentTimeMillis()
+            val updatedGroups = withContext(Dispatchers.IO) {
+                refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
+                    subscriptionClient.refresh(group, timestamp)
+                }
+            }
+            val failedCount = updatedGroups.count { it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null }
+            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+            if (persisted.isSuccess) {
+                subscriptionGroups = updatedGroups
+                if (failedCount > 0) {
+                    subscriptionError = "Не удалось обновить подписок: $failedCount из ${updatedGroups.size}."
+                }
+                val selectedId = selectedSubscriptionProfileId
+                if (selectedId != null && groupsToRefresh.any { old ->
+                        old.profiles.any { it.id == selectedId } && updatedGroups.none { current ->
+                            current.profiles.any { it.id == selectedId }
+                        }
+                    }
+                ) {
+                    val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess { userPreferences = updatedPreferences; profile = null }
+                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                }
+            } else {
+                subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
             }
             refreshingSubscriptionId = null
         }
@@ -1537,6 +1576,7 @@ private fun OzeroDesktopApp(
                                 onAddSubscription = addSubscription,
                                 onEditSubscription = editSubscription,
                                 onRefreshSubscription = { id -> refreshSubscription(id, null) },
+                                onRefreshAllSubscriptions = refreshAllSubscriptions,
                                 onRemoveSubscription = removeSubscription,
                                 onMoveSubscription = moveSubscription,
                                 onAllowInsecureTlsRetry = allowInsecureTlsRetry,
@@ -2399,6 +2439,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
