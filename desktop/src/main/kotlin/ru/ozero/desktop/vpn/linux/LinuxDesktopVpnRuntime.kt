@@ -155,7 +155,7 @@ class LinuxDesktopVpnRuntime(
         if (cleanupComplete) localState = DesktopVpnController.State.STOPPED
         DesktopEngineStartOutcome.Failed(
             cleanupComplete = cleanupComplete,
-            message = failure.message,
+            message = failure.message.orEmpty(),
         )
     }
 

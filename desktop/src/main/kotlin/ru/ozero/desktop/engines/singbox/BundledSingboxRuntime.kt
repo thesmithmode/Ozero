@@ -308,7 +308,7 @@ class SingboxDesktopConnection : AutoCloseable {
                     } else {
                         "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
                     }
-                    outcome = DesktopEngineStartOutcome.Failed(cleaned, errorMessage)
+                    outcome = DesktopEngineStartOutcome.Failed(cleaned, errorMessage.orEmpty())
                 } finally {
                     operation = null
                     completion?.complete(outcome)
