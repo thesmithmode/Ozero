@@ -58,6 +58,8 @@ internal fun SingboxProfileSettingsScreen(
     onDisableInsecureTls: (String) -> Unit = {},
     onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
     selectedSubscriptionProfileId: String? = null,
+    chainProfileIds: List<String> = emptyList(),
+    onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
     sortSubscriptionProfilesByName: Boolean = false,
     onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
@@ -121,6 +123,8 @@ internal fun SingboxProfileSettingsScreen(
             error = subscriptionError,
             enabled = canImport && refreshingSubscriptionId == null && subscriptionStoreAvailable,
             selectedProfileId = selectedSubscriptionProfileId,
+            chainProfileIds = chainProfileIds,
+            onChainProfileToggle = onChainProfileToggle,
             sortProfilesByName = sortSubscriptionProfilesByName,
             onSortProfilesByName = onSubscriptionProfileSortChanged,
             onAdd = onAddSubscription,
@@ -144,6 +148,8 @@ private fun DesktopSubscriptionsSection(
     error: String?,
     enabled: Boolean,
     selectedProfileId: String?,
+    chainProfileIds: List<String>,
+    onChainProfileToggle: (String, Boolean) -> Unit,
     sortProfilesByName: Boolean,
     onSortProfilesByName: (Boolean) -> Unit,
     onAdd: (String, String) -> Unit,
@@ -168,6 +174,18 @@ private fun DesktopSubscriptionsSection(
             style = MaterialTheme.typography.bodyMedium,
             color = OzeroDesktopPalette.Text2,
         )
+        Text(
+            "Профили можно собрать в цепочку: трафик сначала проходит через выбранные узлы, затем через основной.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        if (selectedSubscriptionProfileId == null) {
+            Text(
+                "Для цепочки сначала выберите основной профиль из подписки.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
         OutlinedTextField(
             value = name,
             onValueChange = { name = it.take(128) },
@@ -340,6 +358,13 @@ private fun DesktopSubscriptionsSection(
                                 onClick = { onSelectProfile(profile) },
                                 enabled = enabled && selectedProfileId != profile.id,
                             ) { Text(if (selectedProfileId == profile.id) "Выбран" else "Выбрать") }
+                            TextButton(
+                                onClick = { onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
+                                enabled = enabled && selectedProfileId != null && selectedProfileId != profile.id,
+                            ) {
+                                val chainOrder = chainProfileIds.indexOf(profile.id)
+                                Text(if (chainOrder >= 0) "Узел ${chainOrder + 1}" else "Добавить в цепочку")
+                            }
                         }
                     }
                 }

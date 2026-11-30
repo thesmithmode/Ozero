@@ -187,6 +187,9 @@ internal object DesktopBackupArchive {
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
         preferences.selectedServerId?.let { preferenceJson.put("selectedServerId", it) }
         preferences.manualEngineId?.let { preferenceJson.put("manualEngineId", it) }
+        if (preferences.singboxChainProfileIds.isNotEmpty()) {
+            preferenceJson.put("singboxChainProfileIds", preferences.singboxChainProfileIds.joinToString(","))
+        }
         preferences.operaServerAddress?.let { preferenceJson.put("operaServerAddress", it) }
         val profiles = JSONArray()
         data.warpProfiles.forEach { slot ->
@@ -267,6 +270,9 @@ internal object DesktopBackupArchive {
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
                 manualEngineId = preferencesJson.optString("manualEngineId")
                     .takeIf { preferencesJson.has("manualEngineId") },
+                singboxChainProfileIds = preferencesJson.optString("singboxChainProfileIds")
+                    .takeIf { preferencesJson.has("singboxChainProfileIds") }
+                    ?.split(',') ?: emptyList(),
                 engineAutoPriority = preferencesJson.optString("engineAutoPriority")
                     .takeIf { preferencesJson.has("engineAutoPriority") }
                     ?.split(',') ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
@@ -603,7 +609,7 @@ internal object DesktopBackupArchive {
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-        "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
+        "manualEngineId", "singboxChainProfileIds", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName",
     )
     private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "singboxSortByName")

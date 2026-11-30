@@ -26,6 +26,7 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "engine_singbox",
             selectedServerId = "server-42",
             autoConnect = true,
+            singboxChainProfileIds = listOf("profile-wrapper-1", "profile-wrapper-2"),
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
             operaRegion = "AS",
@@ -41,7 +42,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName",
+                "singboxSortByName", "singboxChainProfileIds",
             ),
             properties.stringPropertyNames(),
         )
@@ -141,6 +142,7 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "new-engine",
             selectedServerId = "new-server",
             autoConnect = true,
+            singboxChainProfileIds = listOf("wrapper-profile"),
             manualEngineId = DesktopEngineOption.WARP.name,
             engineAutoPriority = listOf(DesktopEngineOption.BYEDPI.name, DesktopEngineOption.SINGBOX.name),
             operaServerAddress = "vpn.example,198.51.100.9:8443",
@@ -156,7 +158,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName",
+                "singboxSortByName", "singboxChainProfileIds",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )

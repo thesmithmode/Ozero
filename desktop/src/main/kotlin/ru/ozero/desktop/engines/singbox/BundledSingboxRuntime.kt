@@ -253,7 +253,10 @@ class SingboxDesktopConnection : AutoCloseable {
         )
     }
 
-    fun connect(profile: SingboxDesktopProfile) {
+    fun connect(
+        profile: SingboxDesktopProfile,
+        wrapperProfiles: List<SingboxDesktopProfile> = emptyList(),
+    ) {
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 engine != null || runtime != null
@@ -262,16 +265,25 @@ class SingboxDesktopConnection : AutoCloseable {
             errorMessage = null
             executor.execute {
                 try {
+                    val connectionProfile = if (wrapperProfiles.isEmpty()) {
+                        profile
+                    } else {
+                        val chainedJson = DesktopSingboxChainConfig.build(
+                            profile.sourceJson,
+                            wrapperProfiles.map(SingboxDesktopProfile::sourceJson),
+                        )
+                        SingboxDesktopProfile.parse(chainedJson)
+                    }
                     val tunnelConfig = HevSocksTunnelConfig()
                     val routePlan = DesktopRoutePlanFactory.create(
                         tunnelConfig = tunnelConfig,
-                        upstreamHosts = profile.upstreamHosts,
+                        upstreamHosts = connectionProfile.upstreamHosts,
                     )
                     val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
-                    val activeEngine = bundle.createEngine(profile).also { engine = it }
+                    val activeEngine = bundle.createEngine(connectionProfile).also { engine = it }
                     controller.connect(
                         engine = activeEngine,
-                        configJson = profile.sourceJson,
+                        configJson = connectionProfile.sourceJson,
                         tunnelConfig = tunnelConfig,
                         routePlan = routePlan,
                         privilegedProvider = currentPrivilegedProvider(),
