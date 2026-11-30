@@ -684,6 +684,27 @@ private fun OzeroDesktopApp(
                             profileLoaded = profile != null,
                             profileError = profileError,
                             connectionSnapshot = connectionSnapshot,
+                            warpSnapshot = warpConnectionSnapshot,
+                            warpProfileName = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.name,
+                            onConnectWarp = {
+                                if (!connectionSnapshot.operationPending &&
+                                    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                    !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
+                                    !warpConnectionSnapshot.operationPending &&
+                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
+                                ) {
+                                    warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
+                                        warpConnection.connect(slot.profile, slot.name)
+                                    } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
+                                } else {
+                                    warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                }
+                            },
+                            onDisconnectWarp = warpConnection::disconnect,
+                            onOpenWarpSettings = {
+                                selectedTab = DesktopTab.Settings
+                                settingsDestination = SettingsDestination.Warp
+                            },
                             otherSessionActive = byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
                                 warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
@@ -951,6 +972,11 @@ private fun HomePage(
     profileLoaded: Boolean,
     profileError: String?,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
+    warpSnapshot: DesktopWarpConnection.Snapshot,
+    warpProfileName: String?,
+    onConnectWarp: () -> Unit,
+    onDisconnectWarp: () -> Unit,
+    onOpenWarpSettings: () -> Unit,
     otherSessionActive: Boolean,
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
@@ -1007,6 +1033,11 @@ private fun HomePage(
                     connectionError = connectionSnapshot.errorMessage,
                     importEnabled = idle && !operationPending,
                     onImport = onImport,
+                    warpProfileName = warpProfileName,
+                    warpSnapshot = warpSnapshot,
+                    onConnectWarp = onConnectWarp,
+                    onDisconnectWarp = onDisconnectWarp,
+                    onOpenWarpSettings = onOpenWarpSettings,
                 )
             }
         } else {
@@ -1045,6 +1076,11 @@ private fun HomePage(
                     connectionError = connectionSnapshot.errorMessage,
                     importEnabled = idle && !operationPending,
                     onImport = onImport,
+                    warpProfileName = warpProfileName,
+                    warpSnapshot = warpSnapshot,
+                    onConnectWarp = onConnectWarp,
+                    onDisconnectWarp = onDisconnectWarp,
+                    onOpenWarpSettings = onOpenWarpSettings,
                 )
             }
         }
@@ -1211,6 +1247,11 @@ private fun HomeConnectionControls(
     connectionError: String?,
     importEnabled: Boolean,
     onImport: () -> Unit,
+    warpProfileName: String?,
+    warpSnapshot: DesktopWarpConnection.Snapshot,
+    onConnectWarp: () -> Unit,
+    onDisconnectWarp: () -> Unit,
+    onOpenWarpSettings: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1238,6 +1279,42 @@ private fun HomeConnectionControls(
         )
         profileError?.let { InfoCard(it) }
         connectionError?.let { InfoCard(it) }
+        if (warpProfileName == null) {
+            OutlinedButton(
+                onClick = onOpenWarpSettings,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text("Настроить WARP")
+            }
+        } else {
+            OutlinedButton(
+                onClick = if (warpSnapshot.state == DesktopWarpConnection.State.STOPPED) {
+                    onConnectWarp
+                } else {
+                    onDisconnectWarp
+                },
+                enabled = !warpSnapshot.operationPending,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text(
+                    when {
+                        warpSnapshot.operationPending -> "WARP · обработка…"
+                        warpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
+                            "Отключить WARP · $warpProfileName"
+                        warpSnapshot.state == DesktopWarpConnection.State.FAILED ->
+                            "WARP требует очистки"
+                        else -> "Подключить WARP · $warpProfileName"
+                    },
+                )
+            }
+            warpSnapshot.errorMessage?.let { InfoCard(it) }
+        }
     }
 }
 
