@@ -75,6 +75,7 @@ import java.security.MessageDigest
 import java.util.Arrays
 import java.util.Locale
 import java.util.prefs.Preferences
+import kotlin.math.min
 import javax.swing.JPasswordField
 import javax.swing.JLabel
 import javax.swing.JOptionPane
@@ -1635,6 +1636,8 @@ private fun DesktopDock(
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
+    val adaptiveLabels = mode == DesktopAppMode.SIMPLE
+    val verticalScale = if (adaptiveLabels) 1f else min(1f, 1.3f / LocalDensity.current.fontScale)
     val tabs = when (mode) {
         DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
         DesktopAppMode.EXPERT -> DesktopTab.entries
@@ -1674,7 +1677,10 @@ private fun DesktopDock(
                         role = Role.Tab
                         selected = isSelected
                     }
-                    .padding(vertical = OzeroDesktopTokens.DockButtonVerticalPadding, horizontal = 4.dp),
+                    .padding(
+                        vertical = OzeroDesktopTokens.DockButtonVerticalPadding * verticalScale,
+                        horizontal = 4.dp,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -1684,7 +1690,7 @@ private fun DesktopDock(
                     OzeroDesktopNavigationIcon(
                         icon = tab.icon,
                         tint = tint,
-                        modifier = Modifier.size(OzeroDesktopTokens.DockIconSize),
+                        modifier = Modifier.size(OzeroDesktopTokens.DockIconSize * verticalScale),
                     )
                     Text(
                         text = if (mode == DesktopAppMode.SIMPLE) {
@@ -1694,11 +1700,11 @@ private fun DesktopDock(
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp,
-                            lineHeight = 16.sp,
+                            fontSize = 10.5.sp * verticalScale,
+                            lineHeight = 16.sp * verticalScale,
                         ),
                         color = tint,
-                        maxLines = 1,
+                        maxLines = if (adaptiveLabels) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
