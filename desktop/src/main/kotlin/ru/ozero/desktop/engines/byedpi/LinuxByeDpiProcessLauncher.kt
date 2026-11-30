@@ -46,6 +46,7 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
             isDaemon = true
             start()
         }
+        var childPid: Long? = null
         try {
             control.write(serializeRequest(port, arguments).toByteArray(StandardCharsets.UTF_8))
             control.write('\n'.code)
@@ -54,15 +55,24 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
             val readyLine = ready.get(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val match = READY_PATTERN.matchEntire(readyLine)
                 ?: throw IOException("Linux ByeDPI helper returned an invalid readiness response")
-            val childPid = match.groupValues[1].toLongOrNull()
+            val resolvedChildPid = match.groupValues[1].toLongOrNull()
                 ?: throw IOException("Linux ByeDPI helper returned an invalid process identity")
-            if (!process.isAlive || !isProcessAlive(childPid)) {
+            childPid = resolvedChildPid
+            if (!process.isAlive || !isProcessAlive(resolvedChildPid)) {
                 throw IOException("Linux ByeDPI helper exited after readiness")
             }
-            return LinuxManagedByeDpiProcess(leaseId, childPid, process, control)
+            return LinuxManagedByeDpiProcess(leaseId, resolvedChildPid, process, control)
         } catch (failure: Throwable) {
-            cleanupFailedStart(leaseId, process, control)?.let(failure::addSuppressed)
+            val cleanupFailure = cleanupFailedStart(leaseId, process, control)
             outputThread.interrupt()
+            if (cleanupFailure != null) {
+                if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+                throw ByeDpiLaunchException(
+                    "Linux ByeDPI startup failed and its lease cleanup must be retried",
+                    failure,
+                    LinuxManagedByeDpiProcess(leaseId, childPid ?: 0L, process, control),
+                )
+            }
             if (failure is InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IOException("Interrupted while waiting for the Linux ByeDPI helper", failure)

@@ -17,6 +17,12 @@ internal fun interface ByeDpiProcessLauncher {
     fun start(executable: Path, port: Int, arguments: List<String>): ByeDpiManagedProcess
 }
 
+internal class ByeDpiLaunchException(
+    message: String,
+    cause: Throwable,
+    val pendingProcess: ByeDpiManagedProcess,
+) : IOException(message, cause)
+
 internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
     override fun start(executable: Path, port: Int, arguments: List<String>): ByeDpiManagedProcess {
         val command = buildList {

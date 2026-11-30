@@ -1,0 +1,144 @@
+package ru.ozero.desktop.engines.byedpi
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.CompletableFuture
+
+class ByeDpiDesktopEngineLifecycleTest {
+    @Test
+    fun `launcher failure has a stable failed state`() = withExecutable { executable ->
+        val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ ->
+            throw IllegalStateException("private launcher details")
+        })
+
+        assertThrows(IllegalStateException::class.java) {
+            engine.start("{\"socksPort\":0}")
+        }
+        assertEquals(
+            ByeDpiDesktopEngine.State.Failed("ByeDPI process could not be started"),
+            engine.state(),
+        )
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+    }
+
+    @Test
+    fun `launcher cleanup failure remains owned and can be retried`() = withExecutable { executable ->
+        val process = FakeManagedProcess(terminateResults = listOf(true))
+        val engine = engine(
+            executable,
+            launcher = ByeDpiProcessLauncher { _, _, _ ->
+                throw ByeDpiLaunchException(
+                    "cleanup is pending",
+                    IllegalStateException("startup failed"),
+                    process,
+                )
+            },
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            engine.start("{\"socksPort\":0}")
+        }
+        assertEquals(
+            ByeDpiDesktopEngine.State.Failed("ByeDPI startup failed; lease cleanup must be retried"),
+            engine.state(),
+        )
+
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+        assertEquals(1, process.terminateCalls)
+    }
+
+    @Test
+    fun `readiness timeout retains a process whose forced cleanup failed and allows retry`() =
+        withExecutable { executable ->
+            val process = FakeManagedProcess(terminateResults = listOf(false, true))
+            val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })
+                .also { it.readinessProbe = { false } }
+
+            assertThrows(IllegalStateException::class.java) {
+                engine.start("{\"socksPort\":0}")
+            }
+            assertEquals(
+                ByeDpiDesktopEngine.State.Failed("ByeDPI did not stop after startup failure"),
+                engine.state(),
+            )
+
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+            assertEquals(2, process.terminateCalls)
+        }
+
+    @Test
+    fun `failed forced stop remains retryable and does not report stopped`() = withExecutable { executable ->
+        val process = FakeManagedProcess(terminateResults = listOf(false, true))
+        val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })
+            .also { it.readinessProbe = { true } }
+        val session = engine.start("{\"socksPort\":0}")
+
+        assertThrows(IllegalStateException::class.java) { session.close() }
+        assertEquals(
+            ByeDpiDesktopEngine.State.Failed("ByeDPI process did not stop"),
+            engine.state(),
+        )
+
+        session.close()
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+        assertEquals(2, process.terminateCalls)
+    }
+
+    private fun engine(executable: Path, launcher: ByeDpiProcessLauncher) = ByeDpiDesktopEngine(
+        executable = executable,
+        startupTimeoutMillis = 1,
+        shutdownTimeoutMillis = 1,
+    ).also {
+        it.processLauncher = launcher
+        it.availabilityProvider = {
+            ByeDpiDesktopCapabilities(
+                runtimePlatformSupported = true,
+                localSocksSupported = true,
+                fullTunnelRoutingSupported = true,
+                reason = "ready",
+            )
+        }
+    }
+
+    private fun withExecutable(block: (Path) -> Unit) {
+        val executable = Files.createTempFile("ozero-byedpi-test-", "runtime")
+        try {
+            if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                Files.setPosixFilePermissions(
+                    executable,
+                    setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE),
+                )
+            }
+            block(executable)
+        } finally {
+            Files.deleteIfExists(executable)
+        }
+    }
+
+    private class FakeManagedProcess(
+        private val terminateResults: List<Boolean>,
+    ) : ByeDpiManagedProcess {
+        override val pid: Long = 42
+        override val exitSignal = CompletableFuture<Int>()
+        private var alive = true
+        var terminateCalls = 0
+            private set
+
+        override fun isAlive(): Boolean = alive
+        override fun drainOutputWithoutLogging() = Unit
+
+        override fun terminate(timeoutMillis: Long): Boolean {
+            terminateCalls++
+            val stopped = terminateResults.getOrElse(terminateCalls - 1) { false }
+            if (stopped) {
+                alive = false
+                exitSignal.complete(0)
+            }
+            return stopped
+        }
+    }
+}

@@ -34,7 +34,9 @@ class ByeDpiDesktopEngine(
     override val id: String = "byedpi"
 
     private val executable = executable.toAbsolutePath().normalize()
-    private val processLauncher = defaultProcessLauncher()
+    internal var processLauncher: ByeDpiProcessLauncher = defaultProcessLauncher()
+    internal var availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities
+    internal var readinessProbe: (Int) -> Boolean = ::probeSocks
 
     @Volatile
     private var currentState: State = State.Stopped
@@ -55,7 +57,7 @@ class ByeDpiDesktopEngine(
     /** Call off the UI thread; startup waits for a SOCKS5 handshake or the bounded timeout. */
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
-        val capabilities = availability()
+        val capabilities = availabilityProvider()
         if (!capabilities.availableForFullTunnel) {
             currentState = State.Failed(capabilities.reason)
             throw IllegalStateException(capabilities.reason)
@@ -75,6 +77,11 @@ class ByeDpiDesktopEngine(
         val hostArgs = buildHostsArguments(config)
         val launched = try {
             processLauncher.start(executable, port, config.arguments + hostArgs)
+        } catch (failure: ByeDpiLaunchException) {
+            activeProcess = failure.pendingProcess
+            activeExitSignal = null
+            currentState = State.Failed("ByeDPI startup failed; lease cleanup must be retried")
+            throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
         } catch (_: Exception) {
             currentState = State.Failed("ByeDPI process could not be started")
             throw IllegalStateException("ByeDPI process could not be started")
@@ -110,7 +117,12 @@ class ByeDpiDesktopEngine(
 
     @Synchronized
     fun stop(): State {
-        activeProcess?.let(::stopProcess)
+        val process = activeProcess
+        if (process == null) {
+            if (currentState is State.Failed) currentState = State.Stopped
+        } else {
+            stopProcess(process)
+        }
         return currentState
     }
 
@@ -194,7 +206,7 @@ class ByeDpiDesktopEngine(
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (System.nanoTime() < deadline) {
             if (!process.isAlive()) throw IllegalStateException("ByeDPI exited before SOCKS readiness")
-            if (probeSocks(port)) return
+            if (readinessProbe(port)) return
             Thread.sleep(PROBE_INTERVAL_MILLIS)
         }
         throw IllegalStateException("Timed out waiting for ByeDPI SOCKS readiness")
