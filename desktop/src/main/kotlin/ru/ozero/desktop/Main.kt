@@ -82,6 +82,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -540,6 +541,8 @@ private fun OzeroDesktopApp(
                                 onRename = renameWarpProfile,
                                 onDelete = deleteWarpProfile,
                             )
+                        } else if (settingsDestination == SettingsDestination.About) {
+                            DesktopAboutScreen(modifier = Modifier.weight(1f))
                         } else {
                             SettingsDestinationPage(
                                 destination = requireNotNull(settingsDestination),
