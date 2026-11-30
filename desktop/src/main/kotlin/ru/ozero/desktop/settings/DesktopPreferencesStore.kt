@@ -16,9 +16,12 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Properties
+import org.json.JSONObject
+import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
+private const val MAX_OPERA_ADDRESS_LENGTH = 512
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 
@@ -38,6 +41,11 @@ data class DesktopUserPreferences(
     val lastEngineId: String? = null,
     val selectedServerId: String? = null,
     val autoConnect: Boolean = false,
+    val manualEngineId: String? = null,
+    val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+    val operaRegion: String = "EU",
+    val operaSelection: String = "FASTEST",
+    val operaServerAddress: String? = null,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -48,6 +56,24 @@ data class DesktopUserPreferences(
         require(selectedServerId == null || isIdentifier(selectedServerId)) {
             "selectedServerId must be a bounded identifier"
         }
+        require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
+            "manualEngineId must match a desktop engine identifier"
+        }
+        require(engineAutoPriority.isNotEmpty() && engineAutoPriority.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size) {
+            "engineAutoPriority must contain a bounded non-empty engine order"
+        }
+        require(engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+            engineAutoPriority.distinct().size == engineAutoPriority.size
+        ) {
+            "engineAutoPriority must contain unique desktop engine identifiers"
+        }
+        require(operaRegion in setOf("EU", "AS", "AM")) { "operaRegion must be a supported region" }
+        require(operaSelection in setOf("FIRST", "RANDOM", "FASTEST")) {
+            "operaSelection must be a supported server selection"
+        }
+        require(operaServerAddress == null || (operaServerAddress.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
+            OperaDesktopConfig.parse(JSONObject().put("serverAddress", operaServerAddress).toString())
+        }.isSuccess)) { "operaServerAddress must be a valid pinned server entry" }
     }
 }
 
@@ -98,6 +124,23 @@ class DesktopPreferencesStore(
             lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf(::isIdentifier),
             selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf(::isIdentifier),
             autoConnect = properties.getProperty(KEY_AUTO_CONNECT) == "true",
+            manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
+                ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
+            engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
+                ?.split(',')
+                ?.takeIf { order ->
+                    order.isNotEmpty() && order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } && order.distinct().size == order.size
+                }
+                ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+            operaRegion = properties.getProperty(KEY_OPERA_REGION)?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
+            operaSelection = properties.getProperty(KEY_OPERA_SELECTION)
+                ?.takeIf { it in setOf("FIRST", "RANDOM", "FASTEST") } ?: "FASTEST",
+            operaServerAddress = properties.getProperty(KEY_OPERA_SERVER_ADDRESS)?.takeIf { address ->
+                address.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
+                    OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
+                }.isSuccess
+            },
         )
     }
 
@@ -113,6 +156,11 @@ class DesktopPreferencesStore(
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+            preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
+            setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
+            setProperty(KEY_OPERA_REGION, preferences.operaRegion)
+            setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
+            preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -281,6 +329,11 @@ class DesktopPreferencesStore(
         private const val KEY_AUTO_CONNECT = "autoConnect"
         private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
         private const val BACKUP_SCHEMA_VERSION = "1"
+        private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+        private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
+        private const val KEY_OPERA_REGION = "operaRegion"
+        private const val KEY_OPERA_SELECTION = "operaSelection"
+        private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
