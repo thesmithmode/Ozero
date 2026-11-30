@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.byedpi
 
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
