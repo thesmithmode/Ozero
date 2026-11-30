@@ -15,8 +15,10 @@ internal class DesktopWarpTrafficSampler(
     fun sample(interfaceName: String): DesktopWarpTrafficSample? {
         if (!INTERFACE_NAME.matches(interfaceName)) return null
         val statistics = sysClassNet.resolve(interfaceName).resolve("statistics")
-        val sent = readCounter(statistics.resolve("rx_bytes")) ?: return null
-        val received = readCounter(statistics.resolve("tx_bytes")) ?: return null
+        // Linux TUN counters are from the network device's perspective: TX is host-to-tunnel,
+        // and RX is tunnel-to-host.
+        val received = readCounter(statistics.resolve("rx_bytes")) ?: return null
+        val sent = readCounter(statistics.resolve("tx_bytes")) ?: return null
         return DesktopWarpTrafficSample(receivedBytes = received, sentBytes = sent)
     }
 
