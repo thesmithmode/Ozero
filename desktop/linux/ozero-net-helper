@@ -64,6 +64,8 @@ MAX_PROC_OUTPUT_BYTES = 4096
 MAX_PROC_STATUS_BYTES = 16384
 IP_TIMEOUT_SECONDS = 12
 AWG_STARTUP_TIMEOUT_SECONDS = 30
+AWG_HANDSHAKE_TIMEOUT_SECONDS = 45
+AWG_QUERY_TIMEOUT_SECONDS = 2
 AWG_STOP_TIMEOUT_SECONDS = 8
 AWG_SOCKET_DIRECTORY = "/run/amneziawg"
 AWG_UAPI_DIRECTORY = "/var/run/amneziawg"
@@ -1845,6 +1847,54 @@ def configure_awg(interface_name, runtime_profile, process):
     raise HelperError("The AmneziaWG UAPI did not become ready")
 
 
+def has_warp_peer_handshake(interface_name):
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "show", interface_name, "latest-handshakes"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=AWG_QUERY_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if (
+        result.returncode != 0
+        or len(result.stdout) > MAX_PROC_OUTPUT_BYTES
+        or len(result.stderr) > MAX_PROC_OUTPUT_BYTES
+    ):
+        return False
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        try:
+            peer_key = base64.b64decode(fields[0], validate=True)
+            handshake_timestamp = int(fields[1])
+        except (binascii.Error, ValueError):
+            continue
+        if len(peer_key) == 32 and handshake_timestamp > 0:
+            return True
+    return False
+
+
+def verify_warp_handshake(interface_name, process):
+    deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if STOP_REQUESTED:
+            raise HelperError("WARP handshake verification was interrupted")
+        if process.poll() is not None:
+            raise HelperError("The AmneziaWG process exited before peer handshake")
+        if has_warp_peer_handshake(interface_name):
+            return
+        time.sleep(0.5)
+    raise HelperError("The WARP peer did not complete a handshake")
+
+
 def start_warp_lease(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
@@ -1912,6 +1962,7 @@ def start_warp_lease(lease_id, uid, gid, request):
         state["dnsApplied"] = True
         write_state(state)
         apply_warp_dns(interface_name, state["dnsServers"])
+        verify_warp_handshake(interface_name, process)
         state["phase"] = "active"
         write_state(state)
         return process, start_ticks

@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import base64
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -54,6 +55,40 @@ class WarpRouteJournalTest(unittest.TestCase):
 
         self.assertEqual(persisted, [[operation]])
         self.assertEqual(state["applied"], [operation])
+
+
+class WarpHandshakeTest(unittest.TestCase):
+    def test_latest_handshakes_requires_a_valid_peer_key_and_timestamp(self):
+        peer_key = base64.b64encode(bytes(range(32))).decode("ascii")
+        result = mock.Mock(returncode=0, stdout=f"{peer_key}\t12345\n".encode(), stderr=b"")
+        with mock.patch.object(helper.subprocess, "run", return_value=result) as run:
+            self.assertTrue(helper.has_warp_peer_handshake("ozero123456789"))
+        self.assertEqual(run.call_args.args[0], [helper.AWG_PATH, "show", "ozero123456789", "latest-handshakes"])
+        self.assertEqual(run.call_args.kwargs["timeout"], helper.AWG_QUERY_TIMEOUT_SECONDS)
+
+    def test_latest_handshakes_rejects_zero_timestamp_and_invalid_key(self):
+        peer_key = base64.b64encode(bytes(range(32))).decode("ascii")
+        result = mock.Mock(returncode=0, stdout=f"{peer_key}\t0\ninvalid\t12345\n".encode(), stderr=b"")
+        with mock.patch.object(helper.subprocess, "run", return_value=result):
+            self.assertFalse(helper.has_warp_peer_handshake("ozero123456789"))
+
+    def test_handshake_verification_waits_for_a_live_peer(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+             mock.patch.object(helper, "has_warp_peer_handshake", return_value=True):
+            helper.verify_warp_handshake("ozero123456789", process)
+
+    def test_handshake_timeout_fails_before_ready(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+             mock.patch.object(helper, "AWG_HANDSHAKE_TIMEOUT_SECONDS", 1), \
+             mock.patch.object(helper, "has_warp_peer_handshake", return_value=False), \
+             mock.patch.object(helper.time, "monotonic", side_effect=[0, 0, 2]), \
+             mock.patch.object(helper.time, "sleep"):
+            with self.assertRaisesRegex(helper.HelperError, "did not complete a handshake"):
+                helper.verify_warp_handshake("ozero123456789", process)
 
 
 if __name__ == "__main__":
