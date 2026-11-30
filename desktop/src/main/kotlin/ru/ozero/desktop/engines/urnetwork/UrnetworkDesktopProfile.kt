@@ -77,9 +77,7 @@ data class UrnetworkDesktopCapability(
     companion object {
         val PREFERENCES_ONLY = UrnetworkDesktopCapability(
             state = UrnetworkDesktopCapabilityState.PREFERENCES_ONLY,
-            reason = "The SDK cgo module resolves replacement dependencies from sibling paths without immutable commit pins; " +
-                "Go 1.27.4 is declared, but Linux Zig and Windows MinGW toolchains lack exact version/checksum locks. " +
-                "No desktop runtime or profile importer is staged.",
+            reason = UrnetworkDesktopAvailability.diagnose(configJson = null).message,
         )
 
         val UNSUPPORTED = PREFERENCES_ONLY

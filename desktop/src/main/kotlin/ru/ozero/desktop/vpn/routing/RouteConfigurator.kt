@@ -14,11 +14,18 @@ data class RoutePlan(
     /** Explicit remote engine endpoint prefixes which must keep using the pre-tunnel route. */
     val bypassRoutes: List<String>,
     val version: Int = CURRENT_VERSION,
+    /** True only for the external FPTN TUN provisioned by the Linux helper. */
+    val externalTunnel: Boolean = false,
+    /** DNS servers configured on the tunnel link; currently supported by the Linux helper. */
+    val dnsServers: List<String> = emptyList(),
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
         require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
             "Interface name must be a non-empty literal"
+        }
+        require(!externalTunnel || interfaceName == "ozero-fptn") {
+            "External tunnel routes are reserved for the verified FPTN interface"
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
@@ -29,6 +36,11 @@ data class RoutePlan(
         require(bypassRoutes.size in minimumBypassRoutes..MAX_PLAN_ENTRIES) {
             "Bypass route count is outside the supported limit"
         }
+        require(dnsServers.size <= MAX_DNS_SERVERS) { "Too many tunnel DNS servers" }
+        require(dnsServers.isEmpty() || externalTunnel) {
+            "Tunnel DNS configuration is reserved for the external FPTN interface"
+        }
+        dnsServers.forEach(RouteInputs::ip)
         addresses.forEach(RouteInputs::addressPrefix)
         tunnelRoutes.forEach(RouteInputs::network)
         bypassRoutes.forEach { route ->
@@ -42,6 +54,7 @@ data class RoutePlan(
     companion object {
         const val CURRENT_VERSION = 1
         const val MAX_PLAN_ENTRIES = 256
+        const val MAX_DNS_SERVERS = 8
         const val MARKED_PROXY_FWMARK = 438
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
