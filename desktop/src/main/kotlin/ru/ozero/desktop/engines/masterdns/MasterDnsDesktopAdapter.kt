@@ -24,6 +24,10 @@ class MasterDnsDesktopAdapter(
     private val readinessHost: String = "1.1.1.1",
     private val readinessPort: Int = 443,
     private val connectTimeoutMillis: Int = 3_000,
+    private val processLauncher: (Path, Path, Path, Path, Path) -> Process = ::launchMasterDnsProcess,
+    private val readinessProbe: (String, Int, String, Int, Int) -> Boolean = ::socksConnectProbe,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val waitForStartup: (Long) -> Unit = { Thread.sleep(it) },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
@@ -121,36 +125,27 @@ class MasterDnsDesktopAdapter(
                 resolversFile,
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
-            val builder = ProcessBuilder(
-                executable.toAbsolutePath().toString(),
-                "-config", configFile.toAbsolutePath().toString(),
-                "-resolvers", resolversFile.toAbsolutePath().toString(),
-            )
-                .directory(dir.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(logFile.toFile())
-            clearProxyEnvironment(builder.environment())
-            process = builder.start()
+            process = processLauncher(executable, configFile, resolversFile, logFile, dir)
         } catch (e: Exception) {
             cleanupFiles()
             return fail("Cannot start MasterDNS subprocess: ${e.message}")
         }
 
         val child = process ?: return fail("MasterDNS process was not created")
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
-        while (System.nanoTime() < deadline) {
+        val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
+        while (nanoTime() < deadline) {
             if (!child.isAlive) {
                 val exitCode = runCatching { child.exitValue() }.getOrNull()
                 process = null
                 cleanupFiles()
                 return fail("MasterDNS exited during startup (exit=$exitCode)")
             }
-            if (socksConnectProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
+            if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
                 currentState = MasterDnsDesktopState.Running(config.socksPort, logFile)
                 return currentState
             }
             try {
-                Thread.sleep(250)
+                waitForStartup(250)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 stopLocked()
@@ -239,6 +234,25 @@ class MasterDnsDesktopAdapter(
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
     }
+}
+
+private fun launchMasterDnsProcess(
+    executable: Path,
+    configFile: Path,
+    resolversFile: Path,
+    logFile: Path,
+    directory: Path,
+): Process {
+    val builder = ProcessBuilder(
+        executable.toAbsolutePath().toString(),
+        "-config", configFile.toAbsolutePath().toString(),
+        "-resolvers", resolversFile.toAbsolutePath().toString(),
+    )
+        .directory(directory.toFile())
+        .redirectErrorStream(true)
+        .redirectOutput(logFile.toFile())
+    clearProxyEnvironment(builder.environment())
+    return builder.start()
 }
 
 internal fun clearProxyEnvironment(environment: MutableMap<String, String>) {
