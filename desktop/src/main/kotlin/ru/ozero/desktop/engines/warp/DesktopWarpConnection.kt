@@ -92,7 +92,7 @@ class DesktopWarpConnection : AutoCloseable {
                             }
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (failure: Throwable) {
                     synchronized(lock) {
                         val pendingCleanup = linuxProvider?.takePendingCleanupSession()
                             ?: windowsProvider?.takePendingCleanupSession()
