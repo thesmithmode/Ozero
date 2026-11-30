@@ -52,9 +52,10 @@ internal fun DesktopServersScreen(
     onClearSelection: () -> Unit,
 ) {
     val options = remember { desktopGfVpnServerOptions() }
+    val runtimeAvailable = GfVpnDesktopRuntimeSupport.AVAILABLE
     val selected = options.firstOrNull { it.id == selectedServerId }
     var expanded by remember { mutableStateOf(false) }
-    val selectionSaved = selectedServerId != null && selectedServerId == savedServerId
+    val selectionSaved = runtimeAvailable && selectedServerId != null && selectedServerId == savedServerId
 
     Column(
         modifier = modifier
@@ -117,6 +118,7 @@ internal fun DesktopServersScreen(
                 )
                 Text(
                     text = when {
+                        !runtimeAvailable -> "Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно."
                         selected == null -> "Выберите сервер из desktop-каталога."
                         selectionSaved -> "Выбор сохранён в настройках desktop."
                         else -> "Нажмите «Сохранить выбор», чтобы записать этот ID в настройки desktop."
@@ -129,7 +131,7 @@ internal fun DesktopServersScreen(
 
         Button(
             onClick = onSaveSelection,
-            enabled = selected != null && !selectionSaved,
+            enabled = runtimeAvailable && selected != null && !selectionSaved,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
         ) {
