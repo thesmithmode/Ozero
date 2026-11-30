@@ -8,7 +8,9 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
+import org.json.JSONObject
 import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
+import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapter
 import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 
@@ -21,6 +23,21 @@ object DesktopProxyEngineFactory {
     private const val MAX_RUNTIME_BYTES = 256L * 1024 * 1024
 
     fun supportedEngineIds(): Set<String> = setOf(MASQUE_ID, MASTER_DNS_ID, OPERA_ID)
+
+    /** Registration is only permitted after the desktop user explicitly accepts Cloudflare terms. */
+    fun registerMasque(acceptedTerms: Boolean): MasqueProfile {
+        require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
+        val target = target(MASQUE_ID)
+        val workspace = createPrivateDirectory()
+        try {
+            val binary = workspace.resolve(target.fileName)
+            copyResource(target.resource, binary)
+            setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+            return DesktopMasqueAdapter(binary, workspace.resolve("masque-registration")).register(acceptedTerms)
+        } finally {
+            deleteTree(workspace)
+        }
+    }
 
     /**
      * Extracts the selected pinned runtime into a private per-session directory and returns
@@ -40,7 +57,7 @@ object DesktopProxyEngineFactory {
                 OPERA_ID -> OperaDesktopEngine(binary, workspace.resolve("opera-data"))
                 else -> error("Unsupported desktop proxy engine")
             }
-            return ManagedDesktopProxyEngine(delegate, workspace)
+            return ManagedDesktopProxyEngine(engineId, delegate, workspace, binary)
         } catch (failure: Throwable) {
             runCatching { deleteTree(workspace) }.onFailure(failure::addSuppressed)
             throw failure
@@ -118,12 +135,24 @@ object DesktopProxyEngineFactory {
     private data class RuntimeTarget(val resource: String, val fileName: String)
 
     private class ManagedDesktopProxyEngine(
+        private val engineId: String,
         private val delegate: DesktopProxyEngine,
         private val workspace: Path,
+        private val runtimeBinary: Path,
     ) : DesktopProxyEngine, AutoCloseable {
         override val id: String get() = delegate.id
 
-        override fun start(configJson: String): ProxyEngineSession = delegate.start(configJson)
+        override fun start(configJson: String): ProxyEngineSession {
+            if (engineId != DesktopProxyEngineFactory.MASTER_DNS_ID) return delegate.start(configJson)
+            val config = JSONObject(configJson)
+            require(config.keys().asSequence().toSet() == DesktopProxyEngineFactory.MASTER_DNS_CONFIG_FIELDS) {
+                "Invalid desktop MasterDNS config fields"
+            }
+            require(config.opt("configToml") is String && config.opt("resolvers") is org.json.JSONArray &&
+                config.opt("socksPort") is Number
+            ) { "Invalid desktop MasterDNS config values" }
+            return delegate.start(config.put("executable", runtimeBinary.toAbsolutePath().toString()).toString())
+        }
 
         override fun close() {
             try {
@@ -145,4 +174,5 @@ object DesktopProxyEngineFactory {
         PosixFilePermission.OWNER_WRITE,
         PosixFilePermission.OWNER_EXECUTE,
     )
+    private val MASTER_DNS_CONFIG_FIELDS = setOf("configToml", "resolvers", "socksPort")
 }
