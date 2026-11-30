@@ -29,11 +29,13 @@ class DesktopBackupArchiveTest {
     @Test
     fun `encrypted backup round trips profiles without exposing credentials`() {
         val password = "correct horse battery staple".toCharArray()
+        val subscription = subscriptionGroup()
+        val selectedSubscriptionProfile = subscription.profiles.single()
         val data = DesktopBackupData(
             preferences = DesktopUserPreferences(
                 languageTag = "ru-RU",
-                lastEngineId = "warp",
-                selectedServerId = "warp-profile-id",
+                lastEngineId = "singbox",
+                selectedServerId = "sb-${selectedSubscriptionProfile.id}",
                 autoConnect = true,
                 manualEngineId = DesktopEngineOption.OPERA.name,
                 engineAutoPriority = listOf(DesktopEngineOption.MASQUE.name, DesktopEngineOption.WARP.name),
@@ -43,13 +45,13 @@ class DesktopBackupArchiveTest {
             ),
             warpProfiles = listOf(warpSlot()),
             appMode = "EXPERT",
-            singboxProfileJson = SINGBOX_JSON,
+            singboxProfileJson = selectedSubscriptionProfile.profileJson,
             masqueProfileJson = MASQUE_PROFILE_JSON,
             masqueTransport = "H3",
             fptnToken = FPTN_TOKEN,
             masterDnsConfigToml = MASTER_DNS_TOML,
             masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
-            subscriptionGroups = listOf(subscriptionGroup()),
+            subscriptionGroups = listOf(subscription),
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
