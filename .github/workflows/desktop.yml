@@ -216,9 +216,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed.' }
             $nasm = Get-Command nasm -ErrorAction SilentlyContinue
           }
-          if (-not $nasm) { throw 'NASM executable was not found after installation.' }
-          Split-Path $nasm.Source | Add-Content -LiteralPath $env:GITHUB_PATH
-          & $nasm.Source -v
+          $nasmPath = if ($nasm) { $nasm.Source } else { Join-Path $env:ProgramFiles 'NASM\nasm.exe' }
+          if (-not (Test-Path -LiteralPath $nasmPath -PathType Leaf)) {
+            throw 'NASM executable was not found after installation.'
+          }
+          Split-Path $nasmPath | Add-Content -LiteralPath $env:GITHUB_PATH
+          & $nasmPath -v
           if ($LASTEXITCODE -ne 0) { throw 'NASM version check failed.' }
       - name: Fingerprint Windows build tools
         id: toolchain
