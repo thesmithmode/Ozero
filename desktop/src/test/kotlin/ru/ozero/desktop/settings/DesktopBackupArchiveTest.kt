@@ -203,7 +203,7 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
-    fun `version five backups remove engines whose desktop runtimes are unavailable`() {
+    fun `version five backups preserve URnetwork and remove unavailable desktop engines`() {
         val password = "correct horse battery staple".toCharArray()
         val legacyPreferences = JSONObject()
             .put("autoConnect", false)
@@ -226,7 +226,7 @@ class DesktopBackupArchiveTest {
         val restored = DesktopBackupArchive.decrypt(legacyArchive(archiveData.toString(), 5, password), password)
 
         assertNull(restored.preferences.manualEngineId)
-        assertEquals(listOf("WARP", "BYEDPI"), restored.preferences.engineAutoPriority)
+        assertEquals(listOf("WARP", "URNETWORK", "BYEDPI"), restored.preferences.engineAutoPriority)
     }
 
     @Test
