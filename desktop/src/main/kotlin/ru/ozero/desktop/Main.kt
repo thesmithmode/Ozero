@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +108,11 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
@@ -186,6 +192,16 @@ private fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    val subscriptionStore = remember { DesktopSubscriptionStore() }
+    val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.load() } }
+    var subscriptionGroups by remember(subscriptionStore) {
+        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var refreshingSubscriptionId by remember { mutableStateOf<String?>(null) }
+    var subscriptionError by remember {
+        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    }
+    val subscriptionClient = remember { DesktopSubscriptionClient() }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
@@ -230,16 +246,37 @@ private fun OzeroDesktopApp(
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
-    val profileId = remember(profile) { profile?.desktopSelectionId() }
+    val profileId = remember(profile, subscriptionGroups) {
+        profile?.sourceJson?.let { source ->
+            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .firstOrNull { it.profileJson == source }
+                ?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+        } ?: profile?.desktopSelectionId()
+    }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
     }
+    val selectedSubscriptionProfileId = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
     val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
     val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
         userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
+        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+            val selectedId = selectedSubscriptionProfileId
+            val saved = selectedId?.let { id ->
+                subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
+            }
+            if (saved != null) {
+                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                    .onSuccess { profile = it }
+                    .onFailure { subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop." }
+            }
+        }
+    }
     val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
         coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -340,6 +377,178 @@ private fun OzeroDesktopApp(
             } catch (_: Exception) {
                 profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
             }
+        }
+    }
+    val refreshSubscription: (String, Boolean?) -> Unit = refresh@{ id, allowInsecureTls ->
+        if (refreshingSubscriptionId != null) return@refresh
+        val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+        val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
+        refreshingSubscriptionId = id
+        subscriptionError = null
+        coroutineScope.launch {
+            val attemptedAt = System.currentTimeMillis()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { subscriptionClient.refresh(group, attemptedAt) }
+            }
+            val updatedGroup = result.getOrElse { failure ->
+                val errorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown"
+                subscriptionError = failure.message ?: "Не удалось обновить подписку."
+                group.copy(lastAttemptAt = attemptedAt, lastRefreshErrorCode = errorCode)
+            }
+            val updatedGroups = subscriptionGroups.map { current -> if (current.id == id) updatedGroup else current }
+            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+            if (persisted.isSuccess) {
+                subscriptionGroups = updatedGroups
+                val selectedId = selectedSubscriptionProfileId
+                if (selectedId != null && group.profiles.any { it.id == selectedId } &&
+                    updatedGroup.profiles.none { it.id == selectedId }
+                ) {
+                    val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess { userPreferences = updatedPreferences; profile = null }
+                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                }
+            } else {
+                subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
+            }
+            refreshingSubscriptionId = null
+        }
+    }
+    val addSubscription: (String, String) -> Unit = add@{ name, url ->
+        if (refreshingSubscriptionId != null) return@add
+        val group = DesktopSubscriptionGroup(
+            id = DesktopSubscriptionStore.newGroupId(),
+            name = name.trim(),
+            url = url.trim(),
+            userOrder = subscriptionGroups.size,
+        )
+        val updatedGroups = subscriptionGroups + group
+        val saved = runCatching { subscriptionStore.save(updatedGroups) }
+        if (saved.isFailure) {
+            subscriptionError = saved.exceptionOrNull()?.message ?: "Не удалось сохранить подписку."
+        } else {
+            subscriptionGroups = updatedGroups
+            subscriptionError = null
+            refreshSubscription(group.id, null)
+        }
+    }
+    val editSubscription: (String, String, String) -> Unit = { id, name, url ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val urlChanged = group.url != url.trim()
+            val updated = group.copy(
+                name = name.trim(),
+                url = url.trim(),
+                lastUpdated = if (urlChanged) 0 else group.lastUpdated,
+                lastRefreshErrorCode = if (urlChanged) null else group.lastRefreshErrorCode,
+                profiles = if (urlChanged) emptyList() else group.profiles,
+                serverCount = if (urlChanged) 0 else group.serverCount,
+            )
+            val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    subscriptionError = null
+                    if (urlChanged && selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
+                    }
+                    if (urlChanged) refreshSubscription(id, null)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
+        }
+    }
+    val removeSubscription: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val updatedGroups = subscriptionGroups.filterNot { it.id == id }
+                .mapIndexed { index, value -> value.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    if (selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось очистить выбор удалённой подписки." }
+                    }
+                    subscriptionError = null
+                }
+                .onFailure { subscriptionError = "Не удалось удалить подписку." }
+        }
+    }
+    val moveSubscription: (String, Int) -> Unit = { id, offset ->
+        val ordered = subscriptionGroups.sortedBy(DesktopSubscriptionGroup::userOrder).toMutableList()
+        val from = ordered.indexOfFirst { it.id == id }
+        val to = from + offset
+        if (from >= 0 && to in ordered.indices) {
+            val moved = ordered.removeAt(from)
+            ordered.add(to, moved)
+            val updatedGroups = ordered.mapIndexed { index, group -> group.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess { subscriptionGroups = updatedGroups }
+                .onFailure { subscriptionError = "Не удалось изменить порядок подписок." }
+        }
+    }
+    val allowInsecureTlsRetry: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null) {
+            val updatedGroups = subscriptionGroups.map {
+                if (it.id == id) it.copy(allowInsecureTls = true) else it
+            }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    refreshSubscription(id, true)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
+        }
+    }
+    val toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit = { id, enabled ->
+        val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось сохранить Auto-обновление подписки." }
+    }
+    val selectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = { selected ->
+        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
+        ) {
+            runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
+                .onSuccess { selectedProfile ->
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = SINGBOX_ENGINE_ID,
+                        selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                    )
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess {
+                            profile = selectedProfile
+                            userPreferences = updatedPreferences
+                            profileSaveError = null
+                        }
+                        .onFailure { profileSaveError = "Не удалось сохранить выбор сервера подписки." }
+                }
+                .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }
+        } else {
+            subscriptionError = "Отключите sing-box перед сменой сервера подписки."
+        }
+    }
+    val currentRefreshSubscription = rememberUpdatedState(refreshSubscription)
+    val currentSubscriptionGroups = rememberUpdatedState(subscriptionGroups)
+    LaunchedEffect(subscriptionStore) {
+        while (isActive) {
+            val now = System.currentTimeMillis()
+            currentSubscriptionGroups.value.filter { group ->
+                group.autoUpdate && now - maxOf(group.lastAttemptAt, group.lastUpdated) >=
+                    group.autoUpdateDelayMinutes * 60_000L
+            }.forEach { group -> currentRefreshSubscription.value(group.id, null) }
+            delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
         }
     }
     val saveDesktopServerSelection = {
@@ -850,6 +1059,22 @@ private fun OzeroDesktopApp(
                                 importError = profileError,
                                 preferencesError = profileSaveError,
                                 connectionSnapshot = connectionSnapshot,
+                                subscriptions = subscriptionGroups,
+                                refreshingSubscriptionId = refreshingSubscriptionId,
+                                subscriptionError = subscriptionError,
+                                anotherSessionActive = warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
+                                    fptnSnapshot.operationPending || fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+                                onAddSubscription = addSubscription,
+                                onEditSubscription = editSubscription,
+                                onRefreshSubscription = { id -> refreshSubscription(id, null) },
+                                onRemoveSubscription = removeSubscription,
+                                onMoveSubscription = moveSubscription,
+                                onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+                                onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+                                selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                onSelectSubscriptionProfile = selectSubscriptionProfile,
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
