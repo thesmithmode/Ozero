@@ -115,6 +115,7 @@ import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -969,6 +970,7 @@ private fun OzeroDesktopApp(
                     val originalFptnToken = fptnRawToken
                     val originalMasterDnsConfig = masterDnsConfig
                     val originalSubscriptionGroups = subscriptionGroups
+                    val originalUserPreferences = userPreferences
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -1026,14 +1028,23 @@ private fun OzeroDesktopApp(
                                 masterDnsConfigStore.save(restoredMasterDnsConfig)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
-                                runCatching { warpProfileStore.save(originalProfiles) }
-                                runCatching { subscriptionStore.save(originalSubscriptionGroups) }
-                                runCatching { masqueProfileStore.save(originalMasqueSettings) }
-                                runCatching {
+                                val rollbackFailures = mutableListOf<Throwable>()
+                                fun rollback(action: () -> Unit) {
+                                    runCatching(action).onFailure(rollbackFailures::add)
+                                }
+                                rollback { warpProfileStore.save(originalProfiles) }
+                                rollback { subscriptionStore.save(originalSubscriptionGroups) }
+                                rollback { masqueProfileStore.save(originalMasqueSettings) }
+                                rollback {
                                     if (originalFptnToken == null) fptnTokenStore.clear()
                                     else fptnTokenStore.save(originalFptnToken)
                                 }
-                                runCatching { masterDnsConfigStore.save(originalMasterDnsConfig) }
+                                rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
+                                rollback { preferencesStore.save(originalUserPreferences) }
+                                if (rollbackFailures.isNotEmpty()) {
+                                    rollbackFailures.forEach(failure::addSuppressed)
+                                    throw DesktopBackupRollbackException(failure, rollbackFailures.size)
+                                }
                                 throw failure
                             }
                             Triple(
@@ -1083,8 +1094,12 @@ private fun OzeroDesktopApp(
                                     ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
                                     ?: backup.warpProfiles.firstOrNull()?.id
                                 desktopBackupMessage = "Резервная копия восстановлена."
-                            }.onFailure {
-                                desktopBackupMessage = "Не удалось восстановить копию. Проверьте файл и пароль."
+                            }.onFailure { failure ->
+                                desktopBackupMessage = if (failure is DesktopBackupRollbackException) {
+                                    "Импорт прерван, и откат настроек тоже не завершён. Перезапустите приложение и проверьте сохранённые настройки."
+                                } else {
+                                    "Не удалось восстановить копию. Проверьте файл и пароль."
+                                }
                             }
                             desktopBackupBusy = false
                         }
@@ -2961,11 +2976,28 @@ private fun SettingsDestinationPage(
     destination: SettingsDestination,
     modifier: Modifier = Modifier,
 ) {
+    val message = when (destination) {
+        SettingsDestination.Language ->
+            "Интерфейс desktop-версии пока доступен только на русском. Полный выбор языка появится после переноса " +
+                "локализации на Windows и Linux."
+        SettingsDestination.GfVpn ->
+            "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
+                "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
+                "но выбор не запускает VPN."
+        SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
+        SettingsDestination.Urnetwork ->
+            "URnetwork пока недоступен для подключения в desktop: нужен host runtime, который создаёт туннель, " +
+                "проводит через него пакеты и защищает control-plane соединения. Одного SDK недостаточно."
+        else ->
+            "Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия " +
+                "ещё не перенесены в ПК-версию."
+    }
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        InfoCard("Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
+        Text(destination.title, style = MaterialTheme.typography.titleMedium)
+        InfoCard(message)
     }
 }
 
