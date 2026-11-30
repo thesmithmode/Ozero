@@ -374,6 +374,9 @@ jobs:
           done
       - name: Run Linux network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify native ByeDPI SOCKS traffic
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi
       - name: Verify real Linux TUN traffic through HEV
         timeout-minutes: 10
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
@@ -430,6 +433,9 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Verify native ByeDPI SOCKS traffic
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
