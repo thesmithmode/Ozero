@@ -1587,6 +1587,7 @@ private fun OzeroDesktopApp(
                 }
             }
         }
+    }
     val registerMasqueProfile: () -> Unit = {
         if (!masqueBusy) {
             masqueBusy = true

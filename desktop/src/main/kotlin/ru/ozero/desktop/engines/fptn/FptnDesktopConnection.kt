@@ -130,7 +130,7 @@ class FptnDesktopConnection(
                         }
                         attemptResult = DesktopEngineStartOutcome.Failed(
                             cleanupComplete = cleanupComplete,
-                            message = errorMessage,
+                            message = errorMessage.orEmpty(),
                         )
                     } finally {
                         operation = null
