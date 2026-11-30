@@ -540,6 +540,7 @@ def build(target: str, output: Path) -> None:
             str(cmake_build),
             "-DCMAKE_TOOLCHAIN_FILE=" + str(build_dir / "conan_toolchain.cmake"),
             "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
             "-DFPTN_VERSION=0.0.0",
             "-DFPTN_BUILD_ONLY_FPTN_LIB=OFF",
             "-DFPTN_BUILD_WITH_GUI_CLIENT=OFF",
