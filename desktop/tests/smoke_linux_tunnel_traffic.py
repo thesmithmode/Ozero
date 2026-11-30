@@ -2,6 +2,7 @@
 """Exercise the packaged HEV TUN against an in-process SOCKS upstream."""
 
 import argparse
+import ctypes
 import http.server
 import os
 import select
@@ -97,11 +98,57 @@ def wait_for_interface(process, executable):
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("HEV exited before creating its TUN interface")
+        if os.name == "nt":
+            result = run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f"if (-not (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue)) {{ exit 1 }}",
+                ],
+                check=False,
+            )
+            if result.returncode == 0:
+                return
+            time.sleep(0.2)
+            continue
         result = run([executable, "-o", "link", "show", "dev", INTERFACE], check=False)
         if result.returncode == 0:
             return
         time.sleep(0.1)
-    raise RuntimeError("HEV did not create its TUN interface")
+    raise RuntimeError("HEV did not create its tunnel interface")
+
+
+def add_test_route(ip):
+    if os.name == "nt":
+        return run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"New-NetRoute -DestinationPrefix '{DESTINATION}/32' -InterfaceAlias '{INTERFACE}' "
+                "-NextHop '0.0.0.0' -PolicyStore ActiveStore | Out-Null",
+            ]
+        )
+    return run([ip, "route", "replace", f"{DESTINATION}/32", "dev", INTERFACE])
+
+
+def remove_test_route(ip):
+    if os.name == "nt":
+        return run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"Get-NetRoute -DestinationPrefix '{DESTINATION}/32' -InterfaceAlias '{INTERFACE}' "
+                "-ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue",
+            ],
+            check=False,
+        )
+    return run([ip, "route", "del", f"{DESTINATION}/32", "dev", INTERFACE], check=False)
 
 
 def request_through_tun(port):
@@ -123,7 +170,10 @@ def main():
     parser.add_argument("--hev", required=True)
     parser.add_argument("--ip", default="ip")
     args = parser.parse_args()
-    if os.geteuid() != 0:
+    if os.name == "nt":
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            raise SystemExit("Run the Windows Wintun smoke test with administrator rights")
+    elif os.geteuid() != 0:
         raise SystemExit("Run the Linux TUN smoke test as root")
 
     http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ResponseHandler)
@@ -135,41 +185,57 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-hev-smoke-") as directory:
             config_path = os.path.join(directory, "hev.yaml")
-            config = "\n".join(
-                [
+            config_lines = [
                     "tunnel:",
-                    f"  name: '{INTERFACE}'",
                     "  mtu: 1500",
                     "  ipv4: '198.18.0.1'",
-                    "  icmp: 'off'",
+            ]
+            if os.name == "nt":
+                config_lines.extend(
+                    [
+                        "  wintun:",
+                        f"    interface_name: '{INTERFACE}'",
+                        "    ring_capacity: 4194304",
+                    ]
+                )
+            else:
+                config_lines.extend([f"  name: '{INTERFACE}'", "  icmp: 'off'"])
+            config_lines.extend(
+                [
                     "socks5:",
                     "  address: '127.0.0.1'",
                     f"  port: {socks.server_address[1]}",
                     "  udp: 'tcp'",
-                    "  mark: 438",
-                    "misc:",
-                    "  log-file: null",
-                    "  log-level: error",
-                    "",
                 ]
             )
+            if os.name != "nt":
+                config_lines.append("  mark: 438")
+            config_lines.extend(["misc:"])
+            if os.name == "nt":
+                config_lines.append("  task-stack-size: 81920")
+            else:
+                config_lines.append("  log-file: null")
+            config_lines.extend(["  log-level: error", ""])
+            config = "\n".join(config_lines)
             with open(config_path, "w", encoding="utf-8") as output:
                 output.write(config)
+            command = [args.hev, "-c", config_path] if os.name == "nt" else [args.hev, config_path]
             process = subprocess.Popen(
-                [args.hev, config_path],
+                command,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
+                stderr=subprocess.DEVNULL,
+                cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
             )
             wait_for_interface(process, args.ip)
-            run([args.ip, "link", "set", "dev", INTERFACE, "up"])
-            run([args.ip, "route", "replace", f"{DESTINATION}/32", "dev", INTERFACE])
+            if os.name != "nt":
+                run([args.ip, "link", "set", "dev", INTERFACE, "up"])
+            add_test_route(args.ip)
             route_installed = True
             request_through_tun(http.server_address[1])
     finally:
         if route_installed:
-            run([args.ip, "route", "del", f"{DESTINATION}/32", "dev", INTERFACE], check=False)
+            remove_test_route(args.ip)
         if process is not None:
             process.terminate()
             try:
@@ -177,7 +243,8 @@ def main():
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
-        run([args.ip, "link", "del", "dev", INTERFACE], check=False)
+        if os.name != "nt":
+            run([args.ip, "link", "del", "dev", INTERFACE], check=False)
         socks.shutdown()
         socks.server_close()
         http.shutdown()
