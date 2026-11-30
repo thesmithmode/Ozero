@@ -86,6 +86,8 @@ jobs:
           OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
           SOFTWARE.
           LICENSE
+      - name: Verify real Linux TUN traffic through HEV
+        run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
       - name: Stage verified usque Linux runtime
         run: bash desktop/scripts/native/masque/stage-linux.sh
       - name: Stage verified sing-box Linux runtime
