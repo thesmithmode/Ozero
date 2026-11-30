@@ -171,7 +171,7 @@ internal fun WarpProfileSettingsScreen(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("Удалить профиль?") },
-            text = { Text("«${target.name}» будет удалён из текущего сеанса.") },
+            text = { Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.") },
             confirmButton = {
                 TextButton(
                     onClick = {
