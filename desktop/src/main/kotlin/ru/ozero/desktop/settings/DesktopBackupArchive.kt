@@ -42,13 +42,15 @@ internal data class DesktopBackupData(
     val masterDnsConfigToml: String = "",
     val masterDnsResolvers: List<String> = emptyList(),
     val subscriptionGroups: List<DesktopSubscriptionGroup> = emptyList(),
+    val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
 ) {
     override fun toString(): String =
         "DesktopBackupData(appMode=$appMode, warpProfiles=${warpProfiles.size}, " +
             "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
             "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null}, " +
             "hasMasterDnsConfig=${masterDnsConfigToml.isNotEmpty()}, " +
-            "subscriptionGroups=${subscriptionGroups.size})"
+            "subscriptionGroups=${subscriptionGroups.size}, byeDpiHostsMode=${byeDpiSettings.hostsMode}, " +
+            "byeDpiHosts=${byeDpiSettings.hosts.size})"
 }
 
 internal class DesktopBackupRollbackException(
@@ -180,6 +182,7 @@ internal object DesktopBackupArchive {
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
         val masterDnsConfig = DesktopMasterDnsConfig(data.masterDnsConfigToml, data.masterDnsResolvers)
+        data.byeDpiSettings.runtimeConfig()
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
@@ -216,8 +219,12 @@ internal object DesktopBackupArchive {
             .put("configToml", masterDnsConfig.configToml)
             .put("resolvers", JSONArray(masterDnsConfig.resolvers))
         val subscriptions = encodeSubscriptionGroups(data.subscriptionGroups)
+        val byeDpiSettings = JSONObject()
+            .put("args", data.byeDpiSettings.args)
+            .put("hostsMode", data.byeDpiSettings.hostsMode.name)
+            .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(data.byeDpiSettings.hosts)))
         return JSONObject()
-            .put("version", SUBSCRIPTION_FORMAT_VERSION)
+            .put("version", FORMAT_VERSION)
             .put("appMode", data.appMode)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
@@ -226,6 +233,7 @@ internal object DesktopBackupArchive {
             .put("fptnToken", data.fptnToken ?: JSONObject.NULL)
             .put("masterDns", masterDns)
             .put("subscriptionGroups", subscriptions)
+            .put("byeDpiSettings", byeDpiSettings)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -248,6 +256,7 @@ internal object DesktopBackupArchive {
             }
             PREVIOUS_FORMAT_VERSION -> ROOT_FIELDS
             SUBSCRIPTION_FORMAT_VERSION -> SUBSCRIPTION_ROOT_FIELDS
+            BYEDPI_FORMAT_VERSION -> BYEDPI_ROOT_FIELDS
             else -> emptySet()
         }
         if (rootFields != expectedRootFields || root.opt("version") !is Number ||
@@ -412,6 +421,12 @@ internal object DesktopBackupArchive {
             decodeSubscriptionGroups(root.optJSONArray("subscriptionGroups")
                 ?: throw IOException("Backup subscription list is invalid"))
         }
+        val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
+            DesktopByeDpiSettings()
+        } else {
+            decodeByeDpiSettings(root.optJSONObject("byeDpiSettings")
+                ?: throw IOException("Backup ByeDPI settings are invalid"))
+        }
         return DesktopBackupData(
             preferences = preferences,
             warpProfiles = profiles,
@@ -423,7 +438,27 @@ internal object DesktopBackupArchive {
             masterDnsConfigToml = masterDns.configToml,
             masterDnsResolvers = masterDns.resolvers,
             subscriptionGroups = subscriptionGroups,
+            byeDpiSettings = byeDpiSettings,
         )
+    }
+
+    private fun decodeByeDpiSettings(value: JSONObject): DesktopByeDpiSettings {
+        if (value.keys().asSequence().toSet() != BYEDPI_SETTINGS_FIELDS ||
+            value.opt("args") !is String || value.opt("hostsMode") !is String || value.opt("hosts") !is JSONArray
+        ) throw IOException("Backup ByeDPI settings are invalid")
+        val hostsJson = value.getJSONArray("hosts")
+        val hosts = (0 until hostsJson.length()).map { index ->
+            hostsJson.opt(index) as? String ?: throw IOException("Backup ByeDPI settings are invalid")
+        }
+        return try {
+            DesktopByeDpiSettings(
+                args = value.getString("args"),
+                hostsMode = DesktopByeDpiHostsMode.valueOf(value.getString("hostsMode")),
+                hosts = hosts,
+            ).also { it.runtimeConfig() }
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Backup ByeDPI settings are invalid")
+        }
     }
 
     private fun encodeSubscriptionGroups(groups: List<DesktopSubscriptionGroup>): JSONArray {
@@ -597,13 +632,15 @@ internal object DesktopBackupArchive {
     private const val EXTENDED_FORMAT_VERSION = 3
     private const val PREVIOUS_FORMAT_VERSION = 4
     private const val SUBSCRIPTION_FORMAT_VERSION = 5
-    private const val FORMAT_VERSION = SUBSCRIPTION_FORMAT_VERSION
+    private const val BYEDPI_FORMAT_VERSION = 6
+    private const val FORMAT_VERSION = BYEDPI_FORMAT_VERSION
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
             MASQUE_FORMAT_VERSION,
             EXTENDED_FORMAT_VERSION,
             PREVIOUS_FORMAT_VERSION,
+            SUBSCRIPTION_FORMAT_VERSION,
             FORMAT_VERSION,
         )
     private const val SALT_BYTES = 16
@@ -629,6 +666,8 @@ internal object DesktopBackupArchive {
     private val MASTER_DNS_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "masterDns"
     private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + setOf("fptnToken", "masterDns")
     private val SUBSCRIPTION_ROOT_FIELDS = ROOT_FIELDS + "subscriptionGroups"
+    private val BYEDPI_ROOT_FIELDS = SUBSCRIPTION_ROOT_FIELDS + "byeDpiSettings"
+    private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
     private val MASQUE_FIELDS = setOf("profileJson", "transport")
     private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
     private val SUBSCRIPTION_GROUP_FIELDS = setOf(

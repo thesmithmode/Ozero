@@ -1148,6 +1148,7 @@ private fun OzeroDesktopApp(
                         masterDnsConfigToml = masterDnsConfig.configToml,
                         masterDnsResolvers = masterDnsConfig.resolvers,
                         subscriptionGroups = subscriptionGroups,
+                        byeDpiSettings = byeDpiSettings,
                     )
                     desktopBackupBusy = true
                     desktopBackupMessage = null
@@ -1189,6 +1190,7 @@ private fun OzeroDesktopApp(
                     val originalMasterDnsConfig = masterDnsConfig
                     val originalSubscriptionGroups = subscriptionGroups
                     val originalUserPreferences = userPreferences
+                    val originalByeDpiSettings = byeDpiSettings
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -1245,6 +1247,7 @@ private fun OzeroDesktopApp(
                                 else fptnTokenStore.save(backup.fptnToken)
                                 masterDnsConfigStore.save(restoredMasterDnsConfig)
                                 preferencesStore.save(preferences)
+                                byeDpiSettingsStore.save(backup.byeDpiSettings)
                             } catch (failure: Exception) {
                                 val rollbackFailures = mutableListOf<Throwable>()
                                 fun rollback(action: () -> Unit) {
@@ -1259,6 +1262,7 @@ private fun OzeroDesktopApp(
                                 }
                                 rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
                                 rollback { preferencesStore.save(originalUserPreferences) }
+                                rollback { byeDpiSettingsStore.save(originalByeDpiSettings) }
                                 if (rollbackFailures.isNotEmpty()) {
                                     rollbackFailures.forEach(failure::addSuppressed)
                                     throw DesktopBackupRollbackException(failure, rollbackFailures.size)
@@ -1291,6 +1295,8 @@ private fun OzeroDesktopApp(
                                 fptnImportError = null
                                 masterDnsConfig = restoredMasterDnsConfig
                                 masterDnsError = null
+                                byeDpiSettings = backup.byeDpiSettings
+                                byeDpiSettingsError = null
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
