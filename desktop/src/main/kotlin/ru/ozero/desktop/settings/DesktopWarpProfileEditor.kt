@@ -1,0 +1,39 @@
+package ru.ozero.desktop.settings
+
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.enginewarp.WarpEditDraft
+import ru.ozero.enginewarp.WarpIniBuilder
+import ru.ozero.enginewarp.hasRequiredFields
+import ru.ozero.enginewarp.toWarpConfig
+
+internal fun editDesktopWarpProfile(
+    slot: DesktopWarpProfileSlot,
+    draft: WarpEditDraft,
+): DesktopWarpProfileSlot? {
+    val name = draft.name.trim()
+    if (draft.slotId != slot.id || !hasRequiredFields(draft) || !validNumericFields(draft) ||
+        name.isBlank() || name.length > 64 || name.any { Character.isISOControl(it) }
+    ) return null
+
+    return try {
+        val config = draft.toWarpConfig(slot.profile.config.awgParams).copy(
+            publicKey = slot.profile.config.publicKey,
+            accountLicense = slot.profile.config.accountLicense,
+            allowedIps = slot.profile.config.allowedIps,
+        )
+        val candidate = slot.profile.withConfig(config)
+        when (val result = DesktopWarpProfile.parse(candidate.render())) {
+            is DesktopWarpProfileResult.Parsed -> slot.copy(name = name, profile = result.profile)
+            DesktopWarpProfileResult.InvalidProfile,
+            DesktopWarpProfileResult.TooLarge -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun validNumericFields(draft: WarpEditDraft): Boolean =
+    listOf(draft.mtu, draft.keepalive, draft.jc, draft.jmin, draft.jmax, draft.s1, draft.s2)
+        .all { it.trim().toIntOrNull() != null } &&
+        listOf(draft.h1, draft.h2, draft.h3, draft.h4).all { it.trim().toLongOrNull() != null }

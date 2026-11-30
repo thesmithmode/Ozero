@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +42,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.enginewarp.WarpEditDraft
+import ru.ozero.enginewarp.draftFromConfig
 
 @Composable
 internal fun WarpProfileSettingsScreen(
@@ -62,6 +65,7 @@ internal fun WarpProfileSettingsScreen(
     onCreateCopy: () -> Unit,
     onSelect: (String) -> Unit,
     onRename: (String, String) -> Unit,
+    onEdit: (WarpEditDraft) -> Boolean,
     onDelete: (String) -> Unit,
 ) {
     val runtimeSupport = remember { DesktopWarpSupport.current() }
@@ -74,6 +78,8 @@ internal fun WarpProfileSettingsScreen(
         connectionSnapshot.state != DesktopWarpConnection.State.STOPPED
     var renameTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    var editDraft by remember { mutableStateOf<WarpEditDraft?>(null) }
+    var editError by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
 
     Column(
@@ -123,6 +129,10 @@ internal fun WarpProfileSettingsScreen(
                     onRename = {
                         renameValue = slot.name
                         renameTarget = slot
+                    },
+                    onEdit = {
+                        editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
+                        editError = null
                     },
                     onDelete = { deleteTarget = slot },
                     actionsEnabled = canManageProfiles,
@@ -206,6 +216,58 @@ internal fun WarpProfileSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text("Отмена") }
+            },
+        )
+    }
+
+    editDraft?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { editDraft = null },
+            title = { Text("Редактировать WARP-профиль") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    editError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    WarpDraftField("Название", draft.name) { editDraft = draft.copy(name = it) }
+                    Text("Interface", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
+                    WarpDraftField("PrivateKey", draft.privateKey) { editDraft = draft.copy(privateKey = it) }
+                    WarpDraftField("Address IPv4", draft.addressV4) { editDraft = draft.copy(addressV4 = it) }
+                    WarpDraftField("Address IPv6", draft.addressV6) { editDraft = draft.copy(addressV6 = it) }
+                    WarpDraftField("DNS", draft.dns) { editDraft = draft.copy(dns = it) }
+                    WarpDraftField("MTU", draft.mtu) { editDraft = draft.copy(mtu = it) }
+                    Text("Peer", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
+                    WarpDraftField("PublicKey", draft.peerPublicKey) { editDraft = draft.copy(peerPublicKey = it) }
+                    WarpDraftField("Endpoint", draft.endpoint) { editDraft = draft.copy(endpoint = it) }
+                    WarpDraftField("PersistentKeepalive", draft.keepalive) { editDraft = draft.copy(keepalive = it) }
+                    Text("AmneziaWG", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
+                    WarpDraftField("Jc", draft.jc) { editDraft = draft.copy(jc = it) }
+                    WarpDraftField("Jmin", draft.jmin) { editDraft = draft.copy(jmin = it) }
+                    WarpDraftField("Jmax", draft.jmax) { editDraft = draft.copy(jmax = it) }
+                    WarpDraftField("S1", draft.s1) { editDraft = draft.copy(s1 = it) }
+                    WarpDraftField("S2", draft.s2) { editDraft = draft.copy(s2 = it) }
+                    WarpDraftField("H1", draft.h1) { editDraft = draft.copy(h1 = it) }
+                    WarpDraftField("H2", draft.h2) { editDraft = draft.copy(h2 = it) }
+                    WarpDraftField("H3", draft.h3) { editDraft = draft.copy(h3 = it) }
+                    WarpDraftField("H4", draft.h4) { editDraft = draft.copy(h4 = it) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canManageProfiles,
+                    onClick = {
+                        if (onEdit(draft)) {
+                            editDraft = null
+                            editError = null
+                        } else {
+                            editError = "Проверьте значения и сохранение профиля."
+                        }
+                    },
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editDraft = null }) { Text("Отмена") }
             },
         )
     }
@@ -368,6 +430,7 @@ private fun WarpProfileSlotCard(
     selectionEnabled: Boolean,
     onSelect: () -> Unit,
     onRename: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     actionsEnabled: Boolean,
 ) {
@@ -412,10 +475,22 @@ private fun WarpProfileSlotCard(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(enabled = actionsEnabled, onClick = onRename) { Text("Переименовать") }
+                TextButton(enabled = actionsEnabled, onClick = onEdit) { Text("Изменить") }
                 TextButton(enabled = actionsEnabled, onClick = onDelete) { Text("Удалить") }
             }
         }
     }
+}
+
+@Composable
+private fun WarpDraftField(label: String, value: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
 }
 
 @Composable
