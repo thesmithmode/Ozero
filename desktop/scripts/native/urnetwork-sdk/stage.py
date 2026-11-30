@@ -339,8 +339,8 @@ def publish_staged_directory(staged: Path, destination: Path) -> None:
 
 
 SDK_MODULE_PATH_COMPATIBILITY_PATCH = """require (
-	github.com/urnetwork/glog/v2026 v0.0.0
-	github.com/urnetwork/quic-go/v2026 v0.0.0
+	github.com/urnetwork/glog/v2026 v2026.0.0
+	github.com/urnetwork/quic-go/v2026 v2026.0.0
 )
 
 replace (
