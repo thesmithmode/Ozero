@@ -280,8 +280,10 @@ class FptnDesktopConnection(
         return event
     }
 
-    private fun parseRoutePlan(event: JSONObject): RoutePlan {
-        val windows = isWindows()
+    internal fun parseRoutePlan(event: JSONObject, windows: Boolean = isWindows()): RoutePlan {
+        val dnsServers = event.getJSONArray("dnsServers").stringValues().also { values ->
+            require(values.size == 2) { "FPTN host runner returned an incomplete DNS configuration" }
+        }
         return RoutePlan(
             interfaceName = event.getString("interfaceName"),
             addresses = event.getJSONArray("addresses").stringValues(),
@@ -290,7 +292,7 @@ class FptnDesktopConnection(
             tunnelRoutes = event.getJSONArray("tunnelRoutes").stringValues(),
             bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
             externalTunnel = !windows,
-            dnsServers = event.getJSONArray("dnsServers").stringValues(),
+            dnsServers = dnsServers,
         )
     }
 
