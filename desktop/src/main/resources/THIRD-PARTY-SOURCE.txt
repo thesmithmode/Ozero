@@ -71,3 +71,9 @@ Upstream source commit: 9c095428522e4b763cc1e5beeaa692079ae5f2b6
 Source: https://github.com/fptn-project/fptn/tree/9c095428522e4b763cc1e5beeaa692079ae5f2b6
 License: MIT; bundled at native/fptn/<target>/FPTN-LICENSE.txt
 Dependency source revisions and licenses: desktop/scripts/native/fptn/pins.json and native/fptn/<target>/licenses/
+URnetwork SDK C ABI (desktop host library; availability remains disabled until the authenticated tunnel service/session is integrated)
+SDK source: https://github.com/urnetwork/sdk/tree/e3e8fb3db456d9d0c4927522c4e64d746409bd36
+SDK license: MPL-2.0; bundled copy: native/urnetwork-sdk/<target>/LICENSE
+Pinned toolchains, source-lock dependency revisions, go.sum hashes, target-filtered license texts and built-library SHA-256 are recorded in native/urnetwork-sdk/<target>/build-manifest.json; target-filtered notices are bundled beside the library.
+Dependency revisions are checked against the gitlinks in https://github.com/urnetwork/build/tree/fdcdc5a0ab8fda36acdb6a7861e50d0e6a338945. The SDK's local `connect` replacement uses the separately pinned compatible commit https://github.com/urnetwork/connect/tree/1520fafe560adc96264cf8e237ee886169a87eec because the build-lock `connect` gitlink has no `go.mod`; both pins are recorded in the per-target manifest. The older SDK submodule is not used.
+The library is built from source during the Linux and Windows desktop packaging workflows by desktop/scripts/native/urnetwork-sdk/stage.py. The C ABI library alone does not provide the daemon, authenticated session lifecycle, or tunnel/device integration and is not advertised as a working VPN engine.
