@@ -63,12 +63,12 @@ class DesktopProxyConnection(
         )
     }
 
-    /** Callbacks are asynchronous; [engine] ownership transfers to this connection. */
-    fun connect(engine: DesktopProxyEngine, configJson: String, upstreamHosts: List<String>) {
+    /** Callbacks are asynchronous; [engine] ownership transfers only when this returns `true`. */
+    fun connect(engine: DesktopProxyEngine, configJson: String, upstreamHosts: List<String>): Boolean =
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 activeEngine != null
-            ) return
+            ) return@synchronized false
             activeEngine = engine
             operation = Operation.CONNECT
             errorMessage = null
@@ -94,8 +94,8 @@ class DesktopProxyConnection(
                     operation = null
                 }
             }
+            true
         }
-    }
 
     fun disconnect() {
         synchronized(lock) {
