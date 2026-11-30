@@ -32,16 +32,15 @@ internal class UrnetworkDesktopHostAdapter(
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
         val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
-        val tunLease = if (linux) {
-            val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
-                ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
-            linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
-        } else {
-            null
-        }
+        var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
         var routeLease: AutoCloseable? = null
         try {
+            if (linux) {
+                val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
+                    ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
+                tunLease = linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
+            }
             tunnel = tunnelFactory.open()
             routeLease = routeConfigurator.activate(routePlanFactory(tunnel.name, linux))
             return UrnetworkDesktopSdkSession.start(
