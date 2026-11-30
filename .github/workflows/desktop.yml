@@ -1,5 +1,9 @@
 name: Desktop packages
 
+concurrency:
+  group: desktop-packages-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
@@ -85,6 +89,8 @@ jobs:
         run: python desktop/scripts/native/masterdns/stage.py --target linux-x86_64
       - name: Stage verified Opera Proxy Linux runtime
         run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
+      - name: Build and stage pinned FPTN desktop runtime
+        run: python desktop/scripts/native/fptn/stage.py --target linux-x86_64 --output desktop/src/main/resources/native/fptn/linux-x86_64
       - name: Build Debian package
         run: ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Add root-owned Linux network helper payload
@@ -185,6 +191,8 @@ jobs:
         run: python desktop/scripts/native/masterdns/stage.py --target windows-x86_64
       - name: Stage verified Opera Proxy Windows runtime
         run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
+      - name: Build and stage pinned FPTN desktop runtime
+        run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64
       - name: Build Windows executable
         run: .\gradlew.bat -p desktop packageDistributionForCurrentOS
       - name: Stage third-party source directions with Windows executable

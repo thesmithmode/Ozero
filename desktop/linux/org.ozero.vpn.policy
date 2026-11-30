@@ -14,6 +14,17 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">start</annotate>
   </action>
+  <action id="org.ozero.vpn.fptn-tun-start">
+    <description>Prepare the Ozero FPTN tunnel device</description>
+    <message>Authenticate to prepare the FPTN tunnel device</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">start-fptn-tun</annotate>
+  </action>
   <action id="org.ozero.vpn.stop">
     <description>Stop the Ozero VPN tunnel</description>
     <message>Authenticate to restore Ozero VPN networking</message>

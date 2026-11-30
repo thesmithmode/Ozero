@@ -12,6 +12,23 @@ import java.util.concurrent.TimeUnit
  * The desktop process never edits routes directly and never invokes a shell.
  */
 class LinuxRouteConfigurator : RouteConfigurator {
+    fun createFptnTunLease(): AutoCloseable {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "Linux FPTN TUN provisioning can only run on Linux"
+        }
+        val leaseId = UUID.randomUUID().toString()
+        val helper = NetHelperRunner()
+        return activateLinuxRouteLease(
+            start = {
+                helper.startFptnTun(
+                    leaseId,
+                    "{\"version\":1,\"mode\":\"fptn-tun\",\"interfaceName\":\"$FPTN_INTERFACE_NAME\"}",
+                )
+            },
+            stop = { helper.stop(leaseId) },
+        )
+    }
+
     override fun activate(plan: RoutePlan): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux route configurator can only run on Linux"
@@ -40,7 +57,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"mtu\":").append(mtu).append(',')
         append("\"fwmark\":").append(REQUIRED_FWMARK).append(',')
         append("\"tunnelRoutes\":").append(jsonArray(tunnelRoutes)).append(',')
-        append("\"bypassRoutes\":").append(jsonArray(bypassRoutes))
+        append("\"bypassRoutes\":").append(jsonArray(bypassRoutes)).append(',')
+        append("\"dnsServers\":").append(jsonArray(dnsServers)).append(',')
+        append("\"externalTunnel\":").append(externalTunnel)
         append('}')
     }
 
@@ -67,6 +86,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
     private class NetHelperRunner {
         fun start(leaseId: String, jsonPlan: String) {
             run(listOf("start", leaseId), jsonPlan)
+        }
+
+        fun startFptnTun(leaseId: String, request: String) {
+            run(listOf("start-fptn-tun", leaseId), request)
         }
 
         fun stop(leaseId: String) {
@@ -144,6 +167,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
 
     private companion object {
         const val REQUIRED_FWMARK = 438
+        const val FPTN_INTERFACE_NAME = "ozero-fptn"
     }
 }
 
