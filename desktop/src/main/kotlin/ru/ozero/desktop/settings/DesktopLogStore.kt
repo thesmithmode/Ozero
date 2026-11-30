@@ -54,6 +54,7 @@ class DesktopLogStore(
             validateRegularFile(logFile)
             return (listOf(backupFile, logFile).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
                 .flatMap { Files.readAllLines(it, Charsets.UTF_8) })
+                .map(::sanitizeForDisplay)
                 .takeLast(limit)
         }
     }
