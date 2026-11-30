@@ -114,7 +114,7 @@ private fun StatusCard(message: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Panel),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
     ) {
         Text(
             text = message,
