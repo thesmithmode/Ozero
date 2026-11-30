@@ -1,0 +1,164 @@
+package ru.ozero.desktop.vpn.core
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Comparator
+import java.util.EnumSet
+import java.util.Locale
+import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapter
+import ru.ozero.desktop.engines.opera.OperaDesktopEngine
+
+/** Creates supported proxy adapters from the verified runtimes staged into desktop packages. */
+object DesktopProxyEngineFactory {
+    const val MASQUE_ID = "MASQUE"
+    const val MASTER_DNS_ID = "masterdns"
+    const val OPERA_ID = "OPERA"
+
+    private const val MAX_RUNTIME_BYTES = 256L * 1024 * 1024
+
+    fun supportedEngineIds(): Set<String> = setOf(MASQUE_ID, MASTER_DNS_ID, OPERA_ID)
+
+    /** Registration is only permitted after the desktop user explicitly accepts Cloudflare terms. */
+    fun registerMasque(acceptedTerms: Boolean): MasqueProfile {
+        require(acceptedTerms) { "Cloudflare terms must be accepted explicitly" }
+        val target = target(MASQUE_ID)
+        val workspace = createPrivateDirectory()
+        try {
+            val binary = workspace.resolve(target.fileName)
+            copyResource(target.resource, binary)
+            setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+            return DesktopMasqueAdapter(binary, workspace.resolve("masque-registration")).register(acceptedTerms)
+        } finally {
+            deleteTree(workspace)
+        }
+    }
+
+    /**
+     * Extracts the selected pinned runtime into a private per-session directory and returns
+     * an owner that deletes it after the shared tunnel lifecycle has stopped the engine.
+     */
+    fun create(engineId: String): DesktopProxyEngine {
+        require(engineId in supportedEngineIds()) { "Unsupported desktop proxy engine" }
+        val target = target(engineId)
+        val workspace = createPrivateDirectory()
+        try {
+            val binary = workspace.resolve(target.fileName)
+            copyResource(target.resource, binary)
+            setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+            val delegate = when (engineId) {
+                MASQUE_ID -> DesktopMasqueAdapter(binary, workspace.resolve("masque-data"))
+                MASTER_DNS_ID -> MasterDnsDesktopAdapter(binary, workspace.resolve("masterdns-data"))
+                OPERA_ID -> OperaDesktopEngine(binary, workspace.resolve("opera-data"))
+                else -> error("Unsupported desktop proxy engine")
+            }
+            return ManagedDesktopProxyEngine(delegate, workspace)
+        } catch (failure: Throwable) {
+            runCatching { deleteTree(workspace) }.onFailure(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    private fun target(engineId: String): RuntimeTarget {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        val arch = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+        require(arch in setOf("amd64", "x86_64", "x64")) {
+            "Desktop proxy runtimes are available on x64 only."
+        }
+        val platform = when {
+            os.startsWith("windows") -> "windows-x86_64"
+            os.startsWith("linux") -> "linux-x86_64"
+            else -> throw UnsupportedOperationException("Desktop proxy runtimes support Windows and Linux only.")
+        }
+        val fileName = when (engineId) {
+            MASQUE_ID -> if (platform.startsWith("windows")) "usque.exe" else "usque"
+            MASTER_DNS_ID -> if (platform.startsWith("windows")) "masterdnsvpn-client.exe" else "masterdnsvpn-client"
+            OPERA_ID -> if (platform.startsWith("windows")) "opera-proxy.exe" else "opera-proxy"
+            else -> error("Unsupported desktop proxy engine")
+        }
+        return RuntimeTarget("/native/${engineFolder(engineId)}/$platform/$fileName", fileName)
+    }
+
+    private fun engineFolder(engineId: String): String = when (engineId) {
+        MASQUE_ID -> "masque"
+        MASTER_DNS_ID -> "masterdns"
+        OPERA_ID -> "opera"
+        else -> error("Unsupported desktop proxy engine")
+    }
+
+    private fun createPrivateDirectory(): Path {
+        val permissions = PosixFilePermissions.asFileAttribute(PRIVATE_DIRECTORY_PERMISSIONS)
+        return try {
+            Files.createTempDirectory("ozero-desktop-proxy-", permissions)
+        } catch (_: UnsupportedOperationException) {
+            Files.createTempDirectory("ozero-desktop-proxy-")
+        }
+    }
+
+    private fun copyResource(resource: String, destination: Path) {
+        val source = DesktopProxyEngineFactory::class.java.getResourceAsStream(resource)
+            ?: throw IOException("A required desktop proxy runtime is missing from the package.")
+        source.use { input ->
+            Files.newOutputStream(destination).use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_RUNTIME_BYTES) throw IOException("A desktop proxy runtime exceeds the size limit.")
+                    output.write(buffer, 0, count)
+                }
+                if (total == 0L) throw IOException("A required desktop proxy runtime is empty.")
+            }
+        }
+    }
+
+    private fun setPermissions(path: Path, permissions: Set<PosixFilePermission>) {
+        try {
+            Files.setPosixFilePermissions(path, permissions)
+        } catch (_: UnsupportedOperationException) {
+            // Windows applies inherited user-only ACLs from the private temp directory.
+        }
+    }
+
+    private fun deleteTree(root: Path) {
+        if (!Files.exists(root)) return
+        Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+    }
+
+    private data class RuntimeTarget(val resource: String, val fileName: String)
+
+    private class ManagedDesktopProxyEngine(
+        private val delegate: DesktopProxyEngine,
+        private val workspace: Path,
+    ) : DesktopProxyEngine, AutoCloseable {
+        override val id: String get() = delegate.id
+
+        override fun start(configJson: String): ProxyEngineSession = delegate.start(configJson)
+
+        override fun close() {
+            try {
+                (delegate as? AutoCloseable)?.close()
+            } catch (failure: Throwable) {
+                throw failure
+            }
+            deleteTree(workspace)
+        }
+    }
+
+    private val PRIVATE_DIRECTORY_PERMISSIONS = EnumSet.of(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.OWNER_EXECUTE,
+    )
+    private val PRIVATE_EXECUTABLE_PERMISSIONS = EnumSet.of(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.OWNER_EXECUTE,
+    )
+}
