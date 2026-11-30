@@ -60,4 +60,28 @@ class DesktopSubscriptionClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `refresh bounds the number of persisted subscription servers`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = (0..50).joinToString("\n") { index ->
+                "vless://00000000-0000-4000-8000-000000000000@node$index.example:443" +
+                    "?encryption=none&security=tls&sni=node$index.example#Node$index"
+            }
+            server.enqueue(MockResponse().setBody(Base64.getEncoder().encodeToString(links.toByteArray())))
+            val group = DesktopSubscriptionGroup(
+                id = "sub-a",
+                name = "Primary",
+                url = server.url("/sub").toString(),
+            )
+
+            val updated = DesktopSubscriptionClient().refresh(group)
+
+            assertEquals(DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP, updated.profiles.size)
+        } finally {
+            server.shutdown()
+        }
+    }
 }
