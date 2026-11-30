@@ -338,6 +338,36 @@ def publish_staged_directory(staged: Path, destination: Path) -> None:
         shutil.rmtree(backup)
 
 
+SDK_MODULE_PATH_COMPATIBILITY_PATCH = """require (
+	github.com/urnetwork/glog/v2026 v0.0.0
+	github.com/urnetwork/quic-go/v2026 v0.0.0
+)
+
+replace (
+	github.com/urnetwork/glog/v2026 => ../../glog
+	github.com/urnetwork/quic-go/v2026 => ../../quic-go
+)
+"""
+
+
+def apply_sdk_module_path_compatibility_patch(go_mod_path: Path) -> str:
+    contents = go_mod_path.read_text(encoding="utf-8")
+    patch_hash = hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest()
+    if SDK_MODULE_PATH_COMPATIBILITY_PATCH not in contents:
+        module_paths = (
+            "github.com/urnetwork/glog/v2026",
+            "github.com/urnetwork/quic-go/v2026",
+        )
+        if any(module_path in contents for module_path in module_paths):
+            fail("Pinned URnetwork SDK module path overrides are incomplete")
+        go_mod_path.write_text(
+            contents.rstrip() + "\n\n" + SDK_MODULE_PATH_COMPATIBILITY_PATCH,
+            encoding="utf-8",
+            newline="\n",
+        )
+    return patch_hash
+
+
 def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
     tools = lock["toolchains"]
     go_pin = tools["go"]["linuxX64"]
@@ -357,6 +387,7 @@ def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path,
 
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -405,6 +436,7 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
 
     cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
     go_mod_path = cgo / "go.mod"
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
     match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
     if match is None or match.group(1) != tools["go"]["version"]:
         fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
@@ -510,6 +542,7 @@ def main() -> int:
         source_lock_root = sources["build-source-lock"]
         source_lock_modules = source_lock_root / ".gitmodules"
         source_files = {
+            "cgoVersionedModulePathCompatibilityPatchSha256": module_path_patch_sha256,
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
             "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
