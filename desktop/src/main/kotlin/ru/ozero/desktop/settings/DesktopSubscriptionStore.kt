@@ -50,6 +50,11 @@ class DesktopSubscriptionStore(
     private val path = file.toAbsolutePath().normalize()
     private val directory = path.parent ?: throw IllegalArgumentException("Subscription file requires a parent")
 
+    /** Validates in-memory subscription data without reading or writing the store. */
+    fun validateForBackup(groups: List<DesktopSubscriptionGroup>) {
+        validateGroups(groups)
+    }
+
     @Throws(IOException::class)
     fun load(): List<DesktopSubscriptionGroup> {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
@@ -218,6 +223,9 @@ class DesktopSubscriptionStore(
         }
         group.profiles.forEach { profile ->
             require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
+            require(profile.id == profileId(group.id, profile.profileJson)) {
+                "Subscription profile ID does not match its data"
+            }
             require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {
                 "Subscription profile name is invalid"
             }
