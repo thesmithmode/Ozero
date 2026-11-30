@@ -442,7 +442,7 @@ private fun OzeroDesktopApp(
         if (target != null) {
             val password = requestDesktopBackupPassword(confirm = true)
             if (password != null) {
-                val backup = DesktopBackupData(userPreferences, warpProfiles, appMode.name)
+                val backup = DesktopBackupData(userPreferences, warpProfiles, appMode.name, profile?.sourceJson)
                 desktopBackupBusy = true
                 desktopBackupMessage = null
                 coroutineScope.launch(Dispatchers.IO) {
@@ -478,18 +478,27 @@ private fun OzeroDesktopApp(
                     coroutineScope.launch(Dispatchers.IO) {
                         val restored = runCatching {
                             val backup = DesktopBackupArchive.read(source.toPath(), password)
+                            val restoredSingboxProfile = backup.singboxProfileJson
+                                ?.let { SingboxDesktopProfile.parse(it) }
                             val selectedId = backup.preferences.selectedServerId
                                 ?.takeIf {
                                     backup.preferences.lastEngineId == WARP_ENGINE_ID &&
                                         it.startsWith(WARP_PROFILE_ID_PREFIX)
                                 }
                                 ?.removePrefix(WARP_PROFILE_ID_PREFIX)
-                            val preferences = if (backup.preferences.lastEngineId == WARP_ENGINE_ID &&
+                            var preferences = backup.preferences
+                            if (preferences.lastEngineId == WARP_ENGINE_ID &&
                                 backup.warpProfiles.none { it.id == selectedId }
                             ) {
-                                backup.preferences.copy(selectedServerId = null)
-                            } else {
-                                backup.preferences
+                                preferences = preferences.copy(selectedServerId = null)
+                            } else if (preferences.lastEngineId == GFVPN_ENGINE_ID &&
+                                desktopGfVpnServers.none { it.id == preferences.selectedServerId }
+                            ) {
+                                preferences = preferences.copy(selectedServerId = null)
+                            } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId
+                            ) {
+                                preferences = preferences.copy(selectedServerId = null)
                             }
                             warpProfileStore.save(backup.warpProfiles)
                             try {
@@ -498,15 +507,23 @@ private fun OzeroDesktopApp(
                                 runCatching { warpProfileStore.save(originalProfiles) }
                                 throw failure
                             }
-                            backup to preferences
+                            Triple(backup, preferences, restoredSingboxProfile)
                         }
                         Arrays.fill(password, '\u0000')
                         withContext(Dispatchers.Main) {
-                            restored.onSuccess { (backup, preferences) ->
+                            restored.onSuccess { (backup, preferences, restoredSingboxProfile) ->
                                 warpProfiles = backup.warpProfiles
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
+                                profile = restoredSingboxProfile
+                                profileError = null
+                                profileSaveError = null
+                                selectedDesktopServerId = preferences.selectedServerId
+                                    ?.takeIf {
+                                        preferences.lastEngineId == GFVPN_ENGINE_ID &&
+                                            desktopGfVpnServers.any { server -> server.id == it }
+                                    }
                                 val selectedId = preferences.selectedServerId
                                     ?.takeIf {
                                         preferences.lastEngineId == WARP_ENGINE_ID &&
@@ -1569,7 +1586,7 @@ private fun DesktopBackupScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Резервная копия настроек и WARP-профилей", style = MaterialTheme.typography.titleMedium)
-        InfoCard("Копия содержит секретные ключи WARP и шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.")
+        InfoCard("Копия содержит секретные ключи и профили подключений, включая WARP и sing-box, и шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.")
         OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Обработка резервной копии…" else "Создать зашифрованную копию")
         }

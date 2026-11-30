@@ -28,6 +28,7 @@ class DesktopBackupArchiveTest {
             ),
             warpProfiles = listOf(warpSlot()),
             appMode = "EXPERT",
+            singboxProfileJson = SINGBOX_JSON,
         )
 
         val archive = DesktopBackupArchive.encrypt(data, password)
@@ -39,6 +40,7 @@ class DesktopBackupArchiveTest {
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
         assertEquals(data.appMode, restored.appMode)
+        assertEquals(data.singboxProfileJson, restored.singboxProfileJson)
         assertEquals(
             data.warpProfiles.single().profile.runtimeConfig(),
             restored.warpProfiles.single().profile.runtimeConfig(),
@@ -109,6 +111,13 @@ class DesktopBackupArchiveTest {
             AllowedIPs = 0.0.0.0/0
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
+        """
+        const val SINGBOX_JSON = """
+            {
+              "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
+              "outbounds": [{"type": "vless", "server": "proxy.example.com", "server_port": 443,
+                "uuid": "123e4567-e89b-12d3-a456-426614174000"}]
+            }
         """
     }
 }

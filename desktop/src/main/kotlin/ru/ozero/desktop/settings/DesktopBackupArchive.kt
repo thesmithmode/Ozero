@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import java.io.IOException
@@ -30,6 +31,7 @@ internal data class DesktopBackupData(
     val preferences: DesktopUserPreferences,
     val warpProfiles: List<DesktopWarpProfileSlot>,
     val appMode: String = "SIMPLE",
+    val singboxProfileJson: String? = null,
 )
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
@@ -152,6 +154,7 @@ internal object DesktopBackupArchive {
     private fun encode(data: DesktopBackupData): ByteArray {
         require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
+        data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
@@ -173,6 +176,7 @@ internal object DesktopBackupArchive {
             .put("appMode", data.appMode)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
+            .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -239,7 +243,22 @@ internal object DesktopBackupArchive {
                 add(DesktopWarpProfileSlot(id = id, name = name, profile = profile))
             }
         }
-        return DesktopBackupData(preferences, profiles, root.optString("appMode"))
+        val singboxProfileJson = when (val value = root.opt("singboxProfile")) {
+            JSONObject.NULL -> null
+            is String -> {
+                if (value.toByteArray(Charsets.UTF_8).size > MAX_SINGBOX_PROFILE_BYTES) {
+                    throw IOException("Backup sing-box profile exceeds the size limit")
+                }
+                try {
+                    SingboxDesktopProfile.parse(value)
+                } catch (_: IllegalArgumentException) {
+                    throw IOException("Backup sing-box profile is invalid")
+                }
+                value
+            }
+            else -> throw IOException("Backup sing-box profile is invalid")
+        }
+        return DesktopBackupData(preferences, profiles, root.optString("appMode"), singboxProfileJson)
     }
 
     private fun deriveKey(password: CharArray, salt: ByteArray): ByteArray {
@@ -280,9 +299,10 @@ internal object DesktopBackupArchive {
     private const val MAX_PROFILE_BYTES = 65_536
     private const val MAX_PROFILES = 50
     private const val MAX_NAME_LENGTH = 64
-    private const val MAX_PLAINTEXT_BYTES = 4_200_000
-    private const val MAX_ARCHIVE_BYTES = 4_200_128
-    private val ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles")
+    private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
+    private const val MAX_PLAINTEXT_BYTES = 6_300_000
+    private const val MAX_ARCHIVE_BYTES = 6_300_128
+    private val ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
