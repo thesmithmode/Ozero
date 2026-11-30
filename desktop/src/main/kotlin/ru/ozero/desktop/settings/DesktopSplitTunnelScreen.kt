@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,42 +19,41 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 
-internal enum class DesktopSplitTunnelMode(
+internal enum class DesktopSplitTunnelOption(
+    val preference: DesktopSplitTunnelMode?,
     val title: String,
     val description: String,
     val available: Boolean,
 ) {
     AllApps(
-        title = "Все приложения",
-        description = "Текущий режим: desktop tunnel направляет системный трафик через VPN.",
-        available = true,
+        DesktopSplitTunnelMode.ALL,
+        "Все приложения",
+        "Системный трафик направляется через VPN.",
+        true,
     ),
     BypassLan(
-        title = "Обход локальной сети",
-        description = "Пока недоступно: desktop route backend не настраивает исключения для локальных сетей.",
-        available = false,
+        DesktopSplitTunnelMode.BYPASS_LAN,
+        "Обход локальной сети",
+        "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
+        true,
     ),
-    Allowlist(
-        title = "Только выбранные приложения",
-        description = "Пока недоступно: desktop backend не умеет направлять трафик по приложениям.",
-        available = false,
-    ),
-    Blocklist(
-        title = "Все, кроме выбранных приложений",
-        description = "Пока недоступно: desktop backend не умеет направлять трафик по приложениям.",
-        available = false,
-    ),
+    Allowlist(null, "Только выбранные приложения", "Разрешённые приложения идут через VPN.", false),
+    Blocklist(null, "Все, кроме выбранных приложений", "Выбранные приложения обходят VPN.", false),
 }
 
 internal object DesktopSplitTunnelSupport {
-    val modes: List<DesktopSplitTunnelMode> = DesktopSplitTunnelMode.entries
-    val apiBlocker: String =
-        "Для per-app routing нужны правила по идентификаторам процессов на Windows и Linux, " +
-            "с поддержкой этих правил в каждом desktop tunnel backend."
+    val modes = DesktopSplitTunnelOption.entries
+    val apiBlocker =
+        "Per-app routing требует маркировки процессов на Linux и правил Windows Filtering Platform для каждого tunnel backend."
 }
 
 @Composable
-internal fun DesktopSplitTunnelScreen(modifier: Modifier = Modifier) {
+internal fun DesktopSplitTunnelScreen(
+    selectedMode: DesktopSplitTunnelMode,
+    onModeChange: (DesktopSplitTunnelMode) -> Unit,
+    error: String? = null,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -66,40 +66,38 @@ internal fun DesktopSplitTunnelScreen(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = OzeroDesktopPalette.Text,
         )
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DesktopSplitTunnelSupport.modes.forEach { mode ->
-            SplitTunnelModeCard(mode)
+            SplitTunnelModeCard(
+                mode = mode,
+                selected = mode.preference == selectedMode,
+                onSelect = { mode.preference?.let(onModeChange) },
+            )
         }
         SplitTunnelInfoCard(DesktopSplitTunnelSupport.apiBlocker)
     }
 }
 
 @Composable
-private fun SplitTunnelModeCard(mode: DesktopSplitTunnelMode) {
+private fun SplitTunnelModeCard(mode: DesktopSplitTunnelOption, selected: Boolean, onSelect: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(if (mode.available) Modifier.clickable(onClick = onSelect) else Modifier),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
         border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(mode.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = OzeroDesktopPalette.Text)
             Text(
-                text = mode.title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroDesktopPalette.Text,
-            )
-            Text(
-                text = if (mode.available) "Доступно" else "Недоступно на ПК",
+                text = when {
+                    selected -> "Выбрано"
+                    mode.available -> "Доступно"
+                    else -> "Недоступно на ПК"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (mode.available) OzeroDesktopPalette.Aqua else OzeroDesktopPalette.Text2,
             )
-            Text(
-                text = mode.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroDesktopPalette.Text2,
-            )
+            Text(mode.description, style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text2)
         }
     }
 }
@@ -112,15 +110,8 @@ private fun SplitTunnelInfoCard(message: String) {
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
         border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "Что требуется для поддержки",
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroDesktopPalette.Text,
-            )
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Per-app routing", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = OzeroDesktopPalette.Text)
             Text(message, style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text2)
         }
     }

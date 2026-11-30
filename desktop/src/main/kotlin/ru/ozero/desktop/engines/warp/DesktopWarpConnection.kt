@@ -84,7 +84,7 @@ class DesktopWarpConnection : AutoCloseable {
 
     /** Test seam for exercising async startup outcomes without platform VPN privileges. */
     @Volatile
-    internal var startupOutcomeProvider: (DesktopWarpProfile) -> StartupOutcome = ::startPlatformSession
+    internal var startupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome = ::startPlatformSession
 
     fun snapshot(): Snapshot = Snapshot(
         state = state,
@@ -96,7 +96,11 @@ class DesktopWarpConnection : AutoCloseable {
         sentBytes = trafficSample?.sentBytes,
     )
 
-    fun connect(profile: DesktopWarpProfile, profileName: String): CompletableFuture<StartupAttemptResult> {
+    fun connect(
+        profile: DesktopWarpProfile,
+        profileName: String,
+        bypassLan: Boolean = false,
+    ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             if (closed || operation != null || state != State.STOPPED || session != null) {
                 return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
@@ -110,7 +114,7 @@ class DesktopWarpConnection : AutoCloseable {
             val sessionGeneration = ++generation
             executor.execute {
                 try {
-                    when (val outcome = startupOutcomeProvider(profile)) {
+                    when (val outcome = startupOutcomeProvider(profile, bypassLan)) {
                         is StartupOutcome.Started -> {
                             synchronized(lock) {
                                 session = outcome.session
@@ -160,12 +164,12 @@ class DesktopWarpConnection : AutoCloseable {
         }
     }
 
-    private fun startPlatformSession(profile: DesktopWarpProfile): StartupOutcome {
+    private fun startPlatformSession(profile: DesktopWarpProfile, bypassLan: Boolean): StartupOutcome {
         var linuxProvider: LinuxWarpSessionProvider? = null
         var windowsProvider: WindowsAmneziaWarpSessionProvider? = null
         return try {
             val linux = currentPlatform() == HostPlatform.LINUX
-            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux)
+            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan)
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             val active = when (currentPlatform()) {
                 HostPlatform.LINUX -> LinuxWarpSessionProvider().also {

@@ -78,16 +78,21 @@ class DesktopProxyConnection internal constructor(
     }
 
     /** Callbacks are asynchronous; [engine] ownership transfers only when this returns `true`. */
-    fun connect(engine: DesktopProxyEngine, configJson: String, upstreamHosts: List<String>): Boolean =
-        start(engine, configJson, upstreamHosts, null)
+    fun connect(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean = false,
+    ): Boolean = start(engine, configJson, upstreamHosts, bypassLan, null)
 
     fun connectWithOutcome(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
+        bypassLan: Boolean = false,
     ): CompletableFuture<StartOutcome> {
         val outcome = CompletableFuture<StartOutcome>()
-        start(engine, configJson, upstreamHosts, outcome)
+        start(engine, configJson, upstreamHosts, bypassLan, outcome)
         return outcome
     }
 
@@ -95,6 +100,7 @@ class DesktopProxyConnection internal constructor(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
+        bypassLan: Boolean,
         outcome: CompletableFuture<StartOutcome>?,
     ): Boolean =
         synchronized(lock) {
@@ -110,7 +116,7 @@ class DesktopProxyConnection internal constructor(
             executor.execute {
                 var startOutcome: StartOutcome? = null
                 try {
-                    val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts)
+                    val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts, bypassLan)
                     val state = controller.connect(
                         engine = engine,
                         configJson = configJson,

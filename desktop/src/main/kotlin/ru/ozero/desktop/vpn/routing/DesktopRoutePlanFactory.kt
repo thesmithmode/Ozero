@@ -3,14 +3,20 @@ package ru.ozero.desktop.vpn.routing
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 
 object DesktopRoutePlanFactory {
-    fun create(tunnelConfig: HevSocksTunnelConfig, upstreamHosts: List<String>): RoutePlan {
+    fun create(
+        tunnelConfig: HevSocksTunnelConfig,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean = false,
+    ): RoutePlan {
         val osName = System.getProperty("os.name").orEmpty()
         val fwmark = when {
             osName.startsWith("Linux", ignoreCase = true) -> 438
             osName.startsWith("Windows", ignoreCase = true) -> null
             else -> throw RouteConfigurationException("Routing is not supported on this operating system")
         }
-        val tunnelRoutes = buildList {
+        val tunnelRoutes = if (bypassLan) {
+            DesktopLanRoutePolicy.tunnelRoutes(tunnelConfig.ipv6Address != null)
+        } else buildList {
             add("0.0.0.0/1")
             add("128.0.0.0/1")
             if (tunnelConfig.ipv6Address != null) {
@@ -29,6 +35,7 @@ object DesktopRoutePlanFactory {
             mtu = tunnelConfig.mtu,
             fwmark = fwmark,
             tunnelRoutes = tunnelRoutes,
+            bypassLan = bypassLan,
             // ByeDPI has no fixed upstream endpoint; Linux routes its marked sockets through main.
             bypassRoutes = if (upstreamHosts.isEmpty() && fwmark == RoutePlan.MARKED_PROXY_FWMARK) {
                 emptyList()

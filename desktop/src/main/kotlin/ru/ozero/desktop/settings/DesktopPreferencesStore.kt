@@ -41,6 +41,7 @@ data class DesktopUserPreferences(
     val lastEngineId: String? = null,
     val selectedServerId: String? = null,
     val autoConnect: Boolean = false,
+    val splitTunnelMode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
     val operaRegion: String = "EU",
@@ -125,6 +126,9 @@ class DesktopPreferencesStore(
             lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf(::isIdentifier),
             selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf(::isIdentifier),
             autoConnect = properties.getProperty(KEY_AUTO_CONNECT) == "true",
+            splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
+                ?.let { runCatching { DesktopSplitTunnelMode.valueOf(it) }.getOrNull() }
+                ?: DesktopSplitTunnelMode.ALL,
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
             engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
@@ -158,6 +162,7 @@ class DesktopPreferencesStore(
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+            setProperty(KEY_SPLIT_TUNNEL_MODE, preferences.splitTunnelMode.name)
             preferences.manualEngineId?.let { setProperty(KEY_MANUAL_ENGINE_ID, it) }
             setProperty(KEY_ENGINE_AUTO_PRIORITY, preferences.engineAutoPriority.joinToString(","))
             setProperty(KEY_OPERA_REGION, preferences.operaRegion)
@@ -330,6 +335,7 @@ class DesktopPreferencesStore(
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
         private const val KEY_AUTO_CONNECT = "autoConnect"
+        private const val KEY_SPLIT_TUNNEL_MODE = "splitTunnelMode"
         private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
         private const val BACKUP_SCHEMA_VERSION = "1"
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"

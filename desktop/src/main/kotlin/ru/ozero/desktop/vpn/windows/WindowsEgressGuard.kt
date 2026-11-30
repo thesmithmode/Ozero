@@ -18,7 +18,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Persistent Windows Filtering Platform lease for a Windows full-tunnel route set. */
+/** Persistent Windows Filtering Platform lease protecting full-tunnel or explicitly routed address ranges. */
 internal object WindowsEgressGuard {
     private const val RPC_C_AUTHN_WINNT = 10
     private const val FWP_E_FILTER_NOT_FOUND = 0x80320003L
@@ -86,12 +86,13 @@ internal object WindowsEgressGuard {
         tunnelInterfaceIndex: Int,
         bypassEndpoints: List<BypassEndpoint>,
         ownedRoutes: List<OwnedRoute>,
+        protectedNetworks: List<String> = emptyList(),
         recoverRoute: (OwnedRoute) -> Unit,
     ): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows egress guard can only run on Windows"
         }
-        validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes)
+        validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks)
         if (!activeInProcess.compareAndSet(false, true)) {
             throw WindowsEgressGuardException("A Windows full-tunnel WFP guard lease is already active in this process")
         }
@@ -103,7 +104,7 @@ internal object WindowsEgressGuard {
                 recoverPreviousLease(engine, recoverRoute)
                 ensureProviderAndSublayer(engine)
                 val owner = UUID.randomUUID()
-                val filters = buildFilters(tunnelInterfaceIndex, bypassEndpoints)
+                val filters = buildFilters(tunnelInterfaceIndex, bypassEndpoints, protectedNetworks)
                 require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
                 val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
                 val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
@@ -150,11 +151,17 @@ internal object WindowsEgressGuard {
         tunnelInterfaceIndex: Int,
         bypassEndpoints: List<BypassEndpoint>,
         ownedRoutes: List<OwnedRoute>,
+        protectedNetworks: List<String>,
     ) {
         require(tunnelInterfaceIndex > 0) { "Invalid Windows tunnel interface index" }
         require(bypassEndpoints.isNotEmpty()) { "Windows WFP guard requires explicit upstream endpoint bypasses" }
         require(bypassEndpoints.size <= MAX_FILTERS / 2) { "Too many Windows upstream endpoint bypasses" }
         require(ownedRoutes.size <= MAX_ROUTES) { "Too many Windows routes for crash recovery metadata" }
+        require(protectedNetworks.size <= MAX_FILTERS / 2) { "Too many protected Windows route prefixes" }
+        protectedNetworks.forEach { prefix ->
+            val network = RouteInputs.network(prefix)
+            require(network.prefix == prefix) { "Protected WFP route prefix must be canonical" }
+        }
 
         val normalizedBypasses = bypassEndpoints.map { endpoint ->
             val address = RouteInputs.ip(endpoint.address)
@@ -234,6 +241,7 @@ internal object WindowsEgressGuard {
     private fun buildFilters(
         tunnelInterfaceIndex: Int,
         bypassEndpoints: List<BypassEndpoint>,
+        protectedNetworks: List<String>,
     ): List<FilterSpec> {
         val tunnelLuid = interfaceLuid(tunnelInterfaceIndex)
         val filters = mutableListOf<FilterSpec>()
@@ -280,21 +288,42 @@ internal object WindowsEgressGuard {
             )
         }
 
-        for (family in listOf(4, 6)) {
-            val layer = if (family == 4) layerOutboundV4 else layerOutboundV6
-            filters += FilterSpec(
-                UUID.randomUUID(),
-                layer,
-                "block non-tunnel IPv$family egress",
-                FWP_ACTION_BLOCK,
-                FWP_UINT8,
-                1,
-                FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
-                listOf(
-                    interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
-                    loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
-                ),
-            )
+        if (protectedNetworks.isEmpty()) {
+            for (family in listOf(4, 6)) {
+                val layer = if (family == 4) layerOutboundV4 else layerOutboundV6
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    layer,
+                    "block non-tunnel IPv$family egress",
+                    FWP_ACTION_BLOCK,
+                    FWP_UINT8,
+                    1,
+                    FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(
+                        interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
+                        loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
+                    ),
+                )
+            }
+        } else {
+            protectedNetworks.forEach { prefix ->
+                val network = RouteInputs.network(prefix)
+                val layer = if (network.address.family == 4) layerOutboundV4 else layerOutboundV6
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    layer,
+                    "block routed network ${network.prefix} outside tunnel",
+                    FWP_ACTION_BLOCK,
+                    FWP_UINT8,
+                    1,
+                    FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(
+                        interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
+                        loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
+                        remoteNetworkCondition(network.prefix),
+                    ),
+                )
+            }
         }
         return filters
     }
@@ -372,6 +401,45 @@ internal object WindowsEgressGuard {
                 FWP_V6_ADDR_MASK,
                 pointerValue(address.pointer),
                 listOf(address),
+            )
+        }
+    }
+
+    private fun remoteNetworkCondition(value: String): ConditionSpec {
+        val network = RouteInputs.network(value)
+        val address = java.net.InetAddress.getByName(network.prefix.substringBeforeLast('/')).address
+        val prefix = network.prefix.substringAfterLast('/').toInt()
+        return if (address.size == 4) {
+            val maskBytes = ByteArray(4) { index ->
+                val remaining = prefix - index * 8
+                when {
+                    remaining >= 8 -> 0xff.toByte()
+                    remaining <= 0 -> 0
+                    else -> (0xff shl (8 - remaining)).toByte()
+                }
+            }
+            val spec = V4AddressMask()
+            spec.address = ByteBuffer.wrap(address).order(ByteOrder.LITTLE_ENDIAN).int
+            spec.mask = ByteBuffer.wrap(maskBytes).order(ByteOrder.LITTLE_ENDIAN).int
+            spec.write()
+            ConditionSpec(
+                conditionRemoteAddress,
+                FWP_MATCH_EQUAL,
+                FWP_V4_ADDR_MASK,
+                pointerValue(spec.pointer),
+                listOf(spec),
+            )
+        } else {
+            val spec = V6AddressMask()
+            spec.address = address
+            spec.prefixLength = prefix.toByte()
+            spec.write()
+            ConditionSpec(
+                conditionRemoteAddress,
+                FWP_MATCH_EQUAL,
+                FWP_V6_ADDR_MASK,
+                pointerValue(spec.pointer),
+                listOf(spec),
             )
         }
     }
