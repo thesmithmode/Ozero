@@ -16,6 +16,17 @@ try {
     $actualCommit = (git -C (Join-Path $work 'source') rev-parse HEAD).Trim()
     if ($actualCommit -cne $sourceCommit) { throw 'Unexpected AmneziaWG Windows source revision.' }
 
+    $buildScript = Join-Path $work 'source\\build.bat'
+    $buildScriptText = [IO.File]::ReadAllText($buildScript)
+    $downloadMarker = 'curl -#fLo %1 %2 || exit /b 1'
+    if ([regex]::Matches($buildScriptText, [regex]::Escape($downloadMarker)).Count -ne 1) {
+        throw 'Pinned AmneziaWG build download marker changed.'
+    }
+    $retryDownload = 'curl --retry 5 --retry-all-errors --retry-delay 2 -#fLo %1 %2 || exit /b 1'
+    $buildScriptText = $buildScriptText.Replace($downloadMarker, $retryDownload)
+    [IO.File]::WriteAllText($buildScript, $buildScriptText, [Text.UTF8Encoding]::new($false))
+    $buildScriptSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $buildScript).Hash.ToLowerInvariant()
+
     Push-Location (Join-Path $work 'source')
     try {
         & cmd.exe /d /c 'build.bat'
@@ -66,6 +77,7 @@ try {
         target = 'windows-x86_64'
         source_repository = 'https://github.com/amnezia-vpn/amneziawg-windows-client'
         source_commit = $sourceCommit
+        patched_build_script_sha256 = $buildScriptSha256
         go_version = $goVersion
         amneziawg_exe_sha256 = $exeHash
         wintun_dll_sha256 = $wintunHash
