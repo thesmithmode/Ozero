@@ -88,6 +88,8 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
@@ -100,6 +102,9 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
+import ru.ozero.desktop.settings.DesktopMasqueSettings
+import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
@@ -198,6 +203,15 @@ private fun OzeroDesktopApp(
     val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
     var warpProfiles by remember(warpProfileStore) {
         mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+    }
+    val masqueProfileStore = remember { DesktopMasqueProfileStore() }
+    val loadedMasqueSettings = remember(masqueProfileStore) { runCatching { masqueProfileStore.load() } }
+    var masqueSettings by remember(masqueProfileStore) {
+        mutableStateOf(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
+    }
+    var masqueBusy by remember { mutableStateOf(false) }
+    var masqueError by remember {
+        mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
     }
     val savedWarpProfileId = userPreferences.selectedServerId
         ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
@@ -454,7 +468,14 @@ private fun OzeroDesktopApp(
         if (target != null) {
             val password = requestDesktopBackupPassword(confirm = true)
             if (password != null) {
-                val backup = DesktopBackupData(userPreferences, warpProfiles, appMode.name, profile?.sourceJson)
+                val backup = DesktopBackupData(
+                    preferences = userPreferences,
+                    warpProfiles = warpProfiles,
+                    appMode = appMode.name,
+                    singboxProfileJson = profile?.sourceJson,
+                    masqueProfileJson = masqueSettings.profile?.exportJson(),
+                    masqueTransport = masqueSettings.transport.name,
+                )
                 desktopBackupBusy = true
                 desktopBackupMessage = null
                 coroutineScope.launch(Dispatchers.IO) {
@@ -486,6 +507,7 @@ private fun OzeroDesktopApp(
                 val password = requestDesktopBackupPassword(confirm = false)
                 if (password != null) {
                     val originalProfiles = warpProfiles
+                    val originalMasqueSettings = masqueSettings
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -493,6 +515,10 @@ private fun OzeroDesktopApp(
                             val backup = DesktopBackupArchive.read(source.toPath(), password)
                             val restoredSingboxProfile = backup.singboxProfileJson
                                 ?.let { SingboxDesktopProfile.parse(it) }
+                            val restoredMasqueSettings = DesktopMasqueSettings(
+                                profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
+                                transport = MasqueTransport.valueOf(backup.masqueTransport),
+                            )
                             val selectedId = backup.preferences.selectedServerId
                                 ?.takeIf {
                                     backup.preferences.lastEngineId == WARP_ENGINE_ID &&
@@ -513,19 +539,24 @@ private fun OzeroDesktopApp(
                             ) {
                                 preferences = preferences.copy(selectedServerId = null)
                             }
-                            warpProfileStore.save(backup.warpProfiles)
                             try {
+                                warpProfileStore.save(backup.warpProfiles)
+                                masqueProfileStore.save(restoredMasqueSettings)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
                                 runCatching { warpProfileStore.save(originalProfiles) }
+                                runCatching { masqueProfileStore.save(originalMasqueSettings) }
                                 throw failure
                             }
-                            Triple(backup, preferences, restoredSingboxProfile)
+                            Triple(backup, preferences, restoredSingboxProfile to restoredMasqueSettings)
                         }
                         Arrays.fill(password, '\u0000')
                         withContext(Dispatchers.Main) {
-                            restored.onSuccess { (backup, preferences, restoredSingboxProfile) ->
+                            restored.onSuccess { (backup, preferences, restoredProfiles) ->
+                                val (restoredSingboxProfile, restoredMasqueSettings) = restoredProfiles
                                 warpProfiles = backup.warpProfiles
+                                masqueSettings = restoredMasqueSettings
+                                masqueError = null
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
@@ -668,6 +699,62 @@ private fun OzeroDesktopApp(
             }
         }
     }
+    val registerMasqueProfile: () -> Unit = {
+        if (!masqueBusy) {
+            masqueBusy = true
+            masqueError = null
+            coroutineScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val profile = DesktopProxyEngineFactory.registerMasque(acceptedTerms = true)
+                        DesktopMasqueSettings(profile = profile, transport = masqueSettings.transport).also {
+                            masqueProfileStore.save(it)
+                        }
+                    }
+                }
+                result.onSuccess { masqueSettings = it }
+                    .onFailure { masqueError = "Не удалось зарегистрировать MASQUE-профиль. Проверьте сеть и журнал." }
+                masqueBusy = false
+            }
+        }
+    }
+    val clearMasqueProfile: () -> Unit = {
+        if (proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !proxyConnectionSnapshot.operationPending && !masqueBusy
+        ) {
+            masqueBusy = true
+            coroutineScope.launch {
+                val cleared = masqueSettings.copy(profile = null)
+                val result = withContext(Dispatchers.IO) { runCatching { masqueProfileStore.save(cleared) } }
+                result.onSuccess { masqueSettings = cleared }
+                    .onFailure { masqueError = "Не удалось удалить MASQUE-профиль." }
+                masqueBusy = false
+            }
+        } else {
+            masqueError = "Отключите VPN перед изменением MASQUE-профиля."
+        }
+    }
+    val saveMasqueTransport: (MasqueTransport) -> Unit = { transport ->
+        if (!masqueBusy) {
+            val updated = masqueSettings.copy(transport = transport)
+            runCatching { masqueProfileStore.save(updated) }
+                .onSuccess { masqueSettings = updated; masqueError = null }
+                .onFailure { masqueError = "Не удалось сохранить транспорт MASQUE." }
+        }
+    }
+    val setMasqueAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.MASQUE.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.MASQUE.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess { userPreferences = updated; masqueError = null }
+            .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
+    }
 
     OzeroDesktopTheme {
         Surface(
@@ -725,6 +812,7 @@ private fun OzeroDesktopApp(
                             manualEngineId = userPreferences.manualEngineId,
                             engineAutoPriority = userPreferences.engineAutoPriority,
                             operaConfigured = userPreferences.operaServerAddress != null,
+                            masqueConfigured = masqueSettings.profile != null,
                             selectedEngineAvailable = when (userPreferences.manualEngineId) {
                                 null -> userPreferences.engineAutoPriority.any { candidate ->
                                     when (candidate) {
@@ -732,6 +820,7 @@ private fun OzeroDesktopApp(
                                         DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                         DesktopEngineOption.SINGBOX.name -> profile != null
                                         DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
+                                        DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
                                         else -> false
                                     }
                                 }
@@ -739,6 +828,7 @@ private fun OzeroDesktopApp(
                                 DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                 DesktopEngineOption.SINGBOX.name -> profile != null
                                 DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
+                                DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
                                 else -> false
                             },
                             onManualEngineSelect = { engineId ->
@@ -806,6 +896,7 @@ private fun OzeroDesktopApp(
                                             DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
                                             DesktopEngineOption.SINGBOX.name -> profile != null
                                             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
+                                            DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
                                             else -> false
                                         }
                                     }
@@ -873,6 +964,44 @@ private fun OzeroDesktopApp(
                                             }
                                         } else {
                                             profileError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
+                                    DesktopEngineOption.MASQUE.name -> {
+                                        val masqueProfile = masqueSettings.profile
+                                        if (masqueProfile == null) {
+                                            selectedTab = DesktopTab.Settings
+                                            settingsDestination = SettingsDestination.Masque
+                                            masqueError = "Сначала зарегистрируйте MASQUE-профиль."
+                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !connectionSnapshot.operationPending &&
+                                            byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !byeDpiOperationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+                                            !warpConnectionSnapshot.operationPending &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending
+                                        ) {
+                                            val profileJson = masqueProfile.exportJson()
+                                            val profileFields = org.json.JSONObject(profileJson)
+                                            val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
+                                                .mapNotNull { field -> profileFields.optString(field).takeIf(String::isNotBlank) }
+                                            val config = org.json.JSONObject()
+                                                .put("profileJson", profileJson)
+                                                .put("transport", masqueSettings.transport.name)
+                                                .put("ipv6Enabled", false)
+                                                .toString()
+                                            runCatching {
+                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID)
+                                            }.onSuccess { engine ->
+                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                    masqueError = "MASQUE не удалось запустить сейчас."
+                                                }
+                                            }.onFailure {
+                                                masqueError = "MASQUE недоступен в этом desktop-пакете."
+                                            }
+                                        } else {
+                                            masqueError = "Сначала отключите другой VPN-сеанс."
                                         }
                                     }
                                     else -> profileError = "Для этого движка на ПК ещё не подключён runtime."
@@ -1028,6 +1157,22 @@ private fun OzeroDesktopApp(
                                         }
                                         .onFailure { profileSaveError = "Не удалось сохранить настройки Opera Proxy." }
                                 },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Masque) {
+                            DesktopMasqueSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                registered = masqueSettings.profile != null,
+                                transport = masqueSettings.transport,
+                                autoEnabled = DesktopEngineOption.MASQUE.name in userPreferences.engineAutoPriority,
+                                canClear = masqueSettings.profile != null || masqueError != null,
+                                active = proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending,
+                                busy = masqueBusy,
+                                error = masqueError,
+                                onRegister = registerMasqueProfile,
+                                onClear = clearMasqueProfile,
+                                onTransport = saveMasqueTransport,
+                                onAutoEnabled = setMasqueAutoEnabled,
                             )
                         } else if (settingsDestination == SettingsDestination.Logs) {
                             DesktopLogsScreen(
@@ -1186,6 +1331,7 @@ private fun HomePage(
     engineAutoPriority: List<String>,
     selectedEngineAvailable: Boolean,
     operaConfigured: Boolean,
+    masqueConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
@@ -1255,6 +1401,7 @@ private fun HomePage(
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
+                    masqueConfigured = masqueConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1303,6 +1450,7 @@ private fun HomePage(
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
+                    masqueConfigured = masqueConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1479,6 +1627,7 @@ private fun HomeConnectionControls(
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     operaConfigured: Boolean,
+    masqueConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
 ) {
     Column(
@@ -1495,6 +1644,7 @@ private fun HomeConnectionControls(
                     DesktopEngineOption.WARP.name,
                     DesktopEngineOption.BYEDPI.name,
                     DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
+                    DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
                 ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),

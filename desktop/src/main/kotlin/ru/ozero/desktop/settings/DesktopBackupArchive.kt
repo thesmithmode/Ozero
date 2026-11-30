@@ -6,6 +6,8 @@ import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -32,6 +34,8 @@ internal data class DesktopBackupData(
     val warpProfiles: List<DesktopWarpProfileSlot>,
     val appMode: String = "SIMPLE",
     val singboxProfileJson: String? = null,
+    val masqueProfileJson: String? = null,
+    val masqueTransport: String = MasqueTransport.AUTO.name,
 )
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
@@ -77,7 +81,7 @@ internal object DesktopBackupArchive {
         val version = buffer.get().toInt() and 0xff
         val salt = ByteArray(SALT_BYTES).also(buffer::get)
         val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
-        if (!magic.contentEquals(MAGIC) || version != FORMAT_VERSION) {
+        if (!magic.contentEquals(MAGIC) || version !in setOf(LEGACY_FORMAT_VERSION, FORMAT_VERSION)) {
             throw IOException("Backup archive format is not supported")
         }
         val header = archive.copyOfRange(0, HEADER_BYTES)
@@ -176,12 +180,17 @@ internal object DesktopBackupArchive {
                     .put("config", slot.profile.runtimeConfig()),
             )
         }
+        val masque = data.masqueProfileJson?.let { json ->
+            MasqueProfile.parse(json)
+            JSONObject().put("profileJson", json).put("transport", MasqueTransport.valueOf(data.masqueTransport).name)
+        } ?: JSONObject.NULL
         return JSONObject()
             .put("version", FORMAT_VERSION)
             .put("appMode", data.appMode)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
+            .put("masqueProfile", masque)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -192,8 +201,13 @@ internal object DesktopBackupArchive {
         } catch (_: JSONException) {
             throw IOException("Backup data is invalid")
         }
-        if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number ||
-            root.optInt("version", -1) != FORMAT_VERSION ||
+        val version = root.optInt("version", -1)
+        val expectedRootFields = when (version) {
+            LEGACY_FORMAT_VERSION -> LEGACY_ROOT_FIELDS
+            FORMAT_VERSION -> ROOT_FIELDS
+            else -> emptySet()
+        }
+        if (root.keys().asSequence().toSet() != expectedRootFields || root.opt("version") !is Number ||
             root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES
         ) {
             throw IOException("Backup data format is not supported")
@@ -272,7 +286,34 @@ internal object DesktopBackupArchive {
             }
             else -> throw IOException("Backup sing-box profile is invalid")
         }
-        return DesktopBackupData(preferences, profiles, root.optString("appMode"), singboxProfileJson)
+        val masqueFields = if (version == LEGACY_FORMAT_VERSION) {
+            null
+        } else {
+            when (val value = root.opt("masqueProfile")) {
+                JSONObject.NULL -> null
+                is JSONObject -> {
+                    if (value.keys().asSequence().toSet() != MASQUE_FIELDS ||
+                        value.opt("profileJson") !is String || value.opt("transport") !is String
+                    ) throw IOException("Backup MASQUE profile is invalid")
+                    try {
+                        MasqueProfile.parse(value.getString("profileJson"))
+                        MasqueTransport.valueOf(value.getString("transport"))
+                    } catch (_: Exception) {
+                        throw IOException("Backup MASQUE profile is invalid")
+                    }
+                    value
+                }
+                else -> throw IOException("Backup MASQUE profile is invalid")
+            }
+        }
+        return DesktopBackupData(
+            preferences = preferences,
+            warpProfiles = profiles,
+            appMode = root.optString("appMode"),
+            singboxProfileJson = singboxProfileJson,
+            masqueProfileJson = masqueFields?.getString("profileJson"),
+            masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
+        )
     }
 
     private fun deriveKey(password: CharArray, salt: ByteArray): ByteArray {
@@ -300,7 +341,8 @@ internal object DesktopBackupArchive {
     private fun supportsPosixPermissions(): Boolean =
         java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
-    private const val FORMAT_VERSION = 1
+    private const val LEGACY_FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -316,7 +358,9 @@ internal object DesktopBackupArchive {
     private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
     private const val MAX_PLAINTEXT_BYTES = 6_300_000
     private const val MAX_ARCHIVE_BYTES = 6_300_128
-    private val ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
+    private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
+    private val ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
+    private val MASQUE_FIELDS = setOf("profileJson", "transport")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
