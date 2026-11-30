@@ -111,6 +111,8 @@ class DesktopLogStore(
         .replace(USERINFO_URI, "\$1<redacted>@\$2")
         .replace(PROXY_URI, "<redacted-uri>")
         .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+        .replace(BEARER_TOKEN, "Bearer <redacted>")
+        .replace(JWT, "<redacted-token>")
         .replace(LONG_TOKEN, "<redacted-token>")
 
     enum class Level { INFO, WARN, ERROR }
@@ -127,8 +129,10 @@ class DesktopLogStore(
         private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
         private val PROXY_URI = Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
         private val SENSITIVE_ASSIGNMENT = Regex(
-            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential)\\b\\s*[:=]\\s*[^\\s,;]+",
+            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential|cookie|client[_-]?jwt|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
         )
+        private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
+        private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
         private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         private val DIRECTORY_PERMISSIONS = setOf(

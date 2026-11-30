@@ -43,6 +43,39 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `append redacts cookie client jwt bearer and jwt credentials`() {
+        val logFile = directory.resolve("desktop.log")
+        val store = DesktopLogStore(logFile, fixedClock())
+        val secrets = listOf(
+            "cookie-secret-value",
+            "client-jwt-secret-value",
+            "standalone-bearer-secret",
+            "authorization-secret",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.signature-value-12345",
+            "quoted-password-value",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.signature-value-12345",
+        )
+        store.append(
+            DesktopLogStore.Level.ERROR,
+            "WARP",
+            "cookie=${secrets[0]} clientJwt=${secrets[1]} Bearer ${secrets[2]} " +
+                "authorization=Bearer ${secrets[3]} " +
+                "jwt=${secrets[4]} password=\"${secrets[5]} with spaces\" claim ${secrets[6]}",
+        )
+
+        val entry = store.readRecent().single()
+
+        secrets.forEach { secret -> assertFalse(entry.contains(secret), "secret leaked: $secret") }
+        assertTrue(entry.contains("cookie=<redacted>"))
+        assertTrue(entry.contains("clientJwt=<redacted>"))
+        assertTrue(entry.contains("Bearer <redacted>"))
+        assertTrue(entry.contains("authorization=<redacted>"))
+        assertTrue(entry.contains("jwt=<redacted>"))
+        assertTrue(entry.contains("password=<redacted>"))
+        assertTrue(entry.contains("claim <redacted-token>"))
+    }
+
+    @Test
     fun `append rotates files at the size limit and keeps recent entries bounded`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
