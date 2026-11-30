@@ -1,11 +1,10 @@
 package ru.ozero.desktop.vpn.core
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 
 class DesktopSingleSessionGateTest {
     @Test
@@ -14,18 +13,18 @@ class DesktopSingleSessionGateTest {
 
         val warpLease = gate.acquire("WARP")
 
-        assertNotNull(warpLease)
+        val lease = requireNotNull(warpLease)
         assertNull(gate.acquire("SINGBOX"))
-        assertTrue(gate.release(warpLease))
+        assertTrue(gate.release(lease))
         assertNotNull(gate.acquire("SINGBOX"))
     }
 
     @Test
     fun staleLeaseCannotReleaseANewerSession() {
         val gate = DesktopSingleSessionGate()
-        val oldLease = assertNotNull(gate.acquire("WARP"))
+        val oldLease = requireNotNull(gate.acquire("WARP"))
         assertTrue(gate.release(oldLease))
-        val currentLease = assertNotNull(gate.acquire("WARP"))
+        val currentLease = requireNotNull(gate.acquire("WARP"))
 
         assertFalse(gate.release(oldLease))
         assertEquals(currentLease, gate.owner())
@@ -34,7 +33,7 @@ class DesktopSingleSessionGateTest {
     @Test
     fun idleReleaseWaitsForEverySessionAndOperationToFinish() {
         val gate = DesktopSingleSessionGate()
-        val lease = assertNotNull(gate.acquire("FPTN"))
+        val lease = requireNotNull(gate.acquire("FPTN"))
 
         assertFalse(gate.releaseIfIdle(lease, sessionsIdle = false))
         assertEquals(lease, gate.owner())
@@ -45,9 +44,9 @@ class DesktopSingleSessionGateTest {
     @Test
     fun staleIdleObservationCannotReleaseANewerLease() {
         val gate = DesktopSingleSessionGate()
-        val oldLease = assertNotNull(gate.acquire("WARP"))
+        val oldLease = requireNotNull(gate.acquire("WARP"))
         assertTrue(gate.release(oldLease))
-        val currentLease = assertNotNull(gate.acquire("FPTN"))
+        val currentLease = requireNotNull(gate.acquire("FPTN"))
 
         assertFalse(gate.releaseIfIdle(oldLease, sessionsIdle = true))
         assertEquals(currentLease, gate.owner())
