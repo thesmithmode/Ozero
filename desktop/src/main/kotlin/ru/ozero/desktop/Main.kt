@@ -2884,6 +2884,9 @@ private fun SettingsDestinationPage(
     modifier: Modifier = Modifier,
 ) {
     val message = when (destination) {
+        SettingsDestination.Language ->
+            "Интерфейс desktop-версии пока доступен только на русском. Полный выбор языка появится после переноса " +
+                "локализации на Windows и Linux."
         SettingsDestination.GfVpn ->
             "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
                 "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
