@@ -12,6 +12,25 @@ import java.util.concurrent.TimeUnit
  * The desktop process never edits routes directly and never invokes a shell.
  */
 class LinuxRouteConfigurator : RouteConfigurator {
+    fun createUrnetworkTunLease(addresses: List<String>, mtu: Int): AutoCloseable {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "Linux URnetwork TUN provisioning can only run on Linux"
+        }
+        require(addresses.isNotEmpty() && addresses.size <= 16)
+        require(mtu in 576..9000)
+        val leaseId = UUID.randomUUID().toString()
+        val helper = NetHelperRunner()
+        val request = buildString {
+            append("{\"version\":1,\"mode\":\"urnetwork-tun\",\"interfaceName\":\"ozero-urnet\",\"addresses\":")
+            append(jsonArray(addresses))
+            append(",\"mtu\":").append(mtu).append('}')
+        }
+        return activateLinuxRouteLease(
+            start = { helper.startUrnetworkTun(leaseId, request) },
+            stop = { helper.stop(leaseId) },
+        )
+    }
+
     fun createFptnTunLease(): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux FPTN TUN provisioning can only run on Linux"
@@ -94,6 +113,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
 
         fun startFptnTun(leaseId: String, request: String) {
             run(listOf("start-fptn-tun", leaseId), request)
+        }
+
+        fun startUrnetworkTun(leaseId: String, request: String) {
+            run(listOf("start-urnetwork-tun", leaseId), request)
         }
 
         fun stop(leaseId: String) {

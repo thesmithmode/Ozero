@@ -1,0 +1,173 @@
+package ru.ozero.desktop.engines.urnetwork
+
+import com.sun.jna.Callback
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.ptr.PointerByReference
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import java.util.EnumSet
+import java.util.Locale
+
+internal interface UrnetworkNativeApi : Library {
+    fun urnet_abi_version(): Int
+    fun urnet_version(): Pointer?
+    fun urnet_free_string(value: Pointer?)
+    fun urnet_set_log_dir(path: String, error: PointerByReference): Byte
+    fun urnet_new_network_space_manager(storagePath: String): Long
+    fun urnet_network_space_manager_update_network_space_values(manager: Long, keyJson: String, valuesJson: String): Long
+    fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
+    fun urnet_network_space_manager_close(manager: Long)
+    fun urnet_network_space_get_api(space: Long): Long
+    fun urnet_network_space_close(space: Long)
+    fun urnet_new_id(): Pointer?
+    fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
+    fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
+    fun urnet_api_set_by_jwt(api: Long, byJwt: String)
+    fun urnet_api_auth_network_client_sync(api: Long, argsJson: String, error: PointerByReference): Pointer?
+    fun urnet_new_device_local_with_defaults(
+        space: Long,
+        clientJwt: String,
+        deviceDescription: String,
+        deviceSpec: String,
+        appVersion: String,
+        instanceId: String,
+        enableRpc: Byte,
+        error: PointerByReference,
+    ): Long
+    fun urnet_device_local_open_connect_view_controller(device: Long): Long
+    fun urnet_connect_view_controller_connect_best_available(controller: Long)
+    fun urnet_connect_view_controller_get_connected(controller: Long): Byte
+    fun urnet_connect_view_controller_disconnect(controller: Long)
+    fun urnet_connect_view_controller_close(controller: Long)
+    fun urnet_device_local_add_receive_packet_batch(device: Long, callback: PacketBatchCallback, userData: Pointer?): Long
+    fun urnet_device_local_send_packet_batch(device: Long, bytes: Pointer, length: Int): Long
+    fun urnet_sub_close(subscription: Long)
+    fun urnet_device_close(device: Long)
+    fun urnet_release(handle: Long): Byte
+    fun urnet_free_memory()
+
+    fun interface AuthCallback : Callback {
+        fun invoke(userData: Pointer?, resultJson: String?, error: String?)
+    }
+
+    fun interface PacketBatchCallback : Callback {
+        fun invoke(userData: Pointer?, bytes: Pointer?, length: Int)
+    }
+}
+
+internal object UrnetworkNativeLibrary {
+    private const val ABI_VERSION = 2
+    private const val MAX_LIBRARY_BYTES = 512L * 1024 * 1024
+    private val loadLock = Any()
+
+    @Volatile
+    private var loaded: Loaded? = null
+
+    fun load(storagePath: String): Loaded = loaded ?: synchronized(loadLock) {
+        loaded ?: loadOnce(storagePath).also { loaded = it }
+    }
+
+    private fun loadOnce(storagePath: String): Loaded {
+        val target = target()
+        val workspace = createPrivateDirectory()
+        val libraryPath = workspace.resolve(target.fileName)
+        try {
+            copyResource(target.resource, libraryPath)
+            libraryPath.toFile().deleteOnExit()
+            workspace.toFile().deleteOnExit()
+            val api = Native.load(libraryPath.toAbsolutePath().toString(), UrnetworkNativeApi::class.java)
+            check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
+            Files.createDirectories(java.nio.file.Path.of(storagePath))
+            setPrivateDirectoryPermissions(java.nio.file.Path.of(storagePath))
+            val logError = PointerByReference()
+            check(api.urnet_set_log_dir(storagePath, logError) != 0.toByte()) {
+                val detail = takeString(api, logError.value)
+                "URnetwork SDK log initialization failed${if (detail == null) "" else ": $detail"}"
+            }
+            return Loaded(api, api.urnet_version()?.let { takeString(api, it) }.orEmpty())
+        } catch (failure: Throwable) {
+            runCatching { Files.deleteIfExists(libraryPath) }
+            runCatching { Files.deleteIfExists(workspace) }
+            throw failure
+        }
+    }
+
+    private fun target(): Target {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        val arch = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+        require(arch in setOf("amd64", "x86_64", "x64")) { "URnetwork desktop supports x86_64 only" }
+        return when {
+            os.startsWith("linux") -> Target(
+                "/native/urnetwork-sdk/linux-x86_64/libURnetworkSdk.so",
+                "libURnetworkSdk.so",
+            )
+            os.startsWith("windows") -> Target(
+                "/native/urnetwork-sdk/windows-x86_64/URnetworkSdk.dll",
+                "URnetworkSdk.dll",
+            )
+            else -> throw UnsupportedOperationException("URnetwork desktop supports Windows and Linux x86_64 only")
+        }
+    }
+
+    private fun copyResource(resource: String, destination: java.nio.file.Path) {
+        val stream = UrnetworkNativeLibrary::class.java.getResourceAsStream(resource)
+            ?: throw IOException("The pinned URnetwork SDK runtime is missing from this desktop package")
+        stream.use { input ->
+            Files.newOutputStream(destination).use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var bytes = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    bytes += count
+                    if (bytes > MAX_LIBRARY_BYTES) throw IOException("URnetwork SDK runtime exceeds the size limit")
+                    output.write(buffer, 0, count)
+                }
+                if (bytes == 0L) throw IOException("URnetwork SDK runtime is empty")
+            }
+        }
+    }
+
+    private fun createPrivateDirectory(): java.nio.file.Path {
+        val permissions = EnumSet.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+        return try {
+            Files.createTempDirectory("ozero-urnetwork-sdk-", java.nio.file.attribute.PosixFilePermissions.asFileAttribute(permissions))
+        } catch (_: UnsupportedOperationException) {
+            Files.createTempDirectory("ozero-urnetwork-sdk-")
+        }
+    }
+
+    private fun setPrivateDirectoryPermissions(directory: java.nio.file.Path) {
+        try {
+            Files.setPosixFilePermissions(
+                directory,
+                EnumSet.of(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
+            )
+        } catch (_: UnsupportedOperationException) {
+            Unit
+        }
+    }
+
+    internal fun takeString(api: UrnetworkNativeApi, pointer: Pointer?): String? {
+        if (pointer == null) return null
+        return try {
+            pointer.getString(0, "UTF-8")
+        } finally {
+            api.urnet_free_string(pointer)
+        }
+    }
+
+    data class Loaded(val api: UrnetworkNativeApi, val version: String)
+    private data class Target(val resource: String, val fileName: String)
+}

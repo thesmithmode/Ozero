@@ -189,6 +189,7 @@ internal object DesktopBackupArchive {
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
             .put("singboxSortByName", preferences.singboxSortByName)
+            .put("urNetworkTermsAccepted", preferences.urNetworkTermsAccepted)
         preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
@@ -310,6 +311,7 @@ internal object DesktopBackupArchive {
                 operaServerAddress = preferencesJson.optString("operaServerAddress")
                     .takeIf { preferencesJson.has("operaServerAddress") },
                 singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
+                urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -640,9 +642,9 @@ internal object DesktopBackupArchive {
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
-        "singboxSortByName",
+        "singboxSortByName", "urNetworkTermsAccepted",
     )
-    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName")
+    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

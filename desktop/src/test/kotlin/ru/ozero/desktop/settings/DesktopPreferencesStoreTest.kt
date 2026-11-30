@@ -44,6 +44,7 @@ class DesktopPreferencesStoreTest {
             operaSelection = "RANDOM",
             operaServerAddress = "vpn.example,198.51.100.8:443",
             singboxSortByName = true,
+            urNetworkTermsAccepted = true,
         )
 
         store.save(preferences)
@@ -54,7 +55,7 @@ class DesktopPreferencesStoreTest {
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName",
+                "singboxSortByName", "urNetworkTermsAccepted",
             ),
             properties.stringPropertyNames(),
         )
@@ -158,6 +159,7 @@ class DesktopPreferencesStoreTest {
             manualEngineId = DesktopEngineOption.WARP.name,
             engineAutoPriority = listOf(DesktopEngineOption.BYEDPI.name, DesktopEngineOption.SINGBOX.name),
             operaServerAddress = "vpn.example,198.51.100.9:8443",
+            urNetworkTermsAccepted = true,
         )
         store.save(previous)
 
@@ -169,9 +171,9 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName",
-                "singboxChainProfileIds",
+                "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
+                "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
+                "singboxSortByName", "urNetworkTermsAccepted",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )

@@ -99,6 +99,8 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
@@ -307,6 +309,11 @@ fun main() = application {
     val proxyConnection = remember { DesktopProxyConnection() }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
+    val urNetworkConnection = remember {
+        val base = System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let { java.nio.file.Path.of(it) }
+            ?: java.nio.file.Path.of(System.getProperty("user.home"), ".config")
+        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(base.resolve("Ozero").resolve("urnetwork"), "desktop-1"))
+    }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     Window(
@@ -316,7 +323,8 @@ fun main() = application {
             val proxyStopped = proxyConnection.stopAndClose()
             val byeDpiStopped = runCatching { byeDpiRuntime.close(); true }.getOrDefault(false)
             val fptnStopped = fptnConnection.stopAndClose()
-            val allEnginesStopped = singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped
+            val urNetworkStopped = urNetworkConnection.stopAndClose()
+            val allEnginesStopped = singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped && urNetworkStopped
             val historyStopped = runCatching {
                 trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
                 true
@@ -337,6 +345,7 @@ fun main() = application {
             fptnConnection,
             trafficStatsStore,
             autoConnectCoordinator,
+            urNetworkConnection,
         )
     }
 }
@@ -350,6 +359,7 @@ private fun OzeroDesktopApp(
     fptnConnection: FptnDesktopConnection,
     desktopTrafficStatsStore: DesktopTrafficStatsStore,
     autoConnectCoordinator: DesktopAutoConnectCoordinator,
+    urNetworkConnection: UrnetworkDesktopConnection,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
@@ -434,6 +444,8 @@ private fun OzeroDesktopApp(
     var byeDpiOperationPending by remember { mutableStateOf(false) }
     var autoConnectPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
+    var urNetworkSnapshot by remember { mutableStateOf(urNetworkConnection.snapshot()) }
+    var urNetworkError by remember { mutableStateOf<String?>(null) }
     var fptnToken by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.token)
     }
@@ -447,6 +459,12 @@ private fun OzeroDesktopApp(
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
 
+    LaunchedEffect(urNetworkConnection) {
+        while (isActive) {
+            urNetworkSnapshot = urNetworkConnection.snapshot()
+            delay(500)
+        }
+    }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
@@ -1719,6 +1737,7 @@ private fun OzeroDesktopApp(
             DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
                 masterDnsConfig.resolvers.isNotEmpty()
             DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
+            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
             else -> false
         }
     }
@@ -1753,6 +1772,36 @@ private fun OzeroDesktopApp(
     }
     val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
         when (engineId) {
+            DesktopEngineOption.URNETWORK.name -> {
+                CompletableFuture.supplyAsync {
+                    val anotherSessionActive = connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                        connectionSnapshot.operationPending || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                        warpConnectionSnapshot.operationPending || proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                        proxyConnectionSnapshot.operationPending || fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                        fptnSnapshot.operationPending || byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending
+                    if (anotherSessionActive) {
+                        DesktopEngineStartOutcome.Rejected
+                    } else if (!userPreferences.urNetworkTermsAccepted) {
+                        DesktopEngineStartOutcome.Failed(true, "Подтвердите условия URnetwork перед Auto-подключением.")
+                    } else try {
+                        urNetworkConnection.connect(termsAccepted = true)
+                        urNetworkSnapshot = urNetworkConnection.snapshot()
+                        urNetworkConnection.exitSignal()?.whenComplete { failure, _ ->
+                            SwingUtilities.invokeLater {
+                                coroutineScope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { urNetworkConnection.disconnect() } }
+                                    urNetworkSnapshot = urNetworkConnection.snapshot()
+                                    if (failure != null) profileError = failure.message ?: "URnetwork-сеанс завершился неожиданно."
+                                }
+                            }
+                        }
+                        DesktopEngineStartOutcome.Started
+                    } catch (failure: Throwable) {
+                        urNetworkSnapshot = urNetworkConnection.snapshot()
+                        DesktopEngineStartOutcome.Failed(false, failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.")
+                    }
+                }
+            }
             DesktopEngineOption.WARP.name -> {
                 val slot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
                 if (slot == null) {
@@ -1922,15 +1971,32 @@ private fun OzeroDesktopApp(
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
     }
-    val connectDesktopEngine: () -> Unit = {
+    val connectDesktopEngine: () -> Unit = connectDesktopEngine@{
         if (!autoConnectPending) {
             val manualEngineId = userPreferences.manualEngineId
+            if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
+                val accepted = JOptionPane.showConfirmDialog(
+                    null,
+                    "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
+                    "Условия URnetwork",
+                    JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.INFORMATION_MESSAGE,
+                ) == JOptionPane.OK_OPTION
+                if (!accepted) return@connectDesktopEngine
+                val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+                if (runCatching { preferencesStore.save(updated) }.isFailure) {
+                    profileError = "Не удалось сохранить подтверждение условий URnetwork."
+                    return@connectDesktopEngine
+                }
+                userPreferences = updated
+            }
             val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
             autoConnectPending = true
             profileError = null
             autoConnectCoordinator.connect(
                 priority = priority,
-                eligible = desktopEngineAvailable,
+                eligible = { candidate -> desktopEngineAvailable(candidate) &&
+                    (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted) },
                 allowFallback = manualEngineId == null,
                 start = startDesktopEngine,
             ).whenComplete { result, failure ->
@@ -2048,6 +2114,7 @@ private fun OzeroDesktopApp(
                                 settingsDestination = SettingsDestination.Warp
                             },
                             otherSessionActive = autoConnectPending ||
+                                urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
                                 fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
                                 fptnSnapshot.operationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
@@ -2056,6 +2123,8 @@ private fun OzeroDesktopApp(
                                 proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                             otherSessionLabel = if (autoConnectPending) {
                                 "Auto"
+                            } else if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
+                                "URnetwork"
                             } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
                                 "FPTN"
                             } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
@@ -2073,6 +2142,14 @@ private fun OzeroDesktopApp(
                             },
                             otherSessionState = if (autoConnectPending) {
                                 DesktopVpnController.State.STARTING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING) {
+                                DesktopVpnController.State.STARTING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STOPPING) {
+                                DesktopVpnController.State.STOPPING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED) {
+                                DesktopVpnController.State.FAILED
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.CONNECTED) {
+                                DesktopVpnController.State.ACTIVE_UNVERIFIED
                             } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
                                 fptnSnapshot.state
                             } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
@@ -2086,12 +2163,20 @@ private fun OzeroDesktopApp(
                             },
                             otherSessionOperationPending = fptnSnapshot.operationPending || byeDpiOperationPending ||
                                 warpConnectionSnapshot.operationPending || proxyConnectionSnapshot.operationPending ||
-                                autoConnectPending,
+                                autoConnectPending || urNetworkSnapshot.state in setOf(
+                                    UrnetworkDesktopConnection.State.STARTING, UrnetworkDesktopConnection.State.STOPPING,
+                                ),
                             onImport = importSingboxProfile,
-onConnect = connectDesktopEngine,
+                            onConnect = connectDesktopEngine,
                             onDisconnect = connection::disconnect,
                             onDisconnectOther = {
-                                if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
+                                if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
+                                    coroutineScope.launch {
+                                        runCatching { withContext(Dispatchers.IO) { urNetworkConnection.disconnect() } }
+                                            .onFailure { profileError = it.message ?: "Не удалось отключить URnetwork." }
+                                        urNetworkSnapshot = urNetworkConnection.snapshot()
+                                    }
+                                } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
                                     disconnectFptn()
                                 } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                     disconnectByeDpi()

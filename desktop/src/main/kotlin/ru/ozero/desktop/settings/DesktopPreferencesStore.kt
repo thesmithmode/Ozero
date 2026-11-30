@@ -51,6 +51,7 @@ data class DesktopUserPreferences(
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
     val singboxSortByName: Boolean = false,
+    val urNetworkTermsAccepted: Boolean = false,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -158,6 +159,7 @@ class DesktopPreferencesStore(
                 }.isSuccess
             },
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
+            urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
         )
     }
 
@@ -184,6 +186,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
+            setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -234,6 +237,7 @@ class DesktopPreferencesStore(
             if (preferences.singboxChainProfileIds.isNotEmpty()) {
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
+            setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -374,6 +378,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
+        private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"

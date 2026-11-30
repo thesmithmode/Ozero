@@ -57,12 +57,11 @@ class UrnetworkDesktopSessionConfigTest {
     }
 
     @Test
-    fun `diagnostic keeps runtime unavailable until tunnel adapter exists`() {
+    fun `diagnostic reports integrated tunnel adapter`() {
         val diagnostic = UrnetworkDesktopAvailability.diagnose(validPayload(), "Linux", "x86_64")
 
-        assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_MISSING, diagnostic.code)
-        assertFalse(diagnostic.available)
-        assertTrue(diagnostic.message.contains("tunnel adapter"))
+        assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_READY, diagnostic.code)
+        assertTrue(diagnostic.available)
     }
 
     private fun validPayload(): String = JSONObject()

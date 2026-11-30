@@ -1,0 +1,309 @@
+package ru.ozero.desktop.engines.urnetwork
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
+import com.sun.jna.ptr.PointerByReference
+
+internal class UrnetworkDesktopAuthBootstrapper(
+    private val nativeApi: UrnetworkNativeApi,
+    private val storageDirectory: Path,
+    private val appVersion: String,
+    private val randomName: () -> String = ::newNetworkName,
+) {
+    fun bootstrap(termsAccepted: Boolean): BootstrapResult {
+        require(termsAccepted) { "URnetwork terms must be accepted before account bootstrap" }
+        Files.createDirectories(storageDirectory)
+        setPrivatePermissions(storageDirectory)
+        val manager = nativeApi.urnet_new_network_space_manager(storageDirectory.toAbsolutePath().toString())
+        check(manager != 0L) { "URnetwork network-space manager could not be created" }
+        var space = 0L
+        var activeSpaceSet = false
+        try {
+            space = nativeApi.urnet_network_space_manager_update_network_space_values(
+                manager,
+                NETWORK_SPACE_KEY.toString(),
+                NETWORK_SPACE_VALUES.toString(),
+            )
+            check(space != 0L) { "URnetwork network space could not be initialized" }
+            nativeApi.urnet_network_space_manager_set_active_network_space(manager, space)
+            activeSpaceSet = true
+            val api = nativeApi.urnet_network_space_get_api(space)
+            check(api != 0L) { "URnetwork authentication API is unavailable" }
+            val clientJwt = try {
+                val identity = DeviceIdentity.loadOrCreate(storageDirectory.resolve(IDENTITY_FILE))
+                val walletAuth = identity.walletAuth()
+                val byJwt = authenticateNetwork(api, walletAuth)
+                nativeApi.urnet_api_set_by_jwt(api, byJwt)
+                acquireClientJwt(api)
+            } finally {
+                nativeApi.urnet_release(api)
+            }
+            val instanceId = UrnetworkNativeLibrary.takeString(nativeApi, nativeApi.urnet_new_id())
+                ?.takeIf(String::isNotBlank)
+                ?: throw IllegalStateException("URnetwork could not allocate a device instance ID")
+            val networkSpaceJson = JSONObject()
+                .put("key", NETWORK_SPACE_KEY)
+                .put("values", NETWORK_SPACE_VALUES)
+                .toString()
+            val validated = UrnetworkDesktopSessionConfig.validate(
+                JSONObject()
+                    .put("clientJwt", clientJwt)
+                    .put("networkSpaceJson", networkSpaceJson)
+                    .put("instanceId", instanceId)
+                    .put("appVersion", appVersion)
+                    .toString(),
+            )
+            val config = (validated as? UrnetworkDesktopSessionConfig.Validation.Ready)?.config
+                ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
+            return BootstrapResult(manager, space, config)
+        } catch (failure: Throwable) {
+            if (activeSpaceSet) runCatching { nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L) }
+            if (space != 0L) closeHandle(nativeApi, space, nativeApi::urnet_network_space_close)
+            closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
+            runCatching { nativeApi.urnet_free_memory() }
+            throw failure
+        }
+    }
+
+    private fun authenticateNetwork(api: Long, walletAuth: JSONObject): String {
+        val loginResult = callAuth { callback ->
+            nativeApi.urnet_api_auth_login(
+                api,
+                JSONObject().put("wallet_auth", walletAuth).toString(),
+                callback,
+                null,
+            )
+        }
+        val login = JSONObject(loginResult)
+        login.optJSONObject("error")?.let { throw IllegalStateException("URnetwork wallet sign-in was rejected") }
+        login.optJSONObject("network")?.optString("by_jwt")?.takeIf(String::isNotBlank)?.let { return it }
+        check(login.has("wallet_auth")) { "URnetwork wallet sign-in did not return a network credential" }
+
+        val createResult = callAuth { callback ->
+            nativeApi.urnet_api_network_create(
+                api,
+                JSONObject()
+                    .put("network_name", randomName())
+                    .put("terms", true)
+                    .put("wallet_auth", walletAuth)
+                    .toString(),
+                callback,
+                null,
+            )
+        }
+        val create = JSONObject(createResult)
+        create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork network creation was rejected") }
+        return create.optJSONObject("network")?.optString("by_jwt")
+            ?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork network creation returned no credential")
+    }
+
+    private fun acquireClientJwt(api: Long): String {
+        val error = PointerByReference()
+        val responsePointer = nativeApi.urnet_api_auth_network_client_sync(
+            api,
+            JSONObject()
+                .put("description", DEVICE_DESCRIPTION)
+                .put("device_spec", DEVICE_SPEC)
+                .toString(),
+            error,
+        )
+        val errorMessage = UrnetworkNativeLibrary.takeString(nativeApi, error.value)
+        check(errorMessage == null) { "URnetwork client authentication failed" }
+        val response = UrnetworkNativeLibrary.takeString(nativeApi, responsePointer)
+            ?: throw IllegalStateException("URnetwork client authentication returned no response")
+        val payload = JSONObject(response)
+        payload.optJSONObject("error")?.let { throw IllegalStateException("URnetwork client authentication was rejected") }
+        return payload.optString("by_client_jwt")
+            .takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork client authentication returned no credential")
+    }
+
+    private fun callAuth(invoke: (UrnetworkNativeApi.AuthCallback) -> Unit): String {
+        val result = AtomicReference<String?>()
+        val failure = AtomicReference<String?>()
+        val complete = CountDownLatch(1)
+        val callbackRef = AtomicReference<UrnetworkNativeApi.AuthCallback>()
+        val callback = UrnetworkNativeApi.AuthCallback { _, json, error ->
+            result.set(json)
+            failure.set(error)
+            complete.countDown()
+            PENDING_CALLBACKS.remove(callbackRef.get())
+        }
+        callbackRef.set(callback)
+        PENDING_CALLBACKS.add(callback)
+        try {
+            invoke(callback)
+        } catch (failure: Throwable) {
+            PENDING_CALLBACKS.remove(callback)
+            throw failure
+        }
+        if (!complete.await(AUTH_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            PENDING_CALLBACKS.remove(callback)
+            throw IllegalStateException("URnetwork authentication timed out")
+        }
+        check(failure.get() == null) { "URnetwork authentication request failed" }
+        return result.get()?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork authentication returned no response")
+    }
+
+    internal data class BootstrapResult(
+        val managerHandle: Long,
+        val networkSpaceHandle: Long,
+        val config: UrnetworkDesktopSessionConfig,
+    )
+
+    private class DeviceIdentity private constructor(
+        private val keyPair: KeyPair,
+    ) {
+        fun walletAuth(): JSONObject {
+            val publicEncoded = keyPair.public.encoded
+            require(publicEncoded.size >= ED25519_PUBLIC_KEY_BYTES) { "Invalid desktop Ed25519 public key" }
+            val wallet = UrnetworkBase58.encode(
+                publicEncoded.copyOfRange(publicEncoded.size - ED25519_PUBLIC_KEY_BYTES, publicEncoded.size),
+            )
+            val message = WALLET_MESSAGE_PREFIX + wallet
+            val signature = Signature.getInstance("Ed25519").run {
+                initSign(keyPair.private)
+                update(message.toByteArray(Charsets.UTF_8))
+                Base64.getEncoder().encodeToString(sign())
+            }
+            return JSONObject()
+                .put("wallet_address", wallet)
+                .put("wallet_message", message)
+                .put("wallet_signature", signature)
+                .put("blockchain", WALLET_BLOCKCHAIN)
+        }
+
+        companion object {
+            fun loadOrCreate(path: Path): DeviceIdentity {
+                if (Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    require(Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        "Stored URnetwork identity is not a regular file"
+                    }
+                    require(Files.size(path) <= MAX_IDENTITY_FILE_BYTES) { "Stored URnetwork identity is too large" }
+                    val bytes = Files.readAllBytes(path)
+                    try {
+                        val input = ByteBuffer.wrap(bytes)
+                        require(input.remaining() >= Int.SIZE_BYTES) { "Stored URnetwork identity is invalid" }
+                        val privateLength = input.int
+                        require(privateLength in 1..MAX_KEY_BYTES && input.remaining() > privateLength) {
+                            "Stored URnetwork identity is invalid"
+                        }
+                        val privateBytes = ByteArray(privateLength).also(input::get)
+                        val publicBytes = ByteArray(input.remaining()).also(input::get)
+                        val factory = KeyFactory.getInstance("Ed25519")
+                        return DeviceIdentity(
+                            KeyPair(
+                                factory.generatePublic(X509EncodedKeySpec(publicBytes)),
+                                factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
+                            ),
+                        ).also {
+                            privateBytes.fill(0)
+                            publicBytes.fill(0)
+                        }
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                val keyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+                val payload = ByteArrayOutputStream().use { bytes ->
+                    DataOutputStream(bytes).use { output ->
+                        output.writeInt(keyPair.private.encoded.size)
+                        output.write(keyPair.private.encoded)
+                        output.write(keyPair.public.encoded)
+                    }
+                    bytes.toByteArray()
+                }
+                try {
+                    writePrivateAtomically(path, payload)
+                } finally {
+                    payload.fill(0)
+                }
+                return DeviceIdentity(keyPair)
+            }
+
+            private fun writePrivateAtomically(path: Path, bytes: ByteArray) {
+                Files.createDirectories(path.parent)
+                setPrivatePermissions(path.parent)
+                val temporary = Files.createTempFile(path.parent, ".ozero-urnetwork-key-", ".tmp")
+                try {
+                    try {
+                        Files.setPosixFilePermissions(temporary, PRIVATE_FILE_PERMISSIONS)
+                    } catch (_: UnsupportedOperationException) {
+                        Unit
+                    }
+                    Files.write(temporary, bytes)
+                    try {
+                        Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        Files.move(temporary, path)
+                    }
+                } finally {
+                    Files.deleteIfExists(temporary)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val PENDING_CALLBACKS = ConcurrentHashMap.newKeySet<UrnetworkNativeApi.AuthCallback>()
+        const val AUTH_TIMEOUT_SECONDS = 30L
+        const val DEVICE_DESCRIPTION = "Ozero Desktop"
+        const val DEVICE_SPEC = "desktop-x86_64"
+        const val IDENTITY_FILE = "device-keypair.bin"
+        const val WALLET_MESSAGE_PREFIX = "ozero-auth-v1:"
+        const val WALLET_BLOCKCHAIN = "solana"
+        const val ED25519_PUBLIC_KEY_BYTES = 32
+        const val MAX_KEY_BYTES = 4096
+        const val MAX_IDENTITY_FILE_BYTES = MAX_KEY_BYTES * 2 + Int.SIZE_BYTES
+        val NETWORK_SPACE_KEY = JSONObject().put("host_name", "ur.network").put("env_name", "main")
+        val NETWORK_SPACE_VALUES = JSONObject()
+            .put("bundled", true)
+            .put("net_expose_server_ips", true)
+            .put("net_expose_server_host_names", true)
+            .put("link_host_name", "ur.io")
+            .put("migration_host_name", "bringyour.com")
+            .put("wallet", "solana")
+        val PRIVATE_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------")
+
+        fun newNetworkName(): String = buildString {
+            append('n')
+            repeat(16) { append("0123456789abcdef".random()) }
+        }
+
+        fun setPrivatePermissions(directory: Path) {
+            try {
+                Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
+            } catch (_: UnsupportedOperationException) {
+                Unit
+            }
+        }
+
+        fun closeHandle(api: UrnetworkNativeApi, handle: Long, close: (Long) -> Unit) {
+            try {
+                close(handle)
+            } finally {
+                api.urnet_release(handle)
+            }
+        }
+    }
+}
