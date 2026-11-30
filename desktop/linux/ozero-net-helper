@@ -1058,8 +1058,14 @@ def parse_numeric_endpoint(value):
         address = ipaddress.ip_address(host)
     except ValueError:
         raise HelperError("WARP peer endpoint must be a resolved numeric address") from None
-    if address.is_unspecified or address.is_multicast or address.is_loopback:
-        raise HelperError("WARP peer endpoint address is invalid")
+    if (
+        address.is_unspecified
+        or address.is_multicast
+        or address.is_loopback
+        or address.is_link_local
+        or (address.version == 4 and str(address) == "255.255.255.255")
+    ):
+        raise HelperError("WARP peer endpoint must be a usable unicast address")
     port = parse_decimal(raw_port, 1, 65535, "WARP peer endpoint port is invalid")
     return address, port
 
