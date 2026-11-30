@@ -87,6 +87,18 @@ SAFE_ENVIRONMENT = {
     "LC_ALL": "C",
     "PATH": "/usr/sbin:/usr/bin",
 }
+LAN_PUBLIC_IPV4 = """
+1.0.0.0/8 2.0.0.0/7 4.0.0.0/6 8.0.0.0/7 11.0.0.0/8 12.0.0.0/6
+16.0.0.0/4 32.0.0.0/3 64.0.0.0/3 96.0.0.0/6 100.0.0.0/10 100.128.0.0/9
+101.0.0.0/8 102.0.0.0/7 104.0.0.0/5 112.0.0.0/5 120.0.0.0/6 124.0.0.0/7
+126.0.0.0/8 128.0.0.0/3 160.0.0.0/5 168.0.0.0/8 169.0.0.0/9 169.128.0.0/10
+169.192.0.0/11 169.224.0.0/12 169.240.0.0/13 169.248.0.0/14 169.252.0.0/15 169.255.0.0/16
+170.0.0.0/7 172.0.0.0/12 172.32.0.0/11 172.64.0.0/10 172.128.0.0/9
+173.0.0.0/8 174.0.0.0/7 176.0.0.0/4 192.0.0.0/9 192.128.0.0/11
+192.160.0.0/13 192.169.0.0/16 192.170.0.0/15 192.172.0.0/14 192.176.0.0/12
+192.192.0.0/10 193.0.0.0/8 194.0.0.0/7 196.0.0.0/6 200.0.0.0/5 208.0.0.0/4
+""".split()
+LAN_PUBLIC_ROUTES = tuple(LAN_PUBLIC_IPV4) + ("2000::/3",)
 STOP_REQUESTED = False
 
 
@@ -466,7 +478,7 @@ def validate_routes_request(value):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    optional_fields = {"externalTunnel", "dnsServers"}
+    optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -506,6 +518,10 @@ def validate_routes_request(value):
             raise HelperError("Route plan DNS servers contain duplicates")
         dns_servers.append(canonical)
 
+    bypass_lan = value.get("bypassLan", False)
+    if type(bypass_lan) is not bool:
+        raise HelperError("Route plan LAN bypass setting is invalid")
+
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
     seen_addresses = set()
@@ -533,6 +549,13 @@ def validate_routes_request(value):
         seen_tunnel_routes.add(canonical)
         tunnel_routes.append(canonical)
 
+    if bypass_lan:
+        expected_public_routes = set(LAN_PUBLIC_IPV4)
+        if "2000::/3" in tunnel_routes:
+            expected_public_routes.add("2000::/3")
+        if set(tunnel_routes) != expected_public_routes:
+            raise HelperError("LAN bypass requires the validated public-unicast route set")
+
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
         value["bypassRoutes"],
@@ -559,6 +582,7 @@ def validate_routes_request(value):
         "fwmark": FWMARK,
         "tunnelRoutes": tunnel_routes,
         "bypassRoutes": bypass_routes,
+        "bypassLan": bypass_lan,
         "externalTunnel": external_tunnel,
         "dnsServers": dns_servers,
     }
@@ -1103,6 +1127,43 @@ def query_ip_json(arguments):
         raise HelperError("The network state could not be inspected") from None
 
 
+def lan_bypass_networks(tunnel_routes):
+    result = []
+    for family in (4, 6):
+        routes = [
+            ipaddress.ip_network(route)
+            for route in tunnel_routes
+            if ipaddress.ip_network(route).version == family
+        ]
+        if not routes:
+            if family == 6 and any(ipaddress.ip_network(route).version == 4 for route in tunnel_routes):
+                result.extend(("fc00::/7", "fe80::/10"))
+            continue
+        address_size = 32 if family == 4 else 128
+        address_type = ipaddress.IPv4Address if family == 4 else ipaddress.IPv6Address
+        cursor = 0
+        for route in sorted(routes, key=lambda item: int(item.network_address)):
+            start = int(route.network_address)
+            end = int(route.broadcast_address) + 1
+            if start > cursor:
+                result.extend(
+                    str(network)
+                    for network in ipaddress.summarize_address_range(
+                        address_type(cursor), address_type(start - 1)
+                    )
+                )
+            cursor = max(cursor, end)
+        address_space = 1 << address_size
+        if cursor < address_space:
+            result.extend(
+                str(network)
+                for network in ipaddress.summarize_address_range(
+                    address_type(cursor), address_type(address_space - 1)
+                )
+            )
+    return result
+
+
 def lease_files():
     try:
         names = os.listdir(STATE_DIRECTORY)
@@ -1152,6 +1213,10 @@ def planned_route_operations(plan):
     for route in plan["bypassRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    if plan.get("bypassLan"):
+        for route in lan_bypass_networks(plan["tunnelRoutes"]):
+            parsed = ipaddress.ip_network(route)
+            operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     for family in FAMILIES:
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:

@@ -47,10 +47,11 @@ class WindowsRouteConfigurator : RouteConfigurator {
         }
 
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
-        require(plan.dnsServers.isEmpty() || fullTunnel) {
+        val needsEgressGuard = fullTunnel || plan.bypassLan
+        require(plan.dnsServers.isEmpty() || fullTunnel || plan.bypassLan) {
             "Windows tunnel DNS requires a full-tunnel egress guard"
         }
-        if (!fullTunnel) recoverOrphanedEgressGuard()
+        if (!needsEgressGuard) recoverOrphanedEgressGuard()
 
         val runner = PowerShellRunner()
         val addedRoutes = mutableListOf<RouteEntry>()
@@ -111,7 +112,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 plannedTunnelRoutes += RouteEntry(network.prefix, tunnelIfIndex, onLink, uniqueMetric())
             }
 
-            if (fullTunnel) {
+            if (needsEgressGuard) {
                 egressGuard = WindowsEgressGuard.acquire(
                     tunnelInterfaceIndex = tunnelIfIndex,
                     bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
@@ -129,6 +130,12 @@ class WindowsRouteConfigurator : RouteConfigurator {
                             route.routeMetric,
                         )
                     },
+                    protectedNetworks = if (plan.bypassLan && !fullTunnel) {
+                        plan.tunnelRoutes + if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
+                            // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
+                            "2000::/3"
+                        } else emptyList()
+                    } else emptyList(),
                     recoverRoute = { route ->
                         runner.removeRoute(
                             RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),

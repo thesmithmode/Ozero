@@ -88,7 +88,7 @@ class LinuxDesktopVpnRuntime(
 
     /** Call on a worker thread; returns after the helper and loopback SOCKS handshake are ready. */
     @Synchronized
-    fun connect(engineId: String, configJson: String): DesktopVpnController.State {
+    fun connect(engineId: String, configJson: String, bypassLan: Boolean = false): DesktopVpnController.State {
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux desktop VPN runtime can only run on Linux"
         }
@@ -111,7 +111,11 @@ class LinuxDesktopVpnRuntime(
         selectedEngine = engineId
 
         return try {
-            val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts = emptyList())
+            val routePlan = DesktopRoutePlanFactory.create(
+                tunnelConfig,
+                upstreamHosts = emptyList(),
+                bypassLan = bypassLan,
+            )
             controller.connect(
                 engine = engine,
                 configJson = configJson,
