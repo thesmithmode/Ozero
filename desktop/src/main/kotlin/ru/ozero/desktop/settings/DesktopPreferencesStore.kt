@@ -22,6 +22,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = 512
+private const val MAX_SINGBOX_CHAIN_PROFILES = 8
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 
@@ -358,7 +359,6 @@ class DesktopPreferencesStore(
         private const val BACKUP_SCHEMA_VERSION = "1"
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
-        private const val MAX_SINGBOX_CHAIN_PROFILES = 8
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
         private const val KEY_OPERA_REGION = "operaRegion"
         private const val KEY_OPERA_SELECTION = "operaSelection"

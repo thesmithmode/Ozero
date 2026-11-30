@@ -179,7 +179,7 @@ private fun DesktopSubscriptionsSection(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        if (selectedSubscriptionProfileId == null) {
+        if (selectedProfileId == null) {
             Text(
                 "Для цепочки сначала выберите основной профиль из подписки.",
                 style = MaterialTheme.typography.bodySmall,
