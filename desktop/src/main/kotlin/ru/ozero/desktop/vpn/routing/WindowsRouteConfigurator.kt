@@ -133,7 +133,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
                     protectedNetworks = if (plan.bypassLan && !fullTunnel) {
                         plan.tunnelRoutes + if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
                             // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
-                            "2000::/3"
+                            listOf("2000::/3")
                         } else emptyList()
                     } else emptyList(),
                     recoverRoute = { route ->
