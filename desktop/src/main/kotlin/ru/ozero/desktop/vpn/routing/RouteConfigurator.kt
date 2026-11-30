@@ -16,7 +16,7 @@ data class RoutePlan(
     val version: Int = CURRENT_VERSION,
     /** True only for the external FPTN TUN provisioned by the Linux helper. */
     val externalTunnel: Boolean = false,
-    /** DNS servers configured on the tunnel link; currently supported by the Linux helper. */
+    /** DNS servers configured on the tunnel link by the platform route provider. */
     val dnsServers: List<String> = emptyList(),
 ) {
     init {
@@ -37,7 +37,7 @@ data class RoutePlan(
             "Bypass route count is outside the supported limit"
         }
         require(dnsServers.size <= MAX_DNS_SERVERS) { "Too many tunnel DNS servers" }
-        require(dnsServers.isEmpty() || externalTunnel) {
+        require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
             "Tunnel DNS configuration is reserved for the external FPTN interface"
         }
         dnsServers.forEach(RouteInputs::ip)
@@ -56,6 +56,7 @@ data class RoutePlan(
         const val MAX_PLAN_ENTRIES = 256
         const val MAX_DNS_SERVERS = 8
         const val MARKED_PROXY_FWMARK = 438
+        const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }
