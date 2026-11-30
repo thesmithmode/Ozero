@@ -111,6 +111,7 @@ import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
+import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
@@ -222,6 +223,11 @@ private fun OzeroDesktopApp(
     var masqueError by remember {
         mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
     }
+    val fptnTokenStore = remember { DesktopFptnTokenStore() }
+    val loadedFptnToken = remember(fptnTokenStore) { runCatching { fptnTokenStore.load() } }
+    var fptnRawToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+    }
     val savedWarpProfileId = userPreferences.selectedServerId
         ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
         ?.removePrefix(WARP_PROFILE_ID_PREFIX)
@@ -242,10 +248,16 @@ private fun OzeroDesktopApp(
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
     var byeDpiOperationPending by remember { mutableStateOf(false) }
     var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
-    var fptnToken by remember { mutableStateOf<FptnDesktopToken?>(null) }
-    var selectedFptnServer by remember { mutableStateOf<FptnDesktopServer?>(null) }
+    var fptnToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token)
+    }
+    var selectedFptnServer by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
+    }
     var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
-    var fptnImportError by remember { mutableStateOf<String?>(null) }
+    var fptnImportError by remember {
+        mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
+    }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
     val desktopLogStore = remember { DesktopLogStore() }
@@ -488,6 +500,7 @@ private fun OzeroDesktopApp(
                     singboxProfileJson = profile?.sourceJson,
                     masqueProfileJson = masqueSettings.profile?.exportJson(),
                     masqueTransport = masqueSettings.transport.name,
+                    fptnToken = fptnRawToken,
                 )
                 desktopBackupBusy = true
                 desktopBackupMessage = null
@@ -522,6 +535,7 @@ private fun OzeroDesktopApp(
                 if (password != null) {
                     val originalProfiles = warpProfiles
                     val originalMasqueSettings = masqueSettings
+                    val originalFptnToken = fptnRawToken
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -533,6 +547,14 @@ private fun OzeroDesktopApp(
                                 profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
                                 transport = MasqueTransport.valueOf(backup.masqueTransport),
                             )
+                            val restoredFptnToken = backup.fptnToken?.let { rawToken ->
+                                when (val parsed = FptnDesktopTokenParser.parse(rawToken)) {
+                                    is FptnTokenParseResult.Parsed -> parsed.token
+                                    FptnTokenParseResult.InvalidToken,
+                                    FptnTokenParseResult.UnsupportedScheme ->
+                                        throw IllegalArgumentException("Backup FPTN token is invalid")
+                                }
+                            }
                             val selectedId = backup.preferences.selectedServerId
                                 ?.takeIf {
                                     backup.preferences.lastEngineId == WARP_ENGINE_ID &&
@@ -556,21 +578,35 @@ private fun OzeroDesktopApp(
                             try {
                                 warpProfileStore.save(backup.warpProfiles)
                                 masqueProfileStore.save(restoredMasqueSettings)
+                                if (backup.fptnToken == null) fptnTokenStore.clear()
+                                else fptnTokenStore.save(backup.fptnToken)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
                                 runCatching { warpProfileStore.save(originalProfiles) }
                                 runCatching { masqueProfileStore.save(originalMasqueSettings) }
+                                runCatching {
+                                    if (originalFptnToken == null) fptnTokenStore.clear()
+                                    else fptnTokenStore.save(originalFptnToken)
+                                }
                                 throw failure
                             }
-                            Triple(backup, preferences, restoredSingboxProfile to restoredMasqueSettings)
+                            Triple(
+                                backup,
+                                preferences,
+                                Triple(restoredSingboxProfile, restoredMasqueSettings, restoredFptnToken),
+                            )
                         }
                         Arrays.fill(password, '\u0000')
                         withContext(Dispatchers.Main) {
                             restored.onSuccess { (backup, preferences, restoredProfiles) ->
-                                val (restoredSingboxProfile, restoredMasqueSettings) = restoredProfiles
+                                val (restoredSingboxProfile, restoredMasqueSettings, restoredFptnToken) = restoredProfiles
                                 warpProfiles = backup.warpProfiles
                                 masqueSettings = restoredMasqueSettings
                                 masqueError = null
+                                fptnRawToken = backup.fptnToken
+                                fptnToken = restoredFptnToken
+                                selectedFptnServer = restoredFptnToken?.servers?.firstOrNull()
+                                fptnImportError = null
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
@@ -686,8 +722,10 @@ private fun OzeroDesktopApp(
                 }
                 when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
                     is FptnTokenParseResult.Parsed -> {
-                        fptnToken = parsed.token
-                        selectedFptnServer = parsed.token.servers.firstOrNull()
+                        val storedToken = fptnTokenStore.save(raw.trim())
+                        fptnRawToken = storedToken.rawToken
+                        fptnToken = storedToken.token
+                        selectedFptnServer = storedToken.token.servers.firstOrNull()
                         fptnImportError = null
                     }
                     FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
