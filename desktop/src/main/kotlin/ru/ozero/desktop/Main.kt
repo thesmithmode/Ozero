@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 26618)
+Total output lines: 2173
+
 package ru.ozero.desktop
 
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +111,11 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
@@ -186,6 +195,16 @@ private fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    val subscriptionStore = remember { DesktopSubscriptionStore() }
+    val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.load() } }
+    var subscriptionGroups by remember(subscriptionStore) {
+        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var refreshingSubscriptionId by remember { mutableStateOf<String?>(null) }
+    var subscriptionError by remember {
+        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    }
+    val subscriptionClient = remember { DesktopSubscriptionClient() }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
@@ -230,16 +249,37 @@ private fun OzeroDesktopApp(
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
-    val profileId = remember(profile) { profile?.desktopSelectionId() }
+    val profileId = remember(profile, subscriptionGroups) {
+        profile?.sourceJson?.let { source ->
+            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .firstOrNull { it.profileJson == source }
+                ?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+        } ?: profile?.desktopSelectionId()
+    }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
     }
+    val selectedSubscriptionProfileId = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
     val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
     val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
         userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
+        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+            val selectedId = selectedSubscriptionProfileId
+            val saved = selectedId?.let { id ->
+                subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
+            }
+            if (saved != null) {
+                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                    .onSuccess { profile = it }
+                    .onFailure { subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop." }
+            }
+        }
+    }
     val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
         coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -340,6 +380,178 @@ private fun OzeroDesktopApp(
             } catch (_: Exception) {
                 profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
             }
+        }
+    }
+    val refreshSubscription: (String, Boolean?) -> Unit = refresh@{ id, allowInsecureTls ->
+        if (refreshingSubscriptionId != null) return@refresh
+        val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+        val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
+        refreshingSubscriptionId = id
+        subscriptionError = null
+        coroutineScope.launch {
+            val attemptedAt = System.currentTimeMillis()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { subscriptionClient.refresh(group, attemptedAt) }
+            }
+            val updatedGroup = result.getOrElse { failure ->
+                val errorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown"
+                subscriptionError = failure.message ?: "Не удалось обновить подписку."
+                group.copy(lastAttemptAt = attemptedAt, lastRefreshErrorCode = errorCode)
+            }
+            val updatedGroups = subscriptionGroups.map { current -> if (current.id == id) updatedGroup else current }
+            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+            if (persisted.isSuccess) {
+                subscriptionGroups = updatedGroups
+                val selectedId = selectedSubscriptionProfileId
+                if (selectedId != null && group.profiles.any { it.id == selectedId } &&
+                    updatedGroup.profiles.none { it.id == selectedId }
+                ) {
+                    val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess { userPreferences = updatedPreferences; profile = null }
+                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                }
+            } else {
+                subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
+            }
+            refreshingSubscriptionId = null
+        }
+    }
+    val addSubscription: (String, String) -> Unit = add@{ name, url ->
+        if (refreshingSubscriptionId != null) return@add
+        val group = DesktopSubscriptionGroup(
+            id = DesktopSubscriptionStore.newGroupId(),
+            name = name.trim(),
+            url = url.trim(),
+            userOrder = subscriptionGroups.size,
+        )
+        val updatedGroups = subscriptionGroups + group
+        val saved = runCatching { subscriptionStore.save(updatedGroups) }
+        if (saved.isFailure) {
+            subscriptionError = saved.exceptionOrNull()?.message ?: "Не удалось сохранить подписку."
+        } else {
+            subscriptionGroups = updatedGroups
+            subscriptionError = null
+            refreshSubscription(group.id, null)
+        }
+    }
+    val editSubscription: (String, String, String) -> Unit = { id, name, url ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val urlChanged = group.url != url.trim()
+            val updated = group.copy(
+                name = name.trim(),
+                url = url.trim(),
+                lastUpdated = if (urlChanged) 0 else group.lastUpdated,
+                lastRefreshErrorCode = if (urlChanged) null else group.lastRefreshErrorCode,
+                profiles = if (urlChanged) emptyList() else group.profiles,
+                serverCount = if (urlChanged) 0 else group.serverCount,
+            )
+            val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    subscriptionError = null
+                    if (urlChanged && selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
+                    }
+                    if (urlChanged) refreshSubscription(id, null)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
+        }
+    }
+    val removeSubscription: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val updatedGroups = subscriptionGroups.filterNot { it.id == id }
+                .mapIndexed { index, value -> value.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    if (selectedSubscriptionProfileId != null &&
+                        group.profiles.any { it.id == selectedSubscriptionProfileId }
+                    ) {
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences; profile = null }
+                            .onFailure { profileSaveError = "Не удалось очистить выбор удалённой подписки." }
+                    }
+                    subscriptionError = null
+                }
+                .onFailure { subscriptionError = "Не удалось удалить подписку." }
+        }
+    }
+    val moveSubscription: (String, Int) -> Unit = { id, offset ->
+        val ordered = subscriptionGroups.sortedBy(DesktopSubscriptionGroup::userOrder).toMutableList()
+        val from = ordered.indexOfFirst { it.id == id }
+        val to = from + offset
+        if (from >= 0 && to in ordered.indices) {
+            val moved = ordered.removeAt(from)
+            ordered.add(to, moved)
+            val updatedGroups = ordered.mapIndexed { index, group -> group.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess { subscriptionGroups = updatedGroups }
+                .onFailure { subscriptionError = "Не удалось изменить порядок подписок." }
+        }
+    }
+    val allowInsecureTlsRetry: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null) {
+            val updatedGroups = subscriptionGroups.map {
+                if (it.id == id) it.copy(allowInsecureTls = true) else it
+            }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    refreshSubscription(id, true)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
+        }
+    }
+    val toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit = { id, enabled ->
+        val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось сохранить Auto-обновление подписки." }
+    }
+    val selectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = { selected ->
+        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
+        ) {
+            runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
+                .onSuccess { selectedProfile ->
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = SINGBOX_ENGINE_ID,
+                        selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                    )
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess {
+                            profile = selectedProfile
+                            userPreferences = updatedPreferences
+                            profileSaveError = null
+                        }
+                        .onFailure { profileSaveError = "Не удалось сохранить выбор сервера подписки." }
+                }
+                .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }
+        } else {
+            subscriptionError = "Отключите sing-box перед сменой сервера подписки."
+        }
+    }
+    val currentRefreshSubscription = rememberUpdatedState(refreshSubscription)
+    val currentSubscriptionGroups = rememberUpdatedState(subscriptionGroups)
+    LaunchedEffect(subscriptionStore) {
+        while (isActive) {
+            val now = System.currentTimeMillis()
+            currentSubscriptionGroups.value.filter { group ->
+                group.autoUpdate && now - maxOf(group.lastAttemptAt, group.lastUpdated) >=
+                    group.autoUpdateDelayMinutes * 60_000L
+            }.forEach { group -> currentRefreshSubscription.value(group.id, null) }
+            delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
         }
     }
     val saveDesktopServerSelection = {
@@ -483,612 +695,7 @@ private fun OzeroDesktopApp(
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
         } else {
-            val source = chooseDesktopBackupFile(save = false)
-            if (source != null) {
-                val password = requestDesktopBackupPassword(confirm = false)
-                if (password != null) {
-                    val originalProfiles = warpProfiles
-                    desktopBackupBusy = true
-                    desktopBackupMessage = null
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val restored = runCatching {
-                            val backup = DesktopBackupArchive.read(source.toPath(), password)
-                            val restoredSingboxProfile = backup.singboxProfileJson
-                                ?.let { SingboxDesktopProfile.parse(it) }
-                            val selectedId = backup.preferences.selectedServerId
-                                ?.takeIf {
-                                    backup.preferences.lastEngineId == WARP_ENGINE_ID &&
-                                        it.startsWith(WARP_PROFILE_ID_PREFIX)
-                                }
-                                ?.removePrefix(WARP_PROFILE_ID_PREFIX)
-                            var preferences = backup.preferences
-                            if (preferences.lastEngineId == WARP_ENGINE_ID &&
-                                backup.warpProfiles.none { it.id == selectedId }
-                            ) {
-                                preferences = preferences.copy(selectedServerId = null)
-                            } else if (preferences.lastEngineId == GFVPN_ENGINE_ID &&
-                                desktopGfVpnServers.none { it.id == preferences.selectedServerId }
-                            ) {
-                                preferences = preferences.copy(selectedServerId = null)
-                            } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId
-                            ) {
-                                preferences = preferences.copy(selectedServerId = null)
-                            }
-                            warpProfileStore.save(backup.warpProfiles)
-                            try {
-                                preferencesStore.save(preferences)
-                            } catch (failure: Exception) {
-                                runCatching { warpProfileStore.save(originalProfiles) }
-                                throw failure
-                            }
-                            Triple(backup, preferences, restoredSingboxProfile)
-                        }
-                        Arrays.fill(password, '\u0000')
-                        withContext(Dispatchers.Main) {
-                            restored.onSuccess { (backup, preferences, restoredSingboxProfile) ->
-                                warpProfiles = backup.warpProfiles
-                                userPreferences = preferences
-                                appMode = DesktopAppMode.valueOf(backup.appMode)
-                                saveDesktopAppMode(appMode)
-                                profile = restoredSingboxProfile
-                                profileError = null
-                                profileSaveError = null
-                                selectedDesktopServerId = preferences.selectedServerId
-                                    ?.takeIf {
-                                        preferences.lastEngineId == GFVPN_ENGINE_ID &&
-                                            desktopGfVpnServers.any { server -> server.id == it }
-                                    }
-                                val selectedId = preferences.selectedServerId
-                                    ?.takeIf {
-                                        preferences.lastEngineId == WARP_ENGINE_ID &&
-                                            it.startsWith(WARP_PROFILE_ID_PREFIX)
-                                    }
-                                    ?.removePrefix(WARP_PROFILE_ID_PREFIX)
-                                selectedWarpProfileId = selectedId
-                                    ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
-                                    ?: backup.warpProfiles.firstOrNull()?.id
-                                desktopBackupMessage = "Резервная копия восстановлена."
-                            }.onFailure {
-                                desktopBackupMessage = "Не удалось восстановить копию. Проверьте файл и пароль."
-                            }
-                            desktopBackupBusy = false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(connection) {
-        while (isActive) {
-            val nextConnectionSnapshot = connection.snapshot()
-            val nextWarpConnectionSnapshot = warpConnection.snapshot()
-            val nextByeDpiState = byeDpiRuntime.state
-            val nextByeDpiFailure = byeDpiRuntime.failure?.message
-            if (nextConnectionSnapshot.state != connectionSnapshot.state ||
-                nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage
-            ) {
-                val level = if (nextConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                recordDesktopEvent(
-                    level,
-                    "sing-box",
-                    nextConnectionSnapshot.errorMessage ?: nextConnectionSnapshot.state.name,
-                )
-            }
-            if (nextWarpConnectionSnapshot.state != warpConnectionSnapshot.state ||
-                nextWarpConnectionSnapshot.errorMessage != warpConnectionSnapshot.errorMessage
-            ) {
-                val level = if (nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                recordDesktopEvent(
-                    level,
-                    "WARP",
-                    nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
-                )
-            }
-            if (nextByeDpiState != byeDpiState || nextByeDpiFailure != byeDpiFailure) {
-                val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                recordDesktopEvent(level, "ByeDPI", nextByeDpiFailure ?: nextByeDpiState.name)
-            }
-            connectionSnapshot = nextConnectionSnapshot
-            warpConnectionSnapshot = nextWarpConnectionSnapshot
-            byeDpiState = nextByeDpiState
-            byeDpiFailure = nextByeDpiFailure
-            fptnSnapshot = fptnConnection.snapshot()
-            delay(CONNECTION_STATE_POLL_MS)
-        }
-    }
-
-    val importFptnToken: () -> Unit = {
-        val file = chooseFptnTokenFile()
-        if (file != null) {
-            try {
-                require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-                val raw = file.inputStream().use { input ->
-                    val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
-                    require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-                    String(bytes, Charsets.UTF_8)
-                }
-                when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
-                    is FptnTokenParseResult.Parsed -> {
-                        fptnToken = parsed.token
-                        selectedFptnServer = parsed.token.servers.firstOrNull()
-                        fptnImportError = null
-                    }
-                    FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
-                    FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
-                }
-            } catch (failure: Exception) {
-                fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
-            }
-        }
-    }
-    val connectFptn: () -> Unit = {
-        val token = fptnToken
-        val server = selectedFptnServer
-        if (token != null && server != null &&
-            connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-            byeDpiState == DesktopVpnController.State.STOPPED &&
-            !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
-            !byeDpiOperationPending
-        ) {
-            runCatching {
-                fptnConnection.connect(token, server, fptnSni)
-                fptnSnapshot = fptnConnection.snapshot()
-            }.onFailure { fptnImportError = it.message ?: "Не удалось подключить FPTN." }
-        }
-    }
-    val disconnectFptn: () -> Unit = {
-        fptnConnection.disconnect()
-        fptnSnapshot = fptnConnection.snapshot()
-    }
-
-    val connectByeDpi: () -> Unit = {
-        if (!byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
-            !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
-            fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
-            connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-        ) {
-            byeDpiOperationPending = true
-            byeDpiFailure = null
-            coroutineScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        byeDpiRuntime.connect(LinuxDesktopEngineRegistry.BYEDPI_ID, "{\"socksPort\":0}")
-                    }
-                } catch (failure: Exception) {
-                    byeDpiFailure = failure.message ?: "Не удалось запустить ByeDPI."
-                } finally {
-                    byeDpiState = byeDpiRuntime.state
-                    byeDpiOperationPending = false
-                }
-            }
-        }
-    }
-    val disconnectByeDpi: () -> Unit = {
-        if (!byeDpiOperationPending) {
-            byeDpiOperationPending = true
-            coroutineScope.launch {
-                try {
-                    withContext(Dispatchers.IO) { byeDpiRuntime.stop() }
-                } catch (failure: Exception) {
-                    byeDpiFailure = failure.message ?: "Не удалось остановить ByeDPI."
-                } finally {
-                    byeDpiState = byeDpiRuntime.state
-                    byeDpiFailure = byeDpiRuntime.failure?.message ?: byeDpiFailure
-                    byeDpiOperationPending = false
-                }
-            }
-        }
-    }
-
-    OzeroDesktopTheme {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = OzeroDesktopPalette.Bg0,
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (selectedTab == DesktopTab.Home) {
-                    OzeroDesktopBackground(
-                        state = desktopHomeBackdropState(
-                            connectionSnapshot,
-                            warpConnectionSnapshot,
-                            byeDpiState,
-                        ),
-                        content = {},
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(OzeroDesktopPalette.Bg1, OzeroDesktopPalette.Bg0),
-                                ),
-                            ),
-                    )
-                }
-                Column(modifier = Modifier.fillMaxSize()) {
-                    if (selectedTab != DesktopTab.Home) {
-                        DesktopHeader(
-                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
-                                SettingsDestination.Singbox.title
-                            } else {
-                                selectedTab.screenTitle
-                            },
-                            onBack = {
-                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
-                                    settingsDestination = null
-                                } else {
-                                    selectedTab = DesktopTab.Home
-                                }
-                            },
-                        )
-                    }
-                    when (selectedTab) {
-                        DesktopTab.Home -> HomePage(
-                            modifier = Modifier.weight(1f),
-                            profileLoaded = profile != null,
-                            profileError = profileError,
-                            connectionSnapshot = connectionSnapshot,
-                            warpSnapshot = warpConnectionSnapshot,
-                            warpProfileName = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.name,
-                            onConnectWarp = {
-                                if (!connectionSnapshot.operationPending &&
-                                    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                    !fptnSnapshot.operationPending &&
-                                    fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
-                                    !warpConnectionSnapshot.operationPending &&
-                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                ) {
-                                    warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                        warpConnection.connect(slot.profile, slot.name)
-                                    } ?: run { warpProfileError = "Сначала импортируйте профиль WARP." }
-                                } else {
-                                    warpProfileError = "Сначала отключите другой VPN-сеанс."
-                                }
-                            },
-                            onDisconnectWarp = warpConnection::disconnect,
-                            onOpenWarpSettings = {
-                                selectedTab = DesktopTab.Settings
-                                settingsDestination = SettingsDestination.Warp
-                            },
-                            otherSessionActive = fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                fptnSnapshot.operationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
-                                byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
-                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED,
-                            otherSessionLabel = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
-                                "FPTN"
-                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
-                                "ByeDPI"
-                            } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-                                warpConnectionSnapshot.operationPending
-                            ) {
-                                "WARP"
-                            } else {
-                                null
-                            },
-                            otherSessionState = if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
-                                fptnSnapshot.state
-                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
-                                byeDpiState
-                            } else {
-                                warpConnectionSnapshot.state.toVpnControllerState()
-                            },
-                            otherSessionOperationPending = fptnSnapshot.operationPending || byeDpiOperationPending ||
-                                warpConnectionSnapshot.operationPending,
-                            onImport = importSingboxProfile,
-                            onConnect = {
-                                if (fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
-                                    byeDpiState == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending && !warpConnectionSnapshot.operationPending &&
-                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                ) {
-                                    profile?.let(connection::connect)
-                                } else {
-                                    profileError = "Сначала отключите другой VPN-сеанс."
-                                }
-                            },
-                            onDisconnect = connection::disconnect,
-                            onDisconnectOther = {
-                                if (fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending) {
-                                    disconnectFptn()
-                                } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
-                                    disconnectByeDpi()
-                                } else {
-                                    warpConnection.disconnect()
-                                }
-                            },
-                        )
-                        DesktopTab.Servers -> DesktopServersScreen(
-                            modifier = Modifier.weight(1f),
-                            selectedServerId = selectedDesktopServerId,
-                            savedServerId = savedDesktopServerId,
-                            preferencesError = desktopServerSelectionError,
-                            onServerSelect = {
-                                selectedDesktopServerId = it
-                                desktopServerSelectionError = null
-                            },
-                            onSaveSelection = saveDesktopServerSelection,
-                            onClearSelection = clearDesktopServerSelection,
-                        )
-                        DesktopTab.SplitTunnel -> PlaceholderPage(
-                            message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
-                            modifier = Modifier.weight(1f),
-                        )
-                        DesktopTab.Settings -> if (settingsDestination == null) {
-                            SettingsPage(
-                                modifier = Modifier.weight(1f),
-                                appMode = appMode,
-                                onAppModeSelected = { selectedMode ->
-                                    appMode = selectedMode
-                                    saveDesktopAppMode(selectedMode)
-                                },
-                                onNavigate = { settingsDestination = it },
-                            )
-                        } else if (settingsDestination == SettingsDestination.Singbox) {
-                            SingboxProfileSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                profile = profile,
-                                profileId = profileId,
-                                savedProfileId = savedProfileId,
-                                importError = profileError,
-                                preferencesError = profileSaveError,
-                                connectionSnapshot = connectionSnapshot,
-                                onImport = importSingboxProfile,
-                                onSaveSelection = saveSingboxProfileSelection,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Fptn) {
-                            FptnDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                servers = fptnToken?.servers.orEmpty(),
-                                selectedServer = selectedFptnServer,
-                                sni = fptnSni,
-                                state = fptnSnapshot.state,
-                                operationPending = fptnSnapshot.operationPending,
-                                anotherSessionActive = connectionSnapshot.operationPending ||
-                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-                                    byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED,
-                                failure = fptnSnapshot.errorMessage,
-                                importError = fptnImportError,
-                                onImport = importFptnToken,
-                                onSelectServer = { selectedFptnServer = it },
-                                onSniChange = { fptnSni = it },
-                                onConnect = connectFptn,
-                                onDisconnect = disconnectFptn,
-                            )
-                        } else if (settingsDestination == SettingsDestination.ByeDpi) {
-                            ByeDpiDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                available = byeDpiCapabilities.availableForFullTunnel,
-                                unavailableReason = byeDpiCapabilities.reason,
-                                anotherSessionActive = connectionSnapshot.operationPending ||
-                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-                                    fptnSnapshot.operationPending ||
-                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED,
-                                state = byeDpiState,
-                                failure = byeDpiFailure,
-                                operationPending = byeDpiOperationPending,
-                                onConnect = connectByeDpi,
-                                onDisconnect = disconnectByeDpi,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Warp) {
-                            WarpProfileSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                profiles = warpProfiles,
-                                selectedProfileId = selectedWarpProfileId,
-                                importError = warpProfileError,
-                                connectionSnapshot = warpConnectionSnapshot,
-                                onImport = importWarpProfile,
-                                onConnect = {
-                                    if (!connectionSnapshot.operationPending &&
-                                        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                        !byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STOPPED &&
-                                        !fptnSnapshot.operationPending &&
-                                        fptnSnapshot.state == DesktopVpnController.State.STOPPED
-                                    ) {
-                                        warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
-                                            warpConnection.connect(slot.profile, slot.name)
-                                        }
-                                    } else {
-                                        warpProfileError = "Сначала отключите другой VPN-сеанс."
-                                    }
-                                },
-                                onDisconnect = { warpConnection.disconnect() },
-                                onCreateCopy = createWarpProfileCopy,
-                                onSelect = saveWarpProfileSelection,
-                                onRename = renameWarpProfile,
-                                onDelete = deleteWarpProfile,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Logs) {
-                            DesktopLogsScreen(
-                                modifier = Modifier.weight(1f),
-                                entries = desktopLogEntries,
-                                error = desktopLogError,
-                                logLocation = desktopLogStore.location().toString(),
-                                onRefresh = refreshDesktopLogs,
-                                onClear = clearDesktopLogs,
-                            )
-                        } else if (settingsDestination == SettingsDestination.TrafficStats) {
-                            DesktopTrafficStatsScreen(
-                                modifier = Modifier.weight(1f),
-                                warpSnapshot = warpConnectionSnapshot,
-                            )
-                        } else if (settingsDestination == SettingsDestination.About) {
-                            DesktopAboutScreen(modifier = Modifier.weight(1f))
-                        } else if (settingsDestination == SettingsDestination.Backup) {
-                            DesktopBackupScreen(
-                                modifier = Modifier.weight(1f),
-                                message = desktopBackupMessage,
-                                busy = desktopBackupBusy,
-                                onExport = exportDesktopBackup,
-                                onImport = importDesktopBackup,
-                            )
-                        } else {
-                            SettingsDestinationPage(
-                                destination = requireNotNull(settingsDestination),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    if (selectedTab == DesktopTab.Home) {
-                        DesktopDock(
-                            mode = appMode,
-                            selectedTab = selectedTab,
-                            onSelected = {
-                                selectedTab = it
-                                settingsDestination = null
-                            },
-                        )
-                        Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ByeDpiDesktopSettingsScreen(
-    modifier: Modifier = Modifier,
-    available: Boolean,
-    unavailableReason: String,
-    anotherSessionActive: Boolean,
-    state: DesktopVpnController.State,
-    failure: String?,
-    operationPending: Boolean,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("ByeDPI для Linux", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text(
-            text = when (state) {
-                DesktopVpnController.State.STOPPED -> "Отключено"
-                DesktopVpnController.State.STARTING -> "Подключение…"
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
-                DesktopVpnController.State.STOPPING -> "Отключение…"
-                DesktopVpnController.State.FAILED -> "Ошибка соединения"
-            },
-            color = OzeroDesktopPalette.Aqua,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (!available) InfoCard(unavailableReason)
-        if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
-            InfoCard("Сначала отключите другой VPN-сеанс.")
-        }
-        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
-        if (state == DesktopVpnController.State.STOPPED) {
-            Button(
-                onClick = onConnect,
-                enabled = available && !anotherSessionActive && !operationPending,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(if (operationPending) "Подготовка…" else "Подключить ByeDPI")
-            }
-        } else {
-            OutlinedButton(
-                onClick = onDisconnect,
-                enabled = !operationPending,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(if (operationPending) "Остановка…" else "Отключить ByeDPI")
-            }
-        }
-    }
-}
-
-@Composable
-private fun DesktopHeader(title: String, onBack: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
-            contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.textButtonColors(contentColor = OzeroDesktopPalette.Text),
-        ) {
-            Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
-        }
-        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(
-                text = "Ozero",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-        }
-        Text(
-            text = "PC · PREVIEW",
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroDesktopPalette.Aqua,
-        )
-    }
-}
-
-@Composable
-private fun HomePage(
-    modifier: Modifier = Modifier,
-    profileLoaded: Boolean,
-    profileError: String?,
-    connectionSnapshot: SingboxDesktopConnection.Snapshot,
-    warpSnapshot: DesktopWarpConnection.Snapshot,
-    warpProfileName: String?,
-    onConnectWarp: () -> Unit,
-    onDisconnectWarp: () -> Unit,
-    onOpenWarpSettings: () -> Unit,
-    otherSessionActive: Boolean,
-    otherSessionLabel: String?,
-    otherSessionState: DesktopVpnController.State,
-    otherSessionOperationPending: Boolean,
-    onImport: () -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onDisconnectOther: () -> Unit,
-) {
-    val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
-    val operationPending = connectionSnapshot.operationPending
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
-        val powerDiscEnabled = !operationPending && !otherSessionOperationPending &&
-            (otherSessionActive || (profileLoaded && idle) || !idle)
+        …8618 tokens truncated…Active || (profileLoaded && idle) || !idle)
         val powerDiscState = if (!otherSessionActive) {
             connectionSnapshot.powerDiscState()
         } else {
