@@ -81,7 +81,7 @@ def git_checkout(repository: str, commit: str, destination: Path) -> Path:
     run(["git", "-C", str(destination), "remote", "add", "origin", repository])
     run(["git", "-C", str(destination), "fetch", "--depth", "1", "origin", commit])
     run(["git", "-C", str(destination), "checkout", "--detach", "FETCH_HEAD"])
-    actual = run(["git", "-C", str(destination), "rev-parse", "HEAD"])
+    actual = run(["git", "-C", str(destination), "rev-parse", "HEAD"], capture_output=True)
     if actual != commit:
         raise RuntimeError(f"Pinned source verification failed for {repository}")
     return destination
