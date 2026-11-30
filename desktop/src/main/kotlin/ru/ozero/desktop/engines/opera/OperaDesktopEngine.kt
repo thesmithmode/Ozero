@@ -64,7 +64,7 @@ class OperaDesktopEngine internal constructor(
             }
         } catch (error: Exception) {
             try {
-                process?.let(runtime::stopProcess)
+                process?.let { runtime.stopProcess(it) }
             } finally {
                 cleanup(serverCsv, workDir)
             }
