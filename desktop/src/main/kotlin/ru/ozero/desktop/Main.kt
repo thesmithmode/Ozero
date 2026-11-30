@@ -422,6 +422,21 @@ private fun OzeroDesktopApp(
                             otherSessionActive = byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending || warpConnectionSnapshot.operationPending ||
                                 warpConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+                            otherSessionLabel = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                "ByeDPI"
+                            } else if (warpConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                warpConnectionSnapshot.operationPending
+                            ) {
+                                "WARP"
+                            } else {
+                                null
+                            },
+                            otherSessionState = if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                byeDpiState
+                            } else {
+                                warpConnectionSnapshot.state
+                            },
+                            otherSessionOperationPending = byeDpiOperationPending || warpConnectionSnapshot.operationPending,
                             onImport = importSingboxProfile,
                             onConnect = {
                                 if (byeDpiState == DesktopVpnController.State.STOPPED &&
@@ -434,6 +449,13 @@ private fun OzeroDesktopApp(
                                 }
                             },
                             onDisconnect = connection::disconnect,
+                            onDisconnectOther = {
+                                if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                    disconnectByeDpi()
+                                } else {
+                                    warpConnection.disconnect()
+                                }
+                            },
                         )
                         DesktopTab.Servers -> DesktopServersScreen(
                             modifier = Modifier.weight(1f),
@@ -641,15 +663,29 @@ private fun HomePage(
     profileError: String?,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
     otherSessionActive: Boolean,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
     onImport: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onDisconnectOther: () -> Unit,
 ) {
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val operationPending = connectionSnapshot.operationPending
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
-        val powerDiscEnabled = !operationPending && ((profileLoaded && !otherSessionActive) || !idle)
+        val powerDiscEnabled = !operationPending && !otherSessionOperationPending &&
+            (otherSessionActive || (profileLoaded && idle) || !idle)
+        val powerDiscState = if (!otherSessionActive) {
+            connectionSnapshot.powerDiscState()
+        } else {
+            when (otherSessionState) {
+                DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopPowerDiscState.Connected
+                DesktopVpnController.State.STOPPED -> DesktopPowerDiscState.Off
+                else -> DesktopPowerDiscState.Connecting
+            }
+        }
         if (compact) {
             Column(
                 modifier = Modifier
@@ -659,12 +695,21 @@ private fun HomePage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DesktopConnectionStatus(connectionSnapshot)
+                HomeDesktopConnectionStatus(
+                    connectionSnapshot,
+                    otherSessionLabel,
+                    otherSessionState,
+                    otherSessionOperationPending,
+                )
                 DesktopPowerDisc(
-                    state = connectionSnapshot.powerDiscState(),
+                    state = powerDiscState,
                     enabled = powerDiscEnabled,
-                    willDisconnect = !idle,
-                    onClick = { if (idle) onConnect() else onDisconnect() },
+                    willDisconnect = !idle || otherSessionActive,
+                    onClick = {
+                        if (otherSessionActive && idle) onDisconnectOther()
+                        else if (idle) onConnect()
+                        else onDisconnect()
+                    },
                     diameter = 204.dp,
                 )
                 HomeConnectionControls(
@@ -683,16 +728,25 @@ private fun HomePage(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(OzeroDesktopTokens.MainTopSpacing))
-                DesktopConnectionStatus(connectionSnapshot)
+                HomeDesktopConnectionStatus(
+                    connectionSnapshot,
+                    otherSessionLabel,
+                    otherSessionState,
+                    otherSessionOperationPending,
+                )
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     DesktopPowerDisc(
-                        state = connectionSnapshot.powerDiscState(),
+                        state = powerDiscState,
                         enabled = powerDiscEnabled,
-                        willDisconnect = !idle,
-                        onClick = { if (idle) onConnect() else onDisconnect() },
+                        willDisconnect = !idle || otherSessionActive,
+                        onClick = {
+                            if (otherSessionActive && idle) onDisconnectOther()
+                            else if (idle) onConnect()
+                            else onDisconnect()
+                        },
                         diameter = OzeroDesktopTokens.PowerDiscDiameter,
                     )
                 }
@@ -705,6 +759,41 @@ private fun HomePage(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HomeDesktopConnectionStatus(
+    snapshot: SingboxDesktopConnection.Snapshot,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
+) {
+    if (otherSessionLabel == null) {
+        DesktopConnectionStatus(snapshot)
+        return
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = when {
+                otherSessionOperationPending -> "Подключение…"
+                otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
+                otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка соединения"
+                otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
+                else -> "Подключение…"
+            },
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (otherSessionState == DesktopVpnController.State.FAILED) {
+                OzeroDesktopPalette.StateDanger
+            } else {
+                OzeroDesktopPalette.Text
+            },
+        )
+        Text(
+            text = otherSessionLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text3,
+        )
     }
 }
 
