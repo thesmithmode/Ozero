@@ -1,0 +1,175 @@
+package ru.ozero.desktop.settings
+
+import java.io.IOException
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.Clock
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+class DesktopLogStore(
+    file: Path = defaultLogFile(),
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    private val logFile = file.toAbsolutePath().normalize()
+    private val directory = logFile.parent
+        ?: throw IllegalArgumentException("Log file must have a parent directory")
+    private val backupFile = logFile.resolveSibling(logFile.fileName.toString() + ".1")
+
+    @Throws(IOException::class)
+    fun append(level: Level, component: String, message: String) {
+        val safeComponent = sanitize(component).take(MAX_COMPONENT_LENGTH).ifBlank { "Desktop" }
+        val safeMessage = sanitize(message).take(MAX_MESSAGE_LENGTH).ifBlank { "(empty)" }
+        val line = "${TIMESTAMP.format(Instant.now(clock))} ${level.name} [$safeComponent] $safeMessage\n"
+            .toByteArray(Charsets.UTF_8)
+
+        synchronized(FILE_LOCK) {
+            Files.createDirectories(directory)
+            setPrivateDirectoryPermissions(directory)
+            validateRegularFile(logFile)
+            validateRegularFile(backupFile)
+            rotateIfNeeded(line.size.toLong())
+            if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) createPrivateLogFile()
+            setPrivateFilePermissions(logFile)
+            Files.newOutputStream(
+                logFile,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.APPEND,
+            ).use { output -> output.write(line) }
+        }
+    }
+
+    @Throws(IOException::class)
+    fun readRecent(limit: Int = DEFAULT_RECENT_LINES): List<String> {
+        require(limit in 1..MAX_RECENT_LINES) { "Log line limit is out of range" }
+        synchronized(FILE_LOCK) {
+            validateRegularFile(backupFile)
+            validateRegularFile(logFile)
+            return (listOf(backupFile, logFile).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+                .flatMap { Files.readAllLines(it, Charsets.UTF_8) })
+                .takeLast(limit)
+        }
+    }
+
+    @Throws(IOException::class)
+    fun clear() {
+        synchronized(FILE_LOCK) {
+            validateRegularFile(logFile)
+            validateRegularFile(backupFile)
+            Files.deleteIfExists(logFile)
+            Files.deleteIfExists(backupFile)
+        }
+    }
+
+    fun location(): Path = logFile
+
+    private fun rotateIfNeeded(incomingBytes: Long) {
+        if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) return
+        val currentSize = Files.size(logFile)
+        if (currentSize + incomingBytes <= MAX_FILE_SIZE_BYTES) return
+        Files.deleteIfExists(backupFile)
+        if (currentSize == 0L) {
+            Files.deleteIfExists(logFile)
+        } else {
+            Files.move(logFile, backupFile, StandardCopyOption.ATOMIC_MOVE)
+        }
+    }
+
+    private fun validateRegularFile(path: Path) {
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw IOException("Desktop log path is not a regular file")
+        }
+    }
+
+    private fun setPrivateDirectoryPermissions(path: Path) {
+        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
+    }
+
+    private fun setPrivateFilePermissions(path: Path) {
+        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
+    }
+
+    private fun createPrivateLogFile() {
+        if (supportsPosixPermissions()) {
+            Files.createFile(logFile, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS))
+        } else {
+            Files.createFile(logFile)
+        }
+    }
+
+    private fun sanitize(value: String): String = value
+        .replace(CONTROL_CHARACTERS, " ")
+        .replace(USERINFO_URI, "\$1<redacted>@\$2")
+        .replace(PROXY_URI, "<redacted-uri>")
+        .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+        .replace(LONG_TOKEN, "<redacted-token>")
+
+    enum class Level { INFO, WARN, ERROR }
+
+    companion object {
+        const val MAX_FILE_SIZE_BYTES = 1_048_576L
+        const val MAX_RECENT_LINES = 500
+        private const val MAX_COMPONENT_LENGTH = 48
+        private const val MAX_MESSAGE_LENGTH = 2_048
+        private const val DEFAULT_RECENT_LINES = 300
+        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Local"
+        private val FILE_LOCK = Any()
+        private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
+        private val CONTROL_CHARACTERS = Regex("[\\p{Cc}]")
+        private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
+        private val PROXY_URI = Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
+        private val SENSITIVE_ASSIGNMENT = Regex(
+            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential)\\b\\s*[:=]\\s*[^\\s,;]+",
+        )
+        private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
+        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        private val DIRECTORY_PERMISSIONS = setOf(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+        )
+
+        private fun supportsPosixPermissions(): Boolean =
+            FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
+        private fun defaultLogFile(): Path {
+            val osName = System.getProperty("os.name", "").lowercase()
+            val home = System.getProperty("user.home")
+                ?.takeIf(String::isNotBlank)
+                ?.let { Paths.get(it).toAbsolutePath().normalize() }
+                ?: throw IllegalStateException("The user home directory is not configured")
+            val stateRoot = when {
+                osName.startsWith("windows") -> {
+                    val localAppData = System.getenv("LOCALAPPDATA")
+                        ?.takeIf(String::isNotBlank)
+                        ?.let { Paths.get(it) }
+                        ?.takeIf { it.isAbsolute }
+                        ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
+                    localAppData.resolve("Ozero")
+                }
+
+                osName.startsWith("linux") -> {
+                    val xdgStateHome = System.getenv("XDG_STATE_HOME")
+                        ?.takeIf(String::isNotBlank)
+                        ?.let { Paths.get(it) }
+                        ?.takeIf { it.isAbsolute }
+                    (xdgStateHome ?: home.resolve(".local/state")).resolve("ozero")
+                }
+
+                else -> throw UnsupportedOperationException("Desktop logs are configured for Windows and Linux only")
+            }
+            return stateRoot.resolve("logs").resolve(LOG_FILE_NAME)
+        }
+
+        private const val LOG_FILE_NAME = "desktop.log"
+    }
+}

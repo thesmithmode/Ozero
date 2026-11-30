@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +85,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAboutScreen
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -175,6 +178,11 @@ private fun OzeroDesktopApp(
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
     val preferencesStore = remember { DesktopPreferencesStore() }
+    val desktopLogStore = remember { DesktopLogStore() }
+    var desktopLogEntries by remember(desktopLogStore) {
+        mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
+    }
+    var desktopLogError by remember { mutableStateOf<String?>(null) }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
             runCatching { preferencesStore.load() }
@@ -191,6 +199,53 @@ private fun OzeroDesktopApp(
     }
     var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
     var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                desktopLogStore.append(level, component, message)
+                val entries = desktopLogStore.readRecent()
+                withContext(Dispatchers.Main) {
+                    desktopLogError = null
+                    if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val refreshDesktopLogs: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val entries = desktopLogStore.readRecent()
+                withContext(Dispatchers.Main) {
+                    desktopLogEntries = entries
+                    desktopLogError = null
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось прочитать журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val clearDesktopLogs: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                desktopLogStore.clear()
+                withContext(Dispatchers.Main) {
+                    desktopLogEntries = emptyList()
+                    desktopLogError = null
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось очистить журнал на этом устройстве."
+                }
+            }
+        }
+    }
 
     val importSingboxProfile = {
         val selectedFile = chooseSingboxProfileFile()
@@ -328,10 +383,50 @@ private fun OzeroDesktopApp(
 
     LaunchedEffect(connection) {
         while (isActive) {
-            connectionSnapshot = connection.snapshot()
-            warpConnectionSnapshot = warpConnection.snapshot()
-            byeDpiState = byeDpiRuntime.state
-            byeDpiFailure = byeDpiRuntime.failure?.message ?: byeDpiFailure
+            val nextConnectionSnapshot = connection.snapshot()
+            val nextWarpConnectionSnapshot = warpConnection.snapshot()
+            val nextByeDpiState = byeDpiRuntime.state
+            val nextByeDpiFailure = byeDpiRuntime.failure?.message
+            if (nextConnectionSnapshot.state != connectionSnapshot.state ||
+                nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage
+            ) {
+                val level = if (nextConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                recordDesktopEvent(
+                    level,
+                    "sing-box",
+                    nextConnectionSnapshot.errorMessage ?: nextConnectionSnapshot.state.name,
+                )
+            }
+            if (nextWarpConnectionSnapshot.state != warpConnectionSnapshot.state ||
+                nextWarpConnectionSnapshot.errorMessage != warpConnectionSnapshot.errorMessage
+            ) {
+                val level = if (nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                recordDesktopEvent(
+                    level,
+                    "WARP",
+                    nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
+                )
+            }
+            if (nextByeDpiState != byeDpiState || nextByeDpiFailure != byeDpiFailure) {
+                val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                recordDesktopEvent(level, "ByeDPI", nextByeDpiFailure ?: nextByeDpiState.name)
+            }
+            connectionSnapshot = nextConnectionSnapshot
+            warpConnectionSnapshot = nextWarpConnectionSnapshot
+            byeDpiState = nextByeDpiState
+            byeDpiFailure = nextByeDpiFailure
             delay(CONNECTION_STATE_POLL_MS)
         }
     }
@@ -540,6 +635,15 @@ private fun OzeroDesktopApp(
                                 onSelect = { selectedWarpProfileId = it },
                                 onRename = renameWarpProfile,
                                 onDelete = deleteWarpProfile,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Logs) {
+                            DesktopLogsScreen(
+                                modifier = Modifier.weight(1f),
+                                entries = desktopLogEntries,
+                                error = desktopLogError,
+                                logLocation = desktopLogStore.location().toString(),
+                                onRefresh = refreshDesktopLogs,
+                                onClear = clearDesktopLogs,
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
@@ -1184,6 +1288,48 @@ private fun SettingsDestinationPage(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         InfoCard("Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
+    }
+}
+
+@Composable
+private fun DesktopLogsScreen(
+    modifier: Modifier = Modifier,
+    entries: List<String>,
+    error: String?,
+    logLocation: String,
+    onRefresh: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("События VPN и ошибки подключения. Содержимое профилей не записывается.")
+        Text("Файл: $logLocation", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+        error?.let { InfoCard(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onRefresh) { Text("Обновить") }
+            OutlinedButton(onClick = onClear, enabled = entries.isNotEmpty()) { Text("Очистить") }
+        }
+        if (entries.isEmpty()) {
+            InfoCard("Событий пока нет.")
+        } else {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    entries.forEach { entry ->
+                        Text(
+                            text = entry,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
