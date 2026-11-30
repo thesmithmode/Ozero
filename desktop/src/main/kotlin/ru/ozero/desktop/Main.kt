@@ -89,6 +89,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
@@ -166,9 +167,17 @@ private fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
-    var warpProfiles by remember { mutableStateOf<List<DesktopWarpProfileSlot>>(emptyList()) }
-    var selectedWarpProfileId by remember { mutableStateOf<String?>(null) }
-    var warpProfileError by remember { mutableStateOf<String?>(null) }
+    val warpProfileStore = remember { DesktopWarpProfileStore() }
+    val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
+    var warpProfiles by remember(warpProfileStore) {
+        mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+    }
+    var selectedWarpProfileId by remember { mutableStateOf(loadedWarpProfiles.getOrNull()?.firstOrNull()?.id) }
+    var warpProfileError by remember {
+        mutableStateOf(
+            if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
+        )
+    }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
@@ -244,6 +253,16 @@ private fun OzeroDesktopApp(
                     desktopLogError = "Не удалось очистить журнал на этом устройстве."
                 }
             }
+        }
+    }
+
+    val saveWarpProfiles: (List<DesktopWarpProfileSlot>) -> Unit = { profiles ->
+        warpProfiles = profiles
+        try {
+            warpProfileStore.save(profiles)
+            warpProfileError = null
+        } catch (_: Exception) {
+            warpProfileError = "Профиль доступен в этом сеансе, но не удалось сохранить его на устройстве."
         }
     }
 
@@ -327,17 +346,21 @@ private fun OzeroDesktopApp(
                             .toString()
                         when (val result = DesktopWarpProfile.parse(source)) {
                             is DesktopWarpProfileResult.Parsed -> {
-                                val fileLabel = selectedFile.name
-                                    .substringBeforeLast('.', selectedFile.name)
-                                    .filterNot { Character.isISOControl(it) }
-                                    .trim()
-                                    .take(64)
-                                val slot = DesktopWarpProfileSlot(
-                                    name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
-                                    profile = result.profile,
-                                )
-                                warpProfiles = warpProfiles + slot
-                                selectedWarpProfileId = slot.id
+                                if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                                    warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+                                } else {
+                                    val fileLabel = selectedFile.name
+                                        .substringBeforeLast('.', selectedFile.name)
+                                        .filterNot { Character.isISOControl(it) }
+                                        .trim()
+                                        .take(64)
+                                    val slot = DesktopWarpProfileSlot(
+                                        name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
+                                        profile = result.profile,
+                                    )
+                                    saveWarpProfiles(warpProfiles + slot)
+                                    selectedWarpProfileId = slot.id
+                                }
                             }
                             DesktopWarpProfileResult.InvalidProfile -> {
                                 warpProfileError = "Не удалось разобрать WARP .conf. Проверьте файл и попробуйте снова."
@@ -358,26 +381,29 @@ private fun OzeroDesktopApp(
     val createWarpProfileCopy = {
         val selectedSlot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
         if (selectedSlot != null) {
-            val slot = DesktopWarpProfileSlot(
-                name = nextDesktopWarpProfileSlotName(warpProfiles),
-                profile = selectedSlot.profile,
-            )
-            warpProfiles = warpProfiles + slot
-            selectedWarpProfileId = slot.id
-            warpProfileError = null
+            if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+            } else {
+                val slot = DesktopWarpProfileSlot(
+                    name = nextDesktopWarpProfileSlotName(warpProfiles),
+                    profile = selectedSlot.profile,
+                )
+                saveWarpProfiles(warpProfiles + slot)
+                selectedWarpProfileId = slot.id
+            }
         }
     }
     val renameWarpProfile: (String, String) -> Unit = { id, name ->
         val safeName = name.trim().filterNot { Character.isISOControl(it) }.take(64)
         if (safeName.isNotBlank()) {
-            warpProfiles = warpProfiles.map { slot ->
+            saveWarpProfiles(warpProfiles.map { slot ->
                 if (slot.id == id) slot.copy(name = safeName) else slot
-            }
+            })
         }
     }
     val deleteWarpProfile: (String) -> Unit = { id ->
         val remaining = warpProfiles.filterNot { it.id == id }
-        warpProfiles = remaining
+        saveWarpProfiles(remaining)
         if (selectedWarpProfileId == id) selectedWarpProfileId = remaining.firstOrNull()?.id
     }
 
@@ -1134,6 +1160,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 
 private const val CONNECTION_STATE_POLL_MS = 250L
 private const val MAX_WARP_PROFILE_BYTES = 65_536
+private const val MAX_DESKTOP_WARP_PROFILES = 50
 private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
 private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
 private const val SINGBOX_ENGINE_ID = "singbox"
