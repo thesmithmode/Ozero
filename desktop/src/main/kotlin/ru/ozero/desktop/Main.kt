@@ -132,6 +132,9 @@ import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
+import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
+import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
+import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -325,6 +328,9 @@ private fun OzeroDesktopApp(
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
     val desktopTrafficStatsStore = remember { DesktopTrafficStatsStore() }
+    val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
+        DesktopTrafficSessionRecorder(desktopTrafficStatsStore)
+    }
     val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
         mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
@@ -1089,6 +1095,7 @@ private fun OzeroDesktopApp(
             val nextProxyConnectionSnapshot = proxyConnection.snapshot()
             val nextByeDpiState = byeDpiRuntime.state
             val nextByeDpiFailure = byeDpiRuntime.failure?.message
+            val nextFptnSnapshot = fptnConnection.snapshot()
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
                 nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage
             ) {
@@ -1179,6 +1186,51 @@ private fun OzeroDesktopApp(
             ) {
                 trafficStatsStartAttempted = false
             }
+            val otherTrafficSessionFinished = runCatching {
+                withContext(Dispatchers.IO) {
+                    desktopTrafficSessionRecorder.observe(
+                        observations = listOf(
+                            DesktopTrafficSessionObservation(
+                                sourceId = "singbox",
+                                engineId = "SINGBOX",
+                                phase = nextConnectionSnapshot.state.trafficSessionPhase(),
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "proxy",
+                                engineId = nextProxyConnectionSnapshot.engineId ?: "PROXY",
+                                phase = if (nextProxyConnectionSnapshot.disconnecting) {
+                                    DesktopTrafficSessionPhase.STOPPING
+                                } else {
+                                    nextProxyConnectionSnapshot.state.trafficSessionPhase()
+                                },
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "byedpi",
+                                engineId = "BYEDPI",
+                                phase = nextByeDpiState.trafficSessionPhase(),
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "fptn",
+                                engineId = "FPTN",
+                                phase = nextFptnSnapshot.state.trafficSessionPhase(),
+                            ),
+                        ),
+                        now = nowMs,
+                    )
+                }
+            }.onFailure {
+                desktopTrafficStatsError = "Не удалось сохранить историю desktop-сессий."
+            }.getOrDefault(false)
+            if (otherTrafficSessionFinished) {
+                runCatching {
+                    withContext(Dispatchers.IO) { desktopTrafficStatsStore.load() }
+                }.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось обновить историю desktop-сессий."
+                }
+            }
             if (nextProxyConnectionSnapshot.state != proxyConnectionSnapshot.state ||
                 nextProxyConnectionSnapshot.errorMessage != proxyConnectionSnapshot.errorMessage
             ) {
@@ -1210,7 +1262,7 @@ private fun OzeroDesktopApp(
             proxyConnectionSnapshot = nextProxyConnectionSnapshot
             byeDpiState = nextByeDpiState
             byeDpiFailure = nextByeDpiFailure
-            fptnSnapshot = fptnConnection.snapshot()
+            fptnSnapshot = nextFptnSnapshot
             delay(CONNECTION_STATE_POLL_MS)
         }
     }
@@ -2684,6 +2736,14 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
     snapshot.state == DesktopVpnController.State.STOPPING -> "Отключение…"
     snapshot.state == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Отключено"
+}
+
+private fun DesktopVpnController.State.trafficSessionPhase(): DesktopTrafficSessionPhase = when (this) {
+    DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopTrafficSessionPhase.ACTIVE
+    DesktopVpnController.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
+    DesktopVpnController.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
+    DesktopVpnController.State.FAILED -> DesktopTrafficSessionPhase.FAILED
+    DesktopVpnController.State.STARTING -> DesktopTrafficSessionPhase.STARTING
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
