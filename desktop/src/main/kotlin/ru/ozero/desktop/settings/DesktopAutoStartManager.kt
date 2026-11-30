@@ -35,8 +35,8 @@ internal class JnaWindowsRunRegistry : WindowsRunRegistry {
 
 internal class DesktopAutoStartManager(
     private val osName: String = System.getProperty("os.name").orEmpty(),
-    private val launcherProvider: () -> Path? = ::packagedLauncher,
-    private val configHomeProvider: () -> Path = ::xdgConfigHome,
+    private val launcherProvider: () -> Path? = { packagedLauncher() },
+    private val configHomeProvider: () -> Path = { xdgConfigHome() },
     private val windowsRunRegistry: WindowsRunRegistry = JnaWindowsRunRegistry(),
 ) {
     fun availabilityError(): String? = when {
