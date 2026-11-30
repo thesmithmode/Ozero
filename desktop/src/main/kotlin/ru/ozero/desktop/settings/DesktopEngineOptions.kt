@@ -25,10 +25,9 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
 
 /** TGWSS remains a visible but disabled desktop option until its runtime owns the routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
-    (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + DesktopEngineOption.OPERA.name).distinct()
+    (DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY + listOf(DesktopEngineOption.OPERA.name, DesktopEngineOption.URNETWORK.name)).distinct()
 
 val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
-    DesktopEngineOption.URNETWORK.name,
     DesktopEngineOption.GFVPN.name,
     DesktopEngineOption.TGWSS.name,
 )

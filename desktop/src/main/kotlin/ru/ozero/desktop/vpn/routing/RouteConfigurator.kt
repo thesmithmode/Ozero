@@ -16,7 +16,7 @@ data class RoutePlan(
     /** Routes public unicast networks through VPN while local/special networks use the host route. */
     val bypassLan: Boolean = false,
     val version: Int = CURRENT_VERSION,
-    /** True only for the external FPTN TUN provisioned by the Linux helper. */
+    /** True for an external TUN provisioned and owned by the Linux network helper. */
     val externalTunnel: Boolean = false,
     /** DNS servers configured on the tunnel link by the platform route provider. */
     val dnsServers: List<String> = emptyList(),
@@ -26,8 +26,8 @@ data class RoutePlan(
         require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
             "Interface name must be a non-empty literal"
         }
-        require(!externalTunnel || interfaceName == "ozero-fptn") {
-            "External tunnel routes are reserved for the verified FPTN interface"
+        require(!externalTunnel || interfaceName == "ozero-fptn" || interfaceName == "ozero-urnet") {
+            "External tunnel routes require a helper-owned Ozero interface"
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }

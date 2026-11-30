@@ -496,7 +496,7 @@ def validate_routes_request(value):
     external_tunnel = value.get("externalTunnel", False)
     if (
         type(external_tunnel) is not bool
-        or (external_tunnel and interface_name != "ozero-fptn")
+        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet"})
     ):
         raise HelperError("Route plan external tunnel is invalid")
 
@@ -596,6 +596,33 @@ def validate_fptn_tun_request(value):
     if value["interfaceName"] != "ozero-fptn":
         raise HelperError("The FPTN TUN interface name is invalid")
     return {"version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}
+
+
+def validate_urnetwork_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("URnetwork TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "urnetwork-tun":
+        raise HelperError("URnetwork TUN request version or mode is unsupported")
+    if value["interfaceName"] != "ozero-urnet":
+        raise HelperError("The URnetwork TUN interface name is invalid")
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("The URnetwork TUN MTU is invalid")
+    addresses = require_list(value["addresses"], 1, MAX_ADDRESSES, "The URnetwork TUN addresses are invalid")
+    canonical = []
+    for raw in addresses:
+        address = parse_address(raw).with_prefixlen
+        if address in canonical:
+            raise HelperError("The URnetwork TUN addresses contain duplicates")
+        canonical.append(address)
+    return {
+        "version": PLAN_VERSION,
+        "mode": "urnetwork-tun",
+        "interfaceName": "ozero-urnet",
+        "addresses": canonical,
+        "mtu": mtu,
+    }
 
 
 def parse_loopback_host(value):
@@ -1288,6 +1315,39 @@ def validate_fptn_tun_state(value, lease_id):
     }
 
 
+def validate_urnetwork_tun_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The URnetwork TUN lease state is invalid")
+    request = validate_urnetwork_tun_request({
+        "version": PLAN_VERSION,
+        "mode": "urnetwork-tun",
+        "interfaceName": value.get("interfaceName"),
+        "addresses": value.get("addresses"),
+        "mtu": value.get("mtu"),
+    })
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "urnetwork-tun"
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The URnetwork TUN lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "urnetwork-tun",
+        "phase": value["phase"],
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+    }
+
+
 def validate_hev_state(value, lease_id):
     fields = {
         "version",
@@ -1452,6 +1512,8 @@ def validate_state(value, lease_id):
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":
         return validate_fptn_tun_state(value, lease_id)
+    if value.get("mode") == "urnetwork-tun":
+        return validate_urnetwork_tun_state(value, lease_id)
     if value.get("mode") == "hev":
         return validate_hev_state(value, lease_id)
     if value.get("mode") == "warp":
@@ -1502,6 +1564,23 @@ def find_active_fptn_tun_lease(uid, interface_name):
             matches.append(state)
     if len(matches) != 1:
         raise HelperError("A provisioned Ozero FPTN TUN device is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_urnetwork_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "urnetwork-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero URnetwork TUN lease is required before routes can be installed")
     return matches[0]
 
 
@@ -1708,11 +1787,12 @@ def start_routes(lease_id, uid, plan):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
-    tunnel_state = (
-        find_active_fptn_tun_lease(uid, plan["interfaceName"])
-        if plan["externalTunnel"]
-        else find_active_hev_lease(uid, plan["interfaceName"])
-    )
+    if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
+        tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
+    elif plan["externalTunnel"]:
+        tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
+    else:
+        tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
     ensure_tun_interface(plan["interfaceName"], plan)
     validate_route_network_state(plan["interfaceName"])
     state = {
@@ -1777,6 +1857,47 @@ def start_fptn_tun(lease_id, uid, gid, request):
             state["phase"] = "stopping"
             write_state(state)
             raise HelperError("FPTN TUN setup failed; cleanup must be retried") from None
+        raise failure
+
+
+def start_urnetwork_tun(lease_id, uid, gid, request):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A URnetwork TUN lease with this ID already exists")
+    for active_id in lease_files():
+        if read_state(active_id) is not None:
+            raise HelperError("Another Ozero tunnel session is already active")
+    if os.path.lexists("/sys/class/net/ozero-urnet"):
+        raise HelperError("The URnetwork TUN interface is already in use")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "urnetwork-tun",
+        "phase": "starting",
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+    }
+    write_state(state, create=True)
+    try:
+        run_ip([
+            "tuntap", "add", "dev", request["interfaceName"], "mode", "tun",
+            "user", str(uid), "group", str(gid),
+        ])
+        run_ip(["link", "set", "dev", request["interfaceName"], "mtu", str(request["mtu"])])
+        for address in request["addresses"]:
+            run_ip(["address", "add", address, "dev", request["interfaceName"]])
+        run_ip(["link", "set", "dev", request["interfaceName"], "up"])
+        state["phase"] = "active"
+        write_state(state)
+    except HelperError as failure:
+        try:
+            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_state(lease_id)
+        except HelperError:
+            state["phase"] = "stopping"
+            write_state(state)
+            raise HelperError("URnetwork TUN setup failed; cleanup must be retried") from None
         raise failure
 
 
@@ -2728,7 +2849,7 @@ def stop_lease(lease_id, uid):
     if state["mode"] == "warp":
         cleanup_warp_state(state)
         return
-    if state["mode"] == "fptn-tun":
+    if state["mode"] in {"fptn-tun", "urnetwork-tun"}:
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
             if (
@@ -2737,7 +2858,7 @@ def stop_lease(lease_id, uid):
                 and dependent["uid"] == uid
                 and dependent["hevUuid"] == lease_id
             ):
-                raise HelperError("FPTN routes must be removed before its TUN device")
+                raise HelperError("Tunnel routes must be removed before its TUN device")
         state["phase"] = "stopping"
         write_state(state)
         run_ip(["tuntap", "del", "dev", state["interfaceName"], "mode", "tun"], allow_missing=True)
@@ -3021,10 +3142,10 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
 def main(arguments):
     try:
         if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|stop <lease-uuid>")
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
         operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "start-fptn-tun", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|stop <lease-uuid>")
+        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
         lease_id = validate_uuid(arguments[2])
         uid, gid = validate_caller_identity()
         validate_installation()
@@ -3040,6 +3161,11 @@ def main(arguments):
             validate_fptn_tun_request(request)
             with lease_lock():
                 start_fptn_tun(lease_id, uid, gid, request)
+            return 0
+        if operation == "start-urnetwork-tun":
+            request = validate_urnetwork_tun_request(request)
+            with lease_lock():
+                start_urnetwork_tun(lease_id, uid, gid, request)
             return 0
         if operation == "start-bydpi":
             if request["mode"] != "byedpi":

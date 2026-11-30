@@ -193,11 +193,11 @@ class UrnetworkDesktopSessionConfig private constructor(
 }
 
 /**
- * Combines payload validation with the currently integrated host capabilities. A valid payload
- * does not imply that URnetwork can connect: this checkout still has no desktop tunnel adapter.
+ * Combines optional payload validation with the packaged host tunnel capabilities.
  */
 object UrnetworkDesktopAvailability {
     enum class Code {
+        HOST_RUNTIME_READY,
         HOST_RUNTIME_MISSING,
         UNSUPPORTED_PLATFORM,
         INVALID_CONFIG,
@@ -212,7 +212,7 @@ object UrnetworkDesktopAvailability {
         val missingAuthenticationFields: List<String> = emptyList(),
         val missingRuntimeFields: List<String> = emptyList(),
     ) {
-        val available: Boolean = false
+        val available: Boolean = code == Code.HOST_RUNTIME_READY
     }
 
     /** Returns a redacted reason. It never echoes config contents, JWTs, or SDK bootstrap JSON. */
@@ -237,13 +237,18 @@ object UrnetworkDesktopAvailability {
             )
         }
 
-        val runtimeBlocker = "official URnetwork desktop daemon/SDK tunnel adapter"
+        if (configJson == null) {
+            return Diagnostic(
+                code = Code.HOST_RUNTIME_READY,
+                target = target,
+                message = "URnetwork can connect on $target after visible terms acceptance.",
+            )
+        }
         return when (val validation = UrnetworkDesktopSessionConfig.validate(configJson)) {
             is UrnetworkDesktopSessionConfig.Validation.Ready -> Diagnostic(
-                code = Code.HOST_RUNTIME_MISSING,
+                code = Code.HOST_RUNTIME_READY,
                 target = target,
-                message = "URnetwork config passed validation, but connection is unavailable on $target: $runtimeBlocker is not integrated.",
-                missingRuntimeFields = listOf(runtimeBlocker),
+                message = "URnetwork host runtime is available on $target.",
             )
             is UrnetworkDesktopSessionConfig.Validation.Rejected -> {
                 val parsed = validation.diagnostic

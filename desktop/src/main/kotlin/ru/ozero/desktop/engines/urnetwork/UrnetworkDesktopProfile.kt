@@ -1,7 +1,7 @@
 package ru.ozero.desktop.engines.urnetwork
 
 /**
- * Portable, non-secret URnetwork preferences for a future desktop SDK adapter.
+ * Portable, non-secret URnetwork preferences for the desktop SDK adapter.
  * Credentials are deliberately excluded from this model.
  */
 data class UrnetworkDesktopPreferences(
@@ -44,11 +44,10 @@ enum class UrnetworkDesktopProvideControl { AUTO, ALWAYS }
 
 enum class UrnetworkDesktopProvideNetwork { WIFI, ALL }
 
-enum class UrnetworkDesktopCapabilityState { PREFERENCES_ONLY }
+enum class UrnetworkDesktopCapabilityState { HOST_RUNTIME_AVAILABLE }
 
 /**
- * Desktop capability contract. This package currently models non-secret preferences only:
- * it has no profile importer and no reproducible host-native runtime/build stage.
+ * Desktop capability contract for the authenticated SDK host runtime.
  */
 data class UrnetworkDesktopCapability(
     val state: UrnetworkDesktopCapabilityState,
@@ -61,25 +60,25 @@ data class UrnetworkDesktopCapability(
         get() = false
 
     val runtimeBuildStageAvailable: Boolean
-        get() = false
+        get() = state == UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE
 
     val runtimeAvailable: Boolean
-        get() = false
+        get() = state == UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE && UrnetworkDesktopHostAdapter.isSupportedPlatform()
 
     val canConnect: Boolean
-        get() = false
+        get() = runtimeAvailable
 
     override fun toString(): String =
         "UrnetworkDesktopCapability(state=$state, preferencesModelAvailable=true, " +
-            "profileImportAvailable=false, runtimeBuildStageAvailable=false, " +
-            "runtimeAvailable=false, canConnect=false)"
+            "profileImportAvailable=false, runtimeBuildStageAvailable=$runtimeBuildStageAvailable, " +
+            "runtimeAvailable=$runtimeAvailable, canConnect=$canConnect)"
 
     companion object {
-        val PREFERENCES_ONLY = UrnetworkDesktopCapability(
-            state = UrnetworkDesktopCapabilityState.PREFERENCES_ONLY,
+        val HOST_RUNTIME = UrnetworkDesktopCapability(
+            state = UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE,
             reason = UrnetworkDesktopAvailability.diagnose(configJson = null).message,
         )
 
-        val UNSUPPORTED = PREFERENCES_ONLY
+        val UNSUPPORTED = HOST_RUNTIME
     }
 }

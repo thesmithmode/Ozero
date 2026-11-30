@@ -1,0 +1,154 @@
+package ru.ozero.desktop.engines.urnetwork
+
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+
+internal interface UrnetworkPacketBatchPort {
+    fun send(batch: ByteArray): Int
+    fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable
+}
+
+internal class UrnetworkPacketTunnelBridge(
+    private val tunnel: PacketTunnelDevice,
+    private val sdkPort: UrnetworkPacketBatchPort,
+    private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MILLIS,
+) : AutoCloseable {
+    private val running = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+    private var receiveSubscription: AutoCloseable? = null
+    private var senderThread: Thread? = null
+    private val failure = CompletableFuture<Throwable>()
+
+    init {
+        require(pollIntervalMillis in 1L..MAX_POLL_INTERVAL_MILLIS) { "Invalid packet bridge polling interval" }
+    }
+
+    fun start(): CompletableFuture<Throwable> {
+        check(running.compareAndSet(false, true)) { "URnetwork packet bridge is already running" }
+        try {
+            receiveSubscription = sdkPort.subscribe { batch ->
+                runCatching {
+                    UrnetworkPacketBatchCodec.decode(batch).forEach(tunnel::writePacket)
+                }.onFailure(::fail)
+            }
+            senderThread = Thread(::sendTunnelPackets, "ozero-urnetwork-packet-pump").apply {
+                isDaemon = true
+                start()
+            }
+            return failure
+        } catch (startFailure: Throwable) {
+            running.set(false)
+            runCatching { receiveSubscription?.close() }.onFailure(startFailure::addSuppressed)
+            receiveSubscription = null
+            runCatching { tunnel.close() }.onFailure(startFailure::addSuppressed)
+            throw startFailure
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        running.set(false)
+        var closeFailure: Throwable? = null
+        try {
+            receiveSubscription?.close()
+            receiveSubscription = null
+        } catch (error: Throwable) {
+            closeFailure = error
+        }
+        senderThread?.interrupt()
+        try {
+            senderThread?.join(SENDER_STOP_TIMEOUT_MILLIS)
+            if (senderThread?.isAlive == true) {
+                throw IllegalStateException("URnetwork packet sender did not stop")
+            }
+            senderThread = null
+        } catch (error: Throwable) {
+            if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
+        }
+        if (receiveSubscription == null && senderThread == null) {
+            try {
+                tunnel.close()
+            } catch (error: Throwable) {
+                if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
+            }
+        }
+        if (closeFailure != null) {
+            closed.set(false)
+            throw IllegalStateException("URnetwork packet bridge cleanup failed", closeFailure)
+        }
+    }
+
+    private fun sendTunnelPackets() {
+        while (running.get()) {
+            try {
+                val packet = tunnel.readPacket()
+                if (packet == null) {
+                    TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
+                } else {
+                    val accepted = sdkPort.send(UrnetworkPacketBatchCodec.encode(listOf(packet)))
+                    check(accepted == 1) { "URnetwork SDK did not accept the tunnel packet" }
+                }
+            } catch (interrupted: InterruptedException) {
+                if (running.get()) fail(interrupted)
+                Thread.currentThread().interrupt()
+                return
+            } catch (sendFailure: Throwable) {
+                fail(sendFailure)
+                return
+            }
+        }
+    }
+
+    private fun fail(error: Throwable) {
+        if (failure.complete(error)) running.set(false)
+    }
+
+    companion object {
+        private const val DEFAULT_POLL_INTERVAL_MILLIS = 2L
+        private const val MAX_POLL_INTERVAL_MILLIS = 100L
+        private const val SENDER_STOP_TIMEOUT_MILLIS = 2_000L
+    }
+}
+
+internal object UrnetworkPacketBatchCodec {
+    private const val LENGTH_PREFIX_BYTES = 2
+    private const val MAX_PACKET_BYTES = 65_535
+    private const val MAX_BATCH_BYTES = 4 * 1024 * 1024
+
+    fun encode(packets: List<ByteArray>): ByteArray {
+        require(packets.isNotEmpty()) { "URnetwork packet batch cannot be empty" }
+        val totalSize = packets.fold(0L) { total, packet ->
+            require(packet.isNotEmpty() && packet.size <= MAX_PACKET_BYTES) { "Invalid IP packet length" }
+            total + LENGTH_PREFIX_BYTES + packet.size
+        }
+        require(totalSize <= MAX_BATCH_BYTES) { "URnetwork packet batch is too large" }
+        val batch = ByteBuffer.allocate(totalSize.toInt()).order(ByteOrder.BIG_ENDIAN)
+        packets.forEach { packet ->
+            batch.putShort(packet.size.toShort())
+            batch.put(packet)
+        }
+        return batch.array()
+    }
+
+    fun decode(batch: ByteArray): List<ByteArray> {
+        require(batch.isNotEmpty() && batch.size <= MAX_BATCH_BYTES) { "Invalid URnetwork packet batch size" }
+        val packets = mutableListOf<ByteArray>()
+        var offset = 0
+        while (offset < batch.size) {
+            if (batch.size - offset < LENGTH_PREFIX_BYTES) throw IOException("Truncated URnetwork packet length")
+            val length = ((batch[offset].toInt() and 0xff) shl 8) or (batch[offset + 1].toInt() and 0xff)
+            offset += LENGTH_PREFIX_BYTES
+            if (length !in 1..MAX_PACKET_BYTES || batch.size - offset < length) {
+                throw IOException("Invalid URnetwork packet frame")
+            }
+            packets += batch.copyOfRange(offset, offset + length)
+            offset += length
+        }
+        return packets
+    }
+}

@@ -8,25 +8,24 @@ import org.junit.jupiter.api.Test
 
 class UrnetworkDesktopAvailabilityTest {
     @Test
-    fun `valid bootstrap is not treated as a ready desktop runtime`() {
+    fun `valid bootstrap is treated as a ready desktop runtime`() {
         val validation = UrnetworkDesktopSessionConfig.validate(VALID_CONFIG)
 
         assertTrue(validation is UrnetworkDesktopSessionConfig.Validation.Ready)
         val diagnostic = UrnetworkDesktopAvailability.diagnose(VALID_CONFIG, "Linux", "x86_64")
 
-        assertFalse(diagnostic.available)
-        assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_MISSING, diagnostic.code)
-        assertTrue(diagnostic.message.contains("not integrated"))
-        assertTrue(diagnostic.missingRuntimeFields.any { it.contains("tunnel adapter") })
+        assertTrue(diagnostic.available)
+        assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_READY, diagnostic.code)
+        assertTrue(diagnostic.message.contains("available"))
     }
 
     @Test
-    fun `valid bootstrap remains unavailable on both supported desktop targets`() {
+    fun `valid bootstrap is available on both supported desktop targets`() {
         listOf("Linux", "Windows 11").forEach { osName ->
             val diagnostic = UrnetworkDesktopAvailability.diagnose(VALID_CONFIG, osName, "amd64")
 
-            assertFalse(diagnostic.available, osName)
-            assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_MISSING, diagnostic.code, osName)
+            assertTrue(diagnostic.available, osName)
+            assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_READY, diagnostic.code, osName)
         }
     }
 
@@ -41,13 +40,11 @@ class UrnetworkDesktopAvailabilityTest {
     }
 
     @Test
-    fun `missing credentials preserve runtime blocker in fail closed diagnostic`() {
+    fun `missing payload uses the native auth bootstrap at connect time`() {
         val diagnostic = UrnetworkDesktopAvailability.diagnose(null, "Linux", "x86_64")
 
-        assertEquals(UrnetworkDesktopAvailability.Code.MISSING_AUTH_FIELDS, diagnostic.code)
-        assertEquals(listOf("clientJwt"), diagnostic.missingAuthenticationFields)
-        assertTrue(diagnostic.missingRuntimeFields.any { it.contains("tunnel adapter") })
-        assertFalse(diagnostic.available)
+        assertEquals(UrnetworkDesktopAvailability.Code.HOST_RUNTIME_READY, diagnostic.code)
+        assertTrue(diagnostic.available)
     }
 
     @Test
@@ -60,13 +57,14 @@ class UrnetworkDesktopAvailabilityTest {
     }
 
     @Test
-    fun `preferences capability cannot be used as runtime readiness`() {
-        val capability = UrnetworkDesktopCapability.PREFERENCES_ONLY
+    fun `desktop capability reports an integrated host runtime`() {
+        val capability = UrnetworkDesktopCapability.HOST_RUNTIME
 
         assertTrue(capability.preferencesModelAvailable)
         assertFalse(capability.profileImportAvailable)
-        assertFalse(capability.runtimeAvailable)
-        assertFalse(capability.canConnect)
+        assertTrue(capability.runtimeBuildStageAvailable)
+        assertTrue(capability.runtimeAvailable)
+        assertTrue(capability.canConnect)
     }
 
     @Test
