@@ -259,7 +259,7 @@ class SingboxDesktopConnection : AutoCloseable {
         scheduleConnect(profile, null)
     }
 
-    fun connectWithOutcome(profile: SingboxDesktopProfile): CompletableFuture<DesktopEngineStartOutcome> {
+    internal fun connectWithOutcome(profile: SingboxDesktopProfile): CompletableFuture<DesktopEngineStartOutcome> {
         val outcome = CompletableFuture<DesktopEngineStartOutcome>()
         scheduleConnect(profile, outcome)
         return outcome
