@@ -7,6 +7,14 @@ import org.junit.jupiter.api.Test
 
 class DesktopSubscriptionRefreshBatchTest {
     @Test
+    fun `sorts profiles by normalized name while keeping source order disabled`() {
+        val profiles = listOf(profile("z", name = "zeta"), profile("a", name = "ALPHA"), profile("b", name = "alpha"))
+
+        assertEquals(profiles, sortDesktopSubscriptionProfiles(profiles, byName = false))
+        assertEquals(listOf("a", "b", "z"), sortDesktopSubscriptionProfiles(profiles, byName = true).map { it.id })
+    }
+
+    @Test
     fun `refreshes every group in display order and retains previous data for failed refreshes`() = runBlocking {
         val second = group("second", order = 1, name = "Second", url = "https://second.example/sub")
             .copy(profiles = listOf(profile("previous-profile")))
@@ -49,5 +57,5 @@ class DesktopSubscriptionRefreshBatchTest {
         url: String = "https://$id.example/sub",
     ) = DesktopSubscriptionGroup(id = id, name = name, url = url, userOrder = order)
 
-    private fun profile(id: String) = DesktopSubscriptionProfile(id = id, name = id, profileJson = "{}")
+    private fun profile(id: String, name: String = id) = DesktopSubscriptionProfile(id = id, name = name, profileJson = "{}")
 }

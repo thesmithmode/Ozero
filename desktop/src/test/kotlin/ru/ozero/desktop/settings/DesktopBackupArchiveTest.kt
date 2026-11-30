@@ -217,7 +217,10 @@ class DesktopBackupArchiveTest {
     fun `write and read use a private encrypted archive`() {
         val target = directory.resolve("backup.ozbk")
         val password = "correct horse battery staple".toCharArray()
-        val data = DesktopBackupData(DesktopUserPreferences(languageTag = "en"), listOf(warpSlot()))
+        val data = DesktopBackupData(
+            DesktopUserPreferences(languageTag = "en", singboxSortByName = true),
+            listOf(warpSlot()),
+        )
 
         DesktopBackupArchive.write(target, data, password)
         val restored = DesktopBackupArchive.read(target, password)

@@ -19,3 +19,12 @@ internal suspend fun refreshDesktopSubscriptionBatch(
         )
     }
 }
+
+internal fun sortDesktopSubscriptionProfiles(
+    profiles: List<DesktopSubscriptionProfile>,
+    byName: Boolean,
+): List<DesktopSubscriptionProfile> = if (byName) {
+    profiles.sortedWith(compareBy<DesktopSubscriptionProfile> { it.name.lowercase() }.thenBy { it.id })
+} else {
+    profiles
+}
