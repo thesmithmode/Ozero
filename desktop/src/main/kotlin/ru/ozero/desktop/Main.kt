@@ -105,6 +105,9 @@ import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
+import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
@@ -212,6 +215,14 @@ private fun OzeroDesktopApp(
     var masqueBusy by remember { mutableStateOf(false) }
     var masqueError by remember {
         mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
+    }
+    val masterDnsConfigStore = remember { DesktopMasterDnsConfigStore() }
+    val loadedMasterDnsConfig = remember(masterDnsConfigStore) { runCatching { masterDnsConfigStore.load() } }
+    var masterDnsConfig by remember(masterDnsConfigStore) {
+        mutableStateOf(loadedMasterDnsConfig.getOrDefault(DesktopMasterDnsConfig()))
+    }
+    var masterDnsError by remember {
+        mutableStateOf(if (loadedMasterDnsConfig.isFailure) "Не удалось загрузить конфигурацию MasterDNS." else null)
     }
     val savedWarpProfileId = userPreferences.selectedServerId
         ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
@@ -475,6 +486,8 @@ private fun OzeroDesktopApp(
                     singboxProfileJson = profile?.sourceJson,
                     masqueProfileJson = masqueSettings.profile?.exportJson(),
                     masqueTransport = masqueSettings.transport.name,
+                    masterDnsConfigToml = masterDnsConfig.configToml,
+                    masterDnsResolvers = masterDnsConfig.resolvers,
                 )
                 desktopBackupBusy = true
                 desktopBackupMessage = null
@@ -508,6 +521,7 @@ private fun OzeroDesktopApp(
                 if (password != null) {
                     val originalProfiles = warpProfiles
                     val originalMasqueSettings = masqueSettings
+                    val originalMasterDnsConfig = masterDnsConfig
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -518,6 +532,10 @@ private fun OzeroDesktopApp(
                             val restoredMasqueSettings = DesktopMasqueSettings(
                                 profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
                                 transport = MasqueTransport.valueOf(backup.masqueTransport),
+                            )
+                            val restoredMasterDnsConfig = DesktopMasterDnsConfig(
+                                backup.masterDnsConfigToml,
+                                backup.masterDnsResolvers,
                             )
                             val selectedId = backup.preferences.selectedServerId
                                 ?.takeIf {
@@ -542,21 +560,29 @@ private fun OzeroDesktopApp(
                             try {
                                 warpProfileStore.save(backup.warpProfiles)
                                 masqueProfileStore.save(restoredMasqueSettings)
+                                masterDnsConfigStore.save(restoredMasterDnsConfig)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
                                 runCatching { warpProfileStore.save(originalProfiles) }
                                 runCatching { masqueProfileStore.save(originalMasqueSettings) }
+                                runCatching { masterDnsConfigStore.save(originalMasterDnsConfig) }
                                 throw failure
                             }
-                            Triple(backup, preferences, restoredSingboxProfile to restoredMasqueSettings)
+                            Triple(
+                                backup,
+                                preferences,
+                                Triple(restoredSingboxProfile, restoredMasqueSettings, restoredMasterDnsConfig),
+                            )
                         }
                         Arrays.fill(password, '\u0000')
                         withContext(Dispatchers.Main) {
                             restored.onSuccess { (backup, preferences, restoredProfiles) ->
-                                val (restoredSingboxProfile, restoredMasqueSettings) = restoredProfiles
+                                val (restoredSingboxProfile, restoredMasqueSettings, restoredMasterDnsConfig) = restoredProfiles
                                 warpProfiles = backup.warpProfiles
                                 masqueSettings = restoredMasqueSettings
                                 masqueError = null
+                                masterDnsConfig = restoredMasterDnsConfig
+                                masterDnsError = null
                                 userPreferences = preferences
                                 appMode = DesktopAppMode.valueOf(backup.appMode)
                                 saveDesktopAppMode(appMode)
@@ -755,6 +781,26 @@ private fun OzeroDesktopApp(
             .onSuccess { userPreferences = updated; masqueError = null }
             .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
     }
+    val saveMasterDnsConfig: (String, List<String>) -> Unit = { toml, resolvers ->
+        runCatching {
+            DesktopMasterDnsConfig(toml, resolvers).also(masterDnsConfigStore::save)
+        }
+            .onSuccess { masterDnsConfig = it; masterDnsError = null }
+            .onFailure { masterDnsError = "Не удалось сохранить конфигурацию MasterDNS." }
+    }
+    val setMasterDnsAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.MASTERDNS.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.MASTERDNS.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess { userPreferences = updated; masterDnsError = null }
+            .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
+    }
 
     OzeroDesktopTheme {
         Surface(
@@ -813,6 +859,8 @@ private fun OzeroDesktopApp(
                             engineAutoPriority = userPreferences.engineAutoPriority,
                             operaConfigured = userPreferences.operaServerAddress != null,
                             masqueConfigured = masqueSettings.profile != null,
+                            masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
+                                masterDnsConfig.resolvers.isNotEmpty(),
                             selectedEngineAvailable = when (userPreferences.manualEngineId) {
                                 null -> userPreferences.engineAutoPriority.any { candidate ->
                                     when (candidate) {
@@ -821,6 +869,8 @@ private fun OzeroDesktopApp(
                                         DesktopEngineOption.SINGBOX.name -> profile != null
                                         DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                         DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                        DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                            masterDnsConfig.resolvers.isNotEmpty()
                                         else -> false
                                     }
                                 }
@@ -829,6 +879,8 @@ private fun OzeroDesktopApp(
                                 DesktopEngineOption.SINGBOX.name -> profile != null
                                 DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                 DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                    masterDnsConfig.resolvers.isNotEmpty()
                                 else -> false
                             },
                             onManualEngineSelect = { engineId ->
@@ -897,6 +949,8 @@ private fun OzeroDesktopApp(
                                             DesktopEngineOption.SINGBOX.name -> profile != null
                                             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
                                             DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+                                            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                                                masterDnsConfig.resolvers.isNotEmpty()
                                             else -> false
                                         }
                                     }
@@ -1002,6 +1056,40 @@ private fun OzeroDesktopApp(
                                             }
                                         } else {
                                             masqueError = "Сначала отключите другой VPN-сеанс."
+                                        }
+                                    }
+                                    DesktopEngineOption.MASTERDNS.name -> {
+                                        if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+                                            selectedTab = DesktopTab.Settings
+                                            settingsDestination = SettingsDestination.MasterDns
+                                            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
+                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !connectionSnapshot.operationPending &&
+                                            byeDpiState == DesktopVpnController.State.STOPPED &&
+                                            !byeDpiOperationPending &&
+                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+                                            !warpConnectionSnapshot.operationPending &&
+                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                            !proxyConnectionSnapshot.operationPending
+                                        ) {
+                                            val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                                            val config = org.json.JSONObject()
+                                                .put("configToml", masterDnsConfig.configToml)
+                                                .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                                                .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                                                .toString()
+                                            runCatching {
+                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+                                            }.onSuccess { engine ->
+                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                                    masterDnsError = "MasterDNS не удалось запустить сейчас."
+                                                }
+                                            }.onFailure {
+                                                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
+                                            }
+                                        } else {
+                                            masterDnsError = "Сначала отключите другой VPN-сеанс."
                                         }
                                     }
                                     else -> profileError = "Для этого движка на ПК ещё не подключён runtime."
@@ -1174,6 +1262,16 @@ private fun OzeroDesktopApp(
                                 onTransport = saveMasqueTransport,
                                 onAutoEnabled = setMasqueAutoEnabled,
                             )
+                        } else if (settingsDestination == SettingsDestination.MasterDns) {
+                            DesktopMasterDnsSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                configToml = masterDnsConfig.configToml,
+                                resolvers = masterDnsConfig.resolvers,
+                                autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
+                                error = masterDnsError,
+                                onSave = saveMasterDnsConfig,
+                                onAutoEnabled = setMasterDnsAutoEnabled,
+                            )
                         } else if (settingsDestination == SettingsDestination.Logs) {
                             DesktopLogsScreen(
                                 modifier = Modifier.weight(1f),
@@ -1332,6 +1430,7 @@ private fun HomePage(
     selectedEngineAvailable: Boolean,
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
     onConnectWarp: () -> Unit,
     onDisconnectWarp: () -> Unit,
@@ -1402,6 +1501,7 @@ private fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1451,6 +1551,7 @@ private fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
                 )
             }
@@ -1628,6 +1729,7 @@ private fun HomeConnectionControls(
     engineAutoPriority: List<String>,
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
 ) {
     Column(
@@ -1645,6 +1747,7 @@ private fun HomeConnectionControls(
                     DesktopEngineOption.BYEDPI.name,
                     DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
                     DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
+                    DesktopEngineOption.MASTERDNS.name.takeIf { masterDnsConfigured },
                 ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
@@ -1849,6 +1952,13 @@ private const val GFVPN_ENGINE_ID = "gfvpn"
 private const val WARP_ENGINE_ID = "warp"
 private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
 private const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
+
+private fun masterDnsResolverHost(value: String): String =
+    if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {
+        value.substringBefore(':')
+    } else {
+        value
+    }
 
 private fun SingboxDesktopProfile.desktopSelectionId(): String {
     val safeMetadata = buildString {
