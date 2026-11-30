@@ -1068,6 +1068,7 @@ private fun OzeroDesktopApp(
                                 preferencesError = profileSaveError,
                                 connectionSnapshot = connectionSnapshot,
                                 subscriptions = subscriptionGroups,
+                                subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
                                 refreshingSubscriptionId = refreshingSubscriptionId,
                                 subscriptionError = subscriptionError,
                                 anotherSessionActive = warpConnectionSnapshot.operationPending ||
