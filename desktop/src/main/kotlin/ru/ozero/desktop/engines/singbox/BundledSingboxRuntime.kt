@@ -180,6 +180,14 @@ class SingboxDesktopProfile private constructor(
             } catch (failure: CharacterCodingException) {
                 throw IllegalArgumentException("The sing-box JSON profile must use UTF-8.", failure)
             }
+            return parse(json)
+        }
+
+        fun parse(json: String): SingboxDesktopProfile {
+            require(json.isNotBlank()) { "The sing-box JSON profile is empty." }
+            require(json.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
+                "The sing-box JSON profile is too large."
+            }
             val inspected = SingboxDesktopConfigInspector.inspect(json)
             require(inspected.socksHost == "127.0.0.1") {
                 "The sing-box profile must listen on 127.0.0.1."
