@@ -22,5 +22,8 @@ class DesktopProxyEngineFactoryTest {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopProxyEngineFactory.create("tgwss")
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyEngineFactory.create("gfvpn")
+        }
     }
 }
