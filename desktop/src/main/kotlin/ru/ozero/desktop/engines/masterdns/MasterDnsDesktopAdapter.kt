@@ -121,7 +121,7 @@ class MasterDnsDesktopAdapter(
                 resolversFile,
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
-            process = ProcessBuilder(
+            val builder = ProcessBuilder(
                 executable.toAbsolutePath().toString(),
                 "-config", configFile.toAbsolutePath().toString(),
                 "-resolvers", resolversFile.toAbsolutePath().toString(),
@@ -129,7 +129,10 @@ class MasterDnsDesktopAdapter(
                 .directory(dir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile())
-                .start()
+            val environment = builder.environment()
+            val proxyVariables = environment.keys.filter { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
+            for (name in proxyVariables) environment.remove(name)
+            process = builder.start()
         } catch (e: Exception) {
             cleanupFiles()
             return fail("Cannot start MasterDNS subprocess: ${e.message}")
@@ -232,6 +235,9 @@ class MasterDnsDesktopAdapter(
 
     private companion object {
         val PORT_RANGE = 1..65535
+        val PROXY_ENVIRONMENT = setOf(
+            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY", "SOCKS_PROXY",
+        )
         val OVERRIDDEN_KEYS = setOf(
             "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
             "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
