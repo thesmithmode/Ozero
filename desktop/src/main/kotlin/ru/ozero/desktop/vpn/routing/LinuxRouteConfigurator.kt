@@ -84,6 +84,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
     }
 
     private class NetHelperRunner {
+        @Volatile
+        private var unfinishedProcess: Process? = null
+
         fun start(leaseId: String, jsonPlan: String) {
             run(listOf("start", leaseId), jsonPlan)
         }
@@ -93,6 +96,12 @@ class LinuxRouteConfigurator : RouteConfigurator {
         }
 
         fun stop(leaseId: String) {
+            unfinishedProcess?.let { process ->
+                if (!terminateLinuxHelperProcess(process)) {
+                    throw RouteConfigurationException("Linux network helper did not stop; route cleanup must be retried")
+                }
+                unfinishedProcess = null
+            }
             run(listOf("stop", leaseId), null)
         }
 
@@ -122,16 +131,15 @@ class LinuxRouteConfigurator : RouteConfigurator {
                     process.outputStream.close()
                 }
                 if (!process.waitFor(COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS)) {
-                    process.destroy()
-                    if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+                    if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
                     throw RouteConfigurationException("Linux network helper timed out")
                 }
             } catch (failure: InterruptedException) {
-                process.destroyForcibly()
+                if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
                 Thread.currentThread().interrupt()
                 throw RouteConfigurationException("Linux network helper was interrupted", failure)
             } catch (failure: IOException) {
-                process.destroyForcibly()
+                if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
                 throw RouteConfigurationException("Could not send the route plan to the Linux network helper", failure)
             }
 
@@ -169,6 +177,19 @@ class LinuxRouteConfigurator : RouteConfigurator {
         const val REQUIRED_FWMARK = 438
         const val FPTN_INTERFACE_NAME = "ozero-fptn"
     }
+}
+
+internal fun terminateLinuxHelperProcess(
+    process: Process,
+    gracefulWaitMillis: Long = 2_000,
+    forcedWaitMillis: Long = 2_000,
+): Boolean {
+    require(gracefulWaitMillis >= 0 && forcedWaitMillis >= 0)
+    if (!process.isAlive) return true
+    process.destroy()
+    if (process.waitFor(gracefulWaitMillis, TimeUnit.MILLISECONDS)) return true
+    process.destroyForcibly()
+    return process.waitFor(forcedWaitMillis, TimeUnit.MILLISECONDS)
 }
 
 internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoCloseable {
