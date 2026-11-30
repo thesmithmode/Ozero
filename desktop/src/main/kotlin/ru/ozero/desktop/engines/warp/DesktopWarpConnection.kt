@@ -3,12 +3,36 @@ package ru.ozero.desktop.engines.warp
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
 class DesktopWarpConnection : AutoCloseable {
+    /** Immutable outcome for the initial connect attempt; later runtime failures stay in [Snapshot]. */
+    sealed interface StartupAttemptResult {
+        data object Active : StartupAttemptResult
+        data object FailedCleanupComplete : StartupAttemptResult
+        data object FailedCleanupLeasePending : StartupAttemptResult
+        data object NotStarted : StartupAttemptResult
+    }
+
+    internal sealed interface StartupOutcome {
+        data class Started(
+            val session: AutoCloseable,
+            val interfaceName: String? = null,
+            val peerHandshakeConfirmed: Boolean = false,
+            val onExit: CompletionStage<Int>? = null,
+        ) : StartupOutcome
+
+        data class Failed(
+            val failure: Throwable,
+            val pendingCleanup: AutoCloseable? = null,
+        ) : StartupOutcome
+    }
+
     enum class State {
         STOPPED,
         STARTING,
@@ -58,6 +82,10 @@ class DesktopWarpConnection : AutoCloseable {
     private var closed = false
     private var generation = 0L
 
+    /** Test seam for exercising async startup outcomes without platform VPN privileges. */
+    @Volatile
+    internal var startupOutcomeProvider: (DesktopWarpProfile) -> StartupOutcome = ::startPlatformSession
+
     fun snapshot(): Snapshot = Snapshot(
         state = state,
         operationPending = operation != null,
@@ -68,9 +96,12 @@ class DesktopWarpConnection : AutoCloseable {
         sentBytes = trafficSample?.sentBytes,
     )
 
-    fun connect(profile: DesktopWarpProfile, profileName: String) {
+    fun connect(profile: DesktopWarpProfile, profileName: String): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
-            if (closed || operation != null || state != State.STOPPED || session != null) return
+            if (closed || operation != null || state != State.STOPPED || session != null) {
+                return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
+            }
+            val startupResult = CompletableFuture<StartupAttemptResult>()
             operation = Operation.CONNECT
             state = State.STARTING
             errorMessage = null
@@ -78,56 +109,91 @@ class DesktopWarpConnection : AutoCloseable {
             activeProfileName = profileName
             val sessionGeneration = ++generation
             executor.execute {
-                var linuxProvider: LinuxWarpSessionProvider? = null
-                var windowsProvider: WindowsAmneziaWarpSessionProvider? = null
                 try {
-                    val linux = currentPlatform() == HostPlatform.LINUX
-                    val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux)
-                    val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
-                    val active = when (currentPlatform()) {
-                        HostPlatform.LINUX -> LinuxWarpSessionProvider().also {
-                            linuxProvider = it
-                        }.start(
-                            configIni = runtimeProfile,
-                            routePlan = resolved.routePlan,
-                            dnsServers = resolved.config.dnsServers,
-                        )
-                        HostPlatform.WINDOWS -> WindowsAmneziaWarpSessionProvider().also {
-                            windowsProvider = it
-                        }.start(configIni = runtimeProfile, routePlan = resolved.routePlan)
-                        HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
-                            "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
-                        )
-                    }
-                    synchronized(lock) {
-                        session = active
-                        state = State.ACTIVE_UNVERIFIED
-                        if (active is LinuxWarpSessionProvider.LinuxWarpSession) {
-                            peerHandshakeConfirmed = true
-                            active.onExit.whenComplete { exitCode, failure ->
-                                onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                    when (val outcome = startupOutcomeProvider(profile)) {
+                        is StartupOutcome.Started -> {
+                            synchronized(lock) {
+                                session = outcome.session
+                                state = State.ACTIVE_UNVERIFIED
+                                peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
+                                outcome.onExit?.whenComplete { exitCode, failure ->
+                                    onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                                }
+                                outcome.interfaceName?.let(::startTrafficSampling)
+                                startupResult.complete(StartupAttemptResult.Active)
                             }
-                            startTrafficSampling(resolved.interfaceName)
+                        }
+                        is StartupOutcome.Failed -> {
+                            synchronized(lock) {
+                                peerHandshakeConfirmed = false
+                                if (outcome.pendingCleanup != null) {
+                                    session = outcome.pendingCleanup
+                                    errorMessage = safeStopError()
+                                } else {
+                                    activeProfileName = null
+                                    errorMessage = safeError(outcome.failure)
+                                }
+                                state = State.FAILED
+                                startupResult.complete(
+                                    if (outcome.pendingCleanup == null) {
+                                        StartupAttemptResult.FailedCleanupComplete
+                                    } else {
+                                        StartupAttemptResult.FailedCleanupLeasePending
+                                    },
+                                )
+                            }
                         }
                     }
                 } catch (failure: Throwable) {
                     synchronized(lock) {
                         peerHandshakeConfirmed = false
-                        val pendingCleanup = linuxProvider?.takePendingCleanupSession()
-                            ?: windowsProvider?.takePendingCleanupSession()
-                        if (pendingCleanup != null) {
-                            session = pendingCleanup
-                            errorMessage = safeStopError()
-                        } else {
-                            activeProfileName = null
-                            errorMessage = safeError(failure)
-                        }
+                        activeProfileName = null
+                        errorMessage = safeError(failure)
                         state = State.FAILED
+                        startupResult.complete(StartupAttemptResult.FailedCleanupComplete)
                     }
                 } finally {
                     operation = null
                 }
             }
+            return startupResult
+        }
+    }
+
+    private fun startPlatformSession(profile: DesktopWarpProfile): StartupOutcome {
+        var linuxProvider: LinuxWarpSessionProvider? = null
+        var windowsProvider: WindowsAmneziaWarpSessionProvider? = null
+        return try {
+            val linux = currentPlatform() == HostPlatform.LINUX
+            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux)
+            val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
+            val active = when (currentPlatform()) {
+                HostPlatform.LINUX -> LinuxWarpSessionProvider().also {
+                    linuxProvider = it
+                }.start(
+                    configIni = runtimeProfile,
+                    routePlan = resolved.routePlan,
+                    dnsServers = resolved.config.dnsServers,
+                )
+                HostPlatform.WINDOWS -> WindowsAmneziaWarpSessionProvider().also {
+                    windowsProvider = it
+                }.start(configIni = runtimeProfile, routePlan = resolved.routePlan)
+                HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
+                    "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
+                )
+            }
+            StartupOutcome.Started(
+                session = active,
+                interfaceName = resolved.interfaceName.takeIf { active is LinuxWarpSessionProvider.LinuxWarpSession },
+                peerHandshakeConfirmed = active is LinuxWarpSessionProvider.LinuxWarpSession,
+                onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
+            )
+        } catch (failure: Throwable) {
+            StartupOutcome.Failed(
+                failure = failure,
+                pendingCleanup = linuxProvider?.takePendingCleanupSession()
+                    ?: windowsProvider?.takePendingCleanupSession(),
+            )
         }
     }
 
