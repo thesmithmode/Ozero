@@ -115,6 +115,7 @@ import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -1015,15 +1016,23 @@ private fun OzeroDesktopApp(
                                 masterDnsConfigStore.save(restoredMasterDnsConfig)
                                 preferencesStore.save(preferences)
                             } catch (failure: Exception) {
-                                runCatching { warpProfileStore.save(originalProfiles) }
-                                runCatching { subscriptionStore.save(originalSubscriptionGroups) }
-                                runCatching { masqueProfileStore.save(originalMasqueSettings) }
-                                runCatching {
+                                val rollbackFailures = mutableListOf<Throwable>()
+                                fun rollback(action: () -> Unit) {
+                                    runCatching(action).onFailure(rollbackFailures::add)
+                                }
+                                rollback { warpProfileStore.save(originalProfiles) }
+                                rollback { subscriptionStore.save(originalSubscriptionGroups) }
+                                rollback { masqueProfileStore.save(originalMasqueSettings) }
+                                rollback {
                                     if (originalFptnToken == null) fptnTokenStore.clear()
                                     else fptnTokenStore.save(originalFptnToken)
                                 }
-                                runCatching { masterDnsConfigStore.save(originalMasterDnsConfig) }
-                                runCatching { preferencesStore.save(originalUserPreferences) }
+                                rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
+                                rollback { preferencesStore.save(originalUserPreferences) }
+                                if (rollbackFailures.isNotEmpty()) {
+                                    rollbackFailures.forEach(failure::addSuppressed)
+                                    throw DesktopBackupRollbackException(failure, rollbackFailures.size)
+                                }
                                 throw failure
                             }
                             Triple(
@@ -1073,8 +1082,12 @@ private fun OzeroDesktopApp(
                                     ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
                                     ?: backup.warpProfiles.firstOrNull()?.id
                                 desktopBackupMessage = "Резервная копия восстановлена."
-                            }.onFailure {
-                                desktopBackupMessage = "Не удалось восстановить копию. Проверьте файл и пароль."
+                            }.onFailure { failure ->
+                                desktopBackupMessage = if (failure is DesktopBackupRollbackException) {
+                                    "Импорт прерван, и откат настроек тоже не завершён. Перезапустите приложение и проверьте сохранённые настройки."
+                                } else {
+                                    "Не удалось восстановить копию. Проверьте файл и пароль."
+                                }
                             }
                             desktopBackupBusy = false
                         }

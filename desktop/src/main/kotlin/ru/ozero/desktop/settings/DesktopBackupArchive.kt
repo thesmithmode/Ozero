@@ -51,6 +51,11 @@ internal data class DesktopBackupData(
             "subscriptionGroups=${subscriptionGroups.size})"
 }
 
+internal class DesktopBackupRollbackException(
+    cause: Throwable,
+    val rollbackFailureCount: Int,
+) : IllegalStateException("Desktop backup restore failed and rollback was incomplete", cause)
+
 /** Password-encrypted export for desktop preferences and WARP profiles. */
 internal object DesktopBackupArchive {
     private val MAGIC = byteArrayOf('O'.code.toByte(), 'Z'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte())
