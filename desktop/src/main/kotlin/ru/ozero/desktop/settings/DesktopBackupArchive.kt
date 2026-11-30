@@ -39,11 +39,14 @@ internal data class DesktopBackupData(
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
     val fptnToken: String? = null,
+    val masterDnsConfigToml: String = "",
+    val masterDnsResolvers: List<String> = emptyList(),
 ) {
     override fun toString(): String =
         "DesktopBackupData(appMode=$appMode, warpProfiles=${warpProfiles.size}, " +
             "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
-            "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null})"
+            "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null}, " +
+            "hasMasterDnsConfig=${masterDnsConfigToml.isNotEmpty()})"
 }
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
@@ -168,6 +171,7 @@ internal object DesktopBackupArchive {
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
+        val masterDnsConfig = DesktopMasterDnsConfig(data.masterDnsConfigToml, data.masterDnsResolvers)
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
@@ -193,6 +197,9 @@ internal object DesktopBackupArchive {
             MasqueProfile.parse(json)
             JSONObject().put("profileJson", json).put("transport", MasqueTransport.valueOf(data.masqueTransport).name)
         } ?: JSONObject.NULL
+        val masterDns = JSONObject()
+            .put("configToml", masterDnsConfig.configToml)
+            .put("resolvers", JSONArray(masterDnsConfig.resolvers))
         return JSONObject()
             .put("version", FORMAT_VERSION)
             .put("appMode", data.appMode)
@@ -201,6 +208,7 @@ internal object DesktopBackupArchive {
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
             .put("masqueProfile", masque)
             .put("fptnToken", data.fptnToken ?: JSONObject.NULL)
+            .put("masterDns", masterDns)
             .toString()
             .toByteArray(Charsets.UTF_8)
     }
@@ -212,13 +220,19 @@ internal object DesktopBackupArchive {
             throw IOException("Backup data is invalid")
         }
         val version = root.optInt("version", -1)
+        val rootFields = root.keys().asSequence().toSet()
         val expectedRootFields = when (version) {
             LEGACY_FORMAT_VERSION -> LEGACY_ROOT_FIELDS
             MASQUE_FORMAT_VERSION -> MASQUE_ROOT_FIELDS
+            EXTENDED_FORMAT_VERSION -> when (rootFields) {
+                FPTN_ROOT_FIELDS -> FPTN_ROOT_FIELDS
+                MASTER_DNS_ROOT_FIELDS -> MASTER_DNS_ROOT_FIELDS
+                else -> emptySet()
+            }
             FORMAT_VERSION -> ROOT_FIELDS
             else -> emptySet()
         }
-        if (root.keys().asSequence().toSet() != expectedRootFields || root.opt("version") !is Number ||
+        if (rootFields != expectedRootFields || root.opt("version") !is Number ||
             root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES
         ) {
             throw IOException("Backup data format is not supported")
@@ -317,13 +331,32 @@ internal object DesktopBackupArchive {
                 else -> throw IOException("Backup MASQUE profile is invalid")
             }
         }
-        val fptnToken = if (version < FORMAT_VERSION) {
-            null
-        } else {
+        val fptnToken = if (root.has("fptnToken")) {
             when (val value = root.opt("fptnToken")) {
                 JSONObject.NULL -> null
                 is String -> validateFptnToken(value)
                 else -> throw IOException("Backup FPTN token is invalid")
+            }
+        } else {
+            null
+        }
+        val masterDns = if (!root.has("masterDns")) {
+            DesktopMasterDnsConfig()
+        } else {
+            val value = root.optJSONObject("masterDns") ?: throw IOException("Backup MasterDNS config is invalid")
+            if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
+                value.opt("configToml") !is String || value.opt("resolvers") !is JSONArray
+            ) throw IOException("Backup MasterDNS config is invalid")
+            val resolversJson = value.getJSONArray("resolvers")
+            val resolvers = (0 until resolversJson.length()).map { index ->
+                val resolver = resolversJson.opt(index)
+                if (resolver !is String) throw IOException("Backup MasterDNS resolver is invalid")
+                resolver
+            }
+            try {
+                DesktopMasterDnsConfig(value.getString("configToml"), resolvers)
+            } catch (_: IllegalArgumentException) {
+                throw IOException("Backup MasterDNS config is invalid")
             }
         }
         return DesktopBackupData(
@@ -334,6 +367,8 @@ internal object DesktopBackupArchive {
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
             fptnToken = fptnToken,
+            masterDnsConfigToml = masterDns.configToml,
+            masterDnsResolvers = masterDns.resolvers,
         )
     }
 
@@ -375,8 +410,10 @@ internal object DesktopBackupArchive {
 
     private const val LEGACY_FORMAT_VERSION = 1
     private const val MASQUE_FORMAT_VERSION = 2
-    private const val FORMAT_VERSION = 3
-    private val SUPPORTED_FORMAT_VERSIONS = setOf(LEGACY_FORMAT_VERSION, MASQUE_FORMAT_VERSION, FORMAT_VERSION)
+    private const val EXTENDED_FORMAT_VERSION = 3
+    private const val FORMAT_VERSION = 4
+    private val SUPPORTED_FORMAT_VERSIONS =
+        setOf(LEGACY_FORMAT_VERSION, MASQUE_FORMAT_VERSION, EXTENDED_FORMAT_VERSION, FORMAT_VERSION)
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -395,8 +432,11 @@ internal object DesktopBackupArchive {
     private const val MAX_ARCHIVE_BYTES = 6_300_128
     private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
     private val MASQUE_ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
-    private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + "fptnToken"
+    private val FPTN_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "fptnToken"
+    private val MASTER_DNS_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "masterDns"
+    private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + setOf("fptnToken", "masterDns")
     private val MASQUE_FIELDS = setOf("profileJson", "transport")
+    private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
