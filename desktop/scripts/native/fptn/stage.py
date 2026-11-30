@@ -453,7 +453,7 @@ def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path
             )[:8]
         if not candidates and name == "libtuntap":
             readme = root / "README.md"
-            if not readme.is_file() or "All the code are licensed under the ISC License." not in readme.read_text(encoding="utf-8"):
+            if not readme.is_file() or "All the code is licensed under the ISC License." not in readme.read_text(encoding="utf-8"):
                 raise RuntimeError("Pinned libtuntap README no longer declares the ISC License")
             candidates = [readme]
         if not candidates:
