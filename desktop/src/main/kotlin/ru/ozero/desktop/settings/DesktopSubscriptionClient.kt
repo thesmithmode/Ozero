@@ -78,7 +78,6 @@ class DesktopSubscriptionClient(
         }
         val profiles = beans.asSequence()
             .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-            .take(MAX_PROFILES_PER_GROUP)
             .map { bean ->
                 val canonical = ConfigBuilder.canonicalBean(bean)
                 val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
@@ -106,6 +105,7 @@ class DesktopSubscriptionClient(
                 )
             }
             .distinctBy(DesktopSubscriptionProfile::id)
+            .take(MAX_PROFILES_PER_GROUP)
             .toList()
         if (profiles.isEmpty()) {
             throw DesktopSubscriptionRefreshException(
