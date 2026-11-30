@@ -67,6 +67,40 @@ class DesktopSubscriptionRefreshBatchTest {
     }
 
     @Test
+    fun `retries failed long-interval updates after fifteen minutes`() {
+        val now = 2_000_000_000L
+        val interval = 12L * 60 * 60 * 1_000
+        val failedAttempt = group("long-interval", order = 0).copy(
+            autoUpdateDelayMinutes = 12 * 60,
+            lastUpdated = now - interval,
+            lastAttemptAt = now - 14 * 60_000L,
+            lastRefreshErrorCode = "timeout",
+        )
+
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(listOf(failedAttempt), now))
+        assertEquals(
+            listOf("long-interval"),
+            dueDesktopSubscriptions(listOf(failedAttempt.copy(lastAttemptAt = now - 15 * 60_000L)), now)
+                .map(DesktopSubscriptionGroup::id),
+        )
+    }
+
+    @Test
+    fun `treats a clock rollback as elapsed like Android subscription refresh`() {
+        val now = 2_000_000_000L
+        val attemptedInFuture = group("clock-rollback", order = 0).copy(
+            autoUpdateDelayMinutes = 12 * 60,
+            lastUpdated = now + 1,
+            lastAttemptAt = now + 1,
+        )
+
+        assertEquals(
+            listOf("clock-rollback"),
+            dueDesktopSubscriptions(listOf(attemptedInFuture), now).map(DesktopSubscriptionGroup::id),
+        )
+    }
+
+    @Test
     fun `changing subscription source clears stale profiles and refresh metadata`() {
         val existing = group("sub", order = 0, url = "https://old.example/sub").copy(
             lastUpdated = 10,

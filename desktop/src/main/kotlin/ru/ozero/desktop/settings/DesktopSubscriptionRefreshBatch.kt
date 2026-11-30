@@ -33,8 +33,11 @@ internal fun dueDesktopSubscriptions(
     groups: List<DesktopSubscriptionGroup>,
     now: Long,
 ): List<DesktopSubscriptionGroup> = groups.sortedBy(DesktopSubscriptionGroup::userOrder).filter { group ->
-    group.autoUpdate && now - maxOf(group.lastAttemptAt, group.lastUpdated) >=
-        group.autoUpdateDelayMinutes * MILLIS_PER_MINUTE
+    val updateInterval = group.autoUpdateDelayMinutes.toLong()
+        .coerceIn(MIN_UPDATE_DELAY_MINUTES, MAX_UPDATE_DELAY_MINUTES) * MILLIS_PER_MINUTE
+    group.autoUpdate &&
+        hasElapsed(now, group.lastUpdated, updateInterval) &&
+        hasElapsed(now, group.lastAttemptAt, FAILURE_RETRY_DELAY_MINUTES * MILLIS_PER_MINUTE)
 }
 
 internal fun updateDesktopSubscriptionSource(
@@ -70,3 +73,9 @@ internal fun removeDesktopSubscriptionGroup(
     .toList()
 
 private const val MILLIS_PER_MINUTE = 60_000L
+private const val MIN_UPDATE_DELAY_MINUTES = 15L
+private const val MAX_UPDATE_DELAY_MINUTES = 7L * 24 * 60
+private const val FAILURE_RETRY_DELAY_MINUTES = 15L
+
+private fun hasElapsed(now: Long, timestamp: Long, delayMillis: Long): Boolean =
+    timestamp <= 0L || now < timestamp || now - timestamp >= delayMillis
