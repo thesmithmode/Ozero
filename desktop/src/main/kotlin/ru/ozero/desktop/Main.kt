@@ -957,6 +957,7 @@ private fun OzeroDesktopApp(
                     val originalFptnToken = fptnRawToken
                     val originalMasterDnsConfig = masterDnsConfig
                     val originalSubscriptionGroups = subscriptionGroups
+                    val originalUserPreferences = userPreferences
                     desktopBackupBusy = true
                     desktopBackupMessage = null
                     coroutineScope.launch(Dispatchers.IO) {
@@ -1022,6 +1023,7 @@ private fun OzeroDesktopApp(
                                     else fptnTokenStore.save(originalFptnToken)
                                 }
                                 runCatching { masterDnsConfigStore.save(originalMasterDnsConfig) }
+                                runCatching { preferencesStore.save(originalUserPreferences) }
                                 throw failure
                             }
                             Triple(
