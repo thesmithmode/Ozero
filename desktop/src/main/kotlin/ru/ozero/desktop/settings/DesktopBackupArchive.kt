@@ -1,0 +1,288 @@
+package ru.ozero.desktop.settings
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.SecureRandom
+import java.util.Arrays
+import java.util.UUID
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+internal data class DesktopBackupData(
+    val preferences: DesktopUserPreferences,
+    val warpProfiles: List<DesktopWarpProfileSlot>,
+    val appMode: String = "SIMPLE",
+)
+
+/** Password-encrypted export for desktop preferences and WARP profiles. */
+internal object DesktopBackupArchive {
+    private val MAGIC = byteArrayOf('O'.code.toByte(), 'Z'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte())
+    private val random = SecureRandom()
+
+    fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
+        validatePassword(password)
+        val plaintext = encode(data)
+        require(plaintext.size <= MAX_PLAINTEXT_BYTES) { "Backup data exceeds the size limit" }
+        val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
+        val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+        val header = ByteBuffer.allocate(HEADER_BYTES)
+            .put(MAGIC)
+            .put(FORMAT_VERSION.toByte())
+            .put(salt)
+            .put(nonce)
+            .array()
+        val key = deriveKey(password, salt)
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            cipher.updateAAD(header)
+            val encrypted = cipher.doFinal(plaintext)
+            require(header.size + encrypted.size <= MAX_ARCHIVE_BYTES) { "Backup archive exceeds the size limit" }
+            header + encrypted
+        } finally {
+            Arrays.fill(key, 0)
+            Arrays.fill(plaintext, 0)
+        }
+    }
+
+    fun decrypt(archive: ByteArray, password: CharArray): DesktopBackupData {
+        validatePassword(password)
+        if (archive.size !in (HEADER_BYTES + TAG_BYTES)..MAX_ARCHIVE_BYTES) {
+            throw IOException("Backup archive has an unsupported size")
+        }
+        val buffer = ByteBuffer.wrap(archive)
+        val magic = ByteArray(MAGIC.size).also(buffer::get)
+        val version = buffer.get().toInt() and 0xff
+        val salt = ByteArray(SALT_BYTES).also(buffer::get)
+        val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
+        if (!magic.contentEquals(MAGIC) || version != FORMAT_VERSION) {
+            throw IOException("Backup archive format is not supported")
+        }
+        val header = archive.copyOfRange(0, HEADER_BYTES)
+        val encrypted = archive.copyOfRange(HEADER_BYTES, archive.size)
+        val key = deriveKey(password, salt)
+        val plaintext = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            cipher.updateAAD(header)
+            cipher.doFinal(encrypted)
+        } catch (_: AEADBadTagException) {
+            throw IOException("Backup password is incorrect or the archive was changed")
+        } finally {
+            Arrays.fill(key, 0)
+        }
+        return try {
+            if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
+            decode(plaintext)
+        } finally {
+            Arrays.fill(plaintext, 0)
+        }
+    }
+
+    fun write(path: Path, data: DesktopBackupData, password: CharArray) {
+        val target = path.toAbsolutePath().normalize()
+        val parent = target.parent ?: throw IOException("Backup file must have a parent directory")
+        Files.createDirectories(parent)
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw IOException("Backup destination is not a regular file")
+        }
+        val archive = encrypt(data, password)
+        val temporary = if (supportsPosixPermissions()) {
+            Files.createTempFile(parent, ".ozero-backup-", ".tmp", PosixFilePermissions.asFileAttribute(PRIVATE_FILE))
+        } else {
+            Files.createTempFile(parent, ".ozero-backup-", ".tmp")
+        }
+        try {
+            FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(archive)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                throw IOException("Filesystem does not support atomic backup replacement", unsupported)
+            }
+            if (supportsPosixPermissions()) Files.setPosixFilePermissions(target, PRIVATE_FILE)
+        } finally {
+            Arrays.fill(archive, 0)
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    fun read(path: Path, password: CharArray): DesktopBackupData {
+        val source = path.toAbsolutePath().normalize()
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Backup file is not a regular file")
+        }
+        if (Files.size(source) > MAX_ARCHIVE_BYTES) throw IOException("Backup archive exceeds the size limit")
+        val bytes = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use {
+            it.readNBytes(MAX_ARCHIVE_BYTES + 1)
+        }
+        if (bytes.size > MAX_ARCHIVE_BYTES) throw IOException("Backup archive exceeds the size limit")
+        return try {
+            decrypt(bytes, password)
+        } finally {
+            Arrays.fill(bytes, 0)
+        }
+    }
+
+    private fun encode(data: DesktopBackupData): ByteArray {
+        require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
+        require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
+        val preferences = data.preferences
+        val preferenceJson = JSONObject()
+            .put("autoConnect", preferences.autoConnect)
+        preferences.languageTag?.let { preferenceJson.put("languageTag", it) }
+        preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
+        preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
+        preferences.selectedServerId?.let { preferenceJson.put("selectedServerId", it) }
+        val profiles = JSONArray()
+        data.warpProfiles.forEach { slot ->
+            profiles.put(
+                JSONObject()
+                    .put("id", slot.id)
+                    .put("name", slot.name)
+                    .put("config", slot.profile.runtimeConfig()),
+            )
+        }
+        return JSONObject()
+            .put("version", FORMAT_VERSION)
+            .put("appMode", data.appMode)
+            .put("preferences", preferenceJson)
+            .put("warpProfiles", profiles)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    private fun decode(bytes: ByteArray): DesktopBackupData {
+        val root = try {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        } catch (_: JSONException) {
+            throw IOException("Backup data is invalid")
+        }
+        if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number ||
+            root.optInt("version", -1) != FORMAT_VERSION ||
+            root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES
+        ) {
+            throw IOException("Backup data format is not supported")
+        }
+        val preferencesJson = root.optJSONObject("preferences")
+            ?: throw IOException("Backup preferences are invalid")
+        if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        for (key in preferencesJson.keys()) {
+            val value = preferencesJson.opt(key)
+            if ((key == "autoConnect" && value !is Boolean) || (key != "autoConnect" && value !is String)) {
+                throw IOException("Backup preferences are invalid")
+            }
+        }
+        val preferences = try {
+            DesktopUserPreferences(
+                languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
+                lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
+                lastEngineId = preferencesJson.optString("lastEngineId").takeIf { preferencesJson.has("lastEngineId") },
+                selectedServerId = preferencesJson.optString("selectedServerId")
+                    .takeIf { preferencesJson.has("selectedServerId") },
+                autoConnect = preferencesJson.optBoolean("autoConnect", false),
+            )
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Backup preferences are invalid")
+        }
+        val profileArray = root.optJSONArray("warpProfiles")
+            ?: throw IOException("Backup WARP profile list is invalid")
+        if (profileArray.length() > MAX_PROFILES) throw IOException("Backup has too many WARP profiles")
+        val ids = mutableSetOf<String>()
+        val profiles = buildList {
+            for (index in 0 until profileArray.length()) {
+                val item = profileArray.optJSONObject(index) ?: throw IOException("Backup WARP profile is invalid")
+                if (item.keys().asSequence().toSet() != PROFILE_FIELDS) {
+                    throw IOException("Backup WARP profile format is not supported")
+                }
+                val id = item.optString("id")
+                val name = item.optString("name")
+                val config = item.optString("config")
+                if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String ||
+                    !isUuid(id) || !ids.add(id) || !isProfileName(name) ||
+                    config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
+                ) {
+                    throw IOException("Backup WARP profile is invalid")
+                }
+                val profile = when (val result = DesktopWarpProfile.parse(config)) {
+                    is DesktopWarpProfileResult.Parsed -> result.profile
+                    DesktopWarpProfileResult.InvalidProfile,
+                    DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
+                }
+                add(DesktopWarpProfileSlot(id = id, name = name, profile = profile))
+            }
+        }
+        return DesktopBackupData(preferences, profiles, root.optString("appMode"))
+    }
+
+    private fun deriveKey(password: CharArray, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(password, salt, PBKDF2_ITERATIONS, KEY_BITS)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun validatePassword(password: CharArray) {
+        require(password.size in MIN_PASSWORD_CHARS..MAX_PASSWORD_CHARS) {
+            "Backup password must contain 12 to 1024 characters"
+        }
+    }
+
+    private fun isUuid(value: String): Boolean = runCatching {
+        UUID.fromString(value).toString() == value
+    }.getOrDefault(false)
+
+    private fun isProfileName(value: String): Boolean =
+        value.isNotBlank() && value.length <= MAX_NAME_LENGTH && value.none { Character.isISOControl(it) }
+
+    private fun supportsPosixPermissions(): Boolean =
+        java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
+    private const val FORMAT_VERSION = 1
+    private const val SALT_BYTES = 16
+    private const val NONCE_BYTES = 12
+    private const val TAG_BYTES = 16
+    private const val TAG_BITS = TAG_BYTES * 8
+    private const val HEADER_BYTES = 4 + 1 + SALT_BYTES + NONCE_BYTES
+    private const val PBKDF2_ITERATIONS = 310_000
+    private const val KEY_BITS = 256
+    private const val MIN_PASSWORD_CHARS = 12
+    private const val MAX_PASSWORD_CHARS = 1024
+    private const val MAX_PROFILE_BYTES = 65_536
+    private const val MAX_PROFILES = 50
+    private const val MAX_NAME_LENGTH = 64
+    private const val MAX_PLAINTEXT_BYTES = 4_200_000
+    private const val MAX_ARCHIVE_BYTES = 4_200_128
+    private val ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles")
+    private val APP_MODES = setOf("SIMPLE", "EXPERT")
+    private val PREFERENCE_FIELDS = setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect")
+    private val PROFILE_FIELDS = setOf("id", "name", "config")
+    private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+}

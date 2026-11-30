@@ -65,14 +65,20 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.GridLayout
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.io.File
 import java.io.FilenameFilter
 import java.security.MessageDigest
+import java.util.Arrays
 import java.util.Locale
 import java.util.prefs.Preferences
+import javax.swing.JPasswordField
+import javax.swing.JLabel
+import javax.swing.JOptionPane
+import javax.swing.JPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -85,6 +91,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAboutScreen
+import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
@@ -205,6 +213,7 @@ private fun OzeroDesktopApp(
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
+    var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     val profileId = remember(profile) { profile?.desktopSelectionId() }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
@@ -426,6 +435,77 @@ private fun OzeroDesktopApp(
         val remaining = warpProfiles.filterNot { it.id == id }
         saveWarpProfiles(remaining)
         if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
+    }
+    val exportDesktopBackup = {
+        val target = chooseDesktopBackupFile(save = true)
+        if (target != null) {
+            val password = requestDesktopBackupPassword(confirm = true)
+            if (password != null) {
+                try {
+                    DesktopBackupArchive.write(
+                        target.toPath(),
+                        DesktopBackupData(userPreferences, warpProfiles, appMode.name),
+                        password,
+                    )
+                    desktopBackupMessage = "Зашифрованная резервная копия сохранена."
+                } catch (_: Exception) {
+                    desktopBackupMessage = "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+                } finally {
+                    Arrays.fill(password, '\u0000')
+                }
+            }
+        }
+    }
+    val importDesktopBackup = {
+        val vpnIsActive = connectionSnapshot.operationPending ||
+            connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+            warpConnectionSnapshot.operationPending || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED
+        if (vpnIsActive) {
+            desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
+        } else {
+            val source = chooseDesktopBackupFile(save = false)
+            if (source != null) {
+            val password = requestDesktopBackupPassword(confirm = false)
+            if (password != null) {
+                try {
+                    val backup = DesktopBackupArchive.read(source.toPath(), password)
+                    val selectedProfileId = backup.preferences.selectedServerId
+                        ?.takeIf {
+                            backup.preferences.lastEngineId == WARP_ENGINE_ID &&
+                                it.startsWith(WARP_PROFILE_ID_PREFIX)
+                        }
+                        ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+                    val preferences = if (backup.preferences.lastEngineId == WARP_ENGINE_ID &&
+                        backup.warpProfiles.none { it.id == selectedProfileId }
+                    ) {
+                        backup.preferences.copy(selectedServerId = null)
+                    } else {
+                        backup.preferences
+                    }
+                    warpProfileStore.save(backup.warpProfiles)
+                    try {
+                        preferencesStore.save(preferences)
+                    } catch (failure: Exception) {
+                        runCatching { warpProfileStore.save(warpProfiles) }
+                        throw failure
+                    }
+                    warpProfiles = backup.warpProfiles
+                    userPreferences = preferences
+                    appMode = DesktopAppMode.valueOf(backup.appMode)
+                    saveDesktopAppMode(appMode)
+                    selectedWarpProfileId = selectedProfileId
+                        ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
+                        ?: backup.warpProfiles.firstOrNull()?.id
+                    desktopBackupMessage = "Резервная копия восстановлена."
+                } catch (_: Exception) {
+                    desktopBackupMessage = "Не удалось восстановить копию. Проверьте файл и пароль."
+                } finally {
+                    Arrays.fill(password, '\u0000')
+                }
+            }
+            }
+        }
     }
 
     LaunchedEffect(connection) {
@@ -699,6 +779,13 @@ private fun OzeroDesktopApp(
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
+                        } else if (settingsDestination == SettingsDestination.Backup) {
+                            DesktopBackupScreen(
+                                modifier = Modifier.weight(1f),
+                                message = desktopBackupMessage,
+                                onExport = exportDesktopBackup,
+                                onImport = importDesktopBackup,
+                            )
                         } else {
                             SettingsDestinationPage(
                                 destination = requireNotNull(settingsDestination),
@@ -1173,6 +1260,63 @@ private fun chooseWarpProfileFile(): File? {
     return File(directory, selected)
 }
 
+private fun chooseDesktopBackupFile(save: Boolean): File? {
+    val dialog = FileDialog(
+        null as Frame?,
+        if (save) "Сохранить резервную копию Ozero" else "Открыть резервную копию Ozero",
+        if (save) FileDialog.SAVE else FileDialog.LOAD,
+    ).apply {
+        file = "ozero-backup.ozbk"
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".ozbk", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val directory = dialog.directory ?: return null
+    val name = dialog.file ?: return null
+    return File(directory, name)
+}
+
+private fun requestDesktopBackupPassword(confirm: Boolean): CharArray? {
+    val passwordField = JPasswordField(24)
+    val confirmationField = if (confirm) JPasswordField(24) else null
+    val panel = JPanel(GridLayout(if (confirm) 4 else 2, 1, 0, 4)).apply {
+        add(JLabel(if (confirm) "Пароль (не менее 12 символов)" else "Пароль резервной копии"))
+        add(passwordField)
+        if (confirmationField != null) {
+            add(JLabel("Повторите пароль"))
+            add(confirmationField)
+        }
+    }
+    val choice = JOptionPane.showConfirmDialog(
+        null,
+        panel,
+        if (confirm) "Защитить резервную копию" else "Открыть резервную копию",
+        JOptionPane.OK_CANCEL_OPTION,
+        JOptionPane.PLAIN_MESSAGE,
+    )
+    val password = passwordField.password
+    val confirmation = confirmationField?.password
+    passwordField.text = ""
+    confirmationField?.text = ""
+    if (choice != JOptionPane.OK_OPTION) {
+        Arrays.fill(password, '\u0000')
+        confirmation?.let { Arrays.fill(it, '\u0000') }
+        return null
+    }
+    if (password.size !in 12..1024 || (confirmation != null && !password.contentEquals(confirmation))) {
+        Arrays.fill(password, '\u0000')
+        confirmation?.let { Arrays.fill(it, '\u0000') }
+        JOptionPane.showMessageDialog(
+            null,
+            if (confirmation == null) "Пароль должен содержать от 12 до 1024 символов." else "Пароли не совпадают.",
+            "Не удалось проверить пароль",
+            JOptionPane.ERROR_MESSAGE,
+        )
+        return null
+    }
+    confirmation?.let { Arrays.fill(it, '\u0000') }
+    return password
+}
+
 private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): String = when {
     snapshot.disconnecting -> "Отключение…"
     snapshot.operationPending -> "Подключение…"
@@ -1385,6 +1529,32 @@ private fun DesktopLogsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopBackupScreen(
+    modifier: Modifier = Modifier,
+    message: String?,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Резервная копия настроек и WARP-профилей", style = MaterialTheme.typography.titleMedium)
+        InfoCard("Копия содержит секретные ключи WARP и шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.")
+        OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+            Text("Создать зашифрованную копию")
+        }
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Text("Восстановить из копии")
+        }
+        message?.let { InfoCard(it) }
     }
 }
 
