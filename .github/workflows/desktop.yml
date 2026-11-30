@@ -205,13 +205,28 @@ jobs:
         if: matrix.component == 'warp'
         with:
           go-version: '1.25.14'
+      - name: Install NASM for BoringSSL
+        if: matrix.component == 'fptn'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $nasm = Get-Command nasm -ErrorAction SilentlyContinue
+          if (-not $nasm) {
+            choco install nasm --no-progress --yes --execution-timeout=300
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed.' }
+            $nasm = Get-Command nasm -ErrorAction SilentlyContinue
+          }
+          if (-not $nasm) { throw 'NASM executable was not found after installation.' }
+          Split-Path $nasm.Source | Add-Content -LiteralPath $env:GITHUB_PATH
+          & $nasm.Source -v
+          if ($LASTEXITCODE -ne 0) { throw 'NASM version check failed.' }
       - name: Fingerprint Windows build tools
         id: toolchain
         shell: pwsh
         run: |
           $lines = [System.Collections.Generic.List[string]]::new()
           $lines.Add([Environment]::OSVersion.VersionString)
-          foreach ($name in @('python', 'gcc', 'cmake', 'ninja')) {
+          foreach ($name in @('python', 'gcc', 'cmake', 'ninja', 'nasm')) {
             if (Get-Command $name -ErrorAction SilentlyContinue) {
               $version = ((& $name --version 2>&1 | Out-String).Trim() -split "`r?`n")[0]
               $lines.Add("$name $version")
