@@ -17,7 +17,7 @@ class DesktopBackupArchiveTest {
     lateinit var directory: Path
 
     @Test
-    fun `encrypted backup round trips settings and warp profile without exposing key`() {
+    fun `encrypted backup round trips profiles without exposing credentials`() {
         val password = "correct horse battery staple".toCharArray()
         val data = DesktopBackupData(
             preferences = DesktopUserPreferences(
@@ -36,6 +36,7 @@ class DesktopBackupArchiveTest {
 
         assertTrue(archive.isNotEmpty())
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
+        assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
@@ -99,6 +100,7 @@ class DesktopBackupArchiveTest {
 
     private companion object {
         const val PRIVATE_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
         const val WARP_CONFIG = """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
@@ -116,7 +118,7 @@ class DesktopBackupArchiveTest {
             {
               "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
               "outbounds": [{"type": "vless", "server": "proxy.example.com", "server_port": 443,
-                "uuid": "123e4567-e89b-12d3-a456-426614174000"}]
+                "uuid": "$SINGBOX_UUID"}]
             }
         """
     }
