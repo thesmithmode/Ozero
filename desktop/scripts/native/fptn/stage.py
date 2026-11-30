@@ -24,17 +24,32 @@ FPTN_PIN = PINS["upstream"]
 DEPENDENCY_PINS = PINS["dependencies"]
 
 
-def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> str:
+BUILD_COMMAND_TIMEOUT_SECONDS = 60 * 60
+
+
+def run(
+    args: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    capture_output: bool = False,
+) -> str:
+    command_name = Path(args[0]).name if args else "unknown command"
     try:
         result = subprocess.run(
             args,
             cwd=cwd,
             env=env,
             check=True,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.PIPE if capture_output else None,
             stderr=subprocess.STDOUT,
             text=True,
+            timeout=BUILD_COMMAND_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"{command_name} exceeded the {BUILD_COMMAND_TIMEOUT_SECONDS}-second command timeout"
+        ) from None
     except subprocess.CalledProcessError as failure:
         output = failure.stdout or ""
         lines = output.splitlines()
@@ -54,11 +69,10 @@ def run(args: list[str], *, env: dict[str, str] | None = None, cwd: Path | None 
         for index in diagnostic_indexes[-40:]:
             diagnostic_context.extend(lines[max(0, index - 2):min(len(lines), index + 8)])
         details = "\n".join(dict.fromkeys((diagnostic_context + lines[-80:])[-160:]))
-        command_name = Path(args[0]).name if args else "unknown command"
         raise RuntimeError(
             f"{command_name} exited with status {failure.returncode}:\n{details}"
         ) from None
-    return result.stdout.strip()
+    return result.stdout.strip() if capture_output else ""
 
 
 def git_checkout(repository: str, commit: str, destination: Path) -> Path:
@@ -626,8 +640,8 @@ def build(target: str, output: Path) -> None:
             },
             "toolchain": {
                 "python": platform.python_version(),
-                "conan": run(["conan", "--version"], env=env),
-                "cmake": run(["cmake", "--version"], env=env).splitlines()[0],
+                "conan": run(["conan", "--version"], env=env, capture_output=True),
+                "cmake": run(["cmake", "--version"], env=env, capture_output=True).splitlines()[0],
             },
             "conan_package_revisions": (
                 "Upstream conanfile.py pins package versions; Conan package revisions "
