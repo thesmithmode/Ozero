@@ -1197,6 +1197,11 @@ private fun OzeroDesktopApp(
                         ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
                 }
             }
+            if (proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID &&
+                nextProxyConnectionSnapshot.errorMessage != null
+            ) {
+                masterDnsError = nextProxyConnectionSnapshot.errorMessage
+            }
             if (nextByeDpiState != byeDpiState || nextByeDpiFailure != byeDpiFailure) {
                 val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
                     DesktopLogStore.Level.ERROR
@@ -1380,6 +1385,54 @@ private fun OzeroDesktopApp(
             .onSuccess { userPreferences = updated; masterDnsError = null }
             .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
     }
+    val masterDnsSessionActive = proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID
+    val masterDnsConnectionState = if (masterDnsSessionActive) {
+        when {
+            proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
+            proxyConnectionSnapshot.operationPending &&
+                proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED -> DesktopVpnController.State.STARTING
+            else -> proxyConnectionSnapshot.state
+        }
+    } else {
+        DesktopVpnController.State.STOPPED
+    }
+    val masterDnsOperationPending = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
+    val masterDnsAnotherSessionActive = connectionSnapshot.operationPending ||
+        connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+        fptnSnapshot.operationPending || fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+        byeDpiOperationPending || byeDpiState != DesktopVpnController.State.STOPPED ||
+        warpConnectionSnapshot.operationPending || warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+        (proxyConnectionSnapshot.operationPending ||
+            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED) && !masterDnsSessionActive
+    val connectMasterDns: () -> Unit = {
+        if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+            selectedTab = DesktopTab.Settings
+            settingsDestination = SettingsDestination.MasterDns
+            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
+        } else if (masterDnsAnotherSessionActive || masterDnsConnectionState != DesktopVpnController.State.STOPPED) {
+            masterDnsError = "Сначала отключите другой VPN-сеанс."
+        } else {
+            masterDnsError = null
+            runCatching {
+                val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                val config = org.json.JSONObject()
+                    .put("configToml", masterDnsConfig.configToml)
+                    .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                    .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                    .toString()
+                val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
+                    runCatching { (engine as? AutoCloseable)?.close() }
+                    masterDnsError = "MasterDNS не удалось запустить сейчас."
+                } else {
+                    proxyConnectionSnapshot = proxyConnection.snapshot()
+                }
+            }.onFailure {
+                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
+            }
+        }
+    }
+    val disconnectMasterDns: () -> Unit = { proxyConnection.disconnect() }
 
     OzeroDesktopTheme {
         Surface(
@@ -1660,40 +1713,7 @@ private fun OzeroDesktopApp(
                                         }
                                     }
                                     DesktopEngineOption.MASTERDNS.name -> {
-                                        if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
-                                            selectedTab = DesktopTab.Settings
-                                            settingsDestination = SettingsDestination.MasterDns
-                                            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
-                                        } else if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !connectionSnapshot.operationPending &&
-                                            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !fptnSnapshot.operationPending &&
-                                            byeDpiState == DesktopVpnController.State.STOPPED &&
-                                            !byeDpiOperationPending &&
-                                            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-                                            !warpConnectionSnapshot.operationPending &&
-                                            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                            !proxyConnectionSnapshot.operationPending
-                                        ) {
-                                            val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
-                                            val config = org.json.JSONObject()
-                                                .put("configToml", masterDnsConfig.configToml)
-                                                .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
-                                                .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
-                                                .toString()
-                                            runCatching {
-                                                DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
-                                            }.onSuccess { engine ->
-                                                if (!proxyConnection.connect(engine, config, upstreamHosts)) {
-                                                    runCatching { (engine as? AutoCloseable)?.close() }
-                                                    masterDnsError = "MasterDNS не удалось запустить сейчас."
-                                                }
-                                            }.onFailure {
-                                                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
-                                            }
-                                        } else {
-                                            masterDnsError = "Сначала отключите другой VPN-сеанс."
-                                        }
+                                        connectMasterDns()
                                     }
                                     DesktopEngineOption.FPTN.name -> {
                                         if (fptnToken == null || selectedFptnServer == null) {
@@ -1946,9 +1966,15 @@ private fun OzeroDesktopApp(
                                 configToml = masterDnsConfig.configToml,
                                 resolvers = masterDnsConfig.resolvers,
                                 autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
-                                error = masterDnsError,
+                                error = masterDnsError ?: proxyConnectionSnapshot.errorMessage
+                                    .takeIf { masterDnsSessionActive },
+                                state = masterDnsConnectionState,
+                                operationPending = masterDnsOperationPending,
+                                anotherSessionActive = masterDnsAnotherSessionActive,
                                 onSave = saveMasterDnsConfig,
                                 onAutoEnabled = setMasterDnsAutoEnabled,
+                                onConnect = connectMasterDns,
+                                onDisconnect = disconnectMasterDns,
                             )
                         } else if (settingsDestination == SettingsDestination.Logs) {
                             DesktopLogsScreen(
