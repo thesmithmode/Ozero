@@ -46,8 +46,9 @@ class DesktopLogStoreTest {
     fun `append rotates files at the size limit and keeps recent entries bounded`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
+        val rotationPayload = ("x".repeat(31) + " ").repeat(64)
         repeat(520) { index ->
-            store.append(DesktopLogStore.Level.INFO, "desktop", "event-$index ${"x".repeat(2_000)}")
+            store.append(DesktopLogStore.Level.INFO, "desktop", "event-$index $rotationPayload")
         }
 
         val recent = store.readRecent()
