@@ -23,7 +23,6 @@ class DesktopVpnController(
         val generation: Long,
         val tunnel: HevSocksTunnel,
         val routeLease: AutoCloseable,
-        val stopTunnelBeforeRouteLease: Boolean,
     )
 
     private val lock = Any()
@@ -45,7 +44,6 @@ class DesktopVpnController(
         tunnelConfig: HevSocksTunnelConfig,
         routePlan: RoutePlan,
         privilegedProvider: HevPrivilegedProvider,
-        stopTunnelBeforeRouteLease: Boolean = false,
     ): State = synchronized(lock) {
         require(routePlan.interfaceName == tunnelConfig.interfaceName) {
             "Route plan interface must match the HEV tunnel interface"
@@ -83,7 +81,6 @@ class DesktopVpnController(
                 sessionGeneration,
                 startedTunnel,
                 activeRouteLease,
-                stopTunnelBeforeRouteLease,
             )
             activeSession = active
             state = State.ACTIVE_UNVERIFIED
@@ -102,7 +99,6 @@ class DesktopVpnController(
                 failedRouteLease,
                 tunnel,
                 proxySession,
-                stopTunnelBeforeRouteLease,
                 startFailure,
             )
             state = State.FAILED
@@ -156,30 +152,19 @@ class DesktopVpnController(
         state = State.STOPPING
         var stopFailure: Throwable? = null
         if (session != null) {
-            if (session.stopTunnelBeforeRouteLease) {
-                try {
-                    session.tunnel.close()
-                } catch (error: Throwable) {
-                    stopFailure = error
-                }
-                if (stopFailure == null) {
-                    try {
-                        session.routeLease.close()
-                    } catch (error: Throwable) {
-                        stopFailure = error
-                    }
-                }
-            } else {
+            var tunnelStopped = false
+            // Keep the route lease until the tunnel process has stopped to avoid a physical-route window.
+            try {
+                session.tunnel.close()
+                tunnelStopped = true
+            } catch (error: Throwable) {
+                stopFailure = error
+            }
+            if (tunnelStopped) {
                 try {
                     session.routeLease.close()
                 } catch (error: Throwable) {
                     stopFailure = error
-                }
-                try {
-                    session.tunnel.close()
-                } catch (error: Throwable) {
-                    val previous = stopFailure
-                    if (previous == null) stopFailure = error else previous.addSuppressed(error)
                 }
             }
         }
@@ -213,30 +198,18 @@ class DesktopVpnController(
         routeLease: AutoCloseable?,
         tunnel: HevSocksTunnel?,
         proxySession: ProxyEngineSession?,
-        stopTunnelBeforeRouteLease: Boolean,
         startFailure: Throwable,
     ): List<AutoCloseable> {
-        if (stopTunnelBeforeRouteLease) {
-            val resources = buildList {
-                when {
-                    tunnel != null -> add(tunnel)
-                    proxySession != null -> add(proxySession)
-                }
-                routeLease?.let(::add)
+        val resources = buildList {
+            when {
+                tunnel != null -> add(tunnel)
+                proxySession != null -> add(proxySession)
             }
-            if (resources.isEmpty()) return emptyList()
-            val orderedCleanup = OrderedResourceCleanup(resources)
-            return if (closeResource(orderedCleanup, startFailure)) emptyList() else listOf(orderedCleanup)
+            routeLease?.let(::add)
         }
-
-        val retry = mutableListOf<AutoCloseable>()
-        routeLease?.let { if (!closeResource(it, startFailure)) retry += it }
-        if (tunnel != null) {
-            if (!closeResource(tunnel, startFailure)) retry += tunnel
-        } else {
-            proxySession?.let { if (!closeResource(it, startFailure)) retry += it }
-        }
-        return retry
+        if (resources.isEmpty()) return emptyList()
+        val orderedCleanup = OrderedResourceCleanup(resources)
+        return if (closeResource(orderedCleanup, startFailure)) emptyList() else listOf(orderedCleanup)
     }
 
     private fun closeResource(resource: AutoCloseable, failure: Throwable): Boolean {
