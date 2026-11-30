@@ -43,6 +43,7 @@ fun DesktopMasterDnsSettingsScreen(
     val unsavedChanges = toml != configToml ||
         resolverText.split('\n').map(String::trim).filter(String::isNotEmpty) != resolvers
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending
+    val connectionPresentation = desktopMasterDnsConnectionPresentation(state)
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -54,13 +55,7 @@ fun DesktopMasterDnsSettingsScreen(
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
-            text = when {
-                operationPending && state == DesktopVpnController.State.STARTING -> "Подключение…"
-                operationPending && state == DesktopVpnController.State.STOPPING -> "Отключение…"
-                state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
-                state == DesktopVpnController.State.FAILED -> "Ошибка соединения"
-                else -> "Отключено"
-            },
+            text = connectionPresentation.status,
             color = if (state == DesktopVpnController.State.FAILED) {
                 MaterialTheme.colorScheme.error
             } else {
@@ -71,16 +66,24 @@ fun DesktopMasterDnsSettingsScreen(
         if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
             Text("Сначала отключите другой VPN-сеанс.", color = MaterialTheme.colorScheme.error)
         }
-        if (state == DesktopVpnController.State.STOPPED) {
-            Button(
-                onClick = onConnect,
-                enabled = configured && !unsavedChanges && !anotherSessionActive && !operationPending,
-            ) {
-                Text("Подключить MasterDNS")
+        when (connectionPresentation.action) {
+            DesktopMasterDnsConnectionAction.CONNECT -> {
+                Button(
+                    onClick = onConnect,
+                    enabled = configured && !unsavedChanges && !anotherSessionActive && !operationPending,
+                ) {
+                    Text(connectionPresentation.actionLabel)
+                }
             }
-        } else {
-            OutlinedButton(onClick = onDisconnect, enabled = !operationPending) {
-                Text(if (operationPending) "Отключение…" else "Отключить MasterDNS")
+            DesktopMasterDnsConnectionAction.DISCONNECT -> {
+                OutlinedButton(onClick = onDisconnect, enabled = !operationPending) {
+                    Text(connectionPresentation.actionLabel)
+                }
+            }
+            DesktopMasterDnsConnectionAction.NONE -> {
+                OutlinedButton(onClick = {}, enabled = false) {
+                    Text(connectionPresentation.actionLabel)
+                }
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
