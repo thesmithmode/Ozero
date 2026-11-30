@@ -9,6 +9,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 
 internal object DesktopLogExport {
+    private val LINE_CONTENT = Regex("[^\\n]+")
+
+    fun sanitize(contents: String): String = LINE_CONTENT.replace(contents) {
+        DesktopLogStore.sanitizeForDisplay(it.value)
+    }
+
     @Throws(IOException::class)
     fun write(target: Path, contents: String) {
         val destination = target.toAbsolutePath().normalize()
@@ -27,7 +33,7 @@ internal object DesktopLogExport {
             if (supportsPosixPermissions()) {
                 Files.setPosixFilePermissions(temporary, PRIVATE_FILE_PERMISSIONS)
             }
-            Files.writeString(temporary, contents, Charsets.UTF_8)
+            Files.writeString(temporary, sanitize(contents), Charsets.UTF_8)
             Files.move(
                 temporary,
                 destination,
