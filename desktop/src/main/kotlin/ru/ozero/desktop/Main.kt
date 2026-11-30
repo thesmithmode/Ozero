@@ -146,6 +146,9 @@ import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
+import ru.ozero.desktop.settings.dueDesktopSubscriptions
+import ru.ozero.desktop.settings.updateDesktopSubscriptionSource
+import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
