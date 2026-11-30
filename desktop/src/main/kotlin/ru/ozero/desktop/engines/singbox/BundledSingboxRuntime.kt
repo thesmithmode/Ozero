@@ -253,7 +253,7 @@ class SingboxDesktopConnection : AutoCloseable {
         )
     }
 
-    fun connect(profile: SingboxDesktopProfile) {
+    fun connect(profile: SingboxDesktopProfile, bypassLan: Boolean = false) {
         synchronized(lock) {
             if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
                 engine != null || runtime != null
@@ -266,6 +266,7 @@ class SingboxDesktopConnection : AutoCloseable {
                     val routePlan = DesktopRoutePlanFactory.create(
                         tunnelConfig = tunnelConfig,
                         upstreamHosts = profile.upstreamHosts,
+                        bypassLan = bypassLan,
                     )
                     val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
                     val activeEngine = bundle.createEngine(profile).also { engine = it }

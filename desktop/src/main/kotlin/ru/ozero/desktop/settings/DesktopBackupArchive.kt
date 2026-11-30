@@ -178,6 +178,7 @@ internal object DesktopBackupArchive {
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
+            .put("splitTunnelMode", preferences.splitTunnelMode.name)
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
             .put("operaRegion", preferences.operaRegion)
             .put("operaSelection", preferences.operaSelection)
@@ -265,6 +266,9 @@ internal object DesktopBackupArchive {
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
+                splitTunnelMode = runCatching {
+                    DesktopSplitTunnelMode.valueOf(preferencesJson.optString("splitTunnelMode", "ALL"))
+                }.getOrDefault(DesktopSplitTunnelMode.ALL),
                 manualEngineId = preferencesJson.optString("manualEngineId")
                     .takeIf { preferencesJson.has("manualEngineId") },
                 engineAutoPriority = preferencesJson.optString("engineAutoPriority")
@@ -603,6 +607,7 @@ internal object DesktopBackupArchive {
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
         "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+        "splitTunnelMode",
         "manualEngineId", "engineAutoPriority", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName",
     )
