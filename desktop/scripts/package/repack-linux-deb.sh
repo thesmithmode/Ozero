@@ -12,13 +12,21 @@ repo_root="$(cd -- "$script_dir/../../.." && pwd)"
 deb_dir="$repo_root/desktop/build/compose/binaries/main/deb"
 helper_source="$repo_root/desktop/linux/ozero-net-helper"
 hev_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel"
+awg_go_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/amneziawg-go"
+awg_tools_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/awg"
+awg_go_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/AMNEZIAWG-GO-LICENSE.txt"
+awg_tools_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/AMNEZIAWG-TOOLS-COPYING.txt"
+go_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/GO-LICENSE.txt"
+awg_manifest_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/source-manifest.json"
 byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
 [[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
-for source in "$helper_source" "$hev_source" "$byedpi_source" "$policy_source"; do
+for source in "$helper_source" "$hev_source" "$awg_go_source" "$awg_tools_source" \
+  "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
+  "$awg_manifest_source" "$byedpi_source" "$policy_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
@@ -178,6 +186,12 @@ chmod 0755 \
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
+  "$package_root/usr/libexec/ozero/amneziawg-go" \
+  "$package_root/usr/libexec/ozero/awg" \
+  "$package_root/usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt" \
+  "$package_root/usr/libexec/ozero/AMNEZIAWG-TOOLS-COPYING.txt" \
+  "$package_root/usr/libexec/ozero/GO-LICENSE.txt" \
+  "$package_root/usr/libexec/ozero/warp-source-manifest.json" \
   "$package_root/usr/libexec/ozero/ciadpi" \
   "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"; do
   [[ ! -L "$destination" ]] || fail "package contains a symlink at a required payload path: ${destination#"$package_root"}"
@@ -185,6 +199,12 @@ for destination in \
 done
 install -m 0755 "$helper_source" "$package_root/usr/libexec/ozero/ozero-net-helper"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
+install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"
+install -m 0755 "$awg_tools_source" "$package_root/usr/libexec/ozero/awg"
+install -m 0644 "$awg_go_license_source" "$package_root/usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt"
+install -m 0644 "$awg_tools_license_source" "$package_root/usr/libexec/ozero/AMNEZIAWG-TOOLS-COPYING.txt"
+install -m 0644 "$go_license_source" "$package_root/usr/libexec/ozero/GO-LICENSE.txt"
+install -m 0644 "$awg_manifest_source" "$package_root/usr/libexec/ozero/warp-source-manifest.json"
 install -m 0755 "$byedpi_source" "$package_root/usr/libexec/ozero/ciadpi"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
@@ -203,6 +223,12 @@ expected = {
     "./usr/libexec/ozero": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/awg": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/AMNEZIAWG-TOOLS-COPYING.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/GO-LICENSE.txt": ("-rw-r--r--", "root/root"),
+    "./usr/libexec/ozero/warp-source-manifest.json": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/ciadpi": ("-rwxr-xr-x", "root/root"),
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
 }

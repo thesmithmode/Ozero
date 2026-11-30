@@ -1,10 +1,13 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,17 +18,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,20 +43,68 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import java.awt.FileDialog
+import java.awt.Frame
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.io.File
+import java.io.FilenameFilter
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.prefs.Preferences
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopServersScreen
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
+import ru.ozero.desktop.settings.WarpProfileSettingsScreen
+import ru.ozero.desktop.settings.desktopGfVpnServerOptions
+import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
-private enum class DesktopTab(val title: String) {
-    Home("Главная"),
-    Servers("Серверы"),
-    SplitTunnel("Разделение"),
-    Settings("Настройки"),
+private enum class DesktopTab(
+    val simpleDockTitle: String?,
+    val expertDockTitle: String,
+    val icon: OzeroDesktopNavigationIcon,
+    val screenTitle: String,
+) {
+    Home("Главная", "Главная", OzeroDesktopNavigationIcon.Home, "Главная"),
+    Servers(null, "Параметры", OzeroDesktopNavigationIcon.Servers, "Серверы"),
+    SplitTunnel("Раздельное", "Туннелирование", OzeroDesktopNavigationIcon.SplitTunnel, "Разделение трафика"),
+    Settings("Настройки", "Настройки", OzeroDesktopNavigationIcon.Settings, "Настройки"),
+}
+
+private enum class DesktopAppMode(
+    val title: String,
+    val hint: String,
+) {
+    SIMPLE("Простой", "Главная, разделение трафика и настройки."),
+    EXPERT("Экспертный", "Добавляет пункт «Параметры» в нижнюю навигацию."),
 }
 
 private enum class SettingsDestination(val title: String) {
@@ -69,81 +127,329 @@ private enum class SettingsDestination(val title: String) {
 }
 
 fun main() = application {
+    val connection = remember { SingboxDesktopConnection() }
+    val warpConnection = remember { DesktopWarpConnection() }
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            val singboxStopped = connection.stopAndClose()
+            val warpStopped = warpConnection.stopAndClose()
+            if (singboxStopped && warpStopped) exitApplication()
+        },
         title = "Ozero VPN",
         state = rememberWindowState(width = 460.dp, height = 800.dp),
     ) {
-        OzeroDesktopApp()
+        OzeroDesktopApp(connection, warpConnection)
     }
 }
 
 @Composable
-private fun OzeroDesktopApp() {
+private fun OzeroDesktopApp(
+    connection: SingboxDesktopConnection,
+    warpConnection: DesktopWarpConnection,
+) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
+    var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = OzeroColors.Teal,
-            secondary = OzeroColors.Aqua,
-            background = OzeroColors.Bg0,
-            surface = OzeroColors.Bg1,
-            onSurface = OzeroColors.Text,
-        ),
-    ) {
+    var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    var warpProfiles by remember { mutableStateOf<List<DesktopWarpProfileSlot>>(emptyList()) }
+    var selectedWarpProfileId by remember { mutableStateOf<String?>(null) }
+    var warpProfileError by remember { mutableStateOf<String?>(null) }
+    var profileSaveError by remember { mutableStateOf<String?>(null) }
+    var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
+    var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
+    val preferencesStore = remember { DesktopPreferencesStore() }
+    var userPreferences by remember(preferencesStore) {
+        mutableStateOf(
+            runCatching { preferencesStore.load() }
+                .getOrDefault(DesktopUserPreferences()),
+        )
+    }
+    val profileId = remember(profile) { profile?.desktopSelectionId() }
+    val savedProfileId = userPreferences.selectedServerId?.takeIf {
+        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+    }
+    val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
+    val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
+        userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
+    }
+    var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
+    var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    val importSingboxProfile = {
+        val selectedFile = chooseSingboxProfileFile()
+        if (selectedFile != null) {
+            profile = null
+            profileError = null
+            profileSaveError = null
+            try {
+                profile = SingboxDesktopProfile.read(selectedFile.toPath())
+            } catch (failure: IllegalArgumentException) {
+                profileError = failure.message ?: "Профиль sing-box не поддерживается."
+            } catch (_: Exception) {
+                profileError = "Не удалось прочитать JSON-файл профиля."
+            }
+        }
+    }
+    val saveSingboxProfileSelection = {
+        val selectedProfileId = profileId
+        if (selectedProfileId != null) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = SINGBOX_ENGINE_ID,
+                selectedServerId = selectedProfileId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            } catch (_: Exception) {
+                profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
+            }
+        }
+    }
+    val saveDesktopServerSelection = {
+        val selectedId = selectedDesktopServerId
+        if (selectedId != null && desktopGfVpnServers.any { it.id == selectedId }) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = GFVPN_ENGINE_ID,
+                selectedServerId = selectedId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                desktopServerSelectionError = null
+            } catch (_: Exception) {
+                desktopServerSelectionError = "Не удалось сохранить выбор сервера в настройках ПК."
+            }
+        }
+    }
+    val clearDesktopServerSelection = {
+        val updatedPreferences = userPreferences.copy(
+            lastEngineId = GFVPN_ENGINE_ID,
+            selectedServerId = null,
+        )
+        try {
+            preferencesStore.save(updatedPreferences)
+            userPreferences = updatedPreferences
+            selectedDesktopServerId = null
+            desktopServerSelectionError = null
+        } catch (_: Exception) {
+            desktopServerSelectionError = "Не удалось очистить выбор сервера в настройках ПК."
+        }
+    }
+    val importWarpProfile = {
+        val selectedFile = chooseWarpProfileFile()
+        if (selectedFile != null) {
+            warpProfileError = null
+            if (!selectedFile.name.endsWith(".conf", ignoreCase = true)) {
+                warpProfileError = "Выберите файл WARP с расширением .conf."
+            } else {
+                try {
+                    val bytes = selectedFile.inputStream().use { it.readNBytes(MAX_WARP_PROFILE_BYTES + 1) }
+                    if (bytes.size > MAX_WARP_PROFILE_BYTES) {
+                        warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                    } else {
+                        val source = Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes))
+                            .toString()
+                        when (val result = DesktopWarpProfile.parse(source)) {
+                            is DesktopWarpProfileResult.Parsed -> {
+                                val fileLabel = selectedFile.name
+                                    .substringBeforeLast('.', selectedFile.name)
+                                    .filterNot { Character.isISOControl(it) }
+                                    .trim()
+                                    .take(64)
+                                val slot = DesktopWarpProfileSlot(
+                                    name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
+                                    profile = result.profile,
+                                )
+                                warpProfiles = warpProfiles + slot
+                                selectedWarpProfileId = slot.id
+                            }
+                            DesktopWarpProfileResult.InvalidProfile -> {
+                                warpProfileError = "Не удалось разобрать WARP .conf. Проверьте файл и попробуйте снова."
+                            }
+                            DesktopWarpProfileResult.TooLarge -> {
+                                warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                            }
+                        }
+                    }
+                } catch (_: CharacterCodingException) {
+                    warpProfileError = "WARP .conf должен быть в кодировке UTF-8."
+                } catch (_: Exception) {
+                    warpProfileError = "Не удалось прочитать WARP .conf."
+                }
+            }
+        }
+    }
+    val createWarpProfileCopy = {
+        val selectedSlot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
+        if (selectedSlot != null) {
+            val slot = DesktopWarpProfileSlot(
+                name = nextDesktopWarpProfileSlotName(warpProfiles),
+                profile = selectedSlot.profile,
+            )
+            warpProfiles = warpProfiles + slot
+            selectedWarpProfileId = slot.id
+            warpProfileError = null
+        }
+    }
+    val renameWarpProfile: (String, String) -> Unit = { id, name ->
+        val safeName = name.trim().filterNot { Character.isISOControl(it) }.take(64)
+        if (safeName.isNotBlank()) {
+            warpProfiles = warpProfiles.map { slot ->
+                if (slot.id == id) slot.copy(name = safeName) else slot
+            }
+        }
+    }
+    val deleteWarpProfile: (String) -> Unit = { id ->
+        val remaining = warpProfiles.filterNot { it.id == id }
+        warpProfiles = remaining
+        if (selectedWarpProfileId == id) selectedWarpProfileId = remaining.firstOrNull()?.id
+    }
+
+    LaunchedEffect(connection) {
+        while (isActive) {
+            connectionSnapshot = connection.snapshot()
+            warpConnectionSnapshot = warpConnection.snapshot()
+            delay(CONNECTION_STATE_POLL_MS)
+        }
+    }
+
+    OzeroDesktopTheme {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = OzeroColors.Bg0,
+            color = OzeroDesktopPalette.Bg0,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(OzeroColors.Bg1, OzeroColors.Bg0),
-                        ),
-                    ),
-            ) {
-                DesktopHeader(settingsDestination?.title ?: selectedTab.title)
-                when (selectedTab) {
-                    DesktopTab.Home -> HomePage(Modifier.weight(1f))
-                    DesktopTab.Servers -> PlaceholderPage(
-                        title = "Серверы",
-                        message = "Каталог серверов пока не подключён.",
-                        modifier = Modifier.weight(1f),
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (selectedTab == DesktopTab.Home) {
+                    OzeroDesktopBackground(
+                        state = connectionSnapshot.backdropState(),
+                        content = {},
                     )
-                    DesktopTab.SplitTunnel -> PlaceholderPage(
-                        title = "Разделение трафика",
-                        message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
-                        modifier = Modifier.weight(1f),
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(OzeroDesktopPalette.Bg1, OzeroDesktopPalette.Bg0),
+                                ),
+                            ),
                     )
-                    DesktopTab.Settings -> if (settingsDestination == null) {
-                        SettingsPage(
-                            modifier = Modifier.weight(1f),
-                            onNavigate = { settingsDestination = it },
-                        )
-                    } else {
-                        SettingsDestinationPage(
-                            destination = requireNotNull(settingsDestination),
-                            modifier = Modifier.weight(1f),
-                            onBack = { settingsDestination = null },
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (selectedTab != DesktopTab.Home) {
+                        DesktopHeader(
+                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
+                                SettingsDestination.Singbox.title
+                            } else {
+                                selectedTab.screenTitle
+                            },
+                            onBack = {
+                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
+                                    settingsDestination = null
+                                } else {
+                                    selectedTab = DesktopTab.Home
+                                }
+                            },
                         )
                     }
+                    when (selectedTab) {
+                        DesktopTab.Home -> HomePage(
+                            modifier = Modifier.weight(1f),
+                            profileLoaded = profile != null,
+                            profileError = profileError,
+                            connectionSnapshot = connectionSnapshot,
+                            onImport = importSingboxProfile,
+                            onConnect = { profile?.let(connection::connect) },
+                            onDisconnect = connection::disconnect,
+                        )
+                        DesktopTab.Servers -> DesktopServersScreen(
+                            modifier = Modifier.weight(1f),
+                            selectedServerId = selectedDesktopServerId,
+                            savedServerId = savedDesktopServerId,
+                            preferencesError = desktopServerSelectionError,
+                            onServerSelect = {
+                                selectedDesktopServerId = it
+                                desktopServerSelectionError = null
+                            },
+                            onSaveSelection = saveDesktopServerSelection,
+                            onClearSelection = clearDesktopServerSelection,
+                        )
+                        DesktopTab.SplitTunnel -> PlaceholderPage(
+                            message = "Выбор приложений и маршрутизация пока не поддерживаются на ПК.",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DesktopTab.Settings -> if (settingsDestination == null) {
+                            SettingsPage(
+                                modifier = Modifier.weight(1f),
+                                appMode = appMode,
+                                onAppModeSelected = { selectedMode ->
+                                    appMode = selectedMode
+                                    saveDesktopAppMode(selectedMode)
+                                },
+                                onNavigate = { settingsDestination = it },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Singbox) {
+                            SingboxProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profile = profile,
+                                profileId = profileId,
+                                savedProfileId = savedProfileId,
+                                importError = profileError,
+                                preferencesError = profileSaveError,
+                                connectionSnapshot = connectionSnapshot,
+                                onImport = importSingboxProfile,
+                                onSaveSelection = saveSingboxProfileSelection,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Warp) {
+                            WarpProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profiles = warpProfiles,
+                                selectedProfileId = selectedWarpProfileId,
+                                importError = warpProfileError,
+                                connectionSnapshot = warpConnectionSnapshot,
+                                onImport = importWarpProfile,
+                                onConnect = {
+                                    warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.let { slot ->
+                                        warpConnection.connect(slot.profile, slot.name)
+                                    }
+                                },
+                                onDisconnect = { warpConnection.disconnect() },
+                                onCreateCopy = createWarpProfileCopy,
+                                onSelect = { selectedWarpProfileId = it },
+                                onRename = renameWarpProfile,
+                                onDelete = deleteWarpProfile,
+                            )
+                        } else {
+                            SettingsDestinationPage(
+                                destination = requireNotNull(settingsDestination),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (selectedTab == DesktopTab.Home) {
+                        DesktopDock(
+                            mode = appMode,
+                            selectedTab = selectedTab,
+                            onSelected = {
+                                selectedTab = it
+                                settingsDestination = null
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
+                    }
                 }
-                DesktopDock(
-                    selectedTab = selectedTab,
-                    onSelected = {
-                        selectedTab = it
-                        settingsDestination = null
-                    },
-                )
             }
         }
     }
 }
 
 @Composable
-private fun DesktopHeader(title: String) {
+private fun DesktopHeader(title: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -151,7 +457,15 @@ private fun DesktopHeader(title: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column {
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = OzeroDesktopPalette.Text),
+        ) {
+            Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
             Text(
                 text = "Ozero",
                 style = MaterialTheme.typography.titleLarge,
@@ -160,70 +474,338 @@ private fun DesktopHeader(title: String) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodySmall,
-                color = OzeroColors.Muted,
+                color = OzeroDesktopPalette.Text2,
             )
         }
         Text(
             text = "PC · PREVIEW",
             style = MaterialTheme.typography.labelSmall,
-            color = OzeroColors.Aqua,
+            color = OzeroDesktopPalette.Aqua,
         )
     }
 }
 
 @Composable
-private fun HomePage(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+private fun HomePage(
+    modifier: Modifier = Modifier,
+    profileLoaded: Boolean,
+    profileError: String?,
+    connectionSnapshot: SingboxDesktopConnection.Snapshot,
+    onImport: () -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
+    val operationPending = connectionSnapshot.operationPending
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        val powerDiscEnabled = !operationPending && (profileLoaded || !idle)
+        if (compact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DesktopConnectionStatus(connectionSnapshot)
+                DesktopPowerDisc(
+                    state = connectionSnapshot.powerDiscState(),
+                    enabled = powerDiscEnabled,
+                    willDisconnect = !idle,
+                    onClick = { if (idle) onConnect() else onDisconnect() },
+                    diameter = 204.dp,
+                )
+                HomeConnectionControls(
+                    profileLoaded = profileLoaded,
+                    profileError = profileError,
+                    connectionError = connectionSnapshot.errorMessage,
+                    importEnabled = idle && !operationPending,
+                    onImport = onImport,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(OzeroDesktopTokens.MainTopSpacing))
+                DesktopConnectionStatus(connectionSnapshot)
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DesktopPowerDisc(
+                        state = connectionSnapshot.powerDiscState(),
+                        enabled = powerDiscEnabled,
+                        willDisconnect = !idle,
+                        onClick = { if (idle) onConnect() else onDisconnect() },
+                        diameter = OzeroDesktopTokens.PowerDiscDiameter,
+                    )
+                }
+                HomeConnectionControls(
+                    profileLoaded = profileLoaded,
+                    profileError = profileError,
+                    connectionError = connectionSnapshot.errorMessage,
+                    importEnabled = idle && !operationPending,
+                    onImport = onImport,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopConnectionStatus(snapshot: SingboxDesktopConnection.Snapshot) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = "VPN не подключён",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
+            text = connectionStatusText(snapshot),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (snapshot.state == DesktopVpnController.State.FAILED) {
+                OzeroDesktopPalette.StateDanger
+            } else {
+                OzeroDesktopPalette.Text
+            },
         )
-        Spacer(Modifier.height(28.dp))
+        if (snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending) {
+            Text(
+                text = if (snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+                    "sing-box · трафик не проверен"
+                } else {
+                    "sing-box"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopPowerDisc(
+    state: DesktopPowerDiscState,
+    enabled: Boolean,
+    willDisconnect: Boolean,
+    onClick: () -> Unit,
+    diameter: androidx.compose.ui.unit.Dp,
+) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
+    val breathScale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (state == DesktopPowerDiscState.Off) 1.06f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 3_600,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "desktop-power-breath",
+    )
+    val haloPulse by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (state == DesktopPowerDiscState.Connecting) 1.04f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 2_200,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "desktop-power-halo",
+    )
+    val haloColor = when (state) {
+        DesktopPowerDiscState.Off -> Color.Transparent
+        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.5f)
+        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.55f)
+    }
+    val edgeColor = when (state) {
+        DesktopPowerDiscState.Off -> OzeroDesktopPalette.GlassEdge
+        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.4f)
+        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.45f)
+    }
+
+    Box(
+        modifier = Modifier.size(diameter),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (state != DesktopPowerDiscState.Off) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(haloPulse)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(colors = listOf(haloColor, Color.Transparent))),
+            )
+        }
         Box(
             modifier = Modifier
-                .size(218.dp)
+                .fillMaxSize()
+                .scale(if (state == DesktopPowerDiscState.Off) breathScale else 1f)
+                .padding(OzeroDesktopTokens.PowerDiscInset)
+                .fillMaxSize()
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(OzeroColors.LakeA, OzeroColors.LakeB, OzeroColors.Bg0),
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.04f),
+                            Color.Black.copy(alpha = 0.25f),
+                        ),
+                        radius = diameter.value * 1.2f,
                     ),
                 )
-                .border(BorderStroke(1.dp, OzeroColors.GlassEdge), CircleShape),
+                .background(Brush.linearGradient(colors = listOf(edgeColor, Color.Transparent)))
+                .clickable(enabled = enabled, onClick = onClick)
+                .semantics {
+                    contentDescription = if (willDisconnect) "Отключить VPN" else "Подключить VPN"
+                    role = Role.Button
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "OZERO",
-                color = OzeroColors.Text,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
+            Image(
+                bitmap = OzeroDesktopLogo.bitmap,
+                contentDescription = null,
+                modifier = Modifier.size((diameter.value * 0.46f).toInt().dp),
+                contentScale = ContentScale.Fit,
             )
         }
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = {},
-            enabled = false,
+    }
+}
+
+@Composable
+private fun HomeConnectionControls(
+    profileLoaded: Boolean,
+    profileError: String?,
+    connectionError: String?,
+    importEnabled: Boolean,
+    onImport: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(
+            onClick = onImport,
+            enabled = importEnabled,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
-            Text("Подключение пока недоступно")
+            Text(if (profileLoaded) "Выбрать другой JSON-профиль" else "Импортировать JSON-профиль")
         }
-        Spacer(Modifier.height(14.dp))
-        InfoCard(
-            message = "Это начальная настольная оболочка. Системный туннель и движки Android ещё не перенесены.",
+        Text(
+            text = if (profileLoaded) {
+                "Профиль sing-box загружен и хранится только в памяти."
+            } else {
+                "Выберите sing-box JSON с SOCKS-входом на 127.0.0.1."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
         )
+        profileError?.let { InfoCard(it) }
+        connectionError?.let { InfoCard(it) }
+    }
+}
+
+private enum class DesktopPowerDiscState { Off, Connecting, Connected }
+
+private fun SingboxDesktopConnection.Snapshot.powerDiscState(): DesktopPowerDiscState = when {
+    state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopPowerDiscState.Connected
+    state == DesktopVpnController.State.STARTING || disconnecting || state == DesktopVpnController.State.STOPPING ->
+        DesktopPowerDiscState.Connecting
+    else -> DesktopPowerDiscState.Off
+}
+
+private fun SingboxDesktopConnection.Snapshot.backdropState(): OzeroDesktopBackdropState = when (powerDiscState()) {
+    DesktopPowerDiscState.Off -> OzeroDesktopBackdropState.Off
+    DesktopPowerDiscState.Connecting -> OzeroDesktopBackdropState.Connecting
+    DesktopPowerDiscState.Connected -> OzeroDesktopBackdropState.Connected
+}
+
+private fun chooseSingboxProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseWarpProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): String = when {
+    snapshot.disconnecting -> "Отключение…"
+    snapshot.operationPending -> "Подключение…"
+    snapshot.state == DesktopVpnController.State.STOPPED -> "Отключено"
+    snapshot.state == DesktopVpnController.State.STARTING -> "Подключение…"
+    snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
+    snapshot.state == DesktopVpnController.State.STOPPING -> "Отключение…"
+    snapshot.state == DesktopVpnController.State.FAILED -> "Ошибка"
+    else -> "Отключено"
+}
+
+private const val CONNECTION_STATE_POLL_MS = 250L
+private const val MAX_WARP_PROFILE_BYTES = 65_536
+private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
+private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
+private const val SINGBOX_ENGINE_ID = "singbox"
+private const val GFVPN_ENGINE_ID = "gfvpn"
+private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+
+private fun SingboxDesktopProfile.desktopSelectionId(): String {
+    val safeMetadata = buildString {
+        append(socksHost)
+        append(':')
+        append(socksPort)
+        append('\n')
+        upstreamHosts.sorted().forEach { host ->
+            append(host)
+            append('\n')
+        }
+    }
+    // Only a fingerprint of validated endpoint metadata is persisted, never the profile JSON or credentials.
+    val digest = MessageDigest.getInstance("SHA-256").digest(safeMetadata.toByteArray(Charsets.UTF_8))
+    val fingerprint = digest.take(24).joinToString(separator = "") { byte ->
+        String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
+    }
+    return SINGBOX_PROFILE_ID_PREFIX + fingerprint
+}
+
+private fun loadDesktopAppMode(): DesktopAppMode = runCatching {
+    val savedMode = Preferences.userRoot()
+        .node(DESKTOP_PREFERENCES_NODE)
+        .get(DESKTOP_APP_MODE_PREFERENCE, DesktopAppMode.SIMPLE.name)
+    DesktopAppMode.valueOf(savedMode)
+}.getOrDefault(DesktopAppMode.SIMPLE)
+
+private fun saveDesktopAppMode(mode: DesktopAppMode) {
+    runCatching {
+        Preferences.userRoot()
+            .node(DESKTOP_PREFERENCES_NODE)
+            .put(DESKTOP_APP_MODE_PREFERENCE, mode.name)
     }
 }
 
 @Composable
 private fun SettingsPage(
     modifier: Modifier = Modifier,
+    appMode: DesktopAppMode,
+    onAppModeSelected: (DesktopAppMode) -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     Column(
@@ -233,12 +815,12 @@ private fun SettingsPage(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Общие", color = OzeroColors.Aqua, style = MaterialTheme.typography.titleSmall)
+        DesktopAppModeSection(currentMode = appMode, onSelect = onAppModeSelected)
+        Text("Общие", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
         listOf(SettingsDestination.AutoMode, SettingsDestination.Language).forEach { destination ->
             SettingsMenuItem(destination, onNavigate)
         }
-        Text("Настройки движков", color = OzeroColors.Aqua, style = MaterialTheme.typography.titleSmall)
+        Text("Настройки движков", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
         listOf(
             SettingsDestination.ByeDpi,
             SettingsDestination.Fptn,
@@ -251,14 +833,57 @@ private fun SettingsPage(
             SettingsDestination.Warp,
             SettingsDestination.Singbox,
         ).forEach { destination -> SettingsMenuItem(destination, onNavigate) }
-        Text("Данные и диагностика", color = OzeroColors.Aqua, style = MaterialTheme.typography.titleSmall)
+        Text("Данные и диагностика", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
         listOf(
             SettingsDestination.Logs,
             SettingsDestination.TrafficStats,
             SettingsDestination.Backup,
             SettingsDestination.About,
         ).forEach { destination -> SettingsMenuItem(destination, onNavigate) }
-        InfoCard("Пункты меню пока не подключены к VPN-службе. Настройки не сохраняются и движки не запускаются.")
+        InfoCard("Профиль sing-box можно импортировать здесь или на главном экране. Настройки других движков пока не подключены.")
+    }
+}
+
+@Composable
+private fun DesktopAppModeSection(
+    currentMode: DesktopAppMode,
+    onSelect: (DesktopAppMode) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+    ) {
+        Text(
+            text = "Режим интерфейса",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+        DesktopAppMode.entries.forEach { mode ->
+            val isSelected = currentMode == mode
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { onSelect(mode) },
+                        role = Role.RadioButton,
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = isSelected, onClick = null)
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(mode.title, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = mode.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -271,11 +896,11 @@ private fun SettingsMenuItem(
         onClick = { onNavigate(destination) },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = OzeroColors.Panel),
+        colors = ButtonDefaults.buttonColors(containerColor = OzeroDesktopShellPalette.Panel),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(destination.title)
-            Text("›", color = OzeroColors.Muted)
+            Text("›", color = OzeroDesktopPalette.Text2)
         }
     }
 }
@@ -284,21 +909,17 @@ private fun SettingsMenuItem(
 private fun SettingsDestinationPage(
     destination: SettingsDestination,
     modifier: Modifier = Modifier,
-    onBack: () -> Unit,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Button(onClick = onBack) { Text("‹  Настройки") }
-        Text(destination.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        InfoCard("Экран найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
+        InfoCard("Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия ещё не перенесены в ПК-версию.")
     }
 }
 
 @Composable
 private fun PlaceholderPage(
-    title: String,
     message: String,
     modifier: Modifier = Modifier,
 ) {
@@ -308,12 +929,6 @@ private fun PlaceholderPage(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(16.dp))
         InfoCard(message)
     }
 }
@@ -323,66 +938,92 @@ private fun InfoCard(message: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroColors.Panel),
-        border = BorderStroke(1.dp, OzeroColors.GlassEdge),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.Panel),
+        border = BorderStroke(1.dp, OzeroDesktopShellPalette.GlassEdge),
     ) {
         Text(
             text = message,
             modifier = Modifier.padding(18.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = OzeroColors.Muted,
+            color = OzeroDesktopPalette.Text2,
         )
     }
 }
 
 @Composable
 private fun DesktopDock(
+    mode: DesktopAppMode,
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
+    val tabs = when (mode) {
+        DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
+        DesktopAppMode.EXPERT -> DesktopTab.entries
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(OzeroColors.Glass)
-            .border(1.dp, OzeroColors.GlassEdge, RoundedCornerShape(28.dp))
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
+            .clip(RoundedCornerShape(OzeroDesktopTokens.DockRadius))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)),
+                ),
+            )
+            .border(
+                0.5.dp,
+                OzeroDesktopPalette.GlassEdge,
+                RoundedCornerShape(OzeroDesktopTokens.DockRadius),
+            )
+            .padding(
+                horizontal = OzeroDesktopTokens.DockHorizontalPadding,
+                vertical = OzeroDesktopTokens.DockVerticalPadding,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(OzeroDesktopTokens.DockGap),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        DesktopTab.entries.forEach { tab ->
-            Button(
-                onClick = { onSelected(tab) },
+        tabs.forEach { tab ->
+            val isSelected = selectedTab == tab
+            val tint = if (isSelected) OzeroDesktopPalette.Text else OzeroDesktopPalette.Text2
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(2.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (selectedTab == tab) OzeroColors.SelectedTab else Color.Transparent,
-                    contentColor = OzeroColors.Text,
-                ),
+                    .clip(RoundedCornerShape(OzeroDesktopTokens.DockButtonRadius))
+                    .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                    .clickable { onSelected(tab) }
+                    .semantics {
+                        role = Role.Tab
+                        selected = isSelected
+                    }
+                    .padding(vertical = OzeroDesktopTokens.DockButtonVerticalPadding, horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = tab.title,
-                    maxLines = 1,
-                    fontSize = 12.sp,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    OzeroDesktopNavigationIcon(
+                        icon = tab.icon,
+                        tint = tint,
+                        modifier = Modifier.size(OzeroDesktopTokens.DockIconSize),
+                    )
+                    Text(
+                        text = if (mode == DesktopAppMode.SIMPLE) {
+                            requireNotNull(tab.simpleDockTitle)
+                        } else {
+                            tab.expertDockTitle
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp,
+                            lineHeight = 16.sp,
+                        ),
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
-}
-
-private object OzeroColors {
-    val Bg0 = Color(0xFF061021)
-    val Bg1 = Color(0xFF0D1C3A)
-    val Panel = Color(0xFF13233F)
-    val Text = Color(0xFFF4F7FB)
-    val Muted = Color(0xB8F4F7FB)
-    val Teal = Color(0xFF2FB4A8)
-    val Aqua = Color(0xFF5AD6FF)
-    val LakeA = Color(0xFF1E6F9B)
-    val LakeB = Color(0xFF2D9A8A)
-    val Glass = Color(0x12FFFFFF)
-    val GlassEdge = Color(0x2EFFFFFF)
-    val SelectedTab = Color(0x242FB4A8)
 }
