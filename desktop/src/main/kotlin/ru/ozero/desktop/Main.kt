@@ -2399,6 +2399,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
