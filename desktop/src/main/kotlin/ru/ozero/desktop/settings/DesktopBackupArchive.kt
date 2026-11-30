@@ -40,25 +40,27 @@ internal object DesktopBackupArchive {
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
         validatePassword(password)
         val plaintext = encode(data)
-        require(plaintext.size <= MAX_PLAINTEXT_BYTES) { "Backup data exceeds the size limit" }
-        val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
-        val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
-        val header = ByteBuffer.allocate(HEADER_BYTES)
-            .put(MAGIC)
-            .put(FORMAT_VERSION.toByte())
-            .put(salt)
-            .put(nonce)
-            .array()
-        val key = deriveKey(password, salt)
+        var key: ByteArray? = null
         return try {
+            require(plaintext.size <= MAX_PLAINTEXT_BYTES) { "Backup data exceeds the size limit" }
+            val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
+            val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+            val header = ByteBuffer.allocate(HEADER_BYTES)
+                .put(MAGIC)
+                .put(FORMAT_VERSION.toByte())
+                .put(salt)
+                .put(nonce)
+                .array()
+            val derivedKey = deriveKey(password, salt)
+            key = derivedKey
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derivedKey, "AES"), GCMParameterSpec(TAG_BITS, nonce))
             cipher.updateAAD(header)
             val encrypted = cipher.doFinal(plaintext)
             require(header.size + encrypted.size <= MAX_ARCHIVE_BYTES) { "Backup archive exceeds the size limit" }
             header + encrypted
         } finally {
-            Arrays.fill(key, 0)
+            key?.let { Arrays.fill(it, 0) }
             Arrays.fill(plaintext, 0)
         }
     }
