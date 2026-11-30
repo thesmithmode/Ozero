@@ -119,7 +119,6 @@ object DesktopWarpSupport {
     }
 
     private fun windowsRequirements(): List<String> = buildList {
-        add("Windows WARP connections are disabled until fail-closed WFP egress protection is integrated")
         if (!hasResource("/native/warp/windows-x86_64/amneziawg.exe") ||
             !hasResource("/native/warp/windows-x86_64/wintun.dll") ||
             !hasResource("/native/warp/windows-x86_64/source-manifest.json")

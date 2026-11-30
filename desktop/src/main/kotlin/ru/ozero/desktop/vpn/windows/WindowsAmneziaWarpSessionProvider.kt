@@ -7,6 +7,8 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -46,6 +48,7 @@ class WindowsAmneziaWarpSessionProvider {
         val directory = Files.createTempDirectory("ozero-warp-windows-")
         var installAttempted = false
         var tunnelName: String? = null
+        var session: WindowsAmneziaWarpSession? = null
         try {
             restrictDirectoryAcl(directory)
             val executablePath = directory.resolve(EXE_FILE)
@@ -61,8 +64,9 @@ class WindowsAmneziaWarpSessionProvider {
             // Keep it identical to the interface name used by the Windows route plan.
             val name = routePlan.interfaceName
             tunnelName = name
+            val externalRoutingConfig = withRoutingTableDisabled(configIni)
             val encryptedConfig = protectForMachine(
-                configIni.toByteArray(StandardCharsets.UTF_8),
+                externalRoutingConfig.toByteArray(StandardCharsets.UTF_8),
                 name,
             )
             val configPath = directory.resolve("$name.conf.dpapi")
@@ -79,9 +83,25 @@ class WindowsAmneziaWarpSessionProvider {
 
             installAttempted = true
             runCommand(executablePath, directory, "/installtunnelservice", configPath.toAbsolutePath().toString())
-            return WindowsAmneziaWarpSession(executablePath, directory, name)
+            val startedSession = WindowsAmneziaWarpSession(executablePath, directory, name)
+            session = startedSession
+            startedSession.retainRouteLease(WindowsRouteConfigurator().activate(routePlan))
+            return startedSession
         } catch (failure: Throwable) {
-            if (installAttempted && tunnelName != null) {
+            val activeSession = session
+            if (activeSession != null) {
+                (failure as? RouteConfigurationException)?.pendingCleanup?.let(activeSession::retainRouteLease)
+                try {
+                    activeSession.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    pendingCleanup = activeSession
+                    throw IOException(
+                        "AmneziaWG service startup failed and its tunnel/route cleanup must be retried.",
+                        failure,
+                    )
+                }
+            } else if (installAttempted && tunnelName != null) {
                 try {
                     runCommand(directory.resolve(EXE_FILE), directory, "/uninstalltunnelservice", tunnelName)
                 } catch (cleanupFailure: Throwable) {
@@ -97,9 +117,30 @@ class WindowsAmneziaWarpSessionProvider {
                     )
                 }
             }
-            runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+            if (activeSession == null) runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
             if (failure is IOException || failure is IllegalArgumentException) throw failure
             throw IOException("The official AmneziaWG Windows tunnel service could not be started.", failure)
+        }
+    }
+
+    internal fun withRoutingTableDisabled(configIni: String): String {
+        require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
+            "The WARP runtime profile exceeds its size limit."
+        }
+        val lines = configIni.lines()
+        val peerIndex = lines.indexOfFirst { it.trim().equals("[Peer]", ignoreCase = true) }
+        require(lines.count { it.trim().equals("[Interface]", ignoreCase = true) } == 1 && peerIndex > 0) {
+            "The WARP runtime profile has an invalid section layout."
+        }
+        require(lines.none { it.substringBefore('=').trim().equals("Table", ignoreCase = true) }) {
+            "The WARP runtime profile must not override Windows route ownership."
+        }
+        val output = lines.toMutableList()
+        var insertionIndex = peerIndex
+        while (insertionIndex > 0 && output[insertionIndex - 1].isBlank()) insertionIndex--
+        output.add(insertionIndex, "Table = off")
+        return output.joinToString("\n").also {
+            require(it.length <= MAX_CONFIG_CHARS) { "The WARP runtime profile exceeds its size limit." }
         }
     }
 
@@ -293,6 +334,13 @@ class WindowsAmneziaWarpSessionProvider {
     ) : AutoCloseable {
         private var closed = false
         private var serviceRemoved = false
+        private var routeLease: AutoCloseable? = null
+
+        @Synchronized
+        internal fun retainRouteLease(lease: AutoCloseable) {
+            check(routeLease == null) { "A Windows WARP route lease is already attached" }
+            routeLease = lease
+        }
 
         @Synchronized
         override fun close() {
@@ -301,6 +349,8 @@ class WindowsAmneziaWarpSessionProvider {
                 runCommand(executable, directory, "/uninstalltunnelservice", tunnelName)
                 serviceRemoved = true
             }
+            routeLease?.close()
+            routeLease = null
             deleteTree(directory)
             closed = true
         }

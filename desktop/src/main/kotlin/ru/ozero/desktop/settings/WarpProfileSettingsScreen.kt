@@ -229,7 +229,7 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text3,
             )
             Text(
-                text = "Состояние: ${connection.state.label()}",
+                text = "Состояние: ${connection.statusLabel()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text,
             )
@@ -430,10 +430,14 @@ private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) 
     DesktopWarpPlatform.UNSUPPORTED -> "неподдерживаемая платформа"
 }
 
-private fun DesktopWarpConnection.State.label(): String = when (this) {
+private fun DesktopWarpConnection.Snapshot.statusLabel(): String = when (state) {
     DesktopWarpConnection.State.STOPPED -> "отключён"
     DesktopWarpConnection.State.STARTING -> "запуск"
-    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "туннель запущен, handshake подтверждён; внешний трафик не проверен"
+    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> if (peerHandshakeConfirmed) {
+        "туннель запущен, handshake подтверждён; внешний трафик не проверен"
+    } else {
+        "туннель запущен; handshake и внешний трафик не проверены"
+    }
     DesktopWarpConnection.State.STOPPING -> "остановка"
     DesktopWarpConnection.State.FAILED -> "ошибка или требуется очистка"
 }
