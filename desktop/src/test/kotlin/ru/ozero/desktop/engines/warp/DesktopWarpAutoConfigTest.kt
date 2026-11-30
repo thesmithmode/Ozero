@@ -1,0 +1,183 @@
+package ru.ozero.desktop.engines.warp
+
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import java.io.IOException
+import java.net.URI
+import java.util.Base64
+
+class DesktopWarpAutoConfigTest {
+    private val validConf = """
+        [Interface]
+        PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+        Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
+        DNS = 1.1.1.1, 2606:4700:4700::1111
+        MTU = 1280
+
+        [Peer]
+        PublicKey = ${DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY}
+        AllowedIPs = 0.0.0.0/0, ::/0
+        Endpoint = engage.cloudflareclient.com:4500
+        PersistentKeepalive = 25
+    """.trimIndent()
+
+    @Test
+    fun `registration parses validated full tunnel config and reports progress`() = runTest {
+        val transport = FakeTransport(Result.success(validConf))
+        val progress = mutableListOf<String>()
+        val auto = auto(transport)
+
+        val result = auto.register(progress::add)
+
+        assertTrue(result.isSuccess)
+        assertEquals("engage.cloudflareclient.com:4500", result.getOrThrow().profile.config.peerEndpoint)
+        assertEquals(validConf, result.getOrThrow().rawIni)
+        assertEquals(listOf("1/1"), progress)
+        assertEquals(
+            DesktopWarpAutoConfig.requestBodyFor(transport.calls.single().url),
+            transport.calls.single().body,
+        )
+        assertFalse(transport.calls.single().body.contains("\"key\""))
+        assertTrue(auto.remainingCooldownMs() > 0L)
+    }
+
+    @Test
+    fun `registration rejects unexpected Cloudflare peer key`() = runTest {
+        val altered = validConf.replace(
+            DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+
+        val result = auto(FakeTransport(Result.success(altered))).register()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("peer key"))
+    }
+
+    @Test
+    fun `registration rejects selective routes which could bypass full tunnel`() = runTest {
+        val selective = validConf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 10.0.0.0/8")
+
+        val result = auto(FakeTransport(Result.success(selective))).register()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("full-tunnel"))
+    }
+
+    @Test
+    fun `registration rejects missing IPv6 full tunnel route when profile has IPv6`() = runTest {
+        val v4OnlyRoute = validConf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
+
+        val result = auto(FakeTransport(Result.success(v4OnlyRoute))).register()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("full-tunnel"))
+    }
+
+    @Test
+    fun `registration accepts only known Cloudflare anycast endpoint ranges`() = runTest {
+        val knownAddress = validConf.replace("engage.cloudflareclient.com:4500", "162.159.195.1:4500")
+        val knownResult = auto(FakeTransport(Result.success(knownAddress))).register()
+        assertTrue(knownResult.isSuccess)
+
+        val untrustedAddress = validConf.replace("engage.cloudflareclient.com:4500", "8.8.8.8:4500")
+        val untrustedResult = auto(FakeTransport(Result.success(untrustedAddress))).register()
+        assertTrue(untrustedResult.isFailure)
+        assertTrue(untrustedResult.exceptionOrNull()?.message.orEmpty().contains("peer endpoint"))
+    }
+
+    @Test
+    fun `registration accepts nested JSON and base64 mirror response`() = runTest {
+        val encoded = Base64.getEncoder().encodeToString(validConf.toByteArray(Charsets.UTF_8))
+        val response = """{"success":true,"content":{"configBase64":"$encoded"}}"""
+
+        val result = auto(FakeTransport(Result.success(response))).register()
+
+        assertTrue(result.isSuccess)
+        assertEquals("engage.cloudflareclient.com:4500", result.getOrThrow().profile.config.peerEndpoint)
+    }
+
+    @Test
+    fun `registration rejects mirror response that reports failure`() = runTest {
+        val result = auto(FakeTransport(Result.success("""{"success":false,"message":"busy"}"""))).register()
+
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `registration tries next bounded mirror after invalid result`() = runTest {
+        val transport = FakeTransport(
+            responses = listOf(
+                Result.success("not a config"),
+                Result.success(validConf),
+            ),
+        )
+        val progress = mutableListOf<String>()
+        val auto = DesktopWarpAutoConfig(
+            transport = transport,
+            mirrors = listOf("https://first.example/api/warp", "https://second.example/api/warp"),
+            concurrency = 1,
+            totalBudgetMs = 2_000,
+            perMirrorTimeoutMs = 1_000,
+        )
+
+        val result = auto.register(progress::add)
+
+        assertTrue(result.isSuccess)
+        assertEquals(2, transport.calls.size)
+        assertEquals(listOf("1/2", "2/2"), progress)
+    }
+
+    @Test
+    fun `registration only accepts fixed HTTPS mirror endpoints`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpAutoConfig(
+                transport = FakeTransport(Result.success(validConf)),
+                mirrors = listOf("http://mirror.example/api/warp"),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpAutoConfig(
+                transport = FakeTransport(Result.success(validConf)),
+                mirrors = listOf("https://mirror.example/other-path"),
+            )
+        }
+    }
+
+    @Test
+    fun `default mirrors use unique HTTPS endpoints and canonical request body`() {
+        val uris = DesktopWarpAutoConfig.DEFAULT_MIRRORS.map(::URI)
+        assertEquals(DesktopWarpAutoConfig.DEFAULT_MIRRORS.size, uris.distinct().size)
+        assertTrue(uris.all { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawQuery == null })
+        assertTrue(uris.all { it.rawPath == "/api/warp" || it.rawPath == "/api/generate" })
+        assertTrue(uris.any { it.rawPath == "/api/generate" })
+        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate").contains("\"configFormat\":\"wireguard\""))
+        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp").contains("\"deviceType\":\"computer\""))
+    }
+
+    private fun auto(transport: DesktopWarpRegistrationTransport) = DesktopWarpAutoConfig(
+        transport = transport,
+        mirrors = listOf("https://test-mirror.example/api/warp"),
+        concurrency = 1,
+        totalBudgetMs = 2_000,
+        perMirrorTimeoutMs = 1_000,
+    )
+
+    private class FakeTransport(
+        private val result: Result<String>? = null,
+        private val responses: List<Result<String>> = emptyList(),
+    ) : DesktopWarpRegistrationTransport {
+        data class Call(val url: String, val body: String, val userAgent: String)
+        val calls = mutableListOf<Call>()
+        private var responseIndex = 0
+
+        override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
+            calls += Call(url, body, userAgent)
+            return result ?: responses.getOrNull(responseIndex++) ?: Result.failure(IOException("no fake response"))
+        }
+    }
+}

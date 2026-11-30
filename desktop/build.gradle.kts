@@ -25,6 +25,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.17.0")
 
     testImplementation(libs.bundles.junit5)
+    testImplementation(libs.coroutines.test)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 

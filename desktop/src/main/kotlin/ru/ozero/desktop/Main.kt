@@ -81,6 +81,8 @@ import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -97,6 +99,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
@@ -210,6 +213,13 @@ private fun OzeroDesktopApp(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
         )
     }
+    val warpAutoConfig = remember { DesktopWarpAutoConfig() }
+    var warpRegistrationInProgress by remember { mutableStateOf(false) }
+    var warpRegistrationProgress by remember { mutableStateOf<String?>(null) }
+    var warpRegistrationCurrent by remember { mutableStateOf(0) }
+    var warpRegistrationTotal by remember { mutableStateOf(0) }
+    var warpCooldownRemainingMs by remember { mutableStateOf(warpAutoConfig.remainingCooldownMs()) }
+    var warpRegistrationJob by remember { mutableStateOf<Job?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
@@ -223,6 +233,13 @@ private fun OzeroDesktopApp(
     var fptnImportError by remember { mutableStateOf<String?>(null) }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(warpAutoConfig) {
+        while (isActive) {
+            warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+            delay(WARP_COOLDOWN_POLL_MS)
+        }
+    }
     val desktopLogStore = remember { DesktopLogStore() }
     var desktopLogEntries by remember(desktopLogStore) {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
@@ -309,6 +326,67 @@ private fun OzeroDesktopApp(
         } catch (_: Exception) {
             warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
         }
+    }
+    val generateWarpProfile: () -> Unit = {
+        if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+            warpRegistrationInProgress = true
+            warpRegistrationProgress = null
+            warpRegistrationCurrent = 0
+            warpRegistrationTotal = 0
+            warpProfileError = null
+            warpRegistrationJob = coroutineScope.launch {
+                try {
+                    val result = warpAutoConfig.register { progress ->
+                        warpRegistrationProgress = progress
+                        val parts = progress.split('/')
+                        warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                        warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    }
+                    result.fold(
+                        onSuccess = { generated ->
+                            val existing = warpProfiles.firstOrNull {
+                                it.profile.runtimeConfig() == generated.profile.runtimeConfig()
+                            }
+                            if (existing != null) {
+                                saveWarpProfileSelection(existing.id)
+                                warpProfileError = null
+                            } else if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                                warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+                            } else {
+                                val slot = DesktopWarpProfileSlot(
+                                    name = nextDesktopWarpProfileSlotName(warpProfiles),
+                                    profile = generated.profile,
+                                )
+                                val nextProfiles = warpProfiles + slot
+                                try {
+                                    withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
+                                    warpProfiles = nextProfiles
+                                    saveWarpProfileSelection(slot.id)
+                                    warpProfileError = null
+                                } catch (_: Exception) {
+                                    warpProfileError = "Не удалось безопасно сохранить WARP-профиль на устройстве."
+                                }
+                            }
+                        },
+                        onFailure = {
+                            warpProfileError = "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
+                        },
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    warpProfileError = "Не удалось получить WARP-конфигурацию."
+                } finally {
+                    warpRegistrationInProgress = false
+                    warpRegistrationProgress = null
+                    warpRegistrationJob = null
+                    warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+                }
+            }
+        }
+    }
+    val cancelWarpProfileGeneration: () -> Unit = {
+        warpRegistrationJob?.cancel()
     }
 
     val importSingboxProfile = {
@@ -898,6 +976,13 @@ private fun OzeroDesktopApp(
                                 selectedProfileId = selectedWarpProfileId,
                                 importError = warpProfileError,
                                 connectionSnapshot = warpConnectionSnapshot,
+                                registrationInProgress = warpRegistrationInProgress,
+                                registrationProgress = warpRegistrationProgress,
+                                registrationCurrent = warpRegistrationCurrent,
+                                registrationTotal = warpRegistrationTotal,
+                                cooldownRemainingMs = warpCooldownRemainingMs,
+                                onGenerate = generateWarpProfile,
+                                onCancelGenerate = cancelWarpProfileGeneration,
                                 onImport = importWarpProfile,
                                 onConnect = {
                                     if (!connectionSnapshot.operationPending &&
@@ -1569,6 +1654,7 @@ private fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): S
 }
 
 private const val CONNECTION_STATE_POLL_MS = 250L
+private const val WARP_COOLDOWN_POLL_MS = 1_000L
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
