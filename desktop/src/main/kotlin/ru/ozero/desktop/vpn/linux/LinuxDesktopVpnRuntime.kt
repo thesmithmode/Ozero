@@ -118,7 +118,6 @@ class LinuxDesktopVpnRuntime(
                 tunnelConfig = tunnelConfig,
                 routePlan = routePlan,
                 privilegedProvider = privilegedProvider,
-                stopTunnelBeforeRouteLease = true,
             )
             localState = controller.state
             localState
