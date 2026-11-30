@@ -542,7 +542,7 @@ def main() -> int:
         source_lock_root = sources["build-source-lock"]
         source_lock_modules = source_lock_root / ".gitmodules"
         source_files = {
-            "cgoVersionedModulePathCompatibilityPatchSha256": module_path_patch_sha256,
+            "cgoVersionedModulePathCompatibilityPatchSha256": hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest(),
             "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
             "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
             "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
