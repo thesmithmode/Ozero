@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""Build and stage the pinned official URnetwork C ABI for desktop packages."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+import uuid
+from pathlib import Path, PurePosixPath
+
+
+SCRIPT_PATH = Path(__file__).resolve()
+REPOSITORY_ROOT = SCRIPT_PATH.parents[4]
+LOCK_PATH = SCRIPT_PATH.with_name("lock.json")
+RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/urnetwork-sdk"
+TARGETS = {
+    "linux-x86_64": {
+        "system": "Linux",
+        "artifact": "libURnetworkSdk.so",
+        "resource_directory": "linux-x86_64",
+        "license_target": "linux",
+    },
+    "windows-x86_64": {
+        "system": "Windows",
+        "artifact": "URnetworkSdk.dll",
+        "resource_directory": "windows-x86_64",
+        "license_target": "windows",
+    },
+}
+
+
+class StagingError(RuntimeError):
+    pass
+
+
+def fail(message: str) -> None:
+    raise StagingError(message)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+    print("+ " + subprocess.list2cmdline(command), flush=True)
+    try:
+        subprocess.run(command, cwd=cwd, env=env, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        fail(f"URnetwork SDK staging command failed: {command[0]}")
+
+
+def download_verified(url: str, expected_sha256: str, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(url, headers={"User-Agent": "Ozero-URnetwork-SDK-Stager/1"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, destination.open("wb") as output:
+            shutil.copyfileobj(response, output, length=1024 * 1024)
+    except Exception as exc:
+        destination.unlink(missing_ok=True)
+        fail(f"Could not download pinned build tool: {url} ({type(exc).__name__})")
+    actual = sha256_file(destination)
+    if actual != expected_sha256:
+        destination.unlink(missing_ok=True)
+        fail(f"SHA-256 mismatch for pinned build tool: {url}")
+
+
+def checked_archive_path(root: Path, archive_path: str) -> Path:
+    normalized = archive_path.replace("\\", "/")
+    parsed = PurePosixPath(normalized)
+    if parsed.is_absolute() or any(part in ("", ".", "..") for part in parsed.parts):
+        fail("Toolchain archive contains an unsafe path")
+    if parsed.parts and ":" in parsed.parts[0]:
+        fail("Toolchain archive contains a drive-qualified path")
+    root_resolved = root.resolve()
+    target = (root / Path(*parsed.parts)).resolve()
+    if target != root_resolved and not target.is_relative_to(root_resolved):
+        fail("Toolchain archive path escapes its extraction directory")
+    return target
+
+
+def extract_zip_safely(archive_path: Path, destination: Path) -> None:
+    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            for item in archive.infolist():
+                if item.is_dir():
+                    checked_archive_path(destination, item.filename.rstrip("/\\"))
+                    continue
+                target = checked_archive_path(destination, item.filename)
+                unix_mode = item.external_attr >> 16
+                if stat.S_ISLNK(unix_mode):
+                    fail("Toolchain ZIP contains a symbolic link")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(item) as source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+    except (OSError, zipfile.BadZipFile) as exc:
+        fail(f"Could not safely extract pinned ZIP ({type(exc).__name__})")
+
+
+def extract_tar_safely(archive_path: Path, destination: Path) -> None:
+    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = "r:gz" if archive_path.name.endswith(".tar.gz") else "r:xz"
+        with tarfile.open(archive_path, mode) as archive:
+            for item in archive.getmembers():
+                checked_archive_path(destination, item.name.rstrip("/"))
+            archive.extractall(destination, filter="data")
+    except (OSError, tarfile.TarError) as exc:
+        fail(f"Could not safely extract pinned tarball ({type(exc).__name__})")
+
+
+def git_checkout(repository: str, commit: str, destination: Path) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        fail(f"Invalid immutable source commit pin for {repository}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    run(["git", "init", "--quiet", str(destination)])
+    run(["git", "-C", str(destination), "remote", "add", "origin", f"https://github.com/{repository}.git"])
+    run(["git", "-C", str(destination), "fetch", "--quiet", "--depth=1", "origin", commit])
+    run(["git", "-C", str(destination), "checkout", "--quiet", "--detach", "FETCH_HEAD"])
+    result = subprocess.run(
+        ["git", "-C", str(destination), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if result.stdout.strip() != commit:
+        fail(f"Checked out an unexpected immutable source revision for {repository}")
+    return destination
+
+
+def submodule_commits(repository: Path) -> dict[str, str]:
+    result = subprocess.run(
+        ["git", "-C", str(repository), "ls-tree", "-r", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    commits: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        metadata, path = line.split("\t", 1)
+        mode, object_type, commit = metadata.split()
+        if mode == "160000" and object_type == "commit":
+            commits[PurePosixPath(path).name] = commit
+    return commits
+
+
+def collect_sources(
+    lock: dict, workspace: Path, target: str
+) -> tuple[dict[str, Path], dict[str, str], dict[str, str]]:
+    upstream = lock["upstream"]
+    sources: dict[str, Path] = {}
+    revisions: dict[str, str] = {}
+    sdk = upstream["sdk"]
+    sources["sdk"] = git_checkout(sdk["repository"], sdk["commit"], workspace / "sdk")
+    revisions["sdk"] = sdk["commit"]
+
+    source_lock = upstream["buildSourceLock"]
+    source_lock_root = git_checkout(
+        source_lock["repository"], source_lock["commit"], workspace / "build-source-lock"
+    )
+    sources["build-source-lock"] = source_lock_root
+    revisions["build-source-lock"] = source_lock["commit"]
+    pinned_gitlinks = submodule_commits(source_lock_root)
+    overrides = source_lock.get("sdkLocalReplacementOverrides", {})
+    if not isinstance(overrides, dict) or set(overrides) - set(source_lock["dependencies"]):
+        fail("SDK local replacement overrides do not match the pinned dependency set")
+    for name, commit in upstream["buildSourceLock"]["dependencies"].items():
+        if pinned_gitlinks.get(name) != commit:
+            fail(f"Dependency pin {name} does not match the pinned build source lock")
+        selected_commit = commit
+        if name in overrides:
+            override = overrides[name]
+            if (
+                not isinstance(override, dict)
+                or set(override) != {"commit", "reason"}
+                or not isinstance(override["commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", override["commit"])
+                or not isinstance(override["reason"], str)
+                or not override["reason"].strip()
+                or override["commit"] == commit
+            ):
+                fail(f"Invalid SDK local replacement override for {name}")
+            selected_commit = override["commit"]
+        sources[name] = git_checkout(
+            f"urnetwork/{name}", selected_commit, workspace / name
+        )
+        revisions[name] = selected_commit
+
+    if target == "windows-x86_64":
+        windows = upstream["windowsBuildScript"]
+        sources["windows-build"] = git_checkout(
+            windows["repository"], windows["commit"], workspace / "windows-build"
+        )
+        revisions["windows-build"] = windows["commit"]
+    return sources, revisions, pinned_gitlinks
+
+
+def generate_third_party_notice(
+    sdk_root: Path, target: str
+) -> tuple[str, list[dict], list[str]]:
+    sdk = json.loads((sdk_root / "license_data.json").read_text(encoding="utf-8"))
+    entries = [
+        entry for entry in sdk.get("entries", [])
+        if entry.get("origin") in {"go", "extra"} and target in entry.get("apps", [])
+    ]
+    if not entries:
+        fail(f"Pinned URnetwork license catalog has no desktop notices for {target}")
+
+    texts = sdk.get("texts")
+    if not isinstance(texts, dict):
+        fail("Pinned URnetwork license catalog has no text map")
+    collected_texts: dict[str, str] = {}
+    normalized_entries = []
+
+    for entry in sorted(entries, key=lambda item: (item.get("origin", ""), item.get("name", ""))):
+        name = entry.get("name")
+        spdx = entry.get("spdx")
+        text_id = entry.get("text")
+        text = texts.get(text_id) if isinstance(text_id, str) else None
+        if (
+            not isinstance(name, str)
+            or not isinstance(spdx, str)
+            or not spdx.strip()
+            or not isinstance(text_id, str)
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            fail("Pinned URnetwork license catalog contains an incomplete desktop notice")
+        collected_texts[text_id] = text
+        normalized_entries.append(
+            {
+                "name": name,
+                "version": entry.get("version"),
+                "origin": entry.get("origin"),
+                "kind": entry.get("kind"),
+                "spdx": spdx,
+                "url": entry.get("url", ""),
+                "copyright": entry.get("copyright", ""),
+                "notice": entry.get("notice", ""),
+                "catalogTextId": text_id,
+            }
+        )
+
+    lines = [
+        "Third-party component notices for the URnetwork SDK C ABI.",
+        "Generated from the pinned SDK license_data.json for this desktop target.",
+        "",
+        "Components:",
+    ]
+    for entry in normalized_entries:
+        version = f" {entry['version']}" if entry["version"] else ""
+        lines.append(
+            f"- {entry['name']}{version}; origin: {entry['origin']}; "
+            f"SPDX: {entry['spdx']}; source: {entry['url']}; "
+            f"license-text-id: {entry['catalogTextId']}"
+        )
+        if entry["copyright"]:
+            lines.extend(["  Copyright:", *[f"    {line}" for line in entry["copyright"].splitlines()]])
+        if entry["notice"]:
+            lines.extend(["  Notice:", *[f"    {line}" for line in entry["notice"].splitlines()]])
+    lines.extend(["", "License texts:"])
+    for text_id, text in sorted(collected_texts.items()):
+        lines.extend(["", f"===== catalog text {text_id} =====", text.rstrip()])
+    return "\n".join(lines) + "\n", normalized_entries, sorted(collected_texts)
+
+
+def go_sum_hash_manifest(go_sum_path: Path) -> list[dict[str, str]]:
+    modules: dict[tuple[str, str], dict[str, str]] = {}
+    for line in go_sum_path.read_text(encoding="utf-8").splitlines():
+        module, version, checksum = line.split()
+        if version.endswith("/go.mod"):
+            version = version.removesuffix("/go.mod")
+            hash_kind = "goMod"
+        else:
+            hash_kind = "module"
+        modules.setdefault((module, version), {"module": module, "version": version})[
+            hash_kind
+        ] = checksum
+    return [modules[key] for key in sorted(modules)]
+
+
+def find_file(root: Path, filename: str) -> Path:
+    matches = list(root.rglob(filename))
+    if not matches:
+        fail(f"Pinned toolchain archive is missing {filename}")
+    return matches[0]
+
+
+def verify_elf_x64(path: Path) -> None:
+    data = path.read_bytes()[:20]
+    if len(data) < 20 or data[:4] != b"\x7fELF" or data[18:20] != b"\x3e\x00":
+        fail("URnetwork output is not an x86_64 ELF shared library")
+
+
+def verify_pe_x64(path: Path) -> None:
+    with path.open("rb") as source:
+        header = source.read(64)
+        if len(header) < 64 or header[:2] != b"MZ":
+            fail("URnetwork output is not a Windows PE DLL")
+        pe_offset = int.from_bytes(header[0x3C:0x40], "little")
+        source.seek(pe_offset)
+        pe_header = source.read(6)
+    if len(pe_header) < 6 or pe_header[:4] != b"PE\x00\x00" or pe_header[4:6] != b"\x64\x86":
+        fail("URnetwork output is not an x86_64 Windows DLL")
+
+
+def publish_staged_directory(staged: Path, destination: Path) -> None:
+    if destination.is_symlink():
+        fail("Refusing to replace a symlinked URnetwork SDK resource directory")
+    backup = destination.with_name(f"{destination.name}.previous-{uuid.uuid4().hex}")
+    moved_previous = False
+    if destination.exists():
+        os.replace(destination, backup)
+        moved_previous = True
+    try:
+        os.replace(staged, destination)
+    except OSError:
+        if moved_previous and not destination.exists():
+            os.replace(backup, destination)
+        raise
+    if moved_previous:
+        shutil.rmtree(backup)
+
+
+SDK_MODULE_PATH_COMPATIBILITY_PATCH = """require (
+	github.com/urnetwork/glog/v2026 v2026.0.0
+	github.com/urnetwork/quic-go/v2026 v2026.0.0
+)
+
+replace (
+	github.com/urnetwork/glog/v2026 => ../../glog
+	github.com/urnetwork/quic-go/v2026 => ../../quic-go
+)
+"""
+
+
+def apply_sdk_module_path_compatibility_patch(go_mod_path: Path) -> str:
+    contents = go_mod_path.read_text(encoding="utf-8")
+    patch_hash = hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest()
+    if SDK_MODULE_PATH_COMPATIBILITY_PATCH not in contents:
+        module_paths = (
+            "github.com/urnetwork/glog/v2026",
+            "github.com/urnetwork/quic-go/v2026",
+        )
+        if any(module_path in contents for module_path in module_paths):
+            fail("Pinned URnetwork SDK module path overrides are incomplete")
+        go_mod_path.write_text(
+            contents.rstrip() + "\n\n" + SDK_MODULE_PATH_COMPATIBILITY_PATCH,
+            encoding="utf-8",
+            newline="\n",
+        )
+    return patch_hash
+
+
+def build_linux(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
+    tools = lock["toolchains"]
+    go_pin = tools["go"]["linuxX64"]
+    zig_pin = tools["zig"]
+    go_archive = temp / "go-linux.tar.gz"
+    zig_archive = temp / "zig-linux.tar.xz"
+    download_verified(go_pin["url"], go_pin["sha256"], go_archive)
+    download_verified(zig_pin["url"], zig_pin["sha256"], zig_archive)
+    go_root = temp / "go-toolchain"
+    zig_root = temp / "zig-toolchain"
+    extract_tar_safely(go_archive, go_root)
+    extract_tar_safely(zig_archive, zig_root)
+    go_binary = go_root / "go/bin/go"
+    zig_binary = find_file(zig_root, "zig")
+    if not go_binary.is_file() or not zig_binary.is_file():
+        fail("Pinned Go or Zig executable is missing after extraction")
+
+    cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
+    go_mod_path = cgo / "go.mod"
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
+    match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
+    if match is None or match.group(1) != tools["go"]["version"]:
+        fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
+    if not (cgo / "go.sum").is_file():
+        fail("Pinned SDK cgo module has no go.sum")
+
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(go_binary.parent), str(zig_binary.parent), env.get("PATH", "")])
+    env["WARP_VERSION"] = lock["sdkVersion"]
+    env["GOFLAGS"] = "-mod=readonly"
+    env["GOTOOLCHAIN"] = "local"
+    env["LINUX_AMD64_CC"] = f"{zig_binary} cc -target {zig_pin['linuxTarget']}"
+    env["GOOS"] = "linux"
+    env["GOARCH"] = "amd64"
+    env["CGO_ENABLED"] = "1"
+    env["GOEXPERIMENT"] = "greenteagc"
+    run([str(go_binary), "version"], cwd=cgo, env=env)
+    run(["make", "build_linux_amd64"], cwd=cgo, env=env)
+
+    output = cgo / "build/linux/amd64/libURnetworkSdk.so"
+    if not output.is_file() or output.stat().st_size == 0:
+        fail("Pinned URnetwork SDK build did not produce libURnetworkSdk.so")
+    verify_elf_x64(output)
+    return output, {
+        "go": {"version": tools["go"]["version"], **go_pin},
+        "zig": {"version": zig_pin["version"], "url": zig_pin["url"], "sha256": zig_pin["sha256"]},
+    }
+
+
+def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Path, dict]:
+    tools = lock["toolchains"]
+    go_pin = tools["go"]["windowsX64"]
+    llvm_pin = tools["llvmMingw"]
+    go_archive = temp / "go-windows.zip"
+    llvm_archive = temp / "llvm-mingw-windows.zip"
+    download_verified(go_pin["url"], go_pin["sha256"], go_archive)
+    download_verified(llvm_pin["url"], llvm_pin["sha256"], llvm_archive)
+    go_root = temp / "go-toolchain"
+    llvm_root = temp / "llvm-mingw-toolchain"
+    extract_zip_safely(go_archive, go_root)
+    extract_zip_safely(llvm_archive, llvm_root)
+    go_binary = find_file(go_root, "go.exe")
+    mingw_bin = find_file(llvm_root, "x86_64-w64-mingw32-clang.exe").parent
+    if not (mingw_bin / "llvm-readobj.exe").is_file():
+        fail("Pinned llvm-mingw archive is missing llvm-readobj.exe")
+
+    cgo = sources["sdk"] / lock["upstream"]["sdk"]["cgoModulePath"]
+    go_mod_path = cgo / "go.mod"
+    module_path_patch_sha256 = apply_sdk_module_path_compatibility_patch(go_mod_path)
+    match = re.search(r"(?m)^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", go_mod_path.read_text(encoding="utf-8"))
+    if match is None or match.group(1) != tools["go"]["version"]:
+        fail("Pinned SDK cgo module Go directive does not match the locked Go toolchain")
+    if not (cgo / "go.sum").is_file():
+        fail("Pinned SDK cgo module has no go.sum")
+
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(go_binary.parent), str(mingw_bin), env.get("PATH", "")])
+    env["GOFLAGS"] = "-mod=readonly"
+    env["GOTOOLCHAIN"] = "local"
+    env["GOEXPERIMENT"] = "greenteagc"
+    script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        fail("PowerShell is required to invoke the pinned upstream Windows SDK build script")
+    run(
+        [
+            shell,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-Version",
+            lock["sdkVersion"],
+            "-SdkDir",
+            str(cgo),
+            "-Architectures",
+            "amd64",
+        ],
+        cwd=sources["windows-build"],
+        env=env,
+    )
+    output = cgo / "build/windows/amd64/URnetworkSdk.dll"
+    if not output.is_file() or output.stat().st_size == 0:
+        fail("Pinned URnetwork SDK build did not produce URnetworkSdk.dll")
+    verify_pe_x64(output)
+    return output, {
+        "go": {"version": tools["go"]["version"], **go_pin},
+        "llvmMingw": {
+            "version": llvm_pin["version"],
+            "runtime": llvm_pin["runtime"],
+            "url": llvm_pin["url"],
+            "sha256": llvm_pin["sha256"],
+        },
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=sorted(TARGETS), required=True)
+    args = parser.parse_args()
+    target = args.target
+    target_info = TARGETS[target]
+
+    if platform.system() != target_info["system"]:
+        fail(f"{target} must be staged on a {target_info['system']} runner")
+    if platform.machine().lower() not in {"x86_64", "amd64"}:
+        fail(f"{target} requires an x86_64 CI runner")
+
+    lock_bytes = LOCK_PATH.read_bytes()
+    lock = json.loads(lock_bytes)
+    if lock.get("schemaVersion") != 1:
+        fail("Unsupported URnetwork SDK source lock schema")
+    temp_parent = os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
+    destination = RESOURCE_ROOT / target_info["resource_directory"]
+    RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="ozero-urnetwork-sdk-", dir=temp_parent) as work:
+        work_root = Path(work)
+        source_root = work_root / "source"
+        sources, revisions, pinned_gitlinks = collect_sources(lock, source_root, target)
+        tool_root = work_root / "tools"
+        tool_root.mkdir()
+        if target == "linux-x86_64":
+            artifact, toolchain = build_linux(lock, sources, tool_root)
+        else:
+            artifact, toolchain = build_windows(lock, sources, tool_root)
+
+        sdk_entry = lock["upstream"]["sdk"]
+        sdk_root = sources["sdk"]
+        sdk_license = sdk_root / sdk_entry["licensePath"]
+        if not sdk_license.is_file():
+            fail("Pinned URnetwork SDK MPL license file is missing")
+        notice, notice_entries, license_text_ids = generate_third_party_notice(
+            sdk_root, target_info["license_target"]
+        )
+
+        staged_directory = Path(
+            tempfile.mkdtemp(prefix=f".{target_info['resource_directory']}-stage-", dir=RESOURCE_ROOT)
+        )
+        staged_artifact = staged_directory / target_info["artifact"]
+        shutil.copyfile(artifact, staged_artifact)
+        shutil.copyfile(sdk_license, staged_directory / "LICENSE")
+        notice_path = staged_directory / "THIRD-PARTY-LICENSES.txt"
+        notice_path.write_text(notice, encoding="utf-8", newline="\n")
+
+        module_dir = sdk_root / sdk_entry["cgoModulePath"]
+        go_sum_path = module_dir / "go.sum"
+        source_lock = lock["upstream"]["buildSourceLock"]
+        source_lock_root = sources["build-source-lock"]
+        source_lock_modules = source_lock_root / ".gitmodules"
+        source_files = {
+            "cgoVersionedModulePathCompatibilityPatchSha256": hashlib.sha256(SDK_MODULE_PATH_COMPATIBILITY_PATCH.encode("utf-8")).hexdigest(),
+            "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
+            "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
+            "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
+            "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
+            "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
+        }
+        if target == "windows-x86_64":
+            windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
+            source_files["windowsBuildScriptSha256"] = sha256_file(windows_script)
+        manifest = {
+            "schemaVersion": 1,
+            "target": target,
+            "sdk": {
+                "repository": sdk_entry["repository"],
+                "commit": sdk_entry["commit"],
+                "cgoGoModSha256": sha256_file(module_dir / "go.mod"),
+                "cgoGoSumSha256": sha256_file(module_dir / "go.sum"),
+                "licenseSha256": sha256_file(sdk_license),
+                "licenseCatalogSha256": sha256_file(sdk_root / sdk_entry["licenseCatalogPath"]),
+            },
+            "sourceLock": {
+                "repository": source_lock["repository"],
+                "commit": source_lock["commit"],
+                "pinnedSubmodules": dict(sorted(pinned_gitlinks.items())),
+                "dependenciesUsed": {
+                    name: revisions[name]
+                    for name in sorted(source_lock["dependencies"])
+                },
+                "sdkLocalReplacementOverrides": source_lock.get(
+                    "sdkLocalReplacementOverrides", {}
+                ),
+                "sdkSubmoduleIgnored": pinned_gitlinks.get("sdk"),
+            },
+            "sourceRevisions": revisions,
+            "buildInputs": {
+                "sourceFiles": source_files,
+                "goModuleHashes": go_sum_hash_manifest(go_sum_path),
+            },
+            "toolchains": toolchain,
+            "stager": {
+                "scriptSha256": sha256_file(SCRIPT_PATH),
+                "lockSha256": hashlib.sha256(lock_bytes).hexdigest(),
+            },
+            "artifact": {
+                "file": target_info["artifact"],
+                "sha256": sha256_file(staged_artifact),
+                "sizeBytes": staged_artifact.stat().st_size,
+            },
+            "notices": {
+                "file": "THIRD-PARTY-LICENSES.txt",
+                "sha256": sha256_file(notice_path),
+                "components": notice_entries,
+                "includedLicenseTexts": license_text_ids,
+            },
+        }
+        (staged_directory / "build-manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        try:
+            publish_staged_directory(staged_directory, destination)
+        finally:
+            if staged_directory.exists():
+                shutil.rmtree(staged_directory)
+
+    print(f"Staged verified URnetwork SDK C ABI for {target} at {destination}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except StagingError as exc:
+        print(f"URnetwork SDK staging failed: {exc}", file=sys.stderr)
+        sys.exit(1)
