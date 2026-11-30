@@ -107,6 +107,7 @@ import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
@@ -1783,6 +1784,11 @@ private fun HomeConnectionControls(
                 ).filterNotNull().toSet(),
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = DESKTOP_TGWSS_BLOCKER_UI,
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
             )
         }
         OutlinedButton(
