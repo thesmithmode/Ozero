@@ -464,7 +464,10 @@ def run_linux_bridge_smoke(
         raise RuntimeError("A temporary Bridge smoke network name is already in use")
     assert_routes_unused()
     assert_bridge_slots_unused(table_index, rule_index)
-    NETWORK_HELPER.validate_bridge_route_tables_available({"bridgeRouteTables": [table_index]})
+    try:
+        NETWORK_HELPER.validate_bridge_route_tables_available({"bridgeRouteTables": [table_index]})
+    except NETWORK_HELPER.HelperError as failure:
+        raise RuntimeError(f"Bridge route-table preflight failed: {failure}") from failure
 
     config = build_config(tun_name, bridge_name, host_interface, table_index, rule_index)
     singbox_process = None
@@ -548,7 +551,10 @@ def run_linux_bridge_smoke(
                         shutdown = stop_process(singbox_process)
                         if bridge_resources_started:
                             cleanup_status = "running"
-                            NETWORK_HELPER.cleanup_bridge_route_table(table_index)
+                            try:
+                                NETWORK_HELPER.cleanup_bridge_route_table(table_index)
+                            except NETWORK_HELPER.HelperError as failure:
+                                raise RuntimeError(f"Bridge route-table cleanup failed: {failure}") from failure
                             cleanup_status = "completed"
                     finally:
                         try:

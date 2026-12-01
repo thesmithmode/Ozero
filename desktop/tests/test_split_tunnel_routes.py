@@ -67,9 +67,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
                     "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
                 })
 
-    def test_missing_bridge_fib_table_accepts_only_exact_empty_json_response(self):
+    def test_missing_bridge_fib_table_accepts_only_exact_iproute_json_responses(self):
         expected_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
-        for stdout in (b"", b"[]", b"[]\n"):
+        for stdout in (b"", b"[]", b"[]\n", b"["):
             with self.subTest(stdout=stdout), mock.patch.object(
                 helper.subprocess,
                 "run",
@@ -80,12 +80,46 @@ class SplitTunnelRouteTest(unittest.TestCase):
                     [],
                 )
 
+        for returncode, stdout, stderr, expected_error in (
+            (2, b"[", expected_stderr + b"unexpected", "iproute2 exited with status 2"),
+            (2, b"[", b"Error: ipv4: permission denied.\n", "iproute2 exited with status 2"),
+            (0, b"[", b"", "iproute2 returned invalid route JSON"),
+        ):
+            with self.subTest(returncode=returncode, stdout=stdout, stderr=stderr), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr),
+            ):
+                with self.assertRaisesRegex(helper.HelperError, expected_error):
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+    def test_bridge_route_table_inspection_errors_identify_safe_failure_class(self):
+        for failure, expected in (
+            (FileNotFoundError(), "iproute2 could not be executed"),
+            (helper.subprocess.TimeoutExpired("ip", 1), "iproute2 route-table query timed out"),
+        ):
+            with self.subTest(expected=expected), mock.patch.object(
+                helper.subprocess,
+                "run",
+                side_effect=failure,
+            ):
+                with self.assertRaisesRegex(helper.HelperError, expected):
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
         with mock.patch.object(
             helper.subprocess,
             "run",
-            return_value=mock.Mock(returncode=2, stdout=b"[", stderr=expected_stderr),
+            return_value=mock.Mock(returncode=0, stdout=b"[", stderr=b""),
         ):
-            with self.assertRaisesRegex(helper.HelperError, "Bridge route table state could not be inspected"):
+            with self.assertRaisesRegex(helper.HelperError, "iproute2 returned invalid route JSON"):
+                helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=0, stdout=b"{}", stderr=b""),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "iproute2 returned an unexpected route JSON shape"):
                 helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
 
     def test_owned_bridge_table_cleanup_flushes_both_families_and_rechecks(self):
