@@ -20,7 +20,16 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 data class DesktopMasqueSettings(
     val profile: MasqueProfile? = null,
     val transport: MasqueTransport = MasqueTransport.AUTO,
-)
+) {
+    fun engineConfigJson(): String {
+        val configuredProfile = profile ?: throw IllegalStateException("MASQUE profile is not configured")
+        return JSONObject()
+            .put("profileJson", configuredProfile.exportJson())
+            .put("transport", transport.name)
+            .put("ipv6Enabled", true)
+            .toString()
+    }
+}
 
 /** Keeps MASQUE credentials in a private per-user file and never includes them in log text. */
 class DesktopMasqueProfileStore(
