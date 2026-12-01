@@ -433,7 +433,7 @@ def main():
                             for rule in policy_rules[2:]
                         ],
                     ],
-                    "final": "engine",
+                    "final": "block",
                 },
                 "dns": {
                     "servers": [
