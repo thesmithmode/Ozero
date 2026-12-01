@@ -25,6 +25,12 @@ DEPENDENCY_PINS = PINS["dependencies"]
 
 
 BUILD_COMMAND_TIMEOUT_SECONDS = 2 * 60 * 60
+CONAN_ARCHIVE_FAILURE_MARKERS = (
+    "sha256 signature failed",
+    "sha256 mismatch",
+    "http 618",
+    "status code 618",
+)
 
 
 def run(
@@ -85,6 +91,26 @@ def git_checkout(repository: str, commit: str, destination: Path) -> Path:
     if actual != commit:
         raise RuntimeError(f"Pinned source verification failed for {repository}")
     return destination
+
+
+def run_conan_install(args: list[str], env: dict[str, str]) -> None:
+    for attempt in range(2):
+        try:
+            output = run(args, env=env, capture_output=True)
+            if output:
+                print(output)
+            return
+        except RuntimeError as error:
+            failure = str(error)
+            if attempt != 0 or not any(
+                marker in failure.lower() for marker in CONAN_ARCHIVE_FAILURE_MARKERS
+            ):
+                raise
+            print(
+                "Conan rejected a pinned source archive. Retrying once with the same "
+                "SHA-256 verification."
+            )
+            print(failure)
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -573,7 +599,7 @@ def build(target: str, output: Path) -> None:
             run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                  "ninja==1.13.0"], env=env)
         run(["conan", "profile", "detect", "--force"], env=env)
-        run(
+        run_conan_install(
             [
                 "conan",
                 "install",
