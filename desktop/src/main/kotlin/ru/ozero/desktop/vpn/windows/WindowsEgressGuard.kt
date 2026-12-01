@@ -28,6 +28,7 @@ internal object WindowsEgressGuard {
     private const val FWP_UINT8 = 1
     private const val FWP_UINT32 = 3
     private const val FWP_UINT64 = 4
+    private const val FWP_UINT16 = 2
     private const val FWP_V4_ADDR_MASK = 0x100
     private const val FWP_V6_ADDR_MASK = 0x101
 
@@ -45,6 +46,7 @@ internal object WindowsEgressGuard {
     private const val FWPM_FILTER_FLAG_PERSISTENT = 1
     private const val FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT = 8
     private const val FWPM_FILTER_FLAG_DISABLED = 0x20
+    private const val FWPM_SESSION_FLAG_DYNAMIC = 1
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
     internal const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
@@ -56,14 +58,72 @@ internal object WindowsEgressGuard {
 
     private val providerKey = Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
     private val subLayerKey = Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
+    private val testUniversalSubLayerKey = Guid.from("eebecc03-ced4-4380-819a-2734397b2b74")
     internal const val MARKER_FILTER_KEY = "c5099349-905b-49ce-a765-58b77f2b48a1"
     private val markerFilterKey = Guid.from(MARKER_FILTER_KEY)
 
     private val layerOutboundV4 = Guid.from("1e5c9fae-8a84-4135-a331-950b54229ecd")
     private val layerOutboundV6 = Guid.from("a3b3ab6b-3564-488c-9117-f34e82142763")
+    private val layerTransportOutboundV4 = Guid.from("09e61aea-d214-46e2-9b21-b26b0b2f28c8")
+    private val layerTransportOutboundV6 = Guid.from("e1735bde-013f-4655-b351-a49e15762df0")
     private val conditionLocalInterface = Guid.from("4cd62a49-59c3-4969-b7f3-bda5d32890a4")
+    private val conditionLocalAddress = Guid.from("d9ee00de-c1ef-4617-bfe3-ffd8f5a08957")
     private val conditionRemoteAddress = Guid.from("b235ae9a-1d64-49b8-a44c-5ff3d9095045")
+    private val conditionProtocol = Guid.from("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7")
+    private val conditionLocalPort = Guid.from("0c1ba1af-5765-453f-af22-a8f791ac775b")
+    private val conditionRemotePort = Guid.from("c35a604d-d22b-4e1a-91b4-68f674ee674b")
     private val conditionFlags = Guid.from("632ce23b-5167-435c-86d7-e903684aa80c")
+
+    @Volatile
+    private var activeGuardLease: GuardLease? = null
+
+    internal data class UnderlayFlow(
+        val interfaceIndex: Int,
+        val localAddress: String,
+        val localPort: Int,
+        val remoteAddress: String,
+        val remotePort: Int,
+        val protocol: Int = IPPROTO_TCP,
+    ) {
+        fun validate(tunnelInterfaceIndex: Int) {
+            require(interfaceIndex > 0 && interfaceIndex != tunnelInterfaceIndex) {
+                "Underlay flow must use a physical interface outside the tunnel"
+            }
+            require(protocol == IPPROTO_TCP && remotePort == 443) {
+                "Underlay flow must use TCP port 443"
+            }
+            require(localPort in 1..65_535) { "Underlay flow local port is invalid" }
+            require(remotePort in 1..65_535) { "Underlay flow remote port is invalid" }
+            val local = RouteInputs.ip(localAddress)
+            val remote = RouteInputs.ip(remoteAddress)
+            require(local.literal == localAddress && remote.literal == remoteAddress) {
+                "Underlay flow addresses must be canonical numeric literals"
+            }
+            require(local.family == 4 && remote.family == 4) {
+                "Windows Telegram underlay currently accepts only verified IPv4 endpoints"
+            }
+            val localInet = java.net.InetAddress.getByName(local.literal)
+            require(!localInet.isAnyLocalAddress && !localInet.isLoopbackAddress &&
+                !localInet.isLinkLocalAddress && !localInet.isMulticastAddress
+            ) { "Underlay flow local address is not a physical unicast address" }
+            require(isGlobalUnicast(remote.literal)) {
+                "Underlay flow remote address must be globally routable"
+            }
+        }
+
+        fun validatePhysicalInterface() {
+            val localInet = java.net.InetAddress.getByName(RouteInputs.ip(localAddress).literal)
+            val networkInterface = java.net.NetworkInterface.getByIndex(interfaceIndex)
+                ?: throw IllegalArgumentException("Underlay flow interface does not exist")
+            require(networkInterface.isUp && !networkInterface.isLoopback && !networkInterface.isVirtual &&
+                networkInterface.hardwareAddress != null &&
+                networkInterface.inetAddresses.asSequence().any { it == localInet }
+            ) { "Underlay flow interface is not a verified physical interface for the local address" }
+        }
+    }
+
+    private const val IPPROTO_TCP = 6
+    private const val IPPROTO_UDP = 17
 
     data class BypassEndpoint(
         val address: String,
@@ -121,7 +181,8 @@ internal object WindowsEgressGuard {
                 val marker = markerFilter(recovery)
                 engine.addFilters(filters + marker)
             }
-            return GuardLease(semaphore)
+            val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
+            return GuardLease(semaphore, tunnelInterfaceIndex, ipv4Underlay).also { activeGuardLease = it }
         } catch (failure: Throwable) {
             runCatching { semaphore?.close() }.onFailure(failure::addSuppressed)
             activeInProcess.set(false)
@@ -155,6 +216,69 @@ internal object WindowsEgressGuard {
                 activeInProcess.set(false)
             }
         }
+    }
+
+    /** Adds one socket-scoped underlay permit while the full-tunnel guard remains active. */
+    fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
+        return lease.permitUnderlayFlow(flow)
+    }
+
+    fun underlayInterfaceIndex(): Int {
+        val interfaceIndex = activeGuardLease?.underlayInterfaceIndex
+            ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
+        if (interfaceIndex <= 0) {
+            throw WindowsEgressGuardException("Windows TGWSS requires a verified IPv4 upstream interface")
+        }
+        return interfaceIndex
+    }
+
+    internal fun installDifferentialBlockForTest(remoteAddress: String): TestFlowFilterLease {
+        require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+        val address = RouteInputs.ip(remoteAddress)
+        require(address.family == 4 && isGlobalUnicast(address.literal))
+        val engine = WfpEngine(dynamicSession = true)
+        val spec = FilterSpec(
+            UUID.randomUUID(),
+            layerTransportOutboundV4,
+            "temporary exact Telegram test block",
+            FWP_ACTION_BLOCK,
+            FWP_UINT8,
+            1,
+            FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+            listOf(
+                remoteAddressCondition(address.literal),
+                portCondition(conditionRemotePort, 443),
+                protocolCondition(IPPROTO_TCP, FWP_MATCH_EQUAL),
+            ),
+        )
+        try {
+            engine.addFilters(listOf(spec), provider = null, subLayer = testUniversalSubLayerKey)
+            return TestFlowFilterLease(engine, spec.key.toString())
+        } catch (failure: Throwable) {
+            runCatching { engine.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    internal fun permitUnderlayFlowForTest(flow: UnderlayFlow): TestFlowFilterLease {
+        require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+        flow.validate(tunnelInterfaceIndex = 0)
+        flow.validatePhysicalInterface()
+        val engine = WfpEngine(dynamicSession = true)
+        val spec = buildUnderlayFlowPermit(tunnelInterfaceIndex = 0, flow = flow)
+        try {
+            engine.addFilters(listOf(spec), provider = null, subLayer = testUniversalSubLayerKey)
+            return TestFlowFilterLease(engine, spec.key.toString())
+        } catch (failure: Throwable) {
+            runCatching { engine.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    internal fun testFilterExists(filterKey: String): Boolean = WfpEngine().use { engine ->
+        engine.filterExists(Guid.from(filterKey))
     }
 
     private fun validateRequest(
@@ -253,12 +377,14 @@ internal object WindowsEgressGuard {
         permittedEgressInterfaceIndices: List<Int>,
         bypassEndpoints: List<BypassEndpoint>,
         protectedNetworks: List<String>,
+        luidFor: (Int) -> Long = ::interfaceLuid,
     ): List<FilterSpec> {
-        val tunnelLuid = interfaceLuid(tunnelInterfaceIndex)
+        val tunnelLuid = luidFor(tunnelInterfaceIndex)
         val filters = mutableListOf<FilterSpec>()
 
         for (family in listOf(4, 6)) {
             val layer = if (family == 4) layerOutboundV4 else layerOutboundV6
+            val transportLayer = if (family == 4) layerTransportOutboundV4 else layerTransportOutboundV6
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layer,
@@ -278,13 +404,45 @@ internal object WindowsEgressGuard {
                     FWP_UINT8,
                     0xFF,
                     FWPM_FILTER_FLAG_PERSISTENT,
-                    listOf(interfaceCondition(interfaceLuid(interfaceIndex), FWP_MATCH_EQUAL)),
+                    listOf(interfaceCondition(luidFor(interfaceIndex), FWP_MATCH_EQUAL)),
                 )
             }
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layer,
                 "permit loopback IPv$family",
+                FWP_ACTION_PERMIT,
+                FWP_UINT8,
+                0xFF,
+                FWPM_FILTER_FLAG_PERSISTENT,
+                listOf(loopbackCondition(FWP_MATCH_FLAGS_ALL_SET)),
+            )
+            filters += FilterSpec(
+                UUID.randomUUID(),
+                transportLayer,
+                "permit tunnel TCP/UDP IPv$family",
+                FWP_ACTION_PERMIT,
+                FWP_UINT8,
+                0xFF,
+                FWPM_FILTER_FLAG_PERSISTENT,
+                listOf(interfaceCondition(tunnelLuid, FWP_MATCH_EQUAL)),
+            )
+            permittedEgressInterfaceIndices.forEach { interfaceIndex ->
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    transportLayer,
+                    "permit bridge TCP/UDP egress interface $interfaceIndex IPv$family",
+                    FWP_ACTION_PERMIT,
+                    FWP_UINT8,
+                    0xFF,
+                    FWPM_FILTER_FLAG_PERSISTENT,
+                    listOf(interfaceCondition(luidFor(interfaceIndex), FWP_MATCH_EQUAL)),
+                )
+            }
+            filters += FilterSpec(
+                UUID.randomUUID(),
+                transportLayer,
+                "permit TCP/UDP loopback IPv$family",
                 FWP_ACTION_PERMIT,
                 FWP_UINT8,
                 0xFF,
@@ -305,7 +463,20 @@ internal object WindowsEgressGuard {
                 0xFF,
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(
-                    interfaceCondition(interfaceLuid(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
+                    interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
+                    remoteAddressCondition(address.literal),
+                ),
+            )
+            filters += FilterSpec(
+                UUID.randomUUID(),
+                if (address.family == 4) layerTransportOutboundV4 else layerTransportOutboundV6,
+                "permit upstream TCP/UDP ${address.literal} on interface ${endpoint.interfaceIndex}",
+                FWP_ACTION_PERMIT,
+                FWP_UINT8,
+                0xFF,
+                FWPM_FILTER_FLAG_PERSISTENT,
+                listOf(
+                    interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
                     remoteAddressCondition(address.literal),
                 ),
             )
@@ -325,6 +496,21 @@ internal object WindowsEgressGuard {
                     listOf(
                         interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
                         loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
+                        protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
+                        protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
+                    ),
+                )
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    if (family == 4) layerTransportOutboundV4 else layerTransportOutboundV6,
+                    "block non-tunnel TCP/UDP IPv$family egress",
+                    FWP_ACTION_BLOCK,
+                    FWP_UINT8,
+                    1,
+                    FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(
+                        interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
+                        loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
                     ),
                 )
             }
@@ -332,10 +518,31 @@ internal object WindowsEgressGuard {
             protectedNetworks.forEach { prefix ->
                 val network = RouteInputs.network(prefix)
                 val layer = if (network.address.family == 4) layerOutboundV4 else layerOutboundV6
+                val transportLayer = if (network.address.family == 4) {
+                    layerTransportOutboundV4
+                } else {
+                    layerTransportOutboundV6
+                }
                 filters += FilterSpec(
                     UUID.randomUUID(),
                     layer,
                     "block routed network ${network.prefix} outside tunnel",
+                    FWP_ACTION_BLOCK,
+                    FWP_UINT8,
+                    1,
+                    FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                    listOf(
+                        interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
+                        loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
+                        remoteNetworkCondition(network.prefix),
+                        protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
+                        protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
+                    ),
+                )
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    transportLayer,
+                    "block routed TCP/UDP network ${network.prefix} outside tunnel",
                     FWP_ACTION_BLOCK,
                     FWP_UINT8,
                     1,
@@ -350,6 +557,20 @@ internal object WindowsEgressGuard {
         }
         return filters
     }
+
+    internal fun buildFiltersForTest(
+        tunnelInterfaceIndex: Int,
+        permittedEgressInterfaceIndices: List<Int>,
+        bypassEndpoints: List<BypassEndpoint>,
+        protectedNetworks: List<String>,
+        interfaceLuidResolver: (Int) -> Long,
+    ): List<FilterSpec> = buildFilters(
+        tunnelInterfaceIndex,
+        permittedEgressInterfaceIndices,
+        bypassEndpoints,
+        protectedNetworks,
+        interfaceLuidResolver,
+    )
 
     private fun markerFilter(recovery: String): FilterSpec = FilterSpec(
         markerFilterKey.asUuid(),
@@ -400,6 +621,13 @@ internal object WindowsEgressGuard {
     )
 
     private fun remoteAddressCondition(value: String): ConditionSpec {
+        return addressCondition(conditionRemoteAddress, value)
+    }
+
+    private fun localAddressCondition(value: String): ConditionSpec =
+        addressCondition(conditionLocalAddress, value)
+
+    private fun addressCondition(field: Guid, value: String): ConditionSpec {
         val bytes = RouteInputs.ip(value).let { java.net.InetAddress.getByName(it.literal).address }
         return if (bytes.size == 4) {
             val address = V4AddressMask()
@@ -407,7 +635,7 @@ internal object WindowsEgressGuard {
             address.mask = -1
             address.write()
             ConditionSpec(
-                conditionRemoteAddress,
+                field,
                 FWP_MATCH_EQUAL,
                 FWP_V4_ADDR_MASK,
                 pointerValue(address.pointer),
@@ -419,13 +647,94 @@ internal object WindowsEgressGuard {
             address.prefixLength = 128.toByte()
             address.write()
             ConditionSpec(
-                conditionRemoteAddress,
+                field,
                 FWP_MATCH_EQUAL,
                 FWP_V6_ADDR_MASK,
                 pointerValue(address.pointer),
                 listOf(address),
             )
         }
+    }
+
+    private fun protocolCondition(protocol: Int, matchType: Int): ConditionSpec =
+        ConditionSpec(conditionProtocol, matchType, FWP_UINT8, uint8Value(protocol), emptyList())
+
+    private fun portCondition(field: Guid, port: Int): ConditionSpec {
+        require(port in 1..65_535) { "WFP flow port is invalid" }
+        return ConditionSpec(field, FWP_MATCH_EQUAL, FWP_UINT16, uint16Value(port), emptyList())
+    }
+
+    private fun isGlobalUnicast(value: String): Boolean {
+        val address = java.net.InetAddress.getByName(value)
+        val bytes = address.address
+        if (bytes.size == 16) {
+            val first = bytes[0].toInt() and 0xFF
+            return first and 0xE0 == 0x20 &&
+                !(bytes[0] == 0x20.toByte() && bytes[1] == 0x01.toByte() &&
+                    bytes[2] == 0x0D.toByte() && bytes[3] == 0xB8.toByte())
+        }
+        return listOf(
+            "0.0.0.0/8",
+            "10.0.0.0/8",
+            "100.64.0.0/10",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "172.16.0.0/12",
+            "192.0.0.0/24",
+            "192.0.2.0/24",
+            "192.88.99.0/24",
+            "192.168.0.0/16",
+            "198.18.0.0/15",
+            "198.51.100.0/24",
+            "203.0.113.0/24",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+        ).none { prefix -> matchesPrefix(bytes, prefix) }
+    }
+
+    private fun matchesPrefix(addressBytes: ByteArray, prefix: String): Boolean {
+        val network = RouteInputs.network(prefix)
+        if (network.address.family != if (addressBytes.size == 4) 4 else 6) return false
+        val networkBytes = java.net.InetAddress.getByName(network.address.literal).address
+        val prefixLength = network.prefix.substringAfter('/').toInt()
+        val wholeBytes = prefixLength / Byte.SIZE_BITS
+        val remainingBits = prefixLength % Byte.SIZE_BITS
+        for (index in 0 until wholeBytes) {
+            if (addressBytes[index] != networkBytes[index]) return false
+        }
+        if (remainingBits == 0) return true
+        val mask = (0xFF shl (Byte.SIZE_BITS - remainingBits)) and 0xFF
+        return (addressBytes[wholeBytes].toInt() and mask) == (networkBytes[wholeBytes].toInt() and mask)
+    }
+
+    internal fun buildUnderlayFlowPermit(
+        tunnelInterfaceIndex: Int,
+        flow: UnderlayFlow,
+        interfaceLuid: Long? = null,
+    ): FilterSpec {
+        flow.validate(tunnelInterfaceIndex)
+        val remote = RouteInputs.ip(flow.remoteAddress)
+        val layer = if (remote.family == 4) layerTransportOutboundV4 else layerTransportOutboundV6
+        return FilterSpec(
+            UUID.randomUUID(),
+            layer,
+            "permit one scoped TCP underlay flow",
+            FWP_ACTION_PERMIT,
+            FWP_UINT8,
+            0xFF,
+            // A lower-weight full-tunnel block clears the action right. This permit is
+            // safe to terminate arbitration only because every socket tuple condition
+            // below is mandatory and validated before the filter is installed.
+            FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+            listOf(
+                interfaceCondition(interfaceLuid ?: interfaceLuid(flow.interfaceIndex), FWP_MATCH_EQUAL),
+                localAddressCondition(flow.localAddress),
+                portCondition(conditionLocalPort, flow.localPort),
+                remoteAddressCondition(flow.remoteAddress),
+                portCondition(conditionRemotePort, flow.remotePort),
+                protocolCondition(flow.protocol, FWP_MATCH_EQUAL),
+            ),
+        )
     }
 
     private fun remoteNetworkCondition(value: String): ConditionSpec {
@@ -479,6 +788,24 @@ internal object WindowsEgressGuard {
         write()
     }
 
+    private fun uint8Value(value: Int): ConditionUnion {
+        require(value in 0..255)
+        return ConditionUnion().apply {
+            setType("uint8")
+            uint8 = value.toByte()
+            write()
+        }
+    }
+
+    private fun uint16Value(value: Int): ConditionUnion {
+        require(value in 0..65_535)
+        return ConditionUnion().apply {
+            setType("uint16")
+            uint16 = value.toShort()
+            write()
+        }
+    }
+
     private fun acquireGlobalSemaphore(): SemaphoreLease {
         val kernel32 = try {
             NativeLibrary.getInstance("kernel32")
@@ -517,12 +844,23 @@ internal object WindowsEgressGuard {
         }.let { DisplayDataMemory(it, listOf(nameMemory, descriptionMemory)) }
     }
 
-    private fun filterStructure(spec: FilterSpec): Pair<WfpFilter, List<Any>> {
+    private fun filterStructure(
+        spec: FilterSpec,
+        filterProvider: Guid? = providerKey,
+        filterSubLayer: Guid = subLayerKey,
+    ): Pair<WfpFilter, List<Any>> {
         val filter = WfpFilter()
         val nameMemory = wideString("Ozero WFP ${spec.label.take(180)}")
         val descriptionMemory = wideString(spec.descriptionOverride ?: "Owner-scoped persistent egress guard filter")
         val weightMemory = Memory(1L).also { it.setByte(0L, spec.weight.toByte()) }
-        val retained = mutableListOf<Any>(nameMemory, descriptionMemory, weightMemory, providerKey, subLayerKey, spec.layer)
+        val retained = mutableListOf<Any>().apply {
+            add(nameMemory)
+            add(descriptionMemory)
+            add(weightMemory)
+            filterProvider?.let(::add)
+            add(filterSubLayer)
+            add(spec.layer)
+        }
         val conditionArray = if (spec.conditions.isEmpty()) {
             null
         } else {
@@ -546,10 +884,10 @@ internal object WindowsEgressGuard {
             it.description = descriptionMemory
         }
         filter.flags = spec.flags
-        filter.providerKey = providerKey.pointer
+        filter.providerKey = filterProvider?.pointer
         filter.providerData = ByteBlob()
         filter.layerKey = spec.layer
-        filter.subLayerKey = subLayerKey
+        filter.subLayerKey = filterSubLayer
         filter.weight = WfpValue().also {
             it.type = spec.weightType
             it.value = WfpValueUnion().apply {
@@ -579,14 +917,72 @@ internal object WindowsEgressGuard {
 
     private class GuardLease(
         private val semaphore: SemaphoreLease,
+        private val tunnelInterfaceIndex: Int,
+        val underlayInterfaceIndex: Int,
     ) : AutoCloseable {
         private var closed = false
         private var filtersRemoved = false
+        private val underlayLeases = mutableSetOf<UnderlayFlowLease>()
+        private val activeUnderlayFlows = mutableSetOf<UnderlayFlow>()
+        private val pendingUnderlayEngines = mutableSetOf<WfpEngine>()
+
+        @Synchronized
+        fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
+            check(!closed) { "The Windows egress guard is closing" }
+            closePendingUnderlayEngines()
+            flow.validate(tunnelInterfaceIndex)
+            flow.validatePhysicalInterface()
+            check(flow !in activeUnderlayFlows) { "This Windows underlay tuple already has a live WFP lease" }
+            val engine = WfpEngine(dynamicSession = true)
+            try {
+                ensureProviderAndSublayer(engine)
+                engine.addFilters(listOf(buildUnderlayFlowPermit(tunnelInterfaceIndex, flow)))
+                val lease = UnderlayFlowLease(engine) {
+                    synchronized(this) {
+                        underlayLeases.remove(it)
+                        activeUnderlayFlows.remove(flow)
+                    }
+                }
+                underlayLeases += lease
+                activeUnderlayFlows += flow
+                return lease
+            } catch (failure: Throwable) {
+                try {
+                    engine.close()
+                } catch (cleanupFailure: Throwable) {
+                    pendingUnderlayEngines += engine
+                    failure.addSuppressed(cleanupFailure)
+                }
+                throw failure
+            }
+        }
+
+        private fun closePendingUnderlayEngines() {
+            val failures = mutableListOf<Throwable>()
+            pendingUnderlayEngines.toList().forEach { engine ->
+                try {
+                    engine.close()
+                    pendingUnderlayEngines.remove(engine)
+                } catch (failure: Throwable) {
+                    failures += failure
+                }
+            }
+            if (failures.isNotEmpty()) {
+                throw WindowsEgressGuardException(
+                    "Could not close a failed Windows WFP underlay session; refusing another socket lease",
+                    failures.first().also { first -> failures.drop(1).forEach(first::addSuppressed) },
+                )
+            }
+        }
 
         @Synchronized
         override fun close() {
             if (closed) return
+            check(underlayLeases.isEmpty()) {
+                "Windows WFP guard cannot close while socket underlay flows are active"
+            }
             try {
+                closePendingUnderlayEngines()
                 if (!filtersRemoved) {
                     WfpEngine().use { engine ->
                         val record = engine.readMarker()
@@ -595,14 +991,30 @@ internal object WindowsEgressGuard {
                     }
                     filtersRemoved = true
                 }
-                semaphore.close()
                 closed = true
+                if (activeGuardLease === this) activeGuardLease = null
+                semaphore.close()
             } catch (failure: Throwable) {
                 if (failure is WindowsEgressGuardException) throw failure
                 throw WindowsEgressGuardException("Could not remove the Windows WFP egress guard", failure)
             } finally {
                 if (filtersRemoved && semaphore.isClosed) activeInProcess.set(false)
             }
+        }
+    }
+
+    private class UnderlayFlowLease(
+        private val engine: WfpEngine,
+        private val onClose: (UnderlayFlowLease) -> Unit,
+    ) : AutoCloseable {
+        private var closed = false
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            engine.close()
+            closed = true
+            onClose(this)
         }
     }
 
@@ -632,7 +1044,9 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private class WfpEngine : AutoCloseable {
+    private class WfpEngine(
+        dynamicSession: Boolean = false,
+    ) : AutoCloseable {
         val api = WfpApi()
         val handle: Pointer
         private var closed = false
@@ -640,7 +1054,30 @@ internal object WindowsEgressGuard {
         init {
             val output = Memory(Native.POINTER_SIZE.toLong())
             output.clear()
-            check("FwpmEngineOpen0", api.fwpm("FwpmEngineOpen0", null, RPC_C_AUTHN_WINNT, null, null, output))
+            val sessionDisplay = if (dynamicSession) {
+                displayData("Ozero socket underlay", "Socket-scoped physical underlay flow")
+            } else {
+                null
+            }
+            val session = sessionDisplay?.let { display ->
+                WfpSession().also {
+                    it.sessionKey = Guid.from(UUID.randomUUID())
+                    it.displayData = display.value
+                    it.flags = FWPM_SESSION_FLAG_DYNAMIC
+                    it.write()
+                }
+            }
+            val status = api.fwpm(
+                "FwpmEngineOpen0",
+                null,
+                RPC_C_AUTHN_WINNT,
+                null,
+                session?.pointer,
+                output,
+            )
+            Reference.reachabilityFence(sessionDisplay)
+            Reference.reachabilityFence(session)
+            check("FwpmEngineOpen0", status)
             handle = output.getPointer(0L)
                 ?: throw WindowsEgressGuardException("FwpmEngineOpen0 returned an empty engine handle")
         }
@@ -696,10 +1133,14 @@ internal object WindowsEgressGuard {
             return false
         }
 
-        fun addFilters(specs: List<FilterSpec>) {
+        fun addFilters(
+            specs: List<FilterSpec>,
+            provider: Guid? = providerKey,
+            subLayer: Guid = subLayerKey,
+        ) {
             transaction {
                 specs.forEach { spec ->
-                    val (filter, retained) = filterStructure(spec)
+                    val (filter, retained) = filterStructure(spec, provider, subLayer)
                     check("FwpmFilterAdd0", api.fwpm("FwpmFilterAdd0", handle, filter.pointer, null, null))
                     Reference.reachabilityFence(retained)
                     Reference.reachabilityFence(filter)
@@ -719,6 +1160,18 @@ internal object WindowsEgressGuard {
                     }
                 }
             }
+        }
+
+        fun filterExists(key: Guid): Boolean {
+            val output = Memory(Native.POINTER_SIZE.toLong())
+            output.clear()
+            val status = api.fwpm("FwpmFilterGetByKey0", handle, key.pointer, output)
+            if (Integer.toUnsignedLong(status) == FWP_E_FILTER_NOT_FOUND) return false
+            check("FwpmFilterGetByKey0", status)
+            val pointer = output.getPointer(0L)
+                ?: throw WindowsEgressGuardException("WFP returned an empty filter record")
+            free(pointer)
+            return true
         }
 
         private fun requireOwnedFilter(key: Guid) {
@@ -854,8 +1307,8 @@ internal object WindowsEgressGuard {
         override fun close() {
             if (closed) return
             val status = api.fwpm("FwpmEngineClose0", handle)
-            closed = true
             check("FwpmEngineClose0", status)
+            closed = true
         }
     }
 
@@ -874,7 +1327,14 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private data class FilterSpec(
+    internal class TestFlowFilterLease(
+        private val session: AutoCloseable,
+        val filterKey: String,
+    ) : AutoCloseable {
+        override fun close() = session.close()
+    }
+
+    internal data class FilterSpec(
         val key: UUID,
         val layer: Guid,
         val label: String,
@@ -886,7 +1346,7 @@ internal object WindowsEgressGuard {
         val descriptionOverride: String? = null,
     )
 
-    private data class ConditionSpec(
+    internal data class ConditionSpec(
         val fieldKey: Guid,
         val matchType: Int,
         val type: Int,
@@ -1022,6 +1482,27 @@ internal object WindowsEgressGuard {
 
     }
 
+    @Structure.FieldOrder(
+        "sessionKey",
+        "displayData",
+        "flags",
+        "txnWaitTimeoutInMSec",
+        "processId",
+        "sid",
+        "username",
+        "kernelMode",
+    )
+    private class WfpSession : Structure() {
+        @JvmField var sessionKey: Guid = Guid.NULL
+        @JvmField var displayData: DisplayData = DisplayData()
+        @JvmField var flags: Int = 0
+        @JvmField var txnWaitTimeoutInMSec: Int = 0
+        @JvmField var processId: Int = 0
+        @JvmField var sid: Pointer? = null
+        @JvmField var username: Pointer? = null
+        @JvmField var kernelMode: Int = 0
+    }
+
     @Structure.FieldOrder("name", "description")
     private class DisplayData : Structure() {
         @JvmField var name: Pointer? = null
@@ -1058,7 +1539,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("uint8", "uint16", "uint32", "pointer")
-    private class ConditionUnion : Union() {
+    internal class ConditionUnion : Union() {
         @JvmField var uint8: Byte = 0
         @JvmField var uint16: Short = 0
         @JvmField var uint32: Int = 0

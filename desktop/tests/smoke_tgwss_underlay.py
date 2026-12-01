@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Verify a real Telegram WebSocket upgrade through the marked Linux underlay helper."""
+
+import argparse
+import base64
+import errno
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import uuid
+
+
+HELPER = Path("/usr/libexec/ozero/ozero-net-helper")
+IP = Path("/usr/sbin/ip")
+HOST = "kws1.web.telegram.org"
+PORT = 443
+SOCKS_USERNAME = b"ozero-tgwss"
+MAX_RESPONSE_BYTES = 16_384
+
+
+def iproute(*arguments, check=True):
+    result = subprocess.run(
+        [str(IP), "-4", *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError("ip " + " ".join(arguments) + " failed: " + result.stderr.strip()[:240])
+    return result
+
+
+class DifferentialRouteGate:
+    """Block unmarked Telegram /32 traffic while allowing helper fwmark=438 through main."""
+
+    def __init__(self, addresses):
+        self.addresses = sorted({str(ipaddress.IPv4Address(address)) for address in addresses})
+        if not self.addresses:
+            raise RuntimeError("DNS returned no IPv4 Telegram endpoints for the route gate")
+        if any(not ipaddress.IPv4Address(address).is_global for address in self.addresses):
+            raise RuntimeError("Telegram DNS returned a non-global endpoint")
+        self.table = self._choose_table()
+        self.mark_priority = self._choose_priorities(len(self.addresses) + 1)
+        self.route_entries = []
+        self.rule_entries = []
+        self.closed = False
+
+    def _choose_table(self):
+        rules = iproute("rule", "show").stdout
+        for _ in range(256):
+            table = 40_000 + secrets.randbelow(20_000)
+            if f"lookup {table}" in rules or f"table {table}" in rules:
+                continue
+            existing = iproute("route", "show", "table", str(table))
+            if existing.returncode == 0 and not existing.stdout.strip():
+                return table
+        raise RuntimeError("Could not find an unused temporary route table")
+
+    def _choose_priorities(self, count):
+        used = set()
+        for line in iproute("rule", "show").stdout.splitlines():
+            priority = line.partition(":")[0].strip()
+            if priority.isdigit():
+                used.add(int(priority))
+        for first in range(10_000, 30_000 - count):
+            if all(priority not in used for priority in range(first, first + count)):
+                return first
+        raise RuntimeError("Could not find free temporary routing rule priorities")
+
+    def install(self):
+        try:
+            for address in self.addresses:
+                iproute("route", "add", "unreachable", address + "/32", "table", str(self.table))
+                self.route_entries.append(address)
+
+            mark_rule = ["priority", str(self.mark_priority), "fwmark", "438", "lookup", "main"]
+            iproute("rule", "add", *mark_rule)
+            self.rule_entries.append(mark_rule)
+            for offset, address in enumerate(self.addresses, start=1):
+                route_rule = [
+                    "priority", str(self.mark_priority + offset),
+                    "to", address + "/32", "lookup", str(self.table),
+                ]
+                iproute("rule", "add", *route_rule)
+                self.rule_entries.append(route_rule)
+
+            for address in self.addresses:
+                marked = iproute("route", "get", address, "mark", "438", check=False)
+                if marked.returncode != 0:
+                    raise RuntimeError("fwmark=438 cannot use the main route to " + address)
+                unmarked = iproute("route", "get", address, check=False)
+                if unmarked.returncode == 0:
+                    raise RuntimeError("Unmarked route to Telegram endpoint was not blocked: " + address)
+        except Exception:
+            self.close()
+            raise
+
+    def assert_unmarked_connect_blocked(self, address):
+        if address not in self.addresses:
+            raise RuntimeError("Unmarked connection check used an endpoint outside the route gate")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(3)
+            try:
+                probe.connect((address, PORT))
+            except OSError as failure:
+                if failure.errno not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
+                    raise RuntimeError("Unmarked Telegram connection failed for an unexpected reason") from failure
+            else:
+                raise RuntimeError("Unmarked connection reached Telegram despite the route gate")
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        failures = []
+        owned_priorities = {int(selectors[1]) for selectors in self.rule_entries}
+        for selectors in reversed(self.rule_entries):
+            try:
+                result = iproute("rule", "del", *selectors, check=False)
+                if result.returncode != 0:
+                    failures.append("rule " + " ".join(selectors) + ": " + result.stderr.strip())
+            except Exception as failure:
+                failures.append("rule " + " ".join(selectors) + ": " + str(failure))
+        self.rule_entries.clear()
+        for address in reversed(self.route_entries):
+            try:
+                result = iproute("route", "del", "unreachable", address + "/32", "table", str(self.table), check=False)
+                if result.returncode != 0:
+                    failures.append("route " + address + ": " + result.stderr.strip())
+            except Exception as failure:
+                failures.append("route " + address + ": " + str(failure))
+        self.route_entries.clear()
+        remaining_rules = iproute("rule", "show").stdout
+        remaining_priorities = {
+            int(line.partition(":")[0].strip())
+            for line in remaining_rules.splitlines()
+            if line.partition(":")[0].strip().isdigit()
+        }
+        remaining_routes = iproute("route", "show", "table", str(self.table)).stdout
+        if owned_priorities & remaining_priorities:
+            failures.append("temporary policy rule priorities remain")
+        if f"lookup {self.table}" in remaining_rules or f"table {self.table}" in remaining_rules:
+            failures.append("temporary policy rule remains")
+        if remaining_routes.strip():
+            failures.append("temporary route-table entries remain")
+        if failures:
+            raise RuntimeError("Could not clean the temporary Telegram route gate: " + "; ".join(failures))
+
+    def __enter__(self):
+        self.install()
+        return self
+
+    def __exit__(self, _exception_type, _exception, _traceback):
+        self.close()
+
+
+def read_exact(connection, size):
+    result = bytearray()
+    while len(result) < size:
+        chunk = connection.recv(size - len(result))
+        if not chunk:
+            raise OSError("TGWSS helper closed during SOCKS negotiation")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def connect_via_socks(port, token, address):
+    connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+    connection.settimeout(15)
+    connection.sendall(b"\x05\x01\x02")
+    if read_exact(connection, 2) != b"\x05\x02":
+        raise RuntimeError("TGWSS helper did not require credential authentication")
+    connection.sendall(b"\x01" + bytes([len(SOCKS_USERNAME)]) + SOCKS_USERNAME + bytes([len(token)]))
+    connection.sendall(token)
+    if read_exact(connection, 2) != b"\x01\x00":
+        raise RuntimeError("TGWSS helper rejected its startup credential")
+    connection.sendall(b"\x05\x01\x00\x01" + socket.inet_aton(address) + struct.pack("!H", PORT))
+    response = read_exact(connection, 4)
+    if response[:2] != b"\x05\x00":
+        raise RuntimeError("TGWSS helper could not connect to the Telegram endpoint")
+    address_size = {1: 4, 4: 16}.get(response[3])
+    if address_size is None:
+        raise RuntimeError("TGWSS helper returned an invalid connect response")
+    read_exact(connection, address_size + 2)
+    return connection
+
+
+def perform_websocket_upgrade(connection):
+    tls = ssl.create_default_context().wrap_socket(connection, server_hostname=HOST)
+    try:
+        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+        request = (
+            f"GET /apiws HTTP/1.1\r\n"
+            f"Host: {HOST}\r\n"
+            "Origin: https://web.telegram.org\r\n"
+            "Connection: Upgrade\r\n"
+            "Upgrade: websocket\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Protocol: binary\r\n\r\n"
+        ).encode("ascii")
+        tls.sendall(request)
+        response = bytearray()
+        while b"\r\n\r\n" not in response:
+            chunk = tls.recv(4096)
+            if not chunk or len(response) + len(chunk) > MAX_RESPONSE_BYTES:
+                raise RuntimeError("Telegram returned an incomplete WebSocket response")
+            response.extend(chunk)
+        headers = bytes(response).decode("iso-8859-1").split("\r\n")
+        status = headers[0]
+        normalized = {line.partition(":")[0].lower(): line.partition(":")[2].strip().lower() for line in headers[1:] if ":" in line}
+        if " 101 " not in f" {status} ":
+            raise RuntimeError("Telegram WebSocket upgrade failed: " + status[:160])
+        if normalized.get("sec-websocket-protocol") != "binary":
+            raise RuntimeError("Telegram WebSocket upgrade did not negotiate the binary protocol")
+        return status
+    finally:
+        tls.close()
+
+
+def start_helper(owner_uid):
+    process = subprocess.Popen(
+        [str(HELPER), "start-tgwss-underlay", str(uuid.uuid4())],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="ascii",
+        env=dict(os.environ, PKEXEC_UID=str(owner_uid)),
+    )
+    request = {
+        "version": 1,
+        "mode": "tgwss-underlay",
+        "ownerUid": owner_uid,
+        "socketMark": 438,
+    }
+    process.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
+    process.stdin.flush()
+    ready = process.stdout.readline().strip()
+    fields = ready.split(" ")
+    if len(fields) != 3 or fields[0] != "READY":
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper failed before readiness: " + ready[:160])
+    port = int(fields[1])
+    token = bytearray(base64.urlsafe_b64decode(fields[2] + "="))
+    if not 1 <= port <= 65535 or len(token) != 32:
+        token[:] = b"\x00" * len(token)
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper readiness metadata is invalid")
+    return process, port, token
+
+
+def stop_helper(process):
+    if process.stdin and not process.stdin.closed:
+        process.stdin.close()
+    try:
+        exit_code = process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+        raise RuntimeError("TGWSS helper did not stop after control-pipe EOF")
+    if exit_code != 0:
+        raise RuntimeError("TGWSS helper exited with status " + str(exit_code))
+
+
+def main():
+    def interrupt_smoke(signum, _frame):
+        raise RuntimeError("Telegram underlay smoke interrupted by signal " + str(signum))
+
+    signal.signal(signal.SIGINT, interrupt_smoke)
+    signal.signal(signal.SIGTERM, interrupt_smoke)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--owner-uid", type=int, required=True)
+    arguments = parser.parse_args()
+    if os.geteuid() != 0 or arguments.owner_uid <= 0:
+        raise RuntimeError("Run this smoke as root with the invoking user's UID")
+    if not HELPER.is_file():
+        raise RuntimeError("The installed Ozero network helper is missing")
+
+    process, port, token = start_helper(arguments.owner_uid)
+    try:
+        addresses = sorted(
+            {
+                item[4][0]
+                for item in socket.getaddrinfo(HOST, PORT, family=socket.AF_INET, type=socket.SOCK_STREAM)
+            }
+        )
+        with DifferentialRouteGate(addresses) as route_gate:
+            failure = None
+            for address in addresses:
+                connection = None
+                try:
+                    connection = connect_via_socks(port, token, address)
+                    status = perform_websocket_upgrade(connection)
+                    route_gate.assert_unmarked_connect_blocked(address)
+                    print(
+                        "Marked Telegram WSS succeeded while unmarked egress was blocked via "
+                        + address + ": " + status
+                    )
+                    break
+                except Exception as error:
+                    failure = error
+                finally:
+                    if connection is not None:
+                        connection.close()
+            else:
+                raise RuntimeError("No marked Telegram endpoint completed a verified WSS upgrade: " + str(failure))
+    finally:
+        token[:] = b"\x00" * len(token)
+        stop_helper(process)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as failure:
+        print("TGWSS underlay smoke failed: " + type(failure).__name__ + ": " + str(failure), file=sys.stderr)
+        sys.exit(1)

@@ -6,6 +6,9 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.net.Socket
+import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayRelay
+import javax.net.SocketFactory
 
 /**
  * Desktop TGWSS proxy adapter.
@@ -36,11 +39,35 @@ class TelegramWssDesktopEngine(
             "TGWSS listen port must differ from the WARP SOCKS port"
         }
 
-        val proxy = TelegramWssProxy(
-            warpPort = warpPort,
-            dns = dns,
-            protectSocket = directSocketGuard,
-        )
+        val underlayRelay: AutoCloseable?
+        val directSocketFactory: SocketFactory?
+        when {
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> {
+                val session = LinuxTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
+                val session = WindowsTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            else -> {
+                underlayRelay = null
+                directSocketFactory = null
+            }
+        }
+        val proxy = try {
+            TelegramWssProxy(
+                warpPort = warpPort,
+                dns = dns,
+                protectSocket = directSocketGuard,
+                directSocketFactory = directSocketFactory,
+            )
+        } catch (failure: Throwable) {
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
         try {
             val readyPort = proxy.start(listenPort)
             val exitSignal = proxy.exitSignal()
@@ -49,9 +76,16 @@ class TelegramWssDesktopEngine(
                 "127.0.0.1",
                 readyPort,
                 onExit = exitSignal,
-            ) { proxy.close() }
+            ) {
+                try {
+                    proxy.close()
+                } finally {
+                    underlayRelay?.close()
+                }
+            }
         } catch (failure: Throwable) {
             runCatching { proxy.close() }
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
             throw failure
         }
     }
