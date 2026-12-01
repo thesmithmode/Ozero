@@ -3,41 +3,148 @@ package ru.ozero.desktop.vpn.routing
 import java.net.IDN
 import java.net.InetAddress
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
-class UpstreamBypassResolver(
-    private val lookup: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
+class UpstreamBypassResolver private constructor(
+    private val backend: LookupBackend,
+    private val totalTimeoutMillis: Long,
 ) {
-    fun resolve(hostnames: List<String>): List<String> {
+    constructor(
+        lookup: (String) -> Array<InetAddress>,
+        totalTimeoutMillis: Long = DEFAULT_TOTAL_TIMEOUT_MILLIS,
+        cancelPending: () -> Unit = {},
+    ) : this(LookupBackend({ host, _ -> lookup(host) }, cancelPending), totalTimeoutMillis)
+
+    internal constructor(
+        scopedLookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
+        totalTimeoutMillis: Long = DEFAULT_TOTAL_TIMEOUT_MILLIS,
+    ) : this(LookupBackend(scopedLookup, {}), totalTimeoutMillis)
+
+    constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS)
+
+    fun resolve(hostnames: List<String>): List<String> = resolve(hostnames, emptyList())
+
+    /** Resolves required and optional hostnames concurrently under one overall deadline. */
+    fun resolve(hostnames: List<String>, optionalHostnames: List<String>): List<String> =
+        resolve(hostnames, optionalHostnames, totalTimeoutMillis)
+
+    internal fun resolveWithTimeout(hostnames: List<String>, timeoutMillis: Long): List<String> =
+        resolve(hostnames, emptyList(), timeoutMillis)
+
+    private fun resolve(hostnames: List<String>, optionalHostnames: List<String>, timeoutMillis: Long): List<String> {
         require(hostnames.isNotEmpty()) { "At least one explicit upstream hostname or IP is required" }
-        val normalizedHosts = hostnames.map(::normalizeHost).toSortedSet()
+        require(timeoutMillis > 0) { "Upstream DNS deadline must be positive" }
+        val requiredHosts = hostnames.map(::normalizeHost).toSortedSet()
+        val optionalHosts = optionalHostnames.mapNotNull { host ->
+            runCatching { normalizeHost(host) }.getOrNull()
+        }.toSortedSet() - requiredHosts
         val bypassRoutes = sortedSetOf<String>()
+        val pending = mutableListOf<PendingHost>()
+        val optionalNumericRoutes = mutableListOf<String>()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val cancellation = UpstreamDnsCancellation()
 
-        normalizedHosts.forEach { host ->
-            val numericAddress = parseNumericAddress(host)
-            if (numericAddress != null) {
-                addRoute(bypassRoutes, numericAddress)
-            } else {
-                val addresses = lookupHostname(host)
-                if (addresses.isEmpty()) {
-                    throw RouteConfigurationException("DNS returned no addresses for an upstream hostname")
+        try {
+            for ((host, required) in requiredHosts.map { it to true } + optionalHosts.map { it to false }) {
+                val numericAddress = try {
+                    parseNumericAddress(host)
+                } catch (failure: Exception) {
+                    if (required) throw failure else continue
                 }
-
-                addresses.forEach { address ->
-                    val ip = try {
-                        RouteInputs.ip(address.hostAddress)
-                    } catch (failure: Exception) {
-                        throw RouteConfigurationException("DNS returned a non-numeric upstream address", failure)
+                if (numericAddress != null) {
+                    val route = routeFor(numericAddress)
+                    if (required) {
+                        includeRoutes(bypassRoutes, listOf(route), required = true)
+                    } else {
+                        optionalNumericRoutes += route
                     }
-                    addRoute(bypassRoutes, ip)
+                } else {
+                    try {
+                        pending += PendingHost(
+                            required = required,
+                            future = LOOKUP_EXECUTOR.submit<List<String>> {
+                                lookupHostname(host, cancellation).map { address ->
+                                    val ip = try {
+                                        RouteInputs.ip(address.hostAddress)
+                                    } catch (failure: Exception) {
+                                        throw RouteConfigurationException("DNS returned a non-numeric upstream address", failure)
+                                    }
+                                    "${ip.literal}/${ip.prefixBits}"
+                                }.also { routes ->
+                                    if (routes.isEmpty()) {
+                                        throw RouteConfigurationException("DNS returned no addresses for an upstream hostname")
+                                    }
+                                }
+                            },
+                        )
+                    } catch (failure: RejectedExecutionException) {
+                        if (required) {
+                            throw RouteConfigurationException("Secure upstream DNS is at capacity", failure)
+                        }
+                    }
                 }
             }
+
+            for (requiredPhase in listOf(true, false)) {
+                if (!requiredPhase) {
+                    optionalNumericRoutes.forEach { route ->
+                        includeRoutes(bypassRoutes, listOf(route), required = false)
+                    }
+                }
+                for (item in pending) {
+                    if (item.required != requiredPhase) continue
+                    val remainingNanos = deadline - System.nanoTime()
+                    if (remainingNanos <= 0) {
+                        if (item.required) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
+                        break
+                    }
+                    try {
+                        includeRoutes(
+                            bypassRoutes,
+                            item.future.get(remainingNanos, TimeUnit.NANOSECONDS),
+                            item.required,
+                        )
+                    } catch (failure: TimeoutException) {
+                        if (item.required) throw failure
+                    } catch (failure: ExecutionException) {
+                        if (item.required) {
+                            val cause = failure.cause ?: failure
+                            if (cause is RouteConfigurationException) throw cause
+                            throw RouteConfigurationException("Could not resolve a required upstream hostname", cause)
+                        }
+                    }
+                }
+            }
+        } catch (failure: TimeoutException) {
+            throw RouteConfigurationException("Could not resolve required upstream hosts before the DNS deadline", failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw RouteConfigurationException("Upstream DNS resolution was interrupted", failure)
+        } finally {
+            cancel(pending, cancellation)
         }
 
         return bypassRoutes.toList()
     }
 
-    private fun lookupHostname(hostname: String): Array<InetAddress> = try {
-        lookup(hostname)
+    private fun cancel(pending: List<PendingHost>, cancellation: UpstreamDnsCancellation) {
+        val unfinished = pending.filterNot { it.future.isDone }
+        unfinished.forEach { it.future.cancel(true) }
+        if (unfinished.isNotEmpty()) {
+            cancellation.cancel()
+            backend.cancelPending()
+        }
+    }
+
+    private fun lookupHostname(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> = try {
+        backend.lookup(hostname, cancellation)
     } catch (failure: Exception) {
         throw RouteConfigurationException("Could not resolve an explicit upstream hostname", failure)
     }
@@ -81,15 +188,46 @@ class UpstreamBypassResolver(
         else -> null
     }
 
-    private fun addRoute(routes: MutableSet<String>, address: IpAddress) {
-        routes += "${address.literal}/${address.prefixBits}"
-        require(routes.size <= RoutePlan.MAX_PLAN_ENTRIES) {
-            "Resolved upstream endpoints exceed the route plan limit"
+    private fun routeFor(address: IpAddress): String = "${address.literal}/${address.prefixBits}"
+
+    private fun includeRoutes(routes: MutableSet<String>, hostRoutes: List<String>, required: Boolean) {
+        if ((routes + hostRoutes).size > RoutePlan.MAX_PLAN_ENTRIES) {
+            if (required) throw RouteConfigurationException("Resolved required upstream endpoints exceed the route plan limit")
+            return
         }
+        routes += hostRoutes
     }
 
     private companion object {
         const val MAX_HOSTNAME_LENGTH = 253
         const val MAX_LABEL_LENGTH = 63
+        const val DEFAULT_TOTAL_TIMEOUT_MILLIS = 15_000L
+        const val MAX_LOOKUP_WORKERS = 8
+        const val MAX_QUEUED_LOOKUPS = 64
+
+        val LOOKUP_EXECUTOR = ThreadPoolExecutor(
+            MAX_LOOKUP_WORKERS,
+            MAX_LOOKUP_WORKERS,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue<Runnable>(MAX_QUEUED_LOOKUPS),
+            ThreadFactory { task ->
+                Thread(task, "ozero-upstream-dns").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+
+        fun defaultBackend(): LookupBackend {
+            val resolver = DnsOverHttpsUpstreamResolver()
+            return LookupBackend(resolver::lookup, {})
+        }
     }
+
+    private data class PendingHost(val required: Boolean, val future: Future<List<String>>)
+
+    private data class LookupBackend(
+        val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
+        val cancelPending: () -> Unit,
+    )
+
 }
