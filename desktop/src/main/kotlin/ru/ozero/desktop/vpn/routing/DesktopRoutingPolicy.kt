@@ -358,7 +358,9 @@ object DesktopRoutingPolicySingboxCompiler {
         rule.processNames.takeIf { it.isNotEmpty() }?.let { put("process_name", JSONArray(it)) }
         rule.processPaths.takeIf { it.isNotEmpty() }?.let { put("process_path", JSONArray(it)) }
         rule.domains.takeIf { it.isNotEmpty() }?.let { put("domain", JSONArray(it)) }
-        rule.domainSuffixes.takeIf { it.isNotEmpty() }?.let { put("domain_suffix", JSONArray(it)) }
+        rule.domainSuffixes.takeIf { it.isNotEmpty() }?.let { suffixes ->
+            put("domain_suffix", JSONArray(suffixes.map { ".$it" }))
+        }
         rule.ipCidrs.takeIf { it.isNotEmpty() }?.let { put("ip_cidr", JSONArray(it)) }
     }
 
