@@ -467,7 +467,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value):
+def validate_routes_request(value, allow_egress_only=False):
     fields = {
         "version",
         "mode",
@@ -478,7 +478,9 @@ def validate_routes_request(value):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    optional_fields = {"externalTunnel", "dnsServers", "bypassLan", "egressOnly"}
+    optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
+    if allow_egress_only:
+        optional_fields.add("egressOnly")
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -934,7 +936,7 @@ def validate_warp_request(value):
         "bypassRoutes": value["bypassRoutes"],
         "egressOnly": egress_only,
     }
-    plan = validate_routes_request(route_value)
+    plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
@@ -1400,7 +1402,7 @@ def validate_warp_state(value, lease_id):
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
         raise HelperError("The WARP lease state is invalid")
-    plan = validate_routes_request(plan_value)
+    plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
         raise HelperError("The WARP lease state is invalid")
     raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
