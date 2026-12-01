@@ -188,6 +188,38 @@ class SingboxPolicyTunRunnerTest {
         assertTrue(events.indexOf("routes.stop") < events.indexOf("device.stop"))
     }
 
+    @Test
+    fun `target cleanup retry does not close targets already released`() {
+        val events = mutableListOf<String>()
+        var failFirstTargetClose = true
+        val first = targetWithCloseAction(events, "OPERA", 24000) {
+            if (failFirstTargetClose) {
+                failFirstTargetClose = false
+                error("first target close failed")
+            }
+        }
+        val second = targetWithCloseAction(events, "MASQUE", 24001) {}
+        val process = FakeProcess(events)
+        val runner = runner(process, events)
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(policy, listOf(first, second)))
+        assertTrue(runner.stop() is SingboxPolicyTunRunner.State.Failed)
+        assertEquals(1, events.count { it == "MASQUE.session.close" })
+        assertEquals(1, events.count { it == "MASQUE.engine.close" })
+        assertEquals(1, events.count { it == "OPERA.session.close" })
+        assertEquals(1, events.count { it == "OPERA.engine.close" })
+
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+
+        assertEquals(1, events.count { it == "MASQUE.session.close" })
+        assertEquals(1, events.count { it == "MASQUE.engine.close" })
+        assertEquals(2, events.count { it == "OPERA.session.close" })
+        assertEquals(2, events.count { it == "OPERA.engine.close" })
+        assertTrue(events.indexOf("MASQUE.engine.close") < events.indexOf("OPERA.session.close"))
+        assertTrue(events.lastIndexOf("OPERA.engine.close") > events.lastIndexOf("OPERA.session.close"))
+    }
+
     private fun runner(process: FakeProcess, events: MutableList<String>) = SingboxPolicyTunRunner(
         process = process,
         deviceFactory = PolicyTunDeviceLeaseFactory { events += "device.start"; AutoCloseable { events += "device.stop" } },
@@ -206,6 +238,24 @@ class SingboxPolicyTunRunnerTest {
         },
         configJson = "{}",
         upstreamHosts = listOf("proxy.example"),
+    )
+
+    private fun targetWithCloseAction(
+        events: MutableList<String>,
+        engineId: String,
+        port: Int,
+        closeAction: () -> Unit,
+    ): PolicyTunTargetProxy = PolicyTunTargetProxy.start(
+        engine = object : DesktopProxyEngine, AutoCloseable {
+            override val id: String = engineId
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port) {
+                events += "$engineId.session.close"
+                closeAction()
+            }
+            override fun close() { events += "$engineId.engine.close" }
+        },
+        configJson = "{}",
+        upstreamHosts = listOf("$engineId.example"),
     )
 
     private fun validConfig(port: Int) =
