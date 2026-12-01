@@ -255,7 +255,11 @@ def verify_bridge_slots_clean(table_index, rule_index):
             ]
         )
         if not missing_table and (result.returncode != 0 or result.stdout.strip()):
-            raise RuntimeError("sing-box left entries in the temporary Bridge route table")
+            details = " ".join((result.stdout + " " + result.stderr).split())
+            raise RuntimeError(
+                "sing-box left entries in the temporary Bridge route table "
+                f"for {label} (exit {result.returncode}): {details or 'no command output'}"
+            )
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
     if any(
