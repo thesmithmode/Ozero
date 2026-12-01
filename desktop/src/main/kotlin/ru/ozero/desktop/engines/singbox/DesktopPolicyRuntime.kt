@@ -19,6 +19,7 @@ internal class DesktopPolicyRuntime(
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = false }
     }
     private var runner: SingboxPolicyTunRunner? = null
+    private var pendingTargets: List<PolicyTunTarget> = emptyList()
     private var engineId: String? = null
     private var liveEngineIds: List<String> = emptyList()
     private var operationPending = false
@@ -35,6 +36,7 @@ internal class DesktopPolicyRuntime(
             state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
             state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
             state is SingboxPolicyTunRunner.State.Failed -> DesktopVpnController.State.FAILED
+            pendingTargets.isNotEmpty() -> DesktopVpnController.State.FAILED
             else -> DesktopVpnController.State.STOPPED
         }
         DesktopProxyConnection.Snapshot(
@@ -57,7 +59,7 @@ internal class DesktopPolicyRuntime(
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
-            if (closed || operationPending || runner != null) {
+            if (closed || operationPending || runner != null || pendingTargets.isNotEmpty()) {
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
@@ -71,7 +73,7 @@ internal class DesktopPolicyRuntime(
             val liveTargets = mutableListOf<PolicyTunTarget>()
             var activeRunner: SingboxPolicyTunRunner? = null
             var targetOwnershipTransferred = false
-            try {
+            val startupOutcome = try {
                 liveTargets += PolicyTunTargetProxy.start(engine, configJson, upstreamHosts, routingEngineId)
                 additionalTargetFactories.forEach { factory ->
                     require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
@@ -110,34 +112,17 @@ internal class DesktopPolicyRuntime(
                     }
                 }
                 val snapshot = snapshot()
-                outcome.complete(
-                    if (result == SingboxPolicyTunRunner.State.Active) DesktopProxyConnection.StartOutcome.Started
-                    else DesktopProxyConnection.StartOutcome.Failed(
-                        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
-                        cleanupComplete = runner == null,
-                    ),
+                if (result == SingboxPolicyTunRunner.State.Active) DesktopProxyConnection.StartOutcome.Started
+                else DesktopProxyConnection.StartOutcome.Failed(
+                    snapshot.errorMessage ?: "The desktop routing policy did not become active.",
+                    cleanupComplete = runner == null,
                 )
             } catch (failure: Throwable) {
-                val complete = runCatching {
-                    activeRunner?.close()
-                    if (activeRunner?.hasPendingCleanup() == true ||
-                        (activeRunner != null && activeRunner.state() != SingboxPolicyTunRunner.State.Stopped)
-                    ) {
-                        synchronized(lock) { runner = activeRunner }
-                        activeRunner = null
-                        false
-                    } else {
-                        if (!targetOwnershipTransferred) liveTargets.asReversed().forEach(PolicyTunTarget::close)
-                        true
-                    }
-                }.getOrDefault(false)
-                synchronized(lock) {
-                    errorMessage = failure.message ?: "The desktop routing policy could not start."
-                }
-                outcome.complete(DesktopProxyConnection.StartOutcome.Failed(errorMessage.orEmpty(), complete))
+                handleStartupFailure(failure, activeRunner, if (targetOwnershipTransferred) emptyList() else liveTargets)
             } finally {
                 synchronized(lock) { operationPending = false }
             }
+            outcome.complete(startupOutcome)
         }
         return outcome
     }
@@ -150,7 +135,9 @@ internal class DesktopPolicyRuntime(
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
-            if (closed || operationPending || runner != null || (targets.isEmpty() && targetFactories.isEmpty())) {
+            if (closed || operationPending || runner != null || pendingTargets.isNotEmpty() ||
+                (targets.isEmpty() && targetFactories.isEmpty())
+            ) {
                 outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
                 return outcome
             }
@@ -164,7 +151,7 @@ internal class DesktopPolicyRuntime(
             var activeRunner: SingboxPolicyTunRunner? = null
             val liveTargets = targets.toMutableList()
             var targetOwnershipTransferred = false
-            try {
+            val startupOutcome = try {
                 targetFactories.forEach { factory ->
                     require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
                         "A routing engine target was requested more than once."
@@ -202,37 +189,42 @@ internal class DesktopPolicyRuntime(
                     }
                 }
                 val snapshot = snapshot()
-                outcome.complete(
-                    if (result == SingboxPolicyTunRunner.State.Active) DesktopProxyConnection.StartOutcome.Started
-                    else DesktopProxyConnection.StartOutcome.Failed(
-                        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
-                        cleanupComplete = runner == null,
-                    ),
+                if (result == SingboxPolicyTunRunner.State.Active) DesktopProxyConnection.StartOutcome.Started
+                else DesktopProxyConnection.StartOutcome.Failed(
+                    snapshot.errorMessage ?: "The desktop routing policy did not become active.",
+                    cleanupComplete = runner == null,
                 )
             } catch (failure: Throwable) {
-                val complete = runCatching {
-                    activeRunner?.close()
-                    if (activeRunner?.hasPendingCleanup() == true ||
-                        (activeRunner != null && activeRunner.state() != SingboxPolicyTunRunner.State.Stopped)
-                    ) {
-                        synchronized(lock) { runner = activeRunner }
-                        activeRunner = null
-                        false
-                    } else {
-                        if (!targetOwnershipTransferred) liveTargets.asReversed().forEach(PolicyTunTarget::close)
-                        true
-                    }
-                }.getOrDefault(false)
-                synchronized(lock) {
-                    errorMessage = failure.message ?: "The desktop routing policy could not start."
-                }
-                outcome.complete(DesktopProxyConnection.StartOutcome.Failed(errorMessage.orEmpty(), complete))
+                handleStartupFailure(failure, activeRunner, if (targetOwnershipTransferred) emptyList() else liveTargets)
             } finally {
                 synchronized(lock) { operationPending = false }
             }
+            outcome.complete(startupOutcome)
         }
         return outcome
     }
+
+    private fun handleStartupFailure(
+        failure: Throwable,
+        activeRunner: SingboxPolicyTunRunner?,
+        unownedTargets: List<PolicyTunTarget>,
+    ): DesktopProxyConnection.StartOutcome.Failed {
+        val retainedRunner = activeRunner?.takeUnless {
+            runCatching { it.close() }.isSuccess && it.state() == SingboxPolicyTunRunner.State.Stopped &&
+                !it.hasPendingCleanup()
+        }
+        val retainedTargets = closeUnownedTargets(unownedTargets)
+        val message = failure.message ?: "The desktop routing policy could not start."
+        return synchronized(lock) {
+            if (retainedRunner != null) runner = retainedRunner
+            pendingTargets = retainedTargets
+            errorMessage = message
+            DesktopProxyConnection.StartOutcome.Failed(message, runner == null && pendingTargets.isEmpty())
+        }
+    }
+
+    private fun closeUnownedTargets(targets: List<PolicyTunTarget>): List<PolicyTunTarget> =
+        targets.asReversed().filter { target -> runCatching { target.close() }.isFailure }.asReversed()
 
     fun disconnect(): CompletableFuture<Boolean> {
         val result = CompletableFuture<Boolean>()
@@ -241,7 +233,7 @@ internal class DesktopPolicyRuntime(
                 result.complete(false)
                 return result
             }
-            if (runner == null) {
+            if (runner == null && pendingTargets.isEmpty()) {
                 engineId = null
                 liveEngineIds = emptyList()
                 errorMessage = null
@@ -256,14 +248,18 @@ internal class DesktopPolicyRuntime(
             var stopped = false
             try {
                 val active = synchronized(lock) { runner }
-                stopped = active?.stop() == SingboxPolicyTunRunner.State.Stopped
-                if (stopped) {
+                if (active == null || active.stop() == SingboxPolicyTunRunner.State.Stopped) {
                     active?.close()
+                    val retainedTargets = closeUnownedTargets(synchronized(lock) { pendingTargets })
                     synchronized(lock) {
                         runner = null
-                        engineId = null
-                        liveEngineIds = emptyList()
-                        errorMessage = null
+                        pendingTargets = retainedTargets
+                        stopped = retainedTargets.isEmpty()
+                        if (stopped) {
+                            engineId = null
+                            liveEngineIds = emptyList()
+                        }
+                        errorMessage = if (stopped) null else "Policy target cleanup failed; retry disconnect."
                     }
                 } else {
                     synchronized(lock) {
