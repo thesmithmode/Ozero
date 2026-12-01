@@ -227,12 +227,19 @@ def assert_bridge_slots_unused(table_index, rule_index):
             raise RuntimeError("The temporary Bridge policy-rule range is already in use")
 
 
-def cleanup_bridge_slots(table_index, rule_index):
+def verify_bridge_slots_clean(table_index, rule_index):
     for family in ("-4", "-6"):
-        run(["ip", family, "route", "flush", "table", str(table_index)], check=False)
-    for priority in range(rule_index, rule_index + 32):
-        run(["ip", "rule", "del", "priority", str(priority)], check=False)
-    assert_bridge_slots_unused(table_index, rule_index)
+        result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError("sing-box left entries in the temporary Bridge route table")
+    priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
+    allocated = set(range(rule_index, rule_index + 32))
+    if any(
+        line.split(":", maxsplit=1)[0].strip().isdecimal() and
+        int(line.split(":", maxsplit=1)[0].strip()) in allocated
+        for line in priorities
+    ):
+        raise RuntimeError("sing-box left entries in the temporary Bridge policy-rule range")
 
 
 def install_test_routes(tun_name, owned_routes):
@@ -420,7 +427,7 @@ def run_linux_bridge_smoke(
                             if tun_interface_created:
                                 remove_interface_if_present(tun_name)
                             if bridge_resources_started:
-                                cleanup_bridge_slots(table_index, rule_index)
+                                verify_bridge_slots_clean(table_index, rule_index)
                         finally:
                             log_file.close()
     finally:
