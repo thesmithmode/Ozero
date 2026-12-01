@@ -237,8 +237,13 @@ def configure_address(name, address, prefix, route=None):
     script = (
         "$ErrorActionPreference='Stop'; "
         f"$adapter=Get-NetAdapter -Name '{name}' -ErrorAction Stop; "
+        f"$existing=@(Get-NetIPAddress -IPAddress '{address}' -AddressFamily IPv4 -ErrorAction SilentlyContinue); "
+        "$onAdapter=@($existing | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex }); "
+        f"if ($existing.Count -gt 0) {{ if ($existing.Count -ne 1 -or $onAdapter.Count -ne 1 -or $onAdapter[0].PrefixLength -ne {prefix}) "
+        "{ throw 'Address already exists outside the expected adapter or prefix' } } "
+        "else { "
         f"New-NetIPAddress -IPAddress '{address}' -PrefixLength {prefix} "
-        "-InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore | Out-Null; "
+        "-InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore | Out-Null }; "
     )
     if route:
         script += (
@@ -307,7 +312,9 @@ def assert_names_unused(tun_name, peer_name):
         f"if (Get-NetRoute -DestinationPrefix '{FAKE_IPV4_RANGE}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
         f"if (Get-NetRoute -DestinationPrefix '{DNS_IPV4}/32' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
         "if (Get-NetRoute -DestinationPrefix '192.0.2.0/30' -ErrorAction SilentlyContinue) { exit 1 }; "
-        f"if (Get-NetIPAddress -IPAddress '{PEER_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+        f"if (Get-NetIPAddress -IPAddress '{PEER_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
+        f"if (Get-NetIPAddress -IPAddress '{EGRESS_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
+        f"if (Get-NetIPAddress -IPAddress '{TUN_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
         check=False,
     )
     if result.returncode != 0:
