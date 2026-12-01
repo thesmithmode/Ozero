@@ -1,10 +1,15 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.IOException
+import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
@@ -80,6 +85,38 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(1, session.closeCount.get())
+    }
+
+    @Test
+    fun `WARP SOCKS endpoint is stopped before its route lease`() {
+        val port = AtomicReference<Int?>()
+        val session = AutoCloseable {
+            val activePort = port.get() ?: error("SOCKS endpoint was not configured")
+            assertThrows(IOException::class.java) {
+                Socket("127.0.0.1", activePort).use { }
+            }
+        }
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = session,
+                    routedSocksAllowed = true,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
+            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            port.set(config.getInt("warpSocksPort"))
+            assertTrue(connection.stopAndClose())
+        } finally {
+            connection.stopAndClose()
+        }
     }
 
     @Test
