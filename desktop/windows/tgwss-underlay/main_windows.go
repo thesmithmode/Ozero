@@ -183,12 +183,12 @@ func (r *relay) handle(client net.Conn) {
 	}
 	remote, err := readConnectRequest(client)
 	if err != nil || !isTelegramEndpoint(remote) {
-		_ = writeSocksReply(client, 2)
+		_ = writeSocksReply(client, 2, nil)
 		return
 	}
 	outbound, err := r.dialTelegram(remote)
 	if err != nil {
-		_ = writeSocksReply(client, 1)
+		_ = writeSocksReply(client, 1, nil)
 		return
 	}
 	defer outbound.Close()
