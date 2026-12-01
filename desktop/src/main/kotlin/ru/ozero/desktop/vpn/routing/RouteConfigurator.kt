@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.routing
 
 import java.net.Inet6Address
 import java.net.InetAddress
+import ru.ozero.desktop.engines.tgwss.TelegramDestination
 
 /** Versioned, validated route input shared by the Linux helper and Windows backend. */
 data class RoutePlan(
@@ -23,6 +24,7 @@ data class RoutePlan(
     val egressOnly: Boolean = false,
     /** Exact egress-only engine interfaces accepted by the Windows packet kill-switch. */
     val permittedEgressInterfaces: List<String> = emptyList(),
+    val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
@@ -60,6 +62,19 @@ data class RoutePlan(
                 "Permitted egress interfaces must use reserved Ozero names"
             }
         }
+        require(warpTelegramRoutes.size <= 64 && warpTelegramRoutes.distinct().size == warpTelegramRoutes.size) {
+            "WARP Telegram route list is invalid"
+        }
+        warpTelegramRoutes.forEach { route ->
+            require(route.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+                "WARP Telegram routes require a reserved Ozero adapter"
+            }
+            val network = RouteInputs.network(route.destinationPrefix)
+            require(network.prefix == route.destinationPrefix && network.address.family == 4 &&
+                network.prefix.substringAfterLast('/').toInt() == 32 &&
+                TelegramDestination.resolve(network.address.literal, 443) != null
+            ) { "WARP Telegram route must be an allowlisted IPv4 /32" }
+        }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
             "Tunnel DNS configuration is reserved for the external FPTN interface"
         }
@@ -94,6 +109,11 @@ data class RoutePlan(
         const val MAX_MTU = 9000
     }
 }
+
+data class WarpTelegramRoute(
+    val interfaceName: String,
+    val destinationPrefix: String,
+)
 
 /** Creates a native OS route lease. close() restores only state owned by that lease. */
 interface RouteConfigurator {
