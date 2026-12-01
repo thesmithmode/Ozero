@@ -5,6 +5,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.net.Socket
+import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
 
 /**
  * Desktop TGWSS proxy adapter.
@@ -31,11 +32,22 @@ class TelegramWssDesktopEngine(
             "TGWSS listen port must differ from the WARP SOCKS port"
         }
 
-        val proxy = TelegramWssProxy(
-            warpPort = warpPort,
-            dns = dns,
-            protectSocket = directSocketGuard,
-        )
+        val underlayRelay = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            LinuxTelegramUnderlayRelay().start()
+        } else {
+            null
+        }
+        val proxy = try {
+            TelegramWssProxy(
+                warpPort = warpPort,
+                dns = dns,
+                protectSocket = directSocketGuard,
+                directSocketFactory = underlayRelay?.socketFactory(),
+            )
+        } catch (failure: Throwable) {
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
         try {
             val readyPort = proxy.start(listenPort)
             val exitSignal = proxy.exitSignal()
@@ -44,9 +56,16 @@ class TelegramWssDesktopEngine(
                 "127.0.0.1",
                 readyPort,
                 onExit = exitSignal,
-            ) { proxy.close() }
+            ) {
+                try {
+                    proxy.close()
+                } finally {
+                    underlayRelay?.close()
+                }
+            }
         } catch (failure: Throwable) {
             runCatching { proxy.close() }
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
             throw failure
         }
     }
