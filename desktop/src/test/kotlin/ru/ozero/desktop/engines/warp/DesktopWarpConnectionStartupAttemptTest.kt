@@ -7,8 +7,48 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
+    @Test
+    fun `egress route plan preserves endpoint bypass without owning system routes`() {
+        val plan = DesktopWarpRoutePlanFactory.create(profile().config, linux = true, egressOnly = true).routePlan
+
+        assertTrue(plan.egressOnly)
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertTrue(plan.bypassRoutes.isNotEmpty())
+        assertTrue(plan.dnsServers.isEmpty())
+    }
+
+    @Test
+    fun `egress target is published only after adapter readiness`() {
+        val connection = DesktopWarpConnection().apply {
+            egressStartupOutcomeProvider = {
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = RecordingSession(),
+                    interfaceName = "ozero123456789",
+                    upstreamHosts = listOf("warp.example", "198.51.100.1"),
+                    peerHandshakeConfirmed = true,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            val target = connection.egressTarget() ?: error("Expected a ready WARP egress target")
+            assertEquals("ozero123456789", target.interfaceName)
+            assertEquals(listOf("warp.example", "198.51.100.1"), target.upstreamHosts)
+            assertTrue(target.ready)
+            assertTrue(target.peerHandshakeConfirmed)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(null, connection.egressTarget())
+    }
+
     @Test
     fun `startup future remains active after later runtime failure`() {
         val runtimeExit = CompletableFuture<Int>()
@@ -114,13 +154,13 @@ class DesktopWarpConnectionStartupAttemptTest {
             """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            Address = 10.64.0.2/32
+            Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280
 
             [Peer]
             PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            AllowedIPs = 0.0.0.0/0
+            AllowedIPs = 0.0.0.0/0, ::/0
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
             """.trimIndent(),
