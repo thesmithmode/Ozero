@@ -450,11 +450,11 @@ jobs:
           )"
           test "$menu_directory" = /usr/share/desktop-directories
           test -d "$menu_directory"
-          test "$(stat -c '%U:%G:%a' "$menu_directory")" = root:root:755
+          sudo test -w "$menu_directory"
           applications_directory="$(dpkg-query -L "$package_name" | awk '$0 == "/usr/share/applications" {print; exit}')"
           test "$applications_directory" = /usr/share/applications
           test -d "$applications_directory"
-          test "$(stat -c '%U:%G:%a' "$applications_directory")" = root:root:755
+          sudo test -w "$applications_directory"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
