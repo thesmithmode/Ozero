@@ -18,7 +18,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private val packetBridge: UrnetworkPacketTunnelBridge,
     private val packetBridgeFailure: CompletableFuture<Throwable>,
     routeLease: AutoCloseable,
-) : AutoCloseable {
+) : UrnetworkDesktopRuntimeSession {
     private val running = AtomicBoolean(true)
     private val closed = AtomicBoolean(false)
     private var deviceHandle = deviceHandle
@@ -32,7 +32,11 @@ internal class UrnetworkDesktopSdkSession private constructor(
         start()
     }
 
-    fun exitSignal(): CompletableFuture<Throwable> = exit
+    override fun exitSignal(): CompletableFuture<Throwable> = exit
+
+    override fun isReady(): Boolean =
+        running.get() && !closed.get() && packetBridge.isHealthy() &&
+            nativeApi.urnet_connect_view_controller_get_connected(connectController) != 0.toByte()
 
     override fun close() {
         if (closed.get()) return
@@ -171,6 +175,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 while (System.nanoTime() < deadline) {
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
                     if (api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()) {
+                        check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
                         return UrnetworkDesktopSdkSession(
                             api,
                             bootstrap,
