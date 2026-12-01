@@ -254,8 +254,11 @@ internal class SingboxPolicyTunRunner(
     }
 
     private fun closeTargetsInReverse() {
-        for (target in targets.asReversed()) target.close()
-        targets = emptyList()
+        while (targets.isNotEmpty()) {
+            val target = targets.last()
+            target.close()
+            targets = targets.dropLast(1)
+        }
     }
 
     sealed interface State {
