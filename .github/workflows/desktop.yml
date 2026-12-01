@@ -416,12 +416,24 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'status=$?; printf "::error title=Linux DEB install smoke::command failed at line %s (exit %s): %s\n" "$LINENO" "$status" "$BASH_COMMAND"; exit "$status"' ERR
           shopt -s nullglob
           packages=(desktop/build/compose/binaries/main/deb/*.deb)
           test "${#packages[@]}" -eq 1
           package="$PWD/${packages[0]}"
-          sudo apt-get install -y xvfb xauth xdotool "$package"
+          install_log="$RUNNER_TEMP/ozero-deb-install.log"
+          if sudo apt-get install -y xvfb xauth xdotool "$package" >"$install_log" 2>&1; then
+            cat "$install_log"
+          else
+            install_status=$?
+            cat "$install_log"
+            diagnostic="$(tail -n 60 "$install_log" | tr '\n' ' ')"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\r'/%0D}"
+            printf '::error title=Linux DEB install smoke::apt-get failed (exit %s): %s\n' "$install_status" "$diagnostic"
+            exit "$install_status"
+          fi
           package_name="$(dpkg-deb --field "$package" Package)"
           for script in postinst prerm; do
             maintainer_script="/var/lib/dpkg/info/${package_name}.${script}"
