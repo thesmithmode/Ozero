@@ -412,6 +412,32 @@ jobs:
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Install Debian package and verify its launcher opens
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          package="$PWD/${packages[0]}"
+          sudo apt-get install -y xvfb xauth xdotool "$package"
+          package_name="$(dpkg-deb --field "$package" Package)"
+          launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
+          test -x "$launcher"
+          timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
+            "$1" &
+            app_pid=$!
+            trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
+            while kill -0 "$app_pid" 2>/dev/null; do
+              if xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "::error::Ozero exited before opening its main window"
+            exit 1
+          ' bash "$launcher"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
