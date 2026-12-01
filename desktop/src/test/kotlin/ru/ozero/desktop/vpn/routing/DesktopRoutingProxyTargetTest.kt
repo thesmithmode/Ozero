@@ -12,7 +12,11 @@ class DesktopRoutingProxyTargetTest {
     @Test
     fun `adapts an active loopback SOCKS endpoint into the stable classifier outbound`() {
         val session = ProxyEngineSession("localhost", 43127) {}
-        val target = DesktopRoutingProxyTarget.fromRunningSession(session)
+        val target = DesktopRoutingProxyTarget.fromRunningSession(
+            session = session,
+            engineId = "fptn",
+            upstreamHosts = listOf("FPTN-EDGE.Example.org."),
+        )
 
         val outbound = JSONObject(target.singboxOutboundJson())
         val rules = DesktopRoutingPolicySingboxCompiler.compile(
@@ -25,23 +29,35 @@ class DesktopRoutingProxyTargetTest {
         assertEquals("127.0.0.1", outbound.getString("server"))
         assertEquals(43127, outbound.getInt("server_port"))
         assertEquals(target.outbound.tag, rules.getJSONObject(0).getString("outbound"))
-        assertEquals(listOf("127.0.0.1"), target.upstreamHosts)
+        assertEquals("fptn", target.engineId)
+        assertEquals("127.0.0.1", target.endpointHost)
+        assertEquals(43127, target.endpointPort)
+        assertEquals(listOf("fptn-edge.example.org"), target.upstreamHosts)
     }
 
     @Test
-    fun `preserves a validated IPv4 loopback endpoint for bypass routes`() {
-        val target = DesktopRoutingProxyTarget.fromRunningSession(ProxyEngineSession("127.8.4.2", 1080) {})
+    fun `does not request a hardware bypass for a local IPv4 SOCKS endpoint`() {
+        val target = DesktopRoutingProxyTarget.fromRunningSession(
+            session = ProxyEngineSession("127.8.4.2", 1080) {},
+            engineId = "singbox",
+            upstreamHosts = listOf("remote.example.org"),
+        )
 
         assertEquals("127.8.4.2", JSONObject(target.singboxOutboundJson()).getString("server"))
-        assertEquals(listOf("127.8.4.2"), target.upstreamHosts)
+        assertEquals(listOf("remote.example.org"), target.upstreamHosts)
+        assertTrue(target.upstreamHosts.none { it == "127.8.4.2" })
     }
 
     @Test
     fun `accepts IPv6 loopback without DNS resolution`() {
-        val target = DesktopRoutingProxyTarget.fromRunningSession(ProxyEngineSession("::1", 1080) {})
+        val target = DesktopRoutingProxyTarget.fromRunningSession(
+            session = ProxyEngineSession("::1", 1080) {},
+            engineId = "singbox",
+            upstreamHosts = listOf("2001:4860:4860::8888"),
+        )
 
         assertEquals("::1", JSONObject(target.singboxOutboundJson()).getString("server"))
-        assertEquals(listOf("::1"), target.upstreamHosts)
+        assertEquals(listOf("2001:4860:4860::8888"), target.upstreamHosts)
     }
 
     @Test
@@ -56,8 +72,40 @@ class DesktopRoutingProxyTargetTest {
             "0:0:0:0:0:0:0:1",
         ).forEach { host ->
             assertThrows(IllegalArgumentException::class.java) {
-                DesktopRoutingProxyTarget.fromRunningSession(ProxyEngineSession(host, 1080) {})
+                DesktopRoutingProxyTarget.fromRunningSession(
+                    session = ProxyEngineSession(host, 1080) {},
+                    engineId = "singbox",
+                    upstreamHosts = listOf("proxy.example.org"),
+                )
             }
+        }
+    }
+
+    @Test
+    fun `rejects invalid remote upstream hosts and canonical duplicates`() {
+        listOf("127.0.0.1", "::1", "localhost", "server.local", "https://proxy.example", "proxy.example:443", "169.254.1.1")
+            .forEach { host ->
+                assertThrows(IllegalArgumentException::class.java) {
+                    DesktopRoutingProxyTarget.fromRunningSession(
+                        session = ProxyEngineSession("127.0.0.1", 1080) {},
+                        engineId = "singbox",
+                        upstreamHosts = listOf(host),
+                    )
+                }
+            }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingProxyTarget.fromRunningSession(
+                session = ProxyEngineSession("127.0.0.1", 1080) {},
+                engineId = "singbox",
+                upstreamHosts = listOf("Proxy.Example.org", "proxy.example.org."),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingProxyTarget.fromRunningSession(
+                session = ProxyEngineSession("127.0.0.1", 1080) {},
+                engineId = "singbox",
+                upstreamHosts = emptyList(),
+            )
         }
     }
 
@@ -68,7 +116,7 @@ class DesktopRoutingProxyTargetTest {
         exit.complete(0)
 
         assertThrows(IllegalStateException::class.java) {
-            DesktopRoutingProxyTarget.fromRunningSession(session)
+            DesktopRoutingProxyTarget.fromRunningSession(session, "singbox", listOf("proxy.example.org"))
         }
     }
 
@@ -76,7 +124,7 @@ class DesktopRoutingProxyTargetTest {
     fun `close invalidates only the adapter and leaves the running proxy session owned by its caller`() {
         var closeCalls = 0
         val session = ProxyEngineSession("127.0.0.1", 1080) { closeCalls++ }
-        val target = DesktopRoutingProxyTarget.fromRunningSession(session)
+        val target = DesktopRoutingProxyTarget.fromRunningSession(session, "singbox", listOf("proxy.example.org"))
 
         target.close()
         target.close()
@@ -92,7 +140,7 @@ class DesktopRoutingProxyTargetTest {
     fun `does not expose an outbound after its engine session exits`() {
         val exit = CompletableFuture<Int>()
         val session = ProxyEngineSession("127.0.0.1", 1080, exit) {}
-        val target = DesktopRoutingProxyTarget.fromRunningSession(session)
+        val target = DesktopRoutingProxyTarget.fromRunningSession(session, "singbox", listOf("proxy.example.org"))
         exit.complete(1)
 
         assertThrows(IllegalStateException::class.java) { target.outbound }
