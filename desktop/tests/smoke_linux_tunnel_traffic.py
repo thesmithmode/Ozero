@@ -99,13 +99,19 @@ def run(command, *, check=True):
     return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
+def recent_process_log(process_log, limit=4096):
+    process_log.flush()
+    process_log.seek(0, os.SEEK_END)
+    size = process_log.tell()
+    process_log.seek(max(0, size - limit))
+    return process_log.read(limit).decode("utf-8", errors="replace")
+
+
 def wait_for_interface(process, executable, process_log):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            process_log.flush()
-            process_log.seek(max(0, process_log.tell() - 8192))
-            output = process_log.read().decode("utf-8", errors="replace").strip()
+            output = recent_process_log(process_log, 8192).strip()
             details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
             raise RuntimeError(
                 f"HEV exited with code {process.returncode} before creating its TUN interface.{details}"
@@ -353,10 +359,22 @@ def main():
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_routes(args.ip, owned_routes)
-            request_through_tun(DESTINATION, http_server.server_address[1])
-            request_through_tun(DESTINATION_IPV6, http_server.server_address[1])
+            try:
+                request_through_tun(DESTINATION, http_server.server_address[1])
+            except Exception as failure:
+                raise RuntimeError(f"HEV IPv4 traffic failed: {failure}") from failure
+            try:
+                request_through_tun(DESTINATION_IPV6, http_server.server_address[1])
+            except Exception as failure:
+                raise RuntimeError(f"HEV IPv6 traffic failed: {failure}") from failure
             if not {4, 6}.issubset(socks.destination_families):
                 raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
+    except Exception as failure:
+        log_tail = recent_process_log(process_log, 2048).replace("\r", " ").replace("\n", " | ")
+        detail = f"{type(failure).__name__}: {failure}; HEV={log_tail}"[:4096]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=HEV IPv4/IPv6 smoke::{detail}")
+        raise
     finally:
         cleanup_failures = []
         for prefix in reversed(owned_routes):
@@ -381,9 +399,9 @@ def main():
         http_server.server_close()
         process_log.close()
         if cleanup_failures:
-            raise RuntimeError(
-                "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
-            )
+            detail = "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
+            print(f"::error title=HEV smoke cleanup::{detail[:2048]}")
+            raise RuntimeError(detail)
     print("Real HEV IPv4 and IPv6 TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 
