@@ -31,13 +31,13 @@ class LinuxRouteConfigurator : RouteConfigurator {
         )
     }
 
-    fun createFptnTunLease(): AutoCloseable {
+    fun createFptnTunLease(): LinuxHelperLease {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux FPTN TUN provisioning can only run on Linux"
         }
         val leaseId = UUID.randomUUID().toString()
         val helper = NetHelperRunner()
-        return activateLinuxRouteLease(
+        val routeLease = activateLinuxRouteLease(
             start = {
                 helper.startFptnTun(
                     leaseId,
@@ -46,6 +46,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
             },
             stop = { helper.stop(leaseId) },
         )
+        return LinuxHelperLease(leaseId, routeLease)
     }
 
     override fun activate(plan: RoutePlan): AutoCloseable {
@@ -201,6 +202,21 @@ class LinuxRouteConfigurator : RouteConfigurator {
         const val REQUIRED_FWMARK = 438
         const val FPTN_INTERFACE_NAME = "ozero-fptn"
     }
+}
+
+class LinuxHelperLease internal constructor(
+    val leaseId: String,
+    private val delegate: AutoCloseable,
+) : AutoCloseable {
+    init {
+        require(leaseId.length == 36 && runCatching { UUID.fromString(leaseId).toString() == leaseId }.getOrDefault(false)) {
+            "Invalid Linux helper lease identifier"
+        }
+    }
+
+    override fun close() = delegate.close()
+
+    override fun toString(): String = "LinuxHelperLease([redacted])"
 }
 
 internal fun terminateLinuxHelperProcess(
