@@ -21,7 +21,7 @@ DESTINATION = "203.0.113.77"
 DESTINATION_PORT = 18443
 DOMAIN = "priority.test"
 FAKEIP_RANGE = "198.18.0.0/15"
-DNS_TARGET = "198.18.0.53"
+DNS_TARGET = "192.0.2.53"
 TUN_IPV4_ADDRESS = "172.19.0.1"
 TUN_IPV4_PREFIX_LENGTH = 30
 MARKERS = {
@@ -150,7 +150,7 @@ def ensure_windows_tun_address(owned_addresses):
 def install_route(owned_routes, owned_addresses):
     if os.name == "nt":
         ensure_windows_tun_address(owned_addresses)
-        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
@@ -159,7 +159,7 @@ def install_route(owned_routes, owned_addresses):
             )
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
-        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             run(["ip", "route", "add", prefix, "dev", INTERFACE])
 
@@ -186,7 +186,7 @@ def remove_owned_windows_addresses(owned_addresses):
 
 
 def assert_route_unused():
-    for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+    for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
         if os.name == "nt":
             result = powershell(
                 f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
@@ -533,6 +533,17 @@ def main():
                 assert_route_unused()
                 run([singbox, "check", "-c", config_path])
                 interface_may_exist = True
+                if os.name != "nt":
+                    # Ozero's helper owns and configures the Linux TUN before
+                    # sing-box starts. Recreate that startup order so its
+                    # process searcher sees the TUN address during discovery.
+                    run(["ip", "tuntap", "add", "dev", INTERFACE, "mode", "tun"])
+                    run([
+                        "ip", "address", "add",
+                        f"{TUN_IPV4_ADDRESS}/{TUN_IPV4_PREFIX_LENGTH}",
+                        "dev", INTERFACE,
+                    ])
+                    run(["ip", "link", "set", "dev", INTERFACE, "up"])
                 process = subprocess.Popen(
                     [singbox, "run", "-c", config_path],
                     stdin=subprocess.DEVNULL,
