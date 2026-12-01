@@ -163,13 +163,58 @@ for record in records:
 control.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 PY
 
+python3 - "$package_root/DEBIAN" <<'PY'
+from pathlib import Path
+import sys
+
+control_directory = Path(sys.argv[1])
+path_setup = (
+    'if [ -z "${XDG_DATA_DIRS:-}" ]; then\n'
+    '    XDG_DATA_DIRS="/usr/local/share:/usr/share"\n'
+    'else\n'
+    '    case ":$XDG_DATA_DIRS:" in\n'
+    '        *:/usr/share:*) ;;\n'
+    '        *) XDG_DATA_DIRS="$XDG_DATA_DIRS:/usr/share" ;;\n'
+    '    esac\n'
+    'fi\n'
+    'export XDG_DATA_DIRS\n'
+)
+patched_scripts = []
+for name in ("preinst", "postinst", "prerm", "postrm"):
+    path = control_directory / name
+    if not path.exists():
+        continue
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"Debian maintainer script is not a regular file: {name}")
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise SystemExit(f"cannot read Debian maintainer script {name}: {error}")
+    if "xdg-desktop-menu" not in content:
+        continue
+    if "export XDG_DATA_DIRS" in content:
+        raise SystemExit(f"Debian maintainer script already overrides XDG_DATA_DIRS: {name}")
+    lines = content.splitlines(keepends=True)
+    if not lines or not lines[0].startswith("#!"):
+        raise SystemExit(f"Debian maintainer script has no interpreter line: {name}")
+    script = lines[0] + path_setup + "".join(lines[1:])
+    path.write_text(script, encoding="utf-8", newline="\n")
+    patched_scripts.append(name)
+
+if not patched_scripts:
+    raise SystemExit("Debian package has no xdg-desktop-menu maintainer script to normalize")
+if not {"postinst", "prerm"}.issubset(patched_scripts):
+    raise SystemExit(
+        "Debian package is missing the expected xdg-desktop-menu install or removal script"
+    )
+PY
+
 # Reject symlinked or non-directory components before adding fixed system paths.
 for directory in \
   "$package_root/usr" \
   "$package_root/usr/libexec" \
   "$package_root/usr/libexec/ozero" \
   "$package_root/usr/share" \
-  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1" \
   "$package_root/usr/share/polkit-1/actions"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
@@ -177,12 +222,10 @@ for directory in \
 done
 install -d -m 0755 \
   "$package_root/usr/libexec/ozero" \
-  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1/actions"
 chmod 0755 \
   "$package_root/usr/libexec" \
   "$package_root/usr/libexec/ozero" \
-  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1" \
   "$package_root/usr/share/polkit-1/actions"
 
@@ -224,7 +267,6 @@ import sys
 listing = Path(sys.argv[1]).read_text(encoding="utf-8", errors="strict").splitlines()
 expected = {
     "./usr/libexec/ozero": ("drwxr-xr-x", "root/root"),
-    "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),

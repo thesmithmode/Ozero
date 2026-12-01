@@ -12,7 +12,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -25,12 +28,8 @@ DEPENDENCY_PINS = PINS["dependencies"]
 
 
 BUILD_COMMAND_TIMEOUT_SECONDS = 2 * 60 * 60
-CONAN_ARCHIVE_FAILURE_MARKERS = (
-    "sha256 signature failed",
-    "sha256 mismatch",
-    "http 618",
-    "status code 618",
-)
+MAX_CONAN_SOURCE_ARCHIVE_SIZE = 16 * 1024 * 1024
+CONAN_SOURCE_DOWNLOAD_ATTEMPTS = 3
 
 
 def run(
@@ -93,23 +92,104 @@ def git_checkout(repository: str, commit: str, destination: Path) -> Path:
     return destination
 
 
-def run_conan_install(args: list[str], env: dict[str, str]) -> None:
-    for attempt in range(2):
-        try:
-            output = run(args, env=env, capture_output=True)
-            if output:
-                print(output)
+def download_conan_source(
+    filename: str,
+    url: str,
+    expected_size: int,
+    expected_sha256: str,
+    cache_path: Path,
+) -> None:
+    if not url.startswith("https://github.com/"):
+        raise RuntimeError("Pinned Conan source URL is not an allowed HTTPS release URL")
+    if len(expected_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in expected_sha256
+    ):
+        raise RuntimeError("Pinned Conan source SHA-256 is invalid")
+    if not isinstance(expected_size, int) or isinstance(expected_size, bool) or not (
+        1 <= expected_size <= MAX_CONAN_SOURCE_ARCHIVE_SIZE
+    ):
+        raise RuntimeError("Pinned Conan source size is invalid")
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if cache_path.is_symlink():
+        cache_path.unlink()
+    if cache_path.exists():
+        if not cache_path.is_file():
+            raise RuntimeError("Conan source cache entry is not a regular file")
+        cache_matches = (
+            cache_path.stat().st_size == expected_size
+            and sha256(cache_path) == expected_sha256
+        )
+        if cache_matches:
             return
-        except RuntimeError as error:
-            failure = str(error)
-            if attempt != 0 or not any(
-                marker in failure.lower() for marker in CONAN_ARCHIVE_FAILURE_MARKERS
-            ):
-                raise
-            print(
-                "Conan rejected a pinned source archive. Retrying once with the same "
-                "SHA-256 verification."
+        cache_path.unlink()
+
+    temporary_path = cache_path.with_name(f"{cache_path.name}.{uuid.uuid4().hex}.part")
+    try:
+        for attempt in range(CONAN_SOURCE_DOWNLOAD_ATTEMPTS):
+            parts = urllib.parse.urlsplit(url)
+            query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+            query.append(("ozero-cache-bust", uuid.uuid4().hex))
+            request_url = urllib.parse.urlunsplit(
+                parts._replace(query=urllib.parse.urlencode(query))
             )
+            digest = hashlib.sha256()
+            byte_count = 0
+            try:
+                with urllib.request.urlopen(request_url, timeout=60) as response:
+                    with temporary_path.open("wb") as archive:
+                        while True:
+                            chunk = response.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            byte_count += len(chunk)
+                            if byte_count > MAX_CONAN_SOURCE_ARCHIVE_SIZE:
+                                raise RuntimeError(
+                                    "Pinned Conan source archive exceeds its size limit"
+                                )
+                            digest.update(chunk)
+                            archive.write(chunk)
+            except urllib.error.HTTPError as error:
+                error.close()
+                temporary_path.unlink(missing_ok=True)
+                if attempt + 1 == CONAN_SOURCE_DOWNLOAD_ATTEMPTS or error.code not in {
+                    618,
+                    500,
+                    502,
+                    503,
+                    504,
+                }:
+                    raise RuntimeError(
+                        f"Pinned Conan source archive download failed for {filename}"
+                    ) from None
+                continue
+
+            if byte_count != expected_size or digest.hexdigest() != expected_sha256:
+                temporary_path.unlink(missing_ok=True)
+                if attempt + 1 == CONAN_SOURCE_DOWNLOAD_ATTEMPTS:
+                    raise RuntimeError(
+                        f"Pinned Conan source archive verification failed for {filename}"
+                    )
+                continue
+
+            temporary_path.replace(cache_path)
+            return
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+    raise RuntimeError(f"Pinned Conan source archive download failed for {filename}")
+
+
+def stage_conan_source_cache(cache_root: Path) -> None:
+    for filename, pin in PINS["conan"]["sources"].items():
+        digest = pin["sha256"]
+        download_conan_source(
+            filename,
+            pin["url"],
+            pin["size"],
+            digest,
+            cache_root / "s" / digest,
+        )
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -598,7 +678,9 @@ def build(target: str, output: Path) -> None:
             run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                  "ninja==1.13.0"], env=env)
         run(["conan", "profile", "detect", "--force"], env=env)
-        run_conan_install(
+        conan_source_cache = workspace / "conan-source-cache"
+        stage_conan_source_cache(conan_source_cache)
+        run(
             [
                 "conan",
                 "install",
@@ -615,6 +697,8 @@ def build(target: str, output: Path) -> None:
                 "-c",
                 "tools.cmake.cmaketoolchain:generator="
                 + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),
+                "-c",
+                "core.sources:download_cache=" + str(conan_source_cache),
             ],
             env=env,
         )
