@@ -213,7 +213,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         )
         try:
             invalid_worker.start()
-            invalid_client.sendall(b"\x05\x01\x00")
+            invalid_client.sendall(b"\x05\x01\x02")
             self.assertEqual(invalid_client.recv(2), b"\x05\x02")
             invalid_client.sendall(b"\x01\x01x\x01x")
             self.assertEqual(invalid_client.recv(2), b"\x01\x01")
