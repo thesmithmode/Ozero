@@ -460,6 +460,7 @@ private fun SingboxProfileSummary(
 ) {
     var confirmExport by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf(false) }
+    var exportComplete by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -517,7 +518,11 @@ private fun SingboxProfileSummary(
                 Text(if (selectionSaved) "Выбор сохранён" else "Сохранить выбранный профиль")
             }
             OutlinedButton(
-                onClick = { confirmExport = true; exportError = false },
+                onClick = {
+                    confirmExport = true
+                    exportError = false
+                    exportComplete = false
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
             ) {
@@ -526,6 +531,7 @@ private fun SingboxProfileSummary(
             if (exportError) {
                 ProfileMessageCard("Не удалось экспортировать профиль. Выберите доступное место и повторите попытку.")
             }
+            if (exportComplete) ProfileMessageCard("JSON-профиль экспортирован.")
         }
     }
     if (confirmExport) {
@@ -551,9 +557,11 @@ private fun SingboxProfileSummary(
                             } else {
                                 selected.resolveSibling(selected.fileName.toString() + ".json")
                             }
-                            exportError = runCatching {
+                            val result = runCatching {
                                 DesktopSingboxProfileExport().write(destination, profile.sourceJson)
-                            }.isFailure
+                            }
+                            exportError = result.isFailure
+                            exportComplete = result.isSuccess
                         }
                     },
                 ) {
