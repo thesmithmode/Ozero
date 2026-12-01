@@ -54,6 +54,7 @@ $destination = Join-Path $destinationParent 'windows-x86_64'
 $stagingRoot = Join-Path $destinationParent ('.windows-x86_64.' + [guid]::NewGuid().ToString('N'))
 $stagedOutput = Join-Path $stagingRoot 'new'
 $previousOutput = Join-Path $stagingRoot 'previous'
+$assetDownloader = Join-Path $PSScriptRoot 'download_asset.py'
 
 New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
 
@@ -61,8 +62,10 @@ try {
     New-Item -ItemType Directory -Path $stagedOutput -Force | Out-Null
     $usqueArchive = Join-Path $stagingRoot 'usque.zip'
     $wintunArchive = Join-Path $stagingRoot 'wintun.zip'
-    Invoke-WebRequest -Uri $usqueUrl -OutFile $usqueArchive -TimeoutSec 300
-    Invoke-WebRequest -Uri $wintunUrl -OutFile $wintunArchive -TimeoutSec 300
+    & python $assetDownloader --url $usqueUrl --output $usqueArchive --sha256 $usqueSha256
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download and verify the pinned usque Windows archive.' }
+    & python $assetDownloader --url $wintunUrl --output $wintunArchive --sha256 $wintunSha256
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download and verify the pinned Wintun Windows archive.' }
     Assert-ArchiveHash -Path $usqueArchive -Expected $usqueSha256 -Name 'usque v4.2.1'
     Assert-ArchiveHash -Path $wintunArchive -Expected $wintunSha256 -Name 'Wintun 0.14.1'
 
