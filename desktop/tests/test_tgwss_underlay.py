@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import os
 import re
 import socket
 import struct
@@ -65,6 +66,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         self.assertEqual(helper.validate_tgwss_underlay_request(request, 1000), request)
         for invalid in (
             dict(request, ownerUid=1001),
+            dict(request, socketMark=439),
             dict(request, socketMark=1),
             dict(request, extra="value"),
         ):
@@ -85,6 +87,57 @@ class TgwssUnderlayTest(unittest.TestCase):
         with self.assertRaises(helper.HelperError):
             helper.tgwss_socks_destination(RequestSocket(request))
 
+    def test_socks_udp_associate_is_rejected_before_target_socket_creation(self):
+        request = b"\x05\x03\x00\x01" + socket.inet_aton("149.154.175.50") + struct.pack("!H", 443)
+        with mock.patch.object(helper.socket, "getaddrinfo") as resolve, mock.patch.object(
+            helper.socket, "socket"
+        ) as create_socket:
+            with self.assertRaises(helper.HelperError):
+                helper.tgwss_socks_destination(RequestSocket(request))
+            resolve.assert_not_called()
+            create_socket.assert_not_called()
+
+    def test_warp_egress_request_pins_mark_parent_and_interface(self):
+        parent_id = "00000000-0000-4000-8000-000000000001"
+        request = {
+            "version": 1,
+            "mode": "tgwss-warp-egress",
+            "ownerUid": 1000,
+            "socketMark": 439,
+            "parentLeaseId": parent_id,
+            "interfaceName": "ozero-warp0",
+        }
+        validated = helper.validate_tgwss_underlay_request(request, 1000)
+        self.assertEqual(validated["parentLeaseId"], parent_id)
+        self.assertEqual(validated["interfaceName"], "ozero-warp0")
+        for invalid in (dict(request, socketMark=438), dict(request, interfaceName="eth0"), dict(request, parentLeaseId="bad")):
+            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                helper.validate_tgwss_underlay_request(invalid, 1000)
+
+    def test_warp_egress_route_plan_is_allowlist_only_and_fail_closed(self):
+        operations = helper.planned_tgwss_route_operations("ozero-warp0")
+        self.assertEqual(operations[0], {"kind": "tgwss_guard_route", "family": 4})
+        self.assertEqual(operations[-1], {"kind": "tgwss_mark_rule", "family": 4})
+        self.assertEqual(
+            {item["value"] for item in operations if item["kind"] == "tgwss_target_route"},
+            {address + "/32" for address in helper.TGWSS_SOCKS_IPS},
+        )
+        calls = []
+        with mock.patch.object(helper, "run_ip", side_effect=lambda arguments: calls.append(arguments)):
+            for operation in operations:
+                helper.add_route_operation(operation, {"interfaceName": "ozero-warp0"})
+        self.assertEqual(calls[0][2:5], ["add", "unreachable", "default"])
+        self.assertIn(str(helper.TGWSS_ROUTE_TABLE), calls[0])
+        self.assertEqual(calls[-1][2:4], ["add", "fwmark"])
+        self.assertIn("439/0xffffffff", calls[-1])
+        self.assertIn(str(helper.TGWSS_ROUTE_TABLE), calls[-1])
+        calls.clear()
+        with mock.patch.object(helper, "run_ip", side_effect=lambda arguments: calls.append(arguments)):
+            for operation in reversed(operations):
+                helper.remove_route_operation(operation, {"interfaceName": "ozero-warp0"})
+        self.assertEqual(calls[0][2:4], ["del", "fwmark"])
+        self.assertEqual(calls[-1][2:5], ["del", "unreachable", "default"])
+
     def test_helper_ip_allowlist_matches_the_telegram_engine_map(self):
         source = DESTINATION_PATH.read_text(encoding="utf-8")
         engine_addresses = set(re.findall(r'"([0-9.]+)" to TelegramDestination', source))
@@ -93,33 +146,25 @@ class TgwssUnderlayTest(unittest.TestCase):
     def test_mark_is_applied_before_connect_and_non_global_addresses_are_rejected(self):
         events = []
         sock = FakeUpstreamSocket(events)
-        with mock.patch.object(
-            helper.socket,
-            "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("149.154.175.50", 443))],
-        ), mock.patch.object(helper.socket, "socket", return_value=sock):
+        with mock.patch.object(helper.socket, "socket", return_value=sock) as create_socket:
             self.assertIs(helper.open_tgwss_underlay_socket("149.154.175.50", 443, 438), sock)
+            create_socket.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
 
         mark_position = next(index for index, event in enumerate(events) if event[0] == "setsockopt")
         connect_position = next(index for index, event in enumerate(events) if event[0] == "connect")
         self.assertLess(mark_position, connect_position)
         self.assertEqual(events[mark_position], ("setsockopt", socket.SOL_SOCKET, helper.SO_MARK, 438))
 
-        with mock.patch.object(
-            helper.socket,
-            "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("10.0.0.1", 443))],
-        ), mock.patch.object(helper.socket, "socket") as create_socket:
-            with self.assertRaisesRegex(OSError, "globally routable"):
-                helper.open_tgwss_underlay_socket("149.154.175.50", 443, 438)
-            create_socket.assert_not_called()
-
-        with mock.patch.object(helper.socket, "getaddrinfo") as resolve, mock.patch.object(
+        with mock.patch.object(helper, "TGWSS_SOCKS_IPS", frozenset({"10.0.0.1"})), mock.patch.object(
             helper.socket, "socket"
         ) as create_socket:
+            with self.assertRaisesRegex(OSError, "globally routable"):
+                helper.open_tgwss_underlay_socket("10.0.0.1", 443, 438)
+            create_socket.assert_not_called()
+
+        with mock.patch.object(helper.socket, "socket") as create_socket:
             with self.assertRaisesRegex(helper.HelperError, "not allowed"):
                 helper.open_tgwss_underlay_socket("1.1.1.1", 443, 438)
-            resolve.assert_not_called()
             create_socket.assert_not_called()
 
     def test_socks_relay_requires_the_ephemeral_credential(self):
@@ -143,7 +188,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         connections = {peer}
         worker = threading.Thread(
             target=helper.relay_tgwss_socks_connection,
-            args=(peer, token, 438, closing, connections),
+            args=(peer, token, 439, closing, connections),
         )
         try:
             with mock.patch.object(helper, "open_tgwss_underlay_socket", return_value=upstream), \
@@ -164,7 +209,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         invalid_client, invalid_peer = socket.socketpair()
         invalid_worker = threading.Thread(
             target=helper.relay_tgwss_socks_connection,
-            args=(invalid_peer, token, 438, closing, set()),
+            args=(invalid_peer, token, 439, closing, set()),
         )
         try:
             invalid_worker.start()
@@ -199,7 +244,12 @@ class TgwssUnderlayTest(unittest.TestCase):
         with mock.patch.object(helper.sys, "stdout", output), \
              mock.patch.object(helper.select, "select", return_value=([91], [], [])), \
              mock.patch.object(helper.os, "read", return_value=b""):
-            self.assertEqual(helper.supervise_tgwss_underlay(438, control_fd=91), 0)
+            self.assertEqual(
+                helper.supervise_tgwss_underlay(
+                    "00000000-0000-4000-8000-000000000001", os.getuid(), 438, control_fd=91
+                ),
+                0,
+            )
 
         ready = output.getvalue().strip().split(" ")
         self.assertEqual(ready[0], "READY")
