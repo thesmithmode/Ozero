@@ -585,7 +585,18 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run desktop unit tests and build Windows executable
-        run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS -Pkotlin.compiler.execution.strategy=in-process
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
+          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows Gradle failure::$escaped"
+            exit $gradleExit
+          }
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
         run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'

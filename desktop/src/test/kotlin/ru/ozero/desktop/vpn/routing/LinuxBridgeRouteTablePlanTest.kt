@@ -1,0 +1,40 @@
+package ru.ozero.desktop.vpn.routing
+
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class LinuxBridgeRouteTablePlanTest {
+    private fun plan(
+        interfaceName: String = RoutePlan.SINGBOX_LINUX_INTERFACE,
+        externalTunnel: Boolean = true,
+        bridgeRouteTables: List<Int> = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
+    ) = RoutePlan(
+        interfaceName = interfaceName,
+        addresses = listOf("10.89.0.2/32", "fd89::2/128"),
+        mtu = 1420,
+        fwmark = RoutePlan.MARKED_PROXY_FWMARK,
+        tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+        bypassRoutes = emptyList(),
+        externalTunnel = externalTunnel,
+        bridgeRouteTables = bridgeRouteTables,
+    )
+
+    @Test
+    fun `bridge route table plan only accepts its reserved singbox lease`() {
+        plan()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE + 1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(interfaceName = "eth0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(externalTunnel = false)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            plan(bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE) +
+                listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE))
+        }
+    }
+}
