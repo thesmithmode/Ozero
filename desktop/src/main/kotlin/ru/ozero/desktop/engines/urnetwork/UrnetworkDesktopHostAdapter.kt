@@ -81,7 +81,11 @@ internal class UrnetworkDesktopHostAdapter(
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel
-            val metadata = createEgressMetadata(activeTunnel.name, resolveControlPlaneEndpoints(endpointResolver))
+            val metadata = createEgressMetadata(
+                activeTunnel.name,
+                resolveControlPlaneEndpoints(endpointResolver),
+                (tunLease as? LinuxHelperLease)?.leaseId,
+            )
             val preparedTunLease = tunLease
             return UrnetworkDesktopEgressTarget(
                 metadata = metadata,
@@ -160,11 +164,13 @@ internal class UrnetworkDesktopHostAdapter(
         internal fun createEgressMetadata(
             interfaceName: String,
             controlPlaneEndpoints: List<UrnetworkControlPlaneEndpoint>,
+            parentHelperLeaseId: String? = null,
         ): UrnetworkDesktopEgressMetadata = UrnetworkDesktopEgressMetadata(
             interfaceName = interfaceName,
             addresses = TUN_ADDRESSES,
             mtu = MTU,
             controlPlaneEndpoints = controlPlaneEndpoints,
+            parentHelperLeaseId = parentHelperLeaseId,
         )
 
         internal fun resolveControlPlaneEndpoints(
@@ -276,9 +282,20 @@ private class CompositeRouteLease(
     }
 }
 
-private class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator {
+internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator {
     private val ownedAddresses = linkedSetOf<String>()
     private var originalMtu: Map<String, Int> = emptyMap()
+
+    fun requireExpectedWintunAdapter(options: TunnelOptions, expectedDescription: String) {
+        val result = runPowerShell(
+            "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                "if (\u0024adapter.InterfaceDescription -cne \u0024env:OZERO_TUN_DESCRIPTION) { throw 'Unexpected tunnel adapter identity' }; 'OK'",
+            mapOf("OZERO_TUN_ALIAS" to options.name, "OZERO_TUN_DESCRIPTION" to expectedDescription),
+        )
+        if (result.lineSequence().none { it.trim() == "OK" }) {
+            throw IOException("The existing Wintun adapter does not match the Ozero policy interface identity")
+        }
+    }
 
     override fun configure(options: TunnelOptions) {
         val commonEnvironment = mapOf("OZERO_TUN_ALIAS" to options.name)

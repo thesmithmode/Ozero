@@ -3,9 +3,9 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,9 +15,12 @@ import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.shared.routingui.RoutingModeOption
 import ru.ozero.shared.routingui.RoutingModePresentation
-import ru.ozero.shared.routingui.RoutingPlatformField
 import ru.ozero.shared.routingui.SplitTunnelContent
 import ru.ozero.shared.routingui.SplitTunnelContentLabels
+import ru.ozero.shared.routingui.RoutingEngineOption
+import ru.ozero.shared.routingui.RoutingPolicyEditorContent
+import ru.ozero.shared.routingui.RoutingPolicyEditorLabels
+import ru.ozero.shared.routingui.RoutingPolicyModel
 
 internal enum class DesktopSplitTunnelOption(
     val preference: DesktopSplitTunnelMode?,
@@ -39,43 +42,27 @@ internal enum class DesktopSplitTunnelOption(
             "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
         ),
     ),
-    Allowlist(
-        null,
-        RoutingModeOption(
-            "allowlist",
-            "Только выбранные приложения",
-            "Разрешённые приложения идут через VPN.",
-            enabled = false,
-        ),
-    ),
-    Blocklist(
-        null,
-        RoutingModeOption(
-            "blocklist",
-            "Все, кроме выбранных приложений",
-            "Выбранные приложения обходят VPN.",
-            enabled = false,
-        ),
-    ),
 }
 
 internal object DesktopSplitTunnelSupport {
     val modes = DesktopSplitTunnelOption.entries
-    val apiBlocker =
-        "Per-app routing требует маркировки процессов на Linux и правил Windows Filtering Platform " +
-            "для каждого tunnel backend."
 }
 
 @Composable
 internal fun DesktopSplitTunnelScreen(
     selectedMode: DesktopSplitTunnelMode,
     onModeChange: (DesktopSplitTunnelMode) -> Unit,
+    routingPolicy: RoutingPolicyModel,
+    availableEngineIds: List<String>,
+    routingPolicyError: String?,
+    onRoutingPolicyChange: (RoutingPolicyModel) -> Unit,
+    onImportRoutingPolicy: (String) -> Unit,
+    onExportRoutingPolicy: (RoutingPolicyModel) -> Unit,
     error: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+        modifier = modifier.fillMaxSize()
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -86,6 +73,7 @@ internal fun DesktopSplitTunnelScreen(
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         SplitTunnelContent(
+            modifier = Modifier.fillMaxWidth().weight(0.32f),
             options = DesktopSplitTunnelSupport.modes.map { it.option },
             selectedModeId = DesktopSplitTunnelSupport.modes
                 .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
@@ -110,36 +98,54 @@ internal fun DesktopSplitTunnelScreen(
             onQueryChange = {},
             onToggleApp = { _, _ -> },
             modePresentation = RoutingModePresentation.Cards,
-            platformFields = desktopRoutingFields(),
+        )
+        routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        RoutingPolicyEditorContent(
+            modifier = Modifier.weight(0.68f),
+            policy = routingPolicy,
+            engineOptions = availableEngineIds.distinct().map { id ->
+                RoutingEngineOption(id, when (id) {
+                    "singbox" -> "Sing-box"
+                    "opera" -> "Opera"
+                    "masque" -> "MASQUE"
+                    "masterdns" -> "MasterDNS"
+                    "warp" -> "WARP"
+                    "fptn" -> "FPTN"
+                    "urnetwork" -> "URnetwork"
+                    "byedpi-singbox" -> "ByeDPI → Sing-box"
+                    else -> id
+                })
+            },
+            labels = RoutingPolicyEditorLabels(
+                title = "Правила маршрутизации",
+                defaultAction = "Действие по умолчанию",
+                priority = "Приоритет",
+                enabled = "Включено",
+                processNames = "Имена процессов, по одному в строке",
+                processPaths = "Пути процессов, по одному в строке",
+                domains = "Домены, по одному в строке",
+                domainSuffixes = "Суффиксы доменов, по одному в строке",
+                ipCidrs = "IP-адреса или CIDR, по одному в строке",
+                engine = "Текущий движок",
+                direct = "Напрямую",
+                block = "Блокировать",
+                activeEngine = "Активный движок",
+                addRule = "Добавить правило",
+                removeRule = "Удалить",
+                noRules = "Правил маршрутизации пока нет",
+                import = "Импортировать",
+                export = "Экспортировать",
+                importJsonHint = "Вставьте JSON политики маршрутизации",
+                applyImport = "Применить импорт",
+            ),
+            onPolicyChange = onRoutingPolicyChange,
+            onImportJson = onImportRoutingPolicy,
+            onExport = onExportRoutingPolicy,
         )
         Text(
-            DesktopSplitTunnelSupport.apiBlocker,
+            "Сохранённые изменения правил применятся при следующем подключении.",
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
     }
 }
-
-private fun desktopRoutingFields(): List<RoutingPlatformField> = listOf(
-    RoutingPlatformField(
-        id = "process_path",
-        label = "Путь процесса",
-        value = "",
-        description = "Фильтрация приложений по исполняемому файлу.",
-        enabled = false,
-    ),
-    RoutingPlatformField(
-        id = "domain",
-        label = "Домен или суффикс",
-        value = "",
-        description = "Маршрутизация доменных имён через DNS и sniffing.",
-        enabled = false,
-    ),
-    RoutingPlatformField(
-        id = "ip_cidr",
-        label = "IP или CIDR",
-        value = "",
-        description = "Маршрутизация IPv4 и IPv6 сетей.",
-        enabled = false,
-    ),
-)

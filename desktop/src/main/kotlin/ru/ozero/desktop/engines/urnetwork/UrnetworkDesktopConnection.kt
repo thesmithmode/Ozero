@@ -12,12 +12,13 @@ internal class UrnetworkDesktopConnection(
 
     private val state = AtomicReference(State.STOPPED)
     @Volatile private var session: UrnetworkDesktopSdkSession? = null
+    @Volatile private var egressTarget: UrnetworkDesktopEgressTarget? = null
     @Volatile private var failureMessage: String? = null
     @Volatile private var pendingStartupCleanup: AutoCloseable? = null
 
     @Synchronized
     fun connect(termsAccepted: Boolean) {
-        check(session == null && pendingStartupCleanup == null) {
+        check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
         }
         check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
@@ -38,7 +39,8 @@ internal class UrnetworkDesktopConnection(
     @Synchronized
     fun disconnect() {
         val active = session
-        if (active == null && pendingStartupCleanup == null) {
+        val egress = egressTarget
+        if (active == null && egress == null && pendingStartupCleanup == null) {
             state.set(State.STOPPED)
             return
         }
@@ -46,6 +48,8 @@ internal class UrnetworkDesktopConnection(
         try {
             active?.close()
             session = null
+            egress?.close()
+            egressTarget = null
             pendingStartupCleanup?.close()
             pendingStartupCleanup = null
             state.set(State.STOPPED)
@@ -56,19 +60,30 @@ internal class UrnetworkDesktopConnection(
         }
     }
 
-    fun snapshot() = Snapshot(state.get(), failureMessage)
+    fun snapshot(): Snapshot {
+        val egress = egressTarget
+        val targetState = when (egress?.currentState) {
+            UrnetworkDesktopEgressTarget.State.PREPARED,
+            UrnetworkDesktopEgressTarget.State.STARTING -> State.STARTING
+            UrnetworkDesktopEgressTarget.State.READY -> State.CONNECTED
+            UrnetworkDesktopEgressTarget.State.FAILED -> State.FAILED
+            UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
+            UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
+        }
+        return Snapshot(targetState, failureMessage)
+    }
 
     @Synchronized
     fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
-        check(session == null && pendingStartupCleanup == null) {
+        check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork full-tunnel session must stop before preparing an egress target"
         }
-        return hostAdapter.prepareEgressTarget(termsAccepted)
+        return hostAdapter.prepareEgressTarget(termsAccepted).also { egressTarget = it }
     }
 
     fun startupCleanupComplete() = pendingStartupCleanup == null
 
-    fun exitSignal(): CompletableFuture<Throwable>? = session?.exitSignal()
+    fun exitSignal(): CompletableFuture<Throwable>? = egressTarget?.exitSignal() ?: session?.exitSignal()
 
     fun stopAndClose(): Boolean = runCatching { disconnect(); true }.getOrDefault(false)
 }
