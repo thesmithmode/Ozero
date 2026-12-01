@@ -32,16 +32,23 @@ class UpstreamBypassResolver private constructor(
     fun resolve(hostnames: List<String>): List<String> = resolve(hostnames, emptyList())
 
     /** Resolves required and optional hostnames concurrently under one overall deadline. */
-    fun resolve(hostnames: List<String>, optionalHostnames: List<String>): List<String> {
+    fun resolve(hostnames: List<String>, optionalHostnames: List<String>): List<String> =
+        resolve(hostnames, optionalHostnames, totalTimeoutMillis)
+
+    internal fun resolveWithTimeout(hostnames: List<String>, timeoutMillis: Long): List<String> =
+        resolve(hostnames, emptyList(), timeoutMillis)
+
+    private fun resolve(hostnames: List<String>, optionalHostnames: List<String>, timeoutMillis: Long): List<String> {
         require(hostnames.isNotEmpty()) { "At least one explicit upstream hostname or IP is required" }
-        require(totalTimeoutMillis > 0) { "Upstream DNS deadline must be positive" }
+        require(timeoutMillis > 0) { "Upstream DNS deadline must be positive" }
         val requiredHosts = hostnames.map(::normalizeHost).toSortedSet()
         val optionalHosts = optionalHostnames.mapNotNull { host ->
             runCatching { normalizeHost(host) }.getOrNull()
         }.toSortedSet() - requiredHosts
         val bypassRoutes = sortedSetOf<String>()
         val pending = mutableListOf<PendingHost>()
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMillis)
+        val optionalNumericRoutes = mutableListOf<String>()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         val cancellation = UpstreamDnsCancellation()
 
         try {
@@ -52,7 +59,12 @@ class UpstreamBypassResolver private constructor(
                     if (required) throw failure else continue
                 }
                 if (numericAddress != null) {
-                    includeRoutes(bypassRoutes, listOf(routeFor(numericAddress)), required)
+                    val route = routeFor(numericAddress)
+                    if (required) {
+                        includeRoutes(bypassRoutes, listOf(route), required = true)
+                    } else {
+                        optionalNumericRoutes += route
+                    }
                 } else {
                     try {
                         pending += PendingHost(
@@ -80,25 +92,33 @@ class UpstreamBypassResolver private constructor(
                 }
             }
 
-            for (item in pending) {
-                val remainingNanos = deadline - System.nanoTime()
-                if (remainingNanos <= 0) {
-                    if (item.required) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
-                    break
+            for (requiredPhase in listOf(true, false)) {
+                if (!requiredPhase) {
+                    optionalNumericRoutes.forEach { route ->
+                        includeRoutes(bypassRoutes, listOf(route), required = false)
+                    }
                 }
-                try {
-                    includeRoutes(
-                        bypassRoutes,
-                        item.future.get(remainingNanos, TimeUnit.NANOSECONDS),
-                        item.required,
-                    )
-                } catch (failure: TimeoutException) {
-                    if (item.required) throw failure
-                } catch (failure: ExecutionException) {
-                    if (item.required) {
-                        val cause = failure.cause ?: failure
-                        if (cause is RouteConfigurationException) throw cause
-                        throw RouteConfigurationException("Could not resolve a required upstream hostname", cause)
+                for (item in pending) {
+                    if (item.required != requiredPhase) continue
+                    val remainingNanos = deadline - System.nanoTime()
+                    if (remainingNanos <= 0) {
+                        if (item.required) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
+                        break
+                    }
+                    try {
+                        includeRoutes(
+                            bypassRoutes,
+                            item.future.get(remainingNanos, TimeUnit.NANOSECONDS),
+                            item.required,
+                        )
+                    } catch (failure: TimeoutException) {
+                        if (item.required) throw failure
+                    } catch (failure: ExecutionException) {
+                        if (item.required) {
+                            val cause = failure.cause ?: failure
+                            if (cause is RouteConfigurationException) throw cause
+                            throw RouteConfigurationException("Could not resolve a required upstream hostname", cause)
+                        }
                     }
                 }
             }
