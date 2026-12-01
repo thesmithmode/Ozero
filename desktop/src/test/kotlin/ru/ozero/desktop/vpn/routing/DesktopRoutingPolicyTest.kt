@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -98,7 +99,7 @@ class DesktopRoutingPolicyTest {
     }
 
     @Test
-    fun `bridge resolution precedes user rules without changing their priority order`() {
+    fun `bridge resolution precedes user rules and keeps explicit selectors matchable`() {
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.DIRECT,
             rules = listOf(
@@ -107,6 +108,13 @@ class DesktopRoutingPolicyTest {
                     id = "warp-second",
                     priority = 10,
                     domains = listOf("example.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "WARP",
+                ),
+                rule(
+                    id = "warp-process",
+                    priority = 7,
+                    processNames = listOf("browser.exe"),
                     action = DesktopRoutingAction.ENGINE,
                     engineId = "WARP",
                 ),
@@ -120,13 +128,15 @@ class DesktopRoutingPolicyTest {
             resolveServerTag = "real-upstream-dns",
         )
 
-        assertEquals(4, compiled.length())
+        assertEquals(5, compiled.length())
         assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
         assertEquals("real-upstream-dns", compiled.getJSONObject(0).getString("server"))
         assertEquals("warp-bridge", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
-        assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
+        assertFalse(compiled.getJSONObject(1).has("preferred_by"))
+        assertEquals("warp-bridge", compiled.getJSONObject(2).getString("outbound"))
+        assertFalse(compiled.getJSONObject(2).has("preferred_by"))
         assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
+        assertEquals("direct", compiled.getJSONObject(4).getString("outbound"))
     }
 
     @Test
