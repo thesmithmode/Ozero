@@ -584,7 +584,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
-          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
+          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
@@ -622,7 +622,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
-          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
+          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"

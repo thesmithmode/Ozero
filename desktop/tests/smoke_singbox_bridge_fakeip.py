@@ -176,6 +176,24 @@ def fetch(address, host):
     return bytes(response)
 
 
+def fetch_positive(address, host, probe, singbox_log):
+    try:
+        return fetch(address, host)
+    except OSError as failure:
+        position = singbox_log.tell()
+        singbox_log.flush()
+        singbox_log.seek(0, os.SEEK_END)
+        size = singbox_log.tell()
+        singbox_log.seek(max(0, size - 4096))
+        log_tail = singbox_log.read().decode("utf-8", errors="replace")
+        singbox_log.seek(position)
+        safe_log_tail = " ".join(log_tail.split())[-2048:] or "<empty>"
+        raise RuntimeError(
+            f"{probe} failed ({type(failure).__name__}: {failure}); "
+            f"sing-box log tail: {safe_log_tail}"
+        ) from failure
+
+
 def assert_blocked(address, host, singbox_process):
     if singbox_process.poll() is not None:
         raise RuntimeError("sing-box exited before the IP priority check")
@@ -520,10 +538,12 @@ def run_linux_bridge_smoke(
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
                     raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
-                response4 = fetch(fake4, BRIDGE_DOMAIN)
+                response4 = fetch_positive(fake4, BRIDGE_DOMAIN, "IPv4 FakeIP a.test", log_file)
                 if not response4.endswith(MARKER4):
                     raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
-                response4_sniff = fetch(PEER_IPV4, SNIFF_DOMAIN)
+                response4_sniff = fetch_positive(
+                    PEER_IPV4, SNIFF_DOMAIN, "IPv4 sniffed Host c.test", log_file
+                )
                 if not response4_sniff.endswith(MARKER4):
                     raise RuntimeError("IPv4 sniffed-domain traffic did not reach the isolated Bridge peer")
                 fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
@@ -532,10 +552,12 @@ def run_linux_bridge_smoke(
                 fake6 = dns_query(BRIDGE_DOMAIN, 28, DNS_IPV6)
                 if ipaddress.ip_address(fake6) not in ipaddress.ip_network(FAKE_IPV6_RANGE):
                     raise RuntimeError("A query through sing-box did not return an IPv6 FakeIP")
-                response6 = fetch(fake6, BRIDGE_DOMAIN)
+                response6 = fetch_positive(fake6, BRIDGE_DOMAIN, "IPv6 FakeIP a.test", log_file)
                 if not response6.endswith(MARKER6):
                     raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
-                response6_sniff = fetch(PEER_IPV6, SNIFF_DOMAIN)
+                response6_sniff = fetch_positive(
+                    PEER_IPV6, SNIFF_DOMAIN, "IPv6 sniffed Host c.test", log_file
+                )
                 if not response6_sniff.endswith(MARKER6):
                     raise RuntimeError("IPv6 sniffed-domain traffic did not reach the isolated Bridge peer")
                 fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
