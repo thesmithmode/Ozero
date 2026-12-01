@@ -14,8 +14,7 @@
 
 #include <openssl/crypto.h>
 
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ip/address_v4.hpp>
 
 #include "common/network/ip_address.h"
 #include "common/network/net_interface.h"
@@ -89,20 +88,13 @@ bool CopyInput(const char* data,
 }
 
 IPv4Address ResolveIPv4(const std::string& host, std::uint16_t port) {
-  boost::asio::io_context context;
-  boost::asio::ip::tcp::resolver resolver(context);
+  (void)port;
   boost::system::error_code error;
-  const auto endpoints = resolver.resolve(boost::asio::ip::tcp::v4(), host,
-      std::to_string(port), error);
+  const auto address = boost::asio::ip::make_address_v4(host, error);
   if (error) {
     return {};
   }
-  for (const auto& endpoint : endpoints) {
-    if (endpoint.endpoint().address().is_v4()) {
-      return IPv4Address(endpoint.endpoint().address());
-    }
-  }
-  return {};
+  return IPv4Address(address);
 }
 
 template <std::size_t N>
