@@ -12,9 +12,11 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 
 
-INTERFACE = "ozroute-smoke"
+INTERFACE_PREFIX = "ozroute-"
+INTERFACE = None
 DESTINATION = "203.0.113.77"
 DESTINATION_PORT = 18443
 DOMAIN = "priority.test"
@@ -108,17 +110,17 @@ def interface_ready(process, log_file):
 def install_route(owned_routes):
     if os.name == "nt":
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+            owned_routes.append(prefix)
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
                 f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
                 "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null"
             )
-            owned_routes.append(prefix)
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
-            run(["ip", "route", "add", prefix, "dev", INTERFACE])
             owned_routes.append(prefix)
+            run(["ip", "route", "add", prefix, "dev", INTERFACE])
 
 
 def assert_route_unused():
@@ -137,13 +139,44 @@ def assert_route_unused():
 def assert_interface_unused():
     if os.name == "nt":
         result = powershell(
-            f"if (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+            f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
             check=False,
         )
+        if result.returncode != 0:
+            raise RuntimeError("The smoke TUN interface name is already in use")
     else:
         result = run(["ip", "link", "show", "dev", INTERFACE], check=False)
-    if result.returncode == 0:
-        raise RuntimeError("The smoke TUN interface name is already in use")
+        if result.returncode == 0:
+            raise RuntimeError("The smoke TUN interface name is already in use")
+
+
+def remove_interface():
+    if os.name == "nt":
+        result = powershell(
+            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+            "if ($adapter) { "
+            "$instanceId = $adapter.PnPDeviceID; "
+            "if ([string]::IsNullOrWhiteSpace($instanceId)) { throw 'Smoke Wintun adapter has no PnP identity' }; "
+            "pnputil.exe /remove-device $instanceId | Out-Null; "
+            "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }; "
+            "exit 0",
+        )
+    else:
+        run(["ip", "link", "del", "dev", INTERFACE], check=False)
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if os.name == "nt":
+            check = powershell(
+                f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+                check=False,
+            )
+        else:
+            check = run(["ip", "link", "show", "dev", INTERFACE], check=False)
+        if (os.name == "nt" and check.returncode == 0) or (os.name != "nt" and check.returncode != 0):
+            return
+        time.sleep(0.2)
+    raise RuntimeError("The smoke TUN interface could not be removed")
 
 
 def remove_route(owned_routes):
@@ -284,6 +317,7 @@ def stop_process(process):
 
 
 def main():
+    global INTERFACE
     parser = argparse.ArgumentParser()
     parser.add_argument("--singbox", required=True)
     args = parser.parse_args()
@@ -294,6 +328,9 @@ def main():
         raise SystemExit("Run the sing-box routing smoke test as root")
 
     singbox = os.path.abspath(args.singbox)
+    # Wintun adapters persist after the process closes. A per-run alias avoids stale adapters
+    # from an interrupted previous attempt blocking this run; the owned alias is removed below.
+    INTERFACE = INTERFACE_PREFIX + uuid.uuid4().hex[:6]
     curl = shutil.which("curl")
     if not curl:
         raise SystemExit("curl is required for process-aware routing verification")
@@ -367,11 +404,12 @@ def main():
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
-            interface_created = False
+            interface_may_exist = False
             try:
                 assert_interface_unused()
                 assert_route_unused()
                 run([singbox, "check", "-c", config_path])
+                interface_may_exist = True
                 process = subprocess.Popen(
                     [singbox, "run", "-c", config_path],
                     stdin=subprocess.DEVNULL,
@@ -380,7 +418,6 @@ def main():
                     cwd=os.path.dirname(singbox) if os.name == "nt" else None,
                 )
                 interface_ready(process, log_file)
-                interface_created = True
                 install_route(owned_routes)
 
                 # This same-domain request must match the process rule ahead of the domain direct rule.
@@ -389,17 +426,21 @@ def main():
                 assert_blocked(process)
             finally:
                 try:
-                    if owned_routes:
-                        remove_route(owned_routes)
+                    stop_process(process)
                 finally:
                     try:
-                        stop_process(process)
+                        if owned_routes:
+                            remove_route(owned_routes)
                     finally:
                         try:
-                            if interface_created and os.name != "nt":
-                                run(["ip", "link", "del", "dev", INTERFACE], check=False)
+                            if interface_may_exist:
+                                remove_interface()
+                            assert_interface_unused()
                         finally:
-                            log_file.close()
+                            try:
+                                assert_route_unused()
+                            finally:
+                                log_file.close()
     finally:
         for server in markers.values():
             server.shutdown()
