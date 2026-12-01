@@ -74,6 +74,11 @@ object RoutingPolicyEditorEvents {
     fun parsePriority(text: String): Int? =
         text.toIntOrNull()?.takeIf { it in 0..RoutingPolicyModelLimits.MAX_RULE_PRIORITY }
 
+    fun rulesForDisplay(policy: RoutingPolicyModel): List<RoutingPolicyRuleModel> =
+        policy.rules.withIndex()
+            .sortedWith(compareByDescending<IndexedValue<RoutingPolicyRuleModel>> { it.value.priority }.thenBy { it.index })
+            .map { it.value }
+
     fun isValidSelectorValues(values: List<String>): Boolean =
         values.size <= RoutingPolicyModelLimits.MAX_VALUES_PER_SELECTOR &&
             values.all {

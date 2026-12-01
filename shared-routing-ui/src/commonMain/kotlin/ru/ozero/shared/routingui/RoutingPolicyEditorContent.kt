@@ -159,7 +159,7 @@ fun RoutingPolicyEditorContent(
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag(RoutingPolicyEditorTags.RULES),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(policy.rules, key = { it.id }) { rule ->
+                items(RoutingPolicyEditorEvents.rulesForDisplay(policy), key = { it.id }) { rule ->
                     RoutingRuleCard(
                         rule = rule,
                         engineOptions = engineOptions,
