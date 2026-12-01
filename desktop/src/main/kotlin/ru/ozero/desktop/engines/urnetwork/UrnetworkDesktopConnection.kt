@@ -17,7 +17,9 @@ internal class UrnetworkDesktopConnection(
 
     @Synchronized
     fun connect(termsAccepted: Boolean) {
-        check(session == null && pendingStartupCleanup == null) { "URnetwork cleanup must complete before another start" }
+        check(session == null && pendingStartupCleanup == null) {
+            "URnetwork cleanup must complete before another start"
+        }
         check(state.compareAndSet(State.STOPPED, State.STARTING) || state.compareAndSet(State.FAILED, State.STARTING)) {
             "URnetwork is already starting or connected"
         }
@@ -55,6 +57,14 @@ internal class UrnetworkDesktopConnection(
     }
 
     fun snapshot() = Snapshot(state.get(), failureMessage)
+
+    @Synchronized
+    fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
+        check(session == null && pendingStartupCleanup == null) {
+            "URnetwork full-tunnel session must stop before preparing an egress target"
+        }
+        return hostAdapter.prepareEgressTarget(termsAccepted)
+    }
 
     fun startupCleanupComplete() = pendingStartupCleanup == null
 

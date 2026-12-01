@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
@@ -28,6 +29,9 @@ internal class UrnetworkDesktopHostAdapter(
     ) LinuxRouteConfigurator() else PlatformRouteConfigurator(),
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
+    private val endpointResolver: (String) -> List<String> = { hostname ->
+        java.net.InetAddress.getAllByName(hostname).map { it.hostAddress }
+    },
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
@@ -54,6 +58,46 @@ internal class UrnetworkDesktopHostAdapter(
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
             val routeAndTunCleanup = pendingRoutes?.let { CompositeRouteLease(it, tunLease) } ?: tunLease
             val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
+            }
+            throw failure
+        }
+    }
+
+    fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
+        require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+        var tunLease: AutoCloseable? = null
+        var tunnel: ManagedUrnetworkTunnel? = null
+        try {
+            if (linux) {
+                val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
+                    ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
+                tunLease = linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
+            }
+            val activeTunnel = tunnelFactory.open()
+            tunnel = activeTunnel
+            val metadata = createEgressMetadata(activeTunnel.name, resolveControlPlaneEndpoints(endpointResolver))
+            val preparedTunLease = tunLease
+            return UrnetworkDesktopEgressTarget(
+                metadata = metadata,
+                tunnel = activeTunnel,
+                tunLease = preparedTunLease,
+            ) { activeTunnel, activeTunLease ->
+                UrnetworkDesktopSdkSession.start(
+                    tunnel = activeTunnel,
+                    routeLease = CompositeRouteLease(null, activeTunLease),
+                    storageDirectory = storageDirectory,
+                    appVersion = appVersion,
+                    termsAccepted = termsAccepted,
+                )
+            }
+        } catch (failure: Throwable) {
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, tunLease))
             try {
                 cleanup.close()
             } catch (cleanupFailure: Throwable) {
@@ -111,6 +155,40 @@ internal class UrnetworkDesktopHostAdapter(
                 bypassRoutes = bypassRoutes,
                 externalTunnel = linux,
             )
+        }
+
+        internal fun createEgressMetadata(
+            interfaceName: String,
+            controlPlaneEndpoints: List<UrnetworkControlPlaneEndpoint>,
+        ): UrnetworkDesktopEgressMetadata = UrnetworkDesktopEgressMetadata(
+            interfaceName = interfaceName,
+            addresses = TUN_ADDRESSES,
+            mtu = MTU,
+            controlPlaneEndpoints = controlPlaneEndpoints,
+        )
+
+        internal fun resolveControlPlaneEndpoints(
+            resolve: (String) -> List<String>,
+        ): List<UrnetworkControlPlaneEndpoint> {
+            val required = REQUIRED_CONTROL_PLANE_HOSTS.toSet()
+            val endpoints = buildList {
+                (REQUIRED_CONTROL_PLANE_HOSTS + OPTIONAL_CONTROL_PLANE_HOSTS).distinct().forEach { hostname ->
+                    val addresses = try {
+                        resolve(hostname)
+                    } catch (failure: Throwable) {
+                        if (hostname in required) throw failure
+                        emptyList()
+                    }
+                    addresses.forEach { rawAddress ->
+                        val address = RouteInputs.ip(rawAddress).literal
+                        add(UrnetworkControlPlaneEndpoint(hostname, address))
+                    }
+                }
+            }.distinctBy { it.hostname to it.address }
+            check(endpoints.map { it.hostname }.toSet().containsAll(required)) {
+                "URnetwork control-plane endpoints could not be resolved"
+            }
+            return endpoints
         }
 
         private fun openPlatformTunnel(): ManagedUrnetworkTunnel {
@@ -319,7 +397,7 @@ internal class UrnetworkStartupCleanupException(
     val pendingCleanup: AutoCloseable,
 ) : IOException("URnetwork startup failed and cleanup must be retried", cause)
 
-private class RetryableUrnetworkStartupCleanup(
+internal class RetryableUrnetworkStartupCleanup(
     resources: List<AutoCloseable>,
 ) : AutoCloseable {
     private val pending = resources.toMutableList()
