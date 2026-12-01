@@ -241,7 +241,10 @@ def remove_test_interface(ip):
                 "-NonInteractive",
                 "-Command",
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
-                "if ($adapter) { $instanceId = $adapter.PnPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
+                "if ($adapter) { $devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
+                "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); if ($devices.Count -ne 1) "
+                "{ throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+                "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
                 "{ throw 'Smoke Wintun adapter has no PnP identity' }; pnputil.exe /remove-device $instanceId | Out-Null; "
                 "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }",
             ]
