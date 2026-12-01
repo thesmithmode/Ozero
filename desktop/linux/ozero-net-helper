@@ -99,6 +99,7 @@ MISSING_NETWORK_ERRORS = (
     "No such process",
     "No such file or directory",
     "No such device",
+    "FIB table does not exist",
 )
 SAFE_ENVIRONMENT = {
     "LANG": "C",
@@ -1252,8 +1253,10 @@ def run_ip(arguments, allow_missing=False):
     raise HelperError("A network operation failed")
 
 
-def query_ip_json(arguments):
-    output = run_ip(["-j", *arguments])
+def query_ip_json(arguments, allow_missing=False):
+    output = run_ip(["-j", *arguments], allow_missing=allow_missing)
+    if allow_missing and not output.strip():
+        return []
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
@@ -1827,7 +1830,7 @@ def find_active_warp_egress_lease(uid):
 def validate_tgwss_route_network_state(interface_name):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
-    routes = query_ip_json(["-4", "route", "show", "table", str(TGWSS_ROUTE_TABLE)])
+    routes = query_ip_json(["-4", "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
     if not isinstance(routes, list) or routes:
         raise HelperError("The Telegram WARP route table is already in use")
     rules = query_ip_json(["-4", "rule", "show"])

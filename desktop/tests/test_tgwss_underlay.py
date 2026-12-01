@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import struct
+import subprocess
 import threading
 import unittest
 from io import StringIO
@@ -56,6 +57,33 @@ class FakeUpstreamSocket:
 
 
 class TgwssUnderlayTest(unittest.TestCase):
+    def test_missing_tgwss_route_table_is_an_empty_table_during_preflight(self):
+        missing_table = subprocess.CompletedProcess(
+            [helper.IP_PATH, "-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+            2,
+            b"",
+            b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+        )
+        rules = subprocess.CompletedProcess(
+            [helper.IP_PATH, "-j", "-4", "rule", "show"],
+            0,
+            b"[]",
+            b"",
+        )
+        with (
+            mock.patch.object(helper, "active_interface", return_value=True),
+            mock.patch.object(helper.subprocess, "run", side_effect=[missing_table, rules]),
+        ):
+            helper.validate_tgwss_route_network_state("ozero-warp0")
+
+    def test_tgwss_preflight_rejects_an_occupied_route_table(self):
+        with (
+            mock.patch.object(helper, "active_interface", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[{"dst": "default"}], []]),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "route table is already in use"):
+                helper.validate_tgwss_route_network_state("ozero-warp0")
+
     def test_request_is_bound_to_pkexec_owner_and_reserved_socket_mark(self):
         request = {
             "version": 1,
