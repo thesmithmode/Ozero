@@ -398,9 +398,17 @@ jobs:
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
-      - name: Run desktop unit tests and build Debian package
+      - name: Configure release installer version
+        if: inputs.package-version != ''
+        shell: bash
         env:
-          OZERO_DESKTOP_PACKAGE_VERSION: ${{ inputs.package-version }}
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+        run: |
+          set -euo pipefail
+          VERSION="${PACKAGE_VERSION%%-*}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Run desktop unit tests and build Debian package
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
@@ -459,9 +467,17 @@ jobs:
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
-      - name: Run desktop unit tests and build Windows executable
+      - name: Configure release installer version
+        if: inputs.package-version != ''
+        shell: bash
         env:
-          OZERO_DESKTOP_PACKAGE_VERSION: ${{ inputs.package-version }}
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+        run: |
+          set -euo pipefail
+          VERSION="${PACKAGE_VERSION%%-*}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Run desktop unit tests and build Windows executable
         run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
