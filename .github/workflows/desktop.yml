@@ -13,6 +13,16 @@ on:
     branches:
       - PC
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      desktop-ref:
+        description: Commit SHA from the desktop branch to build
+        required: true
+        type: string
+      package-version:
+        description: Release version to use for desktop installer metadata
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -57,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
@@ -97,7 +109,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: bash
@@ -149,7 +161,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Upload Linux native runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -198,6 +210,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
@@ -263,7 +277,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: pwsh
@@ -320,7 +334,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Upload Windows native runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -338,6 +352,18 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - name: Configure release installer version
+        if: inputs.package-version != ''
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+        run: |
+          set -euo pipefail
+          VERSION="${PACKAGE_VERSION%%-*}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
@@ -394,6 +420,64 @@ jobs:
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Install Debian package and verify its launcher opens
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'status=$?; printf "::error title=Linux DEB install smoke::command failed at line %s (exit %s): %s\n" "$LINENO" "$status" "$BASH_COMMAND"; exit "$status"' ERR
+          shopt -s nullglob
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          package="$PWD/${packages[0]}"
+          install_log="$RUNNER_TEMP/ozero-deb-install.log"
+          if sudo apt-get install -y xvfb xauth xdotool "$package" >"$install_log" 2>&1; then
+            cat "$install_log"
+          else
+            install_status=$?
+            cat "$install_log"
+            diagnostic="$(tail -n 60 "$install_log" | tr '\n' ' ')"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\r'/%0D}"
+            printf '::error title=Linux DEB install smoke::apt-get failed (exit %s): %s\n' "$install_status" "$diagnostic"
+            exit "$install_status"
+          fi
+          package_name="$(dpkg-deb --field "$package" Package)"
+          for script in postinst prerm; do
+            maintainer_script="/var/lib/dpkg/info/${package_name}.${script}"
+            test -f "$maintainer_script"
+            grep -Fqx 'XDG_DATA_DIRS="/usr/share"' "$maintainer_script"
+            if grep -Fq 'XDG_DATA_DIRS="${' "$maintainer_script"; then
+              echo "::error::${script} preserves caller-controlled XDG_DATA_DIRS"
+              exit 1
+            fi
+          done
+          menu_directory="$(
+            dpkg-query -L "$package_name" |
+              awk '$0 == "/usr/share/desktop-directories" {print; exit}'
+          )"
+          test "$menu_directory" = /usr/share/desktop-directories
+          test -d "$menu_directory"
+          sudo test -w "$menu_directory"
+          applications_directory="$(dpkg-query -L "$package_name" | awk '$0 == "/usr/share/applications" {print; exit}')"
+          test "$applications_directory" = /usr/share/applications
+          test -d "$applications_directory"
+          sudo test -w "$applications_directory"
+          launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
+          test -x "$launcher"
+          timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
+            "$1" &
+            app_pid=$!
+            trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
+            while kill -0 "$app_pid" 2>/dev/null; do
+              if xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "::error::Ozero exited before opening its main window"
+            exit 1
+          ' bash "$launcher"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
@@ -424,6 +508,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
@@ -453,6 +539,16 @@ jobs:
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
+      - name: Configure release installer version
+        if: inputs.package-version != ''
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+        run: |
+          set -euo pipefail
+          VERSION="${PACKAGE_VERSION%%-*}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run desktop unit tests and build Windows executable
         shell: pwsh
         run: |

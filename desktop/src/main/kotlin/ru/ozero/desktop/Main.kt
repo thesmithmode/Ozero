@@ -2711,6 +2711,12 @@ private fun OzeroDesktopApp(
                                 sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
                                 onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
                                 onSelectSubscriptionProfile = selectSubscriptionProfile,
+                                onSelectImportedProfile = { importedProfile ->
+                                    profile = importedProfile
+                                    profileError = null
+                                    profileSaveError = null
+                                    subscriptionError = null
+                                },
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
@@ -3890,8 +3896,10 @@ private fun DesktopBackupSettingsScreen(
     ) {
         Text("Резервная копия", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         InfoCard(
-            "Копируются только настройки приложения: язык, режим запуска и выбранные идентификаторы. " +
-                "Профили VPN, токены и учётные данные в резервную копию не входят.",
+            "Зашифрованный паролем архив включает настройки приложения, профили WARP, sing-box и MASQUE, " +
+                "подписки, токен FPTN, конфигурации MasterDNS и ByeDPI, а также настройки Opera. " +
+                "В файле есть конфиденциальные данные профилей и токен FPTN — храните файл и пароль отдельно. " +
+                "Данные сеанса и учётной записи URnetwork в архив не входят.",
         )
         statusMessage?.let { InfoCard(it) }
         errorMessage?.let { InfoCard(it) }
@@ -3918,9 +3926,14 @@ private fun SettingsDestinationPage(
                 "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
                 "но выбор не запускает VPN."
         SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
-        SettingsDestination.Urnetwork ->
-            "URnetwork пока недоступен для подключения в desktop: нужен host runtime, который создаёт туннель, " +
-                "проводит через него пакеты и защищает control-plane соединения. Одного SDK недостаточно."
+        SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
+            "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +
+                "трафика через удалённую инфраструктуру ещё не проверена. Доступность зависит от условий " +
+                "сервиса и учётной записи; перед первым запуском подтвердите условия."
+        } else {
+            "Встроенный URnetwork desktop host runtime поддерживает только Windows/Linux x64; " +
+                "на этой системе он недоступен."
+        }
         else ->
             "Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия " +
                 "ещё не перенесены в ПК-версию."
