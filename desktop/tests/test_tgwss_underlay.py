@@ -105,7 +105,7 @@ class TgwssUnderlayTest(unittest.TestCase):
                 helper.query_ip_json(command, allow_missing=True)
 
         run_ip.assert_called_once_with(
-            ["-j", *command], allow_missing=False, allow_missing_fib_table=True
+            ["-j", *command], allow_missing=True
         )
         message = str(raised.exception)
         self.assertIn("stdout_bytes=4105", message)
@@ -121,7 +121,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             b"Error: Cannot find device \"ozero-warp0\".\n",
         )
         with mock.patch.object(helper.subprocess, "run", return_value=missing_device):
-            with self.assertRaisesRegex(helper.HelperError, "A network operation failed"):
+            with self.assertRaisesRegex(helper.HelperError, "invalid JSON"):
                 helper.query_ip_json(command, allow_missing=True)
 
     def test_json_route_table_missing_response_must_match_exactly(self):
@@ -142,6 +142,28 @@ class TgwssUnderlayTest(unittest.TestCase):
                 with mock.patch.object(helper.subprocess, "run", return_value=result):
                     with self.assertRaisesRegex(helper.HelperError, "A network operation failed"):
                         helper.query_ip_json(command, allow_missing=True)
+
+    def test_exact_missing_fib_response_works_with_legacy_run_ip_wrapper(self):
+        command = ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
+        completed = subprocess.CompletedProcess(
+            [helper.IP_PATH, "-j", *command],
+            2,
+            b"[",
+            b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+        )
+        original_run_ip = helper.run_ip
+
+        def legacy_diagnostic_run_ip(arguments, allow_missing=False):
+            return original_run_ip(arguments, allow_missing=allow_missing)
+
+        with (
+            mock.patch.object(helper, "run_ip", side_effect=legacy_diagnostic_run_ip) as run_ip,
+            mock.patch.object(helper.subprocess, "run", return_value=completed) as subprocess_run,
+        ):
+            self.assertEqual(helper.query_ip_json(command, allow_missing=True), [])
+
+        run_ip.assert_called_once_with(["-j", *command], allow_missing=True)
+        subprocess_run.assert_called_once()
 
     def test_route_smoke_diagnostic_captures_original_ip_result_without_rerun(self):
         command = ["-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
