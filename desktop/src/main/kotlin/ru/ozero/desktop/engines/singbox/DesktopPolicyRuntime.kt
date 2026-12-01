@@ -78,11 +78,10 @@ internal class DesktopPolicyRuntime(
                         "A routing engine target was requested more than once."
                     }
                     val target = factory.create()
-                    if (target.engineId != factory.engineId) {
-                        target.close()
-                        throw IllegalStateException("A routing target factory returned a different engine identifier.")
-                    }
                     liveTargets += target
+                    require(target.engineId == factory.engineId) {
+                        "A routing target factory returned a different engine identifier."
+                    }
                 }
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()
@@ -171,11 +170,10 @@ internal class DesktopPolicyRuntime(
                         "A routing engine target was requested more than once."
                     }
                     val target = factory.create()
-                    if (target.engineId != factory.engineId) {
-                        target.close()
-                        throw IllegalStateException("A routing target factory returned a different engine identifier.")
-                    }
                     liveTargets += target
+                    require(target.engineId == factory.engineId) {
+                        "A routing target factory returned a different engine identifier."
+                    }
                 }
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()

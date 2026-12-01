@@ -181,7 +181,6 @@ import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import ru.ozero.desktop.vpn.linux.LinuxDesktopEngineRegistry
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.enginewarp.WarpEditDraft
 
@@ -222,43 +221,6 @@ private enum class SettingsDestination(val title: String) {
     TrafficStats("Статистика трафика"),
     Backup("Резервная копия"),
     About("О приложении"),
-}
-
-private fun startByeDpiSingboxChain(
-    profile: SingboxDesktopProfile,
-    connection: DesktopProxyConnection,
-    bypassLan: Boolean,
-    byeDpiConfigJson: String = "{\"socksPort\":0}",
-): String? {
-    var byeDpi: BundledByeDpiRuntime? = null
-    var singboxRuntime: BundledSingboxRuntime? = null
-    try {
-        val headRuntime = BundledByeDpiRuntime()
-        byeDpi = headRuntime
-        val availability = headRuntime.availability()
-        check(availability.availableForFullTunnel) { availability.reason }
-        val tailRuntime = BundledSingboxRuntime.extract()
-        singboxRuntime = tailRuntime
-        val singbox = tailRuntime.createEngine(profile)
-        val chain = DesktopProxyChainEngine(
-            head = headRuntime,
-            tail = singbox,
-            headConfigJson = byeDpiConfigJson,
-            tailConfigJson = profile.sourceJson,
-            ownedResources = listOf(tailRuntime),
-        )
-        byeDpi = null
-        singboxRuntime = null
-        if (!connection.connect(chain, "", profile.upstreamHosts, bypassLan = bypassLan)) {
-            chain.close()
-            return "Сначала отключите другой VPN-сеанс."
-        }
-        return null
-    } catch (_: Throwable) {
-        runCatching { singboxRuntime?.close() }
-        runCatching { byeDpi?.close() }
-        return "Не удалось запустить цепочку ByeDPI → Sing-box. Проверьте профиль и доступность TUN."
-    }
 }
 
 private fun startByeDpiSingboxChainWithOutcome(
@@ -1387,8 +1349,9 @@ private fun OzeroDesktopApp(
             val nextConnectionSnapshot = connection.snapshot()
             val nextWarpConnectionSnapshot = warpConnection.snapshot()
             val nextProxyConnectionSnapshot = policyRuntime.snapshot()
-            val nextByeDpiState = byeDpiRuntime.state
-            val nextByeDpiFailure = byeDpiRuntime.failure?.message
+            val policyByeDpiActive = nextProxyConnectionSnapshot.engineId == "byedpi-singbox"
+            val nextByeDpiState = if (policyByeDpiActive) nextProxyConnectionSnapshot.state else byeDpiRuntime.state
+            val nextByeDpiFailure = if (policyByeDpiActive) nextProxyConnectionSnapshot.errorMessage else byeDpiRuntime.failure?.message
             val nextFptnSnapshot = fptnConnection.snapshot()
             val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
@@ -1642,37 +1605,12 @@ private fun OzeroDesktopApp(
         }
     }
 
-    val connectByeDpi: () -> Unit = {
-        if (!autoConnectPending && !byeDpiOperationPending && byeDpiCapabilities.availableForFullTunnel &&
-            !connectionSnapshot.operationPending && !warpConnectionSnapshot.operationPending &&
-            !proxyConnectionSnapshot.operationPending &&
-            fptnSnapshot.state == DesktopVpnController.State.STOPPED && !fptnSnapshot.operationPending &&
-            connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED
-        ) {
-            byeDpiOperationPending = true
-            byeDpiFailure = null
-            coroutineScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        byeDpiRuntime.connect(
-                            LinuxDesktopEngineRegistry.BYEDPI_ID,
-                            byeDpiSettings.runtimeConfig(),
-                            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        )
-                    }
-                } catch (failure: Exception) {
-                    byeDpiFailure = failure.message ?: "Не удалось запустить ByeDPI."
-                } finally {
-                    byeDpiState = byeDpiRuntime.state
-                    byeDpiOperationPending = false
-                }
-            }
-        }
-    }
     val disconnectByeDpi: () -> Unit = {
-        if (!byeDpiOperationPending) {
+        if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+            policyRuntime.disconnect().whenComplete { _, _ ->
+                SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
+            }
+        } else if (!byeDpiOperationPending) {
             byeDpiOperationPending = true
             coroutineScope.launch {
                 try {
@@ -1832,7 +1770,7 @@ private fun OzeroDesktopApp(
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
             DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel && profile != null
             DesktopEngineOption.SINGBOX.name -> profile != null
             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
             DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
@@ -1857,11 +1795,8 @@ private fun OzeroDesktopApp(
 
     fun configuredProxyEngineIds(): List<String> = buildList {
         if (profile != null) {
-            if (userPreferences.desktopProxyChainEnabled && byeDpiCapabilities.availableForFullTunnel) {
-                add("byedpi-singbox")
-            } else {
-                add("singbox")
-            }
+            add("singbox")
+            if (byeDpiCapabilities.availableForFullTunnel) add("byedpi-singbox")
         }
         if (userPreferences.operaServerAddress != null) add("opera")
         if (masqueSettings.profile != null) add("masque")
@@ -1872,22 +1807,23 @@ private fun OzeroDesktopApp(
         requiredEngineIds: Set<String>,
         alreadyPreparedEngineIds: Set<String>,
     ): List<PolicyTunTargetFactory> {
-        require(!("singbox" in requiredEngineIds && "byedpi-singbox" in alreadyPreparedEngineIds)) {
-            "The ByeDPI → Sing-box chain already owns its Sing-box process and cannot also be a separate routing target."
+        require(!("singbox" in requiredEngineIds && "byedpi-singbox" in requiredEngineIds) &&
+            !("singbox" in requiredEngineIds && "byedpi-singbox" in alreadyPreparedEngineIds) &&
+            !("byedpi-singbox" in requiredEngineIds && "singbox" in alreadyPreparedEngineIds)
+        ) {
+            "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port and cannot run together."
         }
         val needed = requiredEngineIds - alreadyPreparedEngineIds
         val factories = buildList {
         val selected = profile
-        if (selected != null && "singbox" in needed && !userPreferences.desktopProxyChainEnabled) {
+        if (selected != null && "singbox" in needed) {
             add(PolicyTunTargetFactory("singbox") {
                 val runtime = BundledSingboxRuntime.extract()
                 val engine = OwnedSingboxProxyEngine(runtime, selected)
                 PolicyTunTargetProxy.start(engine, selected.sourceJson, selected.upstreamHosts, "singbox")
             })
         }
-        if (selected != null && "byedpi-singbox" in needed && userPreferences.desktopProxyChainEnabled &&
-            byeDpiCapabilities.availableForFullTunnel
-        ) {
+        if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
             val byeDpiConfig = byeDpiSettings.runtimeConfig()
             add(PolicyTunTargetFactory("byedpi-singbox") {
                 var head: BundledByeDpiRuntime? = null
@@ -2179,25 +2115,34 @@ private fun OzeroDesktopApp(
                     }
                 }
             }
-            DesktopEngineOption.BYEDPI.name -> CompletableFuture.supplyAsync {
-                try {
-                    val state = byeDpiRuntime.connect(
-                        LinuxDesktopEngineRegistry.BYEDPI_ID,
-                        byeDpiSettings.runtimeConfig(),
-                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                    )
-                    if (state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                        DesktopEngineStartOutcome.Started
-                    } else {
-                        DesktopEngineStartOutcome.Failed(
-                            byeDpiRuntime.startupCleanupComplete,
-                            "ByeDPI не достиг состояния активного подключения.",
-                        )
-                    }
-                } catch (failure: Throwable) {
-                    DesktopEngineStartOutcome.Failed(
-                        byeDpiRuntime.startupCleanupComplete,
-                        failure.message ?: "Не удалось запустить ByeDPI.",
+            DesktopEngineOption.BYEDPI.name -> {
+                val singboxProfile = profile
+                if (!byeDpiCapabilities.availableForFullTunnel) {
+                    failedBeforeStart(byeDpiCapabilities.reason)
+                } else if (singboxProfile == null) {
+                    failedBeforeStart("Импортируйте профиль Sing-box: ByeDPI работает как защищённая цепочка ByeDPI → Sing-box.")
+                } else {
+                    runCatching { byeDpiSettings.runtimeConfig() }.fold(
+                        onSuccess = { byeDpiConfig ->
+                            runCatching {
+                                configuredProxyTargetFactories(
+                                    requiredPolicyEngineIds("byedpi-singbox"),
+                                    setOf("byedpi-singbox", "singbox"),
+                                )
+                            }.fold(
+                                onSuccess = { additionalTargets ->
+                                    startByeDpiSingboxChainWithOutcome(
+                                        singboxProfile,
+                                        policyRuntime,
+                                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                        byeDpiConfig,
+                                        additionalTargets,
+                                    )
+                                },
+                                onFailure = { failedBeforeStart(it.message ?: "Правила требуют недоступный target.") },
+                            )
+                        },
+                        onFailure = { failedBeforeStart("Параметры ByeDPI некорректны.") },
                     )
                 }
             }
@@ -2381,6 +2326,28 @@ private fun OzeroDesktopApp(
                 }
             }
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+        }
+    }
+    val connectByeDpi: () -> Unit = {
+        byeDpiFailure = null
+        val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
+        // startDesktopEngine checks desktopSessionIsIdle synchronously, so set
+        // this UI-only flag only after it has accepted/rejected the operation.
+        byeDpiOperationPending = true
+        start.whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                byeDpiOperationPending = false
+                byeDpiState = if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+                    proxyConnectionSnapshot.state
+                } else byeDpiRuntime.state
+                byeDpiFailure = when {
+                    failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI → Sing-box."
+                    result is DesktopEngineStartOutcome.Started -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    else -> "Не удалось запустить ByeDPI → Sing-box."
+                }
+            }
         }
     }
     val connectFptn: () -> Unit = {
@@ -2771,10 +2738,14 @@ private fun OzeroDesktopApp(
                                 onDisconnect = disconnectFptn,
                             )
                         } else if (settingsDestination == SettingsDestination.ByeDpi) {
+                            val policyByeDpiSession = proxyConnectionSnapshot.engineId == "byedpi-singbox"
+                            val byeDpiScreenState = if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
                             ByeDpiDesktopSettingsScreen(
                                 modifier = Modifier.weight(1f),
-                                available = byeDpiCapabilities.availableForFullTunnel,
-                                unavailableReason = byeDpiCapabilities.reason,
+                                available = byeDpiCapabilities.availableForFullTunnel && profile != null,
+                                unavailableReason = if (profile == null) {
+                                    "Импортируйте профиль Sing-box для защищённой цепочки ByeDPI → Sing-box."
+                                } else byeDpiCapabilities.reason,
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     fptnSnapshot.operationPending ||
@@ -2783,13 +2754,13 @@ private fun OzeroDesktopApp(
                                     warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
                                     proxyConnectionSnapshot.operationPending ||
                                     proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
-                                state = byeDpiState,
-                                failure = byeDpiFailure,
-                                operationPending = byeDpiOperationPending,
+                                state = byeDpiScreenState,
+                                failure = if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
+                                operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
                                 settings = byeDpiSettings,
                                 settingsError = byeDpiSettingsError,
-                                settingsEditable = byeDpiState == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending,
+                                settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
+                                    !byeDpiOperationPending && !proxyConnectionSnapshot.operationPending,
                                 onSaveSettings = { candidate ->
                                     runCatching { byeDpiSettingsStore.save(candidate) }
                                         .onSuccess {
