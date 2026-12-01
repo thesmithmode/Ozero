@@ -488,27 +488,6 @@ jobs:
             echo "::error::Ozero exited before opening its main window"
             exit 1
           ' bash "$launcher"
-      - name: Verify Telegram WSS underlay against the live service
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          set -euo pipefail
-          caller_uid="$(id -u)"
-          sudo install -d -o root -g root -m 0755 /usr/libexec/ozero
-          sudo install -o root -g root -m 0755 desktop/linux/ozero-net-helper /usr/libexec/ozero/ozero-net-helper
-          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
-          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
-            cat "$log"
-          else
-            status=$?
-            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
-            if [[ -z "$diagnostic" ]]; then
-              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
-            fi
-            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
-            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
-            exit "$status"
-          fi
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
@@ -530,6 +509,27 @@ jobs:
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verify Telegram WSS underlay against the live service
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_uid="$(id -u)"
+          sudo install -d -o root -g root -m 0755 /usr/libexec/ozero
+          sudo install -o root -g root -m 0755 desktop/linux/ozero-net-helper /usr/libexec/ozero/ozero-net-helper
+          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
+          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
+            if [[ -z "$diagnostic" ]]; then
+              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
+            fi
+            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
+            exit "$status"
+          fi
 
   windows-exe:
     name: windows-exe
@@ -558,22 +558,6 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
-      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
-        timeout-minutes: 8
-        env:
-          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
-        shell: pwsh
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
-          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
-          $gradleExit = $LASTEXITCODE
-          if ($gradleExit -ne 0) {
-            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
-            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
-            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
-            exit $gradleExit
-          }
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
         run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
@@ -631,3 +615,19 @@ jobs:
             desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
+        timeout-minutes: 8
+        env:
+          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
+          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
+            exit $gradleExit
+          }
