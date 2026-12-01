@@ -117,11 +117,11 @@ class TgwssUnderlayTest(unittest.TestCase):
         missing_device = subprocess.CompletedProcess(
             [helper.IP_PATH, "-j", *command],
             2,
-            b"",
+            b"[]",
             b"Error: Cannot find device \"ozero-warp0\".\n",
         )
         with mock.patch.object(helper.subprocess, "run", return_value=missing_device):
-            with self.assertRaisesRegex(helper.HelperError, "invalid JSON"):
+            with self.assertRaisesRegex(helper.HelperError, "A network operation failed"):
                 helper.query_ip_json(command, allow_missing=True)
 
     def test_json_route_table_missing_response_must_match_exactly(self):

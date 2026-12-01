@@ -159,7 +159,10 @@ def inside_namespace():
                 policy_socket.close()
 
             helper.rollback_tgwss_underlay_routes(state)
-            if helper.query_ip_json(["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]):
+            if helper.query_ip_json(
+                ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+                allow_missing=True,
+            ):
                 raise RuntimeError("The TGWSS route table was not empty after lease shutdown")
             if os.path.exists(helper.state_path(lease_id)):
                 raise RuntimeError("The TGWSS route lease state remained after shutdown")
