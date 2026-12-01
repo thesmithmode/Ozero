@@ -105,7 +105,7 @@ def interface_ready(process, log_file):
     raise RuntimeError("sing-box did not create its TUN interface")
 
 
-def install_route():
+def install_route(owned_routes):
     if os.name == "nt":
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
             powershell(
@@ -113,10 +113,12 @@ def install_route():
                 f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
                 "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null"
             )
+            owned_routes.append(prefix)
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
-            run(["ip", "route", "replace", prefix, "dev", INTERFACE])
+            run(["ip", "route", "add", prefix, "dev", INTERFACE])
+            owned_routes.append(prefix)
 
 
 def assert_route_unused():
@@ -144,8 +146,8 @@ def assert_interface_unused():
         raise RuntimeError("The smoke TUN interface name is already in use")
 
 
-def remove_route():
-    for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+def remove_route(owned_routes):
+    for prefix in reversed(owned_routes):
         if os.name == "nt":
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
@@ -356,7 +358,7 @@ def main():
             }
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            route_cleanup_needed = False
+            owned_routes = []
             interface_created = False
             try:
                 assert_interface_unused()
@@ -371,16 +373,15 @@ def main():
                 )
                 interface_ready(process, log_file)
                 interface_created = True
-                route_cleanup_needed = True
-                install_route()
+                install_route(owned_routes)
 
                 assert_marker(request_with_curl(curl, DESTINATION_PORT), "process")
                 assert_marker(request_with_fakeip(DESTINATION_PORT, DOMAIN), "domain")
                 assert_blocked(process)
             finally:
                 try:
-                    if route_cleanup_needed:
-                        remove_route()
+                    if owned_routes:
+                        remove_route(owned_routes)
                 finally:
                     try:
                         stop_process(process)
