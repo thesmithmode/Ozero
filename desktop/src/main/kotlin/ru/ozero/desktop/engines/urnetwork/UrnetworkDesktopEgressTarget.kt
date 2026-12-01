@@ -38,6 +38,7 @@ class UrnetworkDesktopEgressMetadata(
     addresses: List<String>,
     mtu: Int,
     controlPlaneEndpoints: List<UrnetworkControlPlaneEndpoint>,
+    val parentHelperLeaseId: String? = null,
 ) {
     val interfaceName = interfaceName
     val addresses = addresses.toList()
@@ -53,6 +54,7 @@ class UrnetworkDesktopEgressMetadata(
         require(addresses == canonicalAddresses) { "Tunnel addresses must be canonical CIDR literals" }
         require(canonicalAddresses.distinct().size == canonicalAddresses.size)
         require(controlPlaneEndpoints.isNotEmpty())
+        require(parentHelperLeaseId == null || runCatching { java.util.UUID.fromString(parentHelperLeaseId).toString() == parentHelperLeaseId }.getOrDefault(false))
         require(controlPlaneEndpoints.map { it.hostname }.containsAll(REQUIRED_CONTROL_PLANE_HOSTS))
         require(controlPlaneEndpoints.distinctBy { it.hostname to it.address }.size == controlPlaneEndpoints.size)
         bypassRoutes = controlPlaneEndpoints.map(UrnetworkControlPlaneEndpoint::bypassRoute).distinct().sorted()
