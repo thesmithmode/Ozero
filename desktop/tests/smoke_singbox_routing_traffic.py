@@ -115,7 +115,7 @@ def interface_ready(process, log_file):
 
 def install_route(owned_routes):
     if os.name == "nt":
-        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
@@ -124,13 +124,13 @@ def install_route(owned_routes):
             )
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
-        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             run(["ip", "route", "add", prefix, "dev", INTERFACE])
 
 
 def assert_route_unused():
-    for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
+    for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
         if os.name == "nt":
             result = powershell(
                 f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
@@ -356,7 +356,7 @@ def main():
             policy_rules = [
                 {
                     "priority": 30,
-                    "match": {"process_name": [os.path.basename(curl)], "process_path": [curl]},
+                    "match": {"process_name": [os.path.basename(curl)]},
                     "action": "engine",
                 },
                 {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
@@ -392,7 +392,7 @@ def main():
                             for rule in policy_rules[1:]
                         ],
                     ],
-                    "final": "block",
+                    "final": "engine",
                 },
                 "dns": {
                     "servers": [
