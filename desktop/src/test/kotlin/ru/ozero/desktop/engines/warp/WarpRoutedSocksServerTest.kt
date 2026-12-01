@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -167,6 +168,48 @@ class WarpRoutedSocksServerTest {
             }
             server.close()
             assertTrue(echoThread.joinResult())
+        }
+    }
+
+    @Test
+    fun `UDP ASSOCIATE never forwards destinations rejected by route policy`() {
+        DatagramSocket(0, LOOPBACK).use { upstream ->
+            upstream.soTimeout = 200
+            val policyEvaluated = CountDownLatch(1)
+            val server = WarpRoutedSocksServer({ true }) {
+                policyEvaluated.countDown()
+                false
+            }
+            val endpoint = server.start()
+            try {
+                Socket(endpoint.host, endpoint.port).use { control ->
+                    control.soTimeout = 2_000
+                    val input = DataInputStream(control.getInputStream())
+                    val output = control.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(0, input.readUnsignedByte())
+                    input.readUnsignedByte()
+                    input.readFully(ByteArray(4))
+                    val relayPort = input.readUnsignedShort()
+
+                    DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { udpClient ->
+                        val frame = byteArrayOf(
+                            0, 0, 0, 1, 127, 0, 0, 1,
+                            (upstream.localPort shr 8).toByte(), upstream.localPort.toByte(), 42,
+                        )
+                        udpClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+                    }
+
+                    assertTrue(policyEvaluated.await(1, TimeUnit.SECONDS))
+                    val forwarded = runCatching { upstream.receive(DatagramPacket(ByteArray(64), 64)) }
+                    assertFalse(forwarded.isSuccess, "A policy-rejected UDP destination must not be forwarded")
+                }
+            } finally {
+                server.close()
+            }
         }
     }
 
