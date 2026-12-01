@@ -87,7 +87,9 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val rules = JSONArray()
                 .put(JSONObject().put("action", "sniff"))
-                .put(JSONObject().put("action", "hijack-dns"))
+                .put(JSONObject()
+                    .put("port", JSONArray().put(53))
+                    .put("action", "hijack-dns"))
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             return JSONObject()
                 .put("dns", dns)

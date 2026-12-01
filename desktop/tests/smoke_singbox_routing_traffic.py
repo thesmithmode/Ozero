@@ -234,7 +234,9 @@ def remove_interface():
         result = powershell(
             f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
             "if ($adapter) { "
-            "$instanceId = $adapter.PnPDeviceID; "
+                "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+                "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+                "$instanceId = $devices[0].PNPDeviceID; "
             "if ([string]::IsNullOrWhiteSpace($instanceId)) { throw 'Smoke Wintun adapter has no PnP identity' }; "
             "pnputil.exe /remove-device $instanceId | Out-Null; "
             "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }; "
@@ -485,7 +487,7 @@ def main():
                     "auto_detect_interface": True,
                     "find_process": True,
                     "rules": [
-                        {"protocol": ["dns"], "action": "hijack-dns"},
+                        {"port": [53], "action": "hijack-dns"},
                         {"action": "sniff", "sniffer": ["http", "quic"]},
                         *[
                             {**rule["match"], "action": "route", "outbound": rule["action"]}
