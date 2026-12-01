@@ -1,12 +1,15 @@
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import shutil
 import stat
 import sys
 import tempfile
+import time
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 
@@ -15,6 +18,7 @@ REPOSITORY_ROOT = SCRIPT_DIRECTORY.parents[3]
 MANIFEST_PATH = SCRIPT_DIRECTORY / "manifest.json"
 RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/opera"
 USER_AGENT = "Ozero-Desktop-Runtime-Stager"
+DOWNLOAD_ATTEMPTS = 5
 
 
 def fail(message):
@@ -43,17 +47,27 @@ def download_asset(target_name, specification, temporary_directory):
         specification["asset_url"],
         headers={"User-Agent": USER_AGENT},
     )
-    digest = hashlib.sha256()
-    byte_count = 0
-    with urllib.request.urlopen(request, timeout=90) as response:
-        with asset_path.open("wb") as destination:
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
-                destination.write(block)
-                digest.update(block)
-                byte_count += len(block)
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        digest = hashlib.sha256()
+        byte_count = 0
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                with asset_path.open("wb") as destination:
+                    while True:
+                        block = response.read(1024 * 1024)
+                        if not block:
+                            break
+                        destination.write(block)
+                        digest.update(block)
+                        byte_count += len(block)
+        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
+            asset_path.unlink(missing_ok=True)
+            if attempt == DOWNLOAD_ATTEMPTS:
+                status = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                fail(f"{target_name} asset download failed after {attempt} attempts ({status}).")
+            time.sleep(min(2 ** (attempt - 1), 8))
+            continue
+        break
     if byte_count != specification["asset_size"]:
         fail(
             f"{target_name} asset size mismatch: expected "
