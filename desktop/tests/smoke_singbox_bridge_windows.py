@@ -416,6 +416,7 @@ def main():
         remove_wintun_adapter(peer_name)
         # sing-box may have created its adapter even when TUN initialization timed out.
         remove_wintun_adapter(tun_name)
+        assert_names_unused(tun_name, peer_name)
 
     print("Windows Bridge sent a UDP packet to a distinct Wintun peer and returned the peer marker.")
 
