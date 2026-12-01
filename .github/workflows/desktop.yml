@@ -418,7 +418,19 @@ jobs:
           caller_uid="$(id -u)"
           sudo install -d -o root -g root -m 0755 /usr/libexec/ozero
           sudo install -o root -g root -m 0755 desktop/linux/ozero-net-helper /usr/libexec/ozero/ozero-net-helper
-          sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid"
+          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
+          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
+            if [[ -z "$diagnostic" ]]; then
+              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
+            fi
+            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
+            exit "$status"
+          fi
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box

@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import binascii
 import errno
 import ipaddress
 import json
@@ -246,19 +247,28 @@ def start_helper(owner_uid):
     process.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
     process.stdin.flush()
     ready = process.stdout.readline().strip()
+    try:
+        port, token = parse_helper_ready(ready)
+    except RuntimeError:
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise
+    return process, port, token
+
+
+def parse_helper_ready(ready):
     fields = ready.split(" ")
     if len(fields) != 3 or fields[0] != "READY":
-        process.stdin.close()
-        process.wait(timeout=5)
-        raise RuntimeError("TGWSS helper failed before readiness: " + ready[:160])
-    port = int(fields[1])
-    token = bytearray(base64.urlsafe_b64decode(fields[2] + "="))
+        raise RuntimeError("TGWSS helper failed before readiness (invalid response)")
+    try:
+        port = int(fields[1])
+        token = bytearray(base64.urlsafe_b64decode(fields[2] + "="))
+    except (ValueError, binascii.Error) as failure:
+        raise RuntimeError("TGWSS helper readiness metadata is invalid") from failure
     if not 1 <= port <= 65535 or len(token) != 32:
         token[:] = b"\x00" * len(token)
-        process.stdin.close()
-        process.wait(timeout=5)
         raise RuntimeError("TGWSS helper readiness metadata is invalid")
-    return process, port, token
+    return port, token
 
 
 def stop_helper(process):
