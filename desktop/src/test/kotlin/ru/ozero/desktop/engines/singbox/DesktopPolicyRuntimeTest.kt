@@ -106,7 +106,41 @@ class DesktopPolicyRuntimeTest {
         }
     }
 
-    private fun fakeRunner(directory: Path, events: MutableList<String>) = SingboxPolicyTunRunner(
+    @Test
+    fun `disconnect retries bundled runtime cleanup without closing targets twice`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-owner-test-")
+        val events = mutableListOf<String>()
+        val cleanupAttempts = AtomicInteger()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                fakeRunner(directory, events, AutoCloseable {
+                    if (cleanupAttempts.incrementAndGet() == 1) error("Runtime cleanup failed")
+                })
+            },
+        )
+        val target = TestTarget("masque", 24001, events)
+        try {
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(listOf(target), bypassLan = false).get(5, TimeUnit.SECONDS),
+            )
+            assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, cleanupAttempts.get())
+            assertEquals(1, target.closeCount.get())
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    private fun fakeRunner(
+        directory: Path,
+        events: MutableList<String>,
+        runtimeOwner: AutoCloseable? = null,
+    ) = SingboxPolicyTunRunner(
         process = FakeProcess(events),
         deviceFactory = PolicyTunDeviceLeaseFactory {
             events += "device:create"
@@ -119,6 +153,7 @@ class DesktopPolicyRuntimeTest {
         privateDataDirectory = directory,
         interfaceProbe = PolicyTunInterfaceProbe { true },
         pollIntervalMillis = 1,
+        runtimeOwner = runtimeOwner,
     )
 
     private class FakeProcess(private val events: MutableList<String>) : PolicyTunProcess {
