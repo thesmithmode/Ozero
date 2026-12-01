@@ -6,6 +6,9 @@ import argparse
 import hashlib
 import shutil
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,19 +42,38 @@ SOFTWARE.
 
 
 def download(url: str, expected_hash: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "Ozero-Desktop-HEV-Stager/1"})
-    hasher = hashlib.sha256()
-    total = 0
-    with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as output:
-        while block := response.read(1024 * 1024):
-            total += len(block)
-            if total > 500 * 1024 * 1024:
-                raise RuntimeError("HEV download exceeded the size limit.")
-            hasher.update(block)
-            output.write(block)
-    if hasher.hexdigest() != expected_hash:
-        destination.unlink(missing_ok=True)
-        raise RuntimeError("HEV archive SHA-256 mismatch.")
+    destination.unlink(missing_ok=True)
+    for attempt in range(2):
+        request_url = url
+        if attempt:
+            parts = urllib.parse.urlsplit(url)
+            query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+            query.append(("ozero_retry", str(time.time_ns())))
+            request_url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+        request = urllib.request.Request(request_url, headers={"User-Agent": "Ozero-Desktop-HEV-Stager/1"})
+        hasher = hashlib.sha256()
+        total = 0
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as output:
+                while block := response.read(1024 * 1024):
+                    total += len(block)
+                    if total > 500 * 1024 * 1024:
+                        raise RuntimeError("HEV download exceeded the size limit.")
+                    hasher.update(block)
+                    output.write(block)
+        except urllib.error.HTTPError as error:
+            error.close()
+            destination.unlink(missing_ok=True)
+            if attempt == 0 and error.code == 618:
+                continue
+            raise
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        if hasher.hexdigest() != expected_hash:
+            destination.unlink(missing_ok=True)
+            raise RuntimeError("HEV archive SHA-256 mismatch.")
+        return
 
 
 def stage(target: str) -> None:
@@ -92,8 +114,11 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         stage(arguments.target)
+    except urllib.error.HTTPError as error:
+        print(f"HEV staging failed: HTTP {error.code}", file=sys.stderr)
+        return 1
     except Exception as error:
-        print(f"HEV staging failed: {type(error).__name__}", file=sys.stderr)
+        print(f"HEV staging failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     return 0
 
