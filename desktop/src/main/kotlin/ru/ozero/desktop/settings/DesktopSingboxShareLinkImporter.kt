@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 
@@ -11,13 +12,18 @@ internal data class DesktopImportedSingboxProfile(
     val profile: SingboxDesktopProfile,
 )
 
+internal data class DesktopSingboxShareImportResult(
+    val profiles: List<DesktopImportedSingboxProfile>,
+    val skippedUnsupportedCount: Int,
+)
+
 internal class DesktopSingboxShareImportException(
     val errorCode: String,
     message: String,
 ) : IllegalArgumentException(message)
 
 internal object DesktopSingboxShareLinkImporter {
-    fun parse(text: String): List<DesktopImportedSingboxProfile> {
+    fun parse(text: String): DesktopSingboxShareImportResult {
         if (text.isBlank()) {
             throw DesktopSingboxShareImportException(ERROR_EMPTY, "Вставьте одну или несколько ссылок sing-box.")
         }
@@ -40,9 +46,17 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
 
+        if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
+            throw DesktopSingboxShareImportException(
+                ERROR_INSECURE_TLS,
+                "Ссылка отключает проверку TLS-сертификата. Такой профиль не импортирован.",
+            )
+        }
+
+        val supportedBeans = beans.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+        val skippedUnsupportedCount = beans.size - supportedBeans.size
         val profiles = try {
-            beans.asSequence()
-                .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+            supportedBeans.asSequence()
                 .map { bean ->
                     val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
                         selected = ConfigBuilder.canonicalBean(bean),
@@ -80,7 +94,7 @@ internal object DesktopSingboxShareLinkImporter {
                 "Не найдены серверы, поддерживаемые desktop-версией sing-box.",
             )
         }
-        return profiles
+        return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
     }
 
     private const val MAX_INPUT_BYTES = 256 * 1024
@@ -93,4 +107,5 @@ internal object DesktopSingboxShareLinkImporter {
     private const val ERROR_INVALID = "invalid"
     private const val ERROR_UNSUPPORTED = "unsupported"
     private const val ERROR_TOO_MANY = "too_many"
+    private const val ERROR_INSECURE_TLS = "insecure_tls"
 }
