@@ -471,12 +471,6 @@ private fun OzeroDesktopApp(
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(urNetworkConnection) {
-        while (isActive) {
-            urNetworkSnapshot = urNetworkConnection.snapshot()
-            delay(500)
-        }
-    }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
@@ -1341,6 +1335,7 @@ private fun OzeroDesktopApp(
             val nextByeDpiState = byeDpiRuntime.state
             val nextByeDpiFailure = byeDpiRuntime.failure?.message
             val nextFptnSnapshot = fptnConnection.snapshot()
+            val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
                 nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage
             ) {
@@ -1368,6 +1363,32 @@ private fun OzeroDesktopApp(
                     "WARP",
                     nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
                 )
+            }
+            if (nextFptnSnapshot.state != fptnSnapshot.state ||
+                nextFptnSnapshot.operationPending != fptnSnapshot.operationPending ||
+                nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage
+            ) {
+                val level = if (nextFptnSnapshot.state == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val transition = "${fptnSnapshot.state} -> ${nextFptnSnapshot.state}"
+                val cleanup = if (nextFptnSnapshot.operationPending) "; operation pending" else ""
+                val error = nextFptnSnapshot.errorMessage?.let { "; $it" }.orEmpty()
+                recordDesktopEvent(level, "FPTN", "$transition$cleanup$error")
+            }
+            if (nextUrNetworkSnapshot.state != urNetworkSnapshot.state ||
+                nextUrNetworkSnapshot.failure != urNetworkSnapshot.failure
+            ) {
+                val level = if (nextUrNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val transition = "${urNetworkSnapshot.state} -> ${nextUrNetworkSnapshot.state}"
+                val error = nextUrNetworkSnapshot.failure?.let { "; $it" }.orEmpty()
+                recordDesktopEvent(level, "URnetwork", "$transition$error")
             }
             val nowMs = System.currentTimeMillis()
             val warpActive = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
@@ -1524,6 +1545,7 @@ private fun OzeroDesktopApp(
             byeDpiState = nextByeDpiState
             byeDpiFailure = nextByeDpiFailure
             fptnSnapshot = nextFptnSnapshot
+            urNetworkSnapshot = nextUrNetworkSnapshot
             delay(CONNECTION_STATE_POLL_MS)
         }
     }
