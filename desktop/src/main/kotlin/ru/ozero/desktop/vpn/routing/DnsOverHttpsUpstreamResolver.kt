@@ -28,21 +28,27 @@ internal class DnsOverHttpsUpstreamResolver(
 
     fun lookup(hostname: String): Array<InetAddress> = lookup(hostname, UpstreamDnsCancellation())
 
-    internal fun lookup(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> = listOf(A_TYPE, AAAA_TYPE)
-        .flatMap { type -> queryAddress(hostname, type, cancellation) }
-        .distinctBy { it.hostAddress }
-        .toTypedArray()
+    internal fun lookup(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> {
+        val queryTypes: List<Int> = listOf(DnsMessage.A_TYPE, DnsMessage.AAAA_TYPE)
+        val addresses: List<InetAddress> = queryTypes.flatMap { type: Int ->
+            queryAddress(hostname, type, cancellation)
+        }
+        return addresses.distinctBy { address: InetAddress -> address.hostAddress }.toTypedArray()
+    }
 
     /** OkHttp DNS adapter that preserves fail-closed behavior and never consults system DNS. */
-    fun asOkHttpDns(): Dns = Dns { hostname ->
-        try {
-            lookup(hostname).takeIf { it.isNotEmpty() }
-                ?: throw UnknownHostException("Secure upstream DNS returned no addresses")
-        } catch (failure: UnknownHostException) {
-            throw failure
-        } catch (failure: Exception) {
-            throw UnknownHostException("Secure upstream DNS lookup failed").apply {
-                initCause(failure)
+    fun asOkHttpDns(): Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            try {
+                return this@DnsOverHttpsUpstreamResolver.lookup(hostname)
+                    .takeIf { it.isNotEmpty() }
+                    ?: throw UnknownHostException("Secure upstream DNS returned no addresses")
+            } catch (failure: UnknownHostException) {
+                throw failure
+            } catch (failure: Exception) {
+                throw UnknownHostException("Secure upstream DNS lookup failed").apply {
+                    initCause(failure)
+                }
             }
         }
     }
@@ -99,11 +105,13 @@ internal class DnsOverHttpsUpstreamResolver(
 
         internal fun createPinnedClient(socketFactory: SocketFactory? = null): OkHttpClient = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
-            .dns(Dns { hostname ->
-                if (!hostname.equals(DOH_HOSTNAME, ignoreCase = true)) {
-                    throw UnknownHostException("Unexpected secure DNS bootstrap host")
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    if (!hostname.equals(DOH_HOSTNAME, ignoreCase = true)) {
+                        throw UnknownHostException("Unexpected secure DNS bootstrap host")
+                    }
+                    return bootstrapAddresses.map { InetAddress.getByAddress(DOH_HOSTNAME, it) }
                 }
-                bootstrapAddresses.map { InetAddress.getByAddress(DOH_HOSTNAME, it) }
             })
             .connectTimeout(CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
             .readTimeout(READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
@@ -364,7 +372,7 @@ internal object DnsMessage {
     private const val POINTER_VALUE_MASK = 0x3f
     private const val LABEL_TAG_MASK = 0xc0
     private const val CLASS_IN = 1
-    private const val A_TYPE = 1
+    internal const val A_TYPE = 1
     private const val CNAME_TYPE = 5
-    private const val AAAA_TYPE = 28
+    internal const val AAAA_TYPE = 28
 }
