@@ -400,6 +400,9 @@ jobs:
           done
       - name: Run Linux network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify Telegram WARP target route isolation and cleanup
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
       - name: Verify Telegram WSS underlay against the live service
         timeout-minutes: 8
         shell: bash

@@ -17,6 +17,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.engines.warp.WarpTargetSocketConnection
+import ru.ozero.desktop.engines.warp.WarpTargetSocketConnector
 import org.json.JSONObject
 
 private fun InputStream.readExact(size: Int): ByteArray {
@@ -31,7 +33,18 @@ private fun InputStream.readExact(size: Int): ByteArray {
 }
 
 class LinuxTelegramUnderlayRelay {
-    fun start(): Session {
+    fun start(): Session = startSession("start-tgwss-underlay", "tgwss-underlay", SOCKET_MARK, null, null)
+
+    fun startWarpEgress(parentLeaseId: String, interfaceName: String): Session =
+        startSession("start-tgwss-warp-egress", "tgwss-warp-egress", TGWSS_SOCKET_MARK, parentLeaseId, interfaceName)
+
+    private fun startSession(
+        operation: String,
+        mode: String,
+        socketMark: Int,
+        parentLeaseId: String?,
+        interfaceName: String?,
+    ): Session {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "TGWSS underlay relay is available on Linux only"
         }
@@ -39,7 +52,7 @@ class LinuxTelegramUnderlayRelay {
             "The installed Linux network helper is unavailable or unsafe"
         }
         val leaseId = UUID.randomUUID().toString()
-        val process = ProcessBuilder(PKEXEC, HELPER, "start-tgwss-underlay", leaseId)
+        val process = ProcessBuilder(PKEXEC, HELPER, operation, leaseId)
             .redirectErrorStream(true)
             .start()
         val control = process.outputStream
@@ -50,16 +63,18 @@ class LinuxTelegramUnderlayRelay {
             val ownerUid = Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number
             val request = JSONObject()
                 .put("version", 1)
-                .put("mode", "tgwss-underlay")
+                .put("mode", mode)
                 .put("ownerUid", ownerUid.toInt())
-                .put("socketMark", SOCKET_MARK)
+                .put("socketMark", socketMark)
+            if (parentLeaseId != null) request.put("parentLeaseId", parentLeaseId)
+            if (interfaceName != null) request.put("interfaceName", interfaceName)
             control.write(request.toString().toByteArray(StandardCharsets.UTF_8))
             control.write('\n'.code)
             control.flush()
             val fields = parseReady(ready.get(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             try {
                 check(process.isAlive) { "Linux TGWSS underlay helper exited after readiness" }
-                return Session(leaseId, process, control, fields.first, fields.second)
+                return Session(leaseId, process, control, fields.first, fields.second, mode == "tgwss-warp-egress")
             } finally {
                 fields.second.fill(0)
             }
@@ -85,6 +100,7 @@ class LinuxTelegramUnderlayRelay {
         private val control: java.io.OutputStream,
         val port: Int,
         token: ByteArray,
+        private val warpEgress: Boolean,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
         private val secret = token.copyOf()
@@ -96,10 +112,24 @@ class LinuxTelegramUnderlayRelay {
 
         fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory(::connectTelegram)
 
+        internal fun warpTargetSocketConnector(): WarpTargetSocketConnector {
+            check(warpEgress) { "A WARP egress route lease is required" }
+            return WarpTargetSocketConnector { target, timeoutMillis ->
+                val address = target.address
+                if (address !is java.net.Inet4Address || target.port != WARP_TARGET_PORT ||
+                    TelegramDestination.resolve(address.hostAddress, target.port) == null
+                ) {
+                    throw IOException("TGWSS WARP target is not an allowed Telegram IPv4 endpoint")
+                }
+                val socket = connectTelegram(target, timeoutMillis)
+                WarpTargetSocketConnection(target, socket)
+            }
+        }
+
         private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
             val address = destination.address
                 ?: throw IOException("TGWSS underlay requires an already resolved destination")
-            require(TelegramDestination.resolve(address.hostAddress, destination.port) != null) {
+            require(destination.port == TELEGRAM_WSS_PORT && TelegramDestination.resolve(address.hostAddress, destination.port) != null) {
                 "TGWSS underlay destination is not an allowed Telegram endpoint"
             }
             check(!closed.get()) { "Linux TGWSS underlay relay is closed" }
@@ -149,7 +179,7 @@ class LinuxTelegramUnderlayRelay {
         }
 
         override fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            closed.set(true)
             runCatching { control.close() }
             try {
                 if (!helper.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
@@ -216,6 +246,9 @@ class LinuxTelegramUnderlayRelay {
         private const val PKEXEC = "/usr/bin/pkexec"
         private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
         private const val SOCKET_MARK = 438
+        private const val TGWSS_SOCKET_MARK = 439
+        private const val TELEGRAM_WSS_PORT = 443
+        private const val WARP_TARGET_PORT = 443
         private const val TOKEN_SIZE = 32
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
         private const val SOCKS_USERNAME = "ozero-tgwss"
