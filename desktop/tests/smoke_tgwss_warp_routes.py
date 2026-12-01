@@ -181,10 +181,21 @@ def main():
     namespace = "ozero-tgwss-" + uuid.uuid4().hex[:12]
     try:
         subprocess.run([IP_PATH, "netns", "add", namespace], check=True)
-        subprocess.run(
+        result = subprocess.run(
             [IP_PATH, "netns", "exec", namespace, sys.executable, str(Path(__file__).resolve()), "--inside"],
-            check=True,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
+        if result.returncode != 0:
+            output = (result.stdout or "")[-8000:]
+            raise RuntimeError(
+                f"The isolated TGWSS WARP route smoke failed with exit {result.returncode}:\n{output}"
+            )
+        print(result.stdout or "", end="", flush=True)
     finally:
         subprocess.run([IP_PATH, "netns", "del", namespace], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
