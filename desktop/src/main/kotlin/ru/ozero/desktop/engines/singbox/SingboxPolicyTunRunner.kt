@@ -297,15 +297,24 @@ internal class SingboxPolicyTunRunner(
                             mtu = config.mtu,
                             addresses = config.addresses,
                         )
+                        val deviceLease = RetryableWindowsDeviceLease(adapter) { configurator.cleanup(options) }
                         try {
                             configurator.requireExpectedWintunAdapter(options, WINTUN_TUNNEL_TYPE)
                             configurator.configure(options)
                         } catch (failure: Throwable) {
-                            runCatching { configurator.cleanup(options) }
-                            runCatching { adapter.close() }
+                            try {
+                                deviceLease.close()
+                            } catch (cleanupFailure: Throwable) {
+                                failure.addSuppressed(cleanupFailure)
+                                throw RouteConfigurationException(
+                                    "Windows TUN setup failed and interface cleanup remains pending.",
+                                    failure,
+                                    pendingCleanup = deviceLease,
+                                )
+                            }
                             throw failure
                         }
-                        RetryableWindowsDeviceLease(adapter, configurator, options)
+                        deviceLease
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config ->
@@ -380,17 +389,16 @@ internal class SingboxPolicyTunRunner(
     }
 }
 
-private class RetryableWindowsDeviceLease(
-    private val adapter: WintunAdapterLease,
-    private val configurator: WindowsUrnetworkInterfaceConfigurator,
-    private val options: TunnelOptions,
+internal class RetryableWindowsDeviceLease(
+    private val adapter: AutoCloseable,
+    private val cleanup: () -> Unit,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
     @Synchronized
     override fun close() {
         if (closed.get()) return
-        configurator.cleanup(options)
+        cleanup()
         adapter.close()
         closed.set(true)
     }

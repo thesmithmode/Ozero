@@ -282,12 +282,14 @@ private class CompositeRouteLease(
     }
 }
 
-internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator {
+internal class WindowsUrnetworkInterfaceConfigurator(
+    private val commandRunner: ((String, Map<String, String>) -> String)? = null,
+) : WindowsTunnelConfigurator {
     private val ownedAddresses = linkedSetOf<String>()
     private var originalMtu: Map<String, Int> = emptyMap()
 
     fun requireExpectedWintunAdapter(options: TunnelOptions, expectedDescription: String) {
-        val result = runPowerShell(
+        val result = runCommand(
             "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                 "if (\u0024adapter.InterfaceDescription -cne \u0024env:OZERO_TUN_DESCRIPTION) { throw 'Unexpected tunnel adapter identity' }; 'OK'",
             mapOf("OZERO_TUN_ALIAS" to options.name, "OZERO_TUN_DESCRIPTION" to expectedDescription),
@@ -306,7 +308,7 @@ internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator
                 "OZERO_TUN_ADDRESS" to ip,
                 "OZERO_TUN_PREFIX" to prefix,
             )
-            val result = runPowerShell(
+            val result = runCommand(
                 "\u0024ErrorActionPreference='Stop'; \u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                     "\u0024index=\u0024adapter.ifIndex; \u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { 'EXISTING' } else { New-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS -PrefixLength \u0024env:OZERO_TUN_PREFIX -AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; 'ADDED' }",
@@ -315,7 +317,7 @@ internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator
             if (result.lineSequence().any { it.trim() == "ADDED" }) ownedAddresses += ip
         }
         originalMtu = listOf("IPv4", "IPv6").associateWith { family ->
-            val output = runPowerShell(
+            val output = runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                     "(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes",
                 commonEnvironment,
@@ -324,7 +326,7 @@ internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator
                 ?: throw IOException("Windows tunnel interface MTU snapshot is invalid")
         }
         listOf("IPv4", "IPv6").forEach { family ->
-            runPowerShell(
+            runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
                     "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
@@ -334,23 +336,35 @@ internal class WindowsUrnetworkInterfaceConfigurator : WindowsTunnelConfigurator
 
     override fun cleanup(options: TunnelOptions) {
         val environment = mapOf("OZERO_TUN_ALIAS" to options.name)
-        for (ip in ownedAddresses) {
-            runPowerShell(
-                "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction SilentlyContinue; " +
-                    "if (\u0024adapter) { Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -Confirm:\u0024false -ErrorAction SilentlyContinue | Out-Null }",
+        for (ip in ownedAddresses.toList()) {
+            runCommand(
+                "\u0024ErrorActionPreference='Stop'; " +
+                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden -ErrorAction SilentlyContinue; " +
+                    "if (\u0024adapter) { " +
+                    "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "if (\u0024existing) { " +
+                    "Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
+                    "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
                 environment + ("OZERO_TUN_ADDRESS" to ip),
             )
+            ownedAddresses.remove(ip)
         }
-        ownedAddresses.clear()
-        originalMtu.forEach { (family, mtu) ->
-            runPowerShell(
-                "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction SilentlyContinue; " +
-                    "if (\u0024adapter) { Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -NlMtuBytes $mtu -ErrorAction SilentlyContinue | Out-Null }",
-                environment,
+        originalMtu.toMap().forEach { (family, mtu) ->
+            runCommand(
+                "\u0024ErrorActionPreference='Stop'; " +
+                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden -ErrorAction SilentlyContinue; " +
+                    "if (\u0024adapter) { " +
+                    "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
+                    "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes; " +
+                    "if ([int]\u0024actual -ne [int]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
+                environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
+            originalMtu = originalMtu - family
         }
-        originalMtu = emptyMap()
     }
+
+    private fun runCommand(script: String, environment: Map<String, String>): String =
+        commandRunner?.invoke(script, environment) ?: runPowerShell(script, environment)
 
     private fun runPowerShell(script: String, environment: Map<String, String>): String {
         val root = System.getenv("SystemRoot") ?: throw IOException("Windows system directory is unavailable")
