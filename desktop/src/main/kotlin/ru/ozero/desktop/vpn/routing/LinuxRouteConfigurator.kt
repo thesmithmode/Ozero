@@ -80,6 +80,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"bypassLan\":").append(bypassLan).append(',')
         append("\"dnsServers\":").append(jsonArray(dnsServers)).append(',')
         append("\"externalTunnel\":").append(externalTunnel)
+        append(',').append("\"egressOnly\":").append(egressOnly)
         append('}')
     }
 

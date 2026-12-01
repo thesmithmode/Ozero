@@ -19,6 +19,8 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+internal fun shouldActivateWindowsWarpRouteLease(routePlan: RoutePlan): Boolean = !routePlan.egressOnly
+
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
 class WindowsAmneziaWarpSessionProvider {
     @Volatile
@@ -85,7 +87,11 @@ class WindowsAmneziaWarpSessionProvider {
             runCommand(executablePath, directory, "/installtunnelservice", configPath.toAbsolutePath().toString())
             val startedSession = WindowsAmneziaWarpSession(executablePath, directory, name)
             session = startedSession
-            startedSession.retainRouteLease(WindowsRouteConfigurator().activate(routePlan))
+            if (shouldActivateWindowsWarpRouteLease(routePlan)) {
+                startedSession.retainRouteLease(WindowsRouteConfigurator().activate(routePlan))
+            } else {
+                WindowsRouteConfigurator().verifyEgressTarget(routePlan)
+            }
             return startedSession
         } catch (failure: Throwable) {
             val activeSession = session

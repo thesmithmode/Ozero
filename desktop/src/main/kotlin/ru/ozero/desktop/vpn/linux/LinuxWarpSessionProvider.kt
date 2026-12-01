@@ -91,6 +91,7 @@ class LinuxWarpSessionProvider {
             .put("fwmark", REQUIRED_FWMARK)
             .put("tunnelRoutes", jsonArray(plan.tunnelRoutes))
             .put("bypassRoutes", jsonArray(plan.bypassRoutes))
+            .put("egressOnly", plan.egressOnly)
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
             .toString()
