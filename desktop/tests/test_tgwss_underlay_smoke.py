@@ -1,7 +1,7 @@
 import base64
 import unittest
 
-from smoke_tgwss_underlay import parse_helper_ready
+from smoke_tgwss_underlay import parse_helper_ready, validate_websocket_response
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
@@ -29,6 +29,40 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as failure:
                     parse_helper_ready(line)
                 self.assertNotIn("token-material", str(failure.exception))
+
+
+class TgwssWebSocketResponseTest(unittest.TestCase):
+    def test_requires_the_rfc_websocket_accept_value_and_binary_protocol(self):
+        key = "dGhlIHNhbXBsZSBub25jZQ=="
+        response = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"
+            "Sec-WebSocket-Protocol: binary\r\n\r\n"
+        ).encode("ascii")
+
+        self.assertEqual(validate_websocket_response(response, key), "HTTP/1.1 101 Switching Protocols")
+
+    def test_rejects_missing_or_incorrect_websocket_accept(self):
+        key = "dGhlIHNhbXBsZSBub25jZQ=="
+        response = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Sec-WebSocket-Accept: wrong\r\n"
+            "Sec-WebSocket-Protocol: binary\r\n\r\n"
+        ).encode("ascii")
+
+        with self.assertRaisesRegex(RuntimeError, "accept value"):
+            validate_websocket_response(response, key)
+
+    def test_rejects_a_non_binary_websocket_subprotocol(self):
+        key = "dGhlIHNhbXBsZSBub25jZQ=="
+        response = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"
+            "Sec-WebSocket-Protocol: other\r\n\r\n"
+        ).encode("ascii")
+
+        with self.assertRaisesRegex(RuntimeError, "binary protocol"):
+            validate_websocket_response(response, key)
 
 
 if __name__ == "__main__":
