@@ -42,6 +42,16 @@
       "repository": "https://github.com/conan-io/conan-center-index.git",
       "commit": "c3995561c2d4ab63ae710fff82e06bd3cd953b47"
     },
+    "recipes": {
+      "fmt": {
+        "version": "12.1.0",
+        "source": "fmt-12.1.0.zip"
+      },
+      "re2": {
+        "version": "20251105",
+        "source": "re2-2025-11-05.tar.gz"
+      }
+    },
     "sources": {
       "fmt-12.1.0.zip": {
         "url": "https://github.com/fmtlib/fmt/releases/download/12.1.0/fmt-12.1.0.zip",

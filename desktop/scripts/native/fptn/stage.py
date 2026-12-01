@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -206,6 +207,62 @@ def stage_conan_source_cache(cache_root: Path) -> None:
             digest,
             cache_root / "s" / digest,
         )
+
+
+def stage_pinned_conan_recipes(workspace: Path, env: dict[str, str]) -> None:
+    cci_pin = PINS["conan"]["conanCenterIndex"]
+    cci_root = git_checkout(
+        cci_pin["repository"],
+        cci_pin["commit"],
+        workspace,
+    )
+    print("FPTN phase: pinned Conan recipe export")
+    for name, recipe_pin in PINS["conan"]["recipes"].items():
+        recipe = cci_root / "recipes" / name / "all"
+        conanfile = recipe / "conanfile.py"
+        conandata = recipe / "conandata.yml"
+        version = recipe_pin["version"]
+        source_pin = PINS["conan"]["sources"].get(recipe_pin["source"])
+        if not conanfile.is_file() or source_pin is None:
+            raise RuntimeError(f"Pinned Conan recipe data is incomplete for {name}")
+        source_url, source_sha256 = conan_recipe_source_pin(conandata, version)
+        if source_url != source_pin["url"] or source_sha256 != source_pin["sha256"]:
+            raise RuntimeError(f"Pinned Conan recipe source does not match the archive pin for {name}")
+        run(
+            [
+                "conan",
+                "export",
+                str(recipe),
+                f"--name={name}",
+                f"--version={version}",
+                "--no-remote",
+            ],
+            env=env,
+        )
+
+
+def conan_recipe_source_pin(conandata: Path, version: str) -> tuple[str, str]:
+    try:
+        contents = conandata.read_text(encoding="utf-8")
+    except OSError:
+        raise RuntimeError("Pinned Conan recipe source metadata is unavailable") from None
+    version_matches = list(
+        re.finditer(rf"(?m)^  ['\"]?{re.escape(version)}['\"]?:\s*$", contents)
+    )
+    if len(version_matches) != 1:
+        raise RuntimeError("Pinned Conan recipe source version is ambiguous")
+    start = version_matches[0].end()
+    next_version = re.search(r"(?m)^  ['\"][^'\"]+['\"]:\s*$", contents[start:])
+    end = start + next_version.start() if next_version else len(contents)
+    source_block = contents[start:end]
+
+    def field(name: str) -> str:
+        matches = re.findall(rf"(?m)^    {name}: ['\"]?([^'\"\s]+)['\"]?\s*$", source_block)
+        if len(matches) != 1:
+            raise RuntimeError("Pinned Conan recipe source metadata is invalid")
+        return matches[0]
+
+    return field("url"), field("sha256")
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -694,6 +751,7 @@ def build(target: str, output: Path) -> None:
             run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                  "ninja==1.13.0"], env=env)
         run(["conan", "profile", "detect", "--force"], env=env)
+        stage_pinned_conan_recipes(workspace / "conan-center-index", env)
         conan_source_cache = workspace / "conan-source-cache"
         stage_conan_source_cache(conan_source_cache)
         print("FPTN phase: Conan dependency install")

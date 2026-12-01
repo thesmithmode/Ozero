@@ -25,6 +25,113 @@ loader.exec_module(stage)
 
 
 class FptnSourceCacheTest(unittest.TestCase):
+    def test_pinned_cci_recipes_are_exported_after_source_pin_validation(self):
+        cci_commit = "a" * 40
+        fmt_sha = "b" * 64
+        re2_sha = "c" * 64
+        pins = {
+            "conan": {
+                "conanCenterIndex": {
+                    "repository": "https://github.com/conan-io/conan-center-index.git",
+                    "commit": cci_commit,
+                },
+                "recipes": {
+                    "fmt": {"version": "12.1.0", "source": "fmt.zip"},
+                    "re2": {"version": "20251105", "source": "re2.tar.gz"},
+                },
+                "sources": {
+                    "fmt.zip": {
+                        "url": "https://github.com/fmtlib/fmt/releases/fmt.zip",
+                        "sha256": fmt_sha,
+                    },
+                    "re2.tar.gz": {
+                        "url": "https://github.com/google/re2/releases/re2.tar.gz",
+                        "sha256": re2_sha,
+                    },
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            cci_root = Path(temporary)
+            fmt_recipe = cci_root / "recipes/fmt/all"
+            re2_recipe = cci_root / "recipes/re2/all"
+            fmt_recipe.mkdir(parents=True)
+            re2_recipe.mkdir(parents=True)
+            for recipe in (fmt_recipe, re2_recipe):
+                (recipe / "conanfile.py").write_text("class Recipe: pass", encoding="utf-8")
+            (fmt_recipe / "conandata.yml").write_text(
+                f'sources:\n  "12.1.0":\n    url: "{pins["conan"]["sources"]["fmt.zip"]["url"]}"\n'
+                f'    sha256: "{fmt_sha}"\n',
+                encoding="utf-8",
+            )
+            (re2_recipe / "conandata.yml").write_text(
+                f'sources:\n  "20251105":\n    url: "{pins["conan"]["sources"]["re2.tar.gz"]["url"]}"\n'
+                f'    sha256: "{re2_sha}"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.object(stage, "PINS", pins), mock.patch.object(
+                stage,
+                "git_checkout",
+                return_value=cci_root,
+            ) as git_checkout, mock.patch.object(stage, "run") as run:
+                stage.stage_pinned_conan_recipes(cci_root / "checkout", {})
+
+        git_checkout.assert_called_once_with(
+            "https://github.com/conan-io/conan-center-index.git",
+            cci_commit,
+            cci_root / "checkout",
+        )
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            run.call_args_list[0].args[0][1:5],
+            ["export", str(fmt_recipe), "--name=fmt", "--version=12.1.0"],
+        )
+        self.assertEqual(
+            run.call_args_list[1].args[0][1:5],
+            ["export", str(re2_recipe), "--name=re2", "--version=20251105"],
+        )
+        self.assertTrue(
+            all(call.args[0][-1] == "--no-remote" for call in run.call_args_list)
+        )
+
+    def test_pinned_cci_recipe_source_mismatch_fails_before_export(self):
+        wrong_sha = "d" * 64
+        pins = {
+            "conan": {
+                "conanCenterIndex": {
+                    "repository": "https://github.com/conan-io/conan-center-index.git",
+                    "commit": "a" * 40,
+                },
+                "recipes": {"fmt": {"version": "12.1.0", "source": "fmt.zip"}},
+                "sources": {
+                    "fmt.zip": {
+                        "url": "https://github.com/fmtlib/fmt/releases/fmt.zip",
+                        "sha256": "b" * 64,
+                    }
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            cci_root = Path(temporary)
+            recipe = cci_root / "recipes/fmt/all"
+            recipe.mkdir(parents=True)
+            (recipe / "conanfile.py").write_text("class Recipe: pass", encoding="utf-8")
+            (recipe / "conandata.yml").write_text(
+                'sources:\n  "12.1.0":\n'
+                '    url: "https://github.com/fmtlib/fmt/releases/fmt.zip"\n'
+                f'    sha256: "{wrong_sha}"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.object(stage, "PINS", pins), mock.patch.object(
+                stage,
+                "git_checkout",
+                return_value=cci_root,
+            ), mock.patch.object(stage, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "does not match"):
+                    stage.stage_pinned_conan_recipes(cci_root / "checkout", {})
+
+        run.assert_not_called()
+
     def test_downloads_and_caches_only_the_pinned_archive(self):
         archive = b"verified Conan source archive"
         digest = hashlib.sha256(archive).hexdigest()
