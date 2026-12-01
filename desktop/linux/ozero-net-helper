@@ -1846,10 +1846,10 @@ def bridge_route_table_routes(table_index, family):
         raise HelperError("Bridge route table state could not be inspected") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
         raise HelperError("Bridge route table inspection returned excessive output")
-    if result.returncode == 2 and not result.stdout.strip() and result.stderr.decode("utf-8", "replace").splitlines() == [
-        f"Error: {label}: FIB table does not exist.",
-        "Dump terminated",
-    ]:
+    expected_missing_table = (
+        f"Error: {label}: FIB table does not exist.\nDump terminated\n".encode("ascii")
+    )
+    if result.returncode == 2 and result.stdout in (b"", b"[]", b"[]\n") and result.stderr == expected_missing_table:
         return []
     if result.returncode != 0:
         raise HelperError("Bridge route table state could not be inspected")
@@ -1893,6 +1893,58 @@ def bridge_route_table_rules(table_index, family):
     return matches
 
 
+def bridge_rule_delete_arguments(rule, table_index, family):
+    """Return an exact ip-rule delete command for a sing-box Bridge rule.
+
+    sing-box 1.14.6 installs only two rules per address family: an iif lookup
+    into the leased table and a destination lookup in main. Kernel rule JSON
+    has no owner field, so only these complete selector shapes are candidates;
+    every additional selector or action is left untouched and will keep the
+    lease fail-closed.
+    """
+    priority = rule.get("priority", rule.get("pref"))
+    if isinstance(priority, str) and priority.isdigit():
+        priority = int(priority)
+    table = rule.get("table", rule.get("lookup"))
+    if isinstance(table, str) and table.isdigit():
+        table = int(table)
+    elif table == "main":
+        table = 254
+    source = rule.get("src", "all")
+    if source != "all":
+        return None
+
+    index = table_index - BRIDGE_TABLE_INDEX_BASE
+    priorities = (
+        BRIDGE_RULE_INDEX_BASE + index * 2,
+        BRIDGE_RULE_INDEX_BASE + index * 2 + 1,
+    )
+    if priority == priorities[0] and table == table_index:
+        iif_name = rule.get("iif")
+        if not isinstance(iif_name, str) or not iif_name or len(iif_name) > 15:
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "iif"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "iif", iif_name,
+                "lookup", str(table_index)]
+
+    if priority == priorities[1] and table == 254:
+        destination = rule.get("dst")
+        if not isinstance(destination, str):
+            return None
+        try:
+            prefix = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            return None
+        if prefix.version != family or prefix.prefixlen not in (32, 128):
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "dst"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "to", str(prefix),
+                "lookup", "main"]
+    return None
+
+
 def cleanup_bridge_route_table(table_index):
     if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
         raise HelperError("The Ozero Bridge route table is outside its reserved range")
@@ -1911,7 +1963,11 @@ def cleanup_bridge_route_table(table_index):
         label = "ipv4" if family == 4 else "ipv6"
         try:
             rules = bridge_route_table_rules(table_index, family)
-            if rules:
+            for rule in rules:
+                arguments = bridge_rule_delete_arguments(rule, table_index, family)
+                if arguments is not None:
+                    run_ip(arguments)
+            if bridge_route_table_rules(table_index, family):
                 failures.append(f"{label} Bridge policy rules remain")
         except HelperError:
             failures.append(f"{label} Bridge policy rules could not be inspected")
