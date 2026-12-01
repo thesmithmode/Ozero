@@ -132,7 +132,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         self.assertIn("439/0xffffffff", calls[-1])
         self.assertIn(str(helper.TGWSS_ROUTE_TABLE), calls[-1])
         calls.clear()
-        with mock.patch.object(helper, "run_ip", side_effect=lambda arguments: calls.append(arguments)):
+        with mock.patch.object(helper, "run_ip", side_effect=lambda arguments, allow_missing=False: calls.append(arguments)):
             for operation in reversed(operations):
                 helper.remove_route_operation(operation, {"interfaceName": "ozero-warp0"})
         self.assertEqual(calls[0][2:4], ["del", "fwmark"])
