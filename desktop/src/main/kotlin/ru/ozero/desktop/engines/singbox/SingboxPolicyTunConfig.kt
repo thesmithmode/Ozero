@@ -4,12 +4,13 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
-import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicySingboxCompiler
 import ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
@@ -19,6 +20,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val upstreamHosts: List<String>,
     val parentHelperLeaseId: String?,
     val permittedEgressInterfaces: List<String>,
+    val warpTelegramRoutes: List<WarpTelegramRoute>,
     val bypassLan: Boolean,
     internal val sourceJson: String,
 ) {
@@ -268,13 +270,23 @@ internal class SingboxPolicyTunConfig private constructor(
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             validateOutboundReferences(tags)
+            val warpBridgeName = expectedTargets.values
+                .singleOrNull { it.engineId == "warp" && it.isBridge }
+                ?.interfaceName
+            val warpTelegramRoutes = if (isWindowsHost() && "tgwss" in expectedTargets) {
+                val interfaceName = warpBridgeName
+                    ?: throw IllegalArgumentException("Windows TGWSS routing requires a live WARP bridge target.")
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.underlayAddresses().map { address ->
+                    WarpTelegramRoute(interfaceName, "$address/32")
+                }
+            } else emptyList()
             return SingboxPolicyTunConfig(
                 interfaceName = interfaceName,
                 addresses = addresses,
                 mtu = RoutePlan.SINGBOX_TUN_MTU,
                 upstreamHosts = targets.filter { engineTarget ->
                     val targetOutboundTag = if (engineTarget.engineId == target.engineId) "engine" else targetTag(engineTarget.engineId)
-                    targetOutboundTag in effectiveTags
+                    targetOutboundTag in effectiveTags && !(isWindowsHost() && engineTarget.engineId == "tgwss")
                 }.flatMap(DesktopPolicyTunOutboundTarget::upstreamHosts).distinct(),
                 parentHelperLeaseId = targets.filter { engineTarget ->
                     val targetOutboundTag = if (engineTarget.engineId == target.engineId) "engine" else targetTag(engineTarget.engineId)
@@ -283,6 +295,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 permittedEgressInterfaces = expectedTargets.filter { (tag, engineTarget) ->
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
+                warpTelegramRoutes = warpTelegramRoutes,
                 bypassLan = bypassLan,
                 sourceJson = sourceJson,
             )

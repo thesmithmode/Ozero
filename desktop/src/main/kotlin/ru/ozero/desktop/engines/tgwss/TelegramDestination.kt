@@ -58,5 +58,7 @@ internal data class TelegramDestination(val dc: Int, val media: Boolean) {
 
         fun resolve(ip: String, port: Int): TelegramDestination? =
             if (port in setOf(80, 443, 5222)) destinations[ip] else null
+
+        fun underlayAddresses(): Set<String> = destinations.keys
     }
 }
