@@ -261,6 +261,24 @@ def remove_network_state(tun_name, peer_name):
     powershell(script, check=False)
 
 
+def remove_wintun_adapter(name):
+    # WintunCloseAdapter only releases the handle. Remove the exact PnP device
+    # created by this smoke so repeated Actions runs do not leave adapters behind.
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        f"$adapter=Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue; "
+        "if ($adapter) { "
+        "$instanceId=$adapter.PnPDeviceID; if (-not $instanceId) { throw 'Wintun PnP identity is missing' }; "
+        "& pnputil.exe /remove-device $instanceId | Out-Null; "
+        "if ($LASTEXITCODE -ne 0) { throw 'pnputil could not remove the temporary Wintun device' }; "
+        "}; "
+        "$deadline=(Get-Date).AddSeconds(8); "
+        f"while ((Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 100 }}; "
+        f"if (Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0"
+    )
+    powershell(script)
+
+
 def assert_names_unused(tun_name, peer_name):
     result = powershell(
         f"if (Get-NetAdapter -Name '{tun_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
@@ -346,11 +364,8 @@ def main():
     peer = WintunPeer(os.path.abspath(args.wintun), peer_name)
     singbox = None
     log_file = None
-    peer_adapter_created = False
-    tun_created = False
     try:
         peer.open()
-        peer_adapter_created = True
         wait_adapter(peer_name)
         configure_address(peer_name, EGRESS_IPV4, 30)
 
@@ -369,7 +384,6 @@ def main():
                 cwd=os.path.dirname(os.path.abspath(args.singbox)),
             )
             wait_interface(singbox, tun_name, log_file)
-            tun_created = True
             configure_address(tun_name, TUN_IPV4, 30, FAKE_IPV4_RANGE)
 
             target = fake_ip(singbox)
@@ -388,8 +402,7 @@ def main():
             if peer.failure:
                 raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
     finally:
-        if tun_created or peer_adapter_created:
-            remove_network_state(tun_name, peer_name)
+        remove_network_state(tun_name, peer_name)
         if singbox and singbox.poll() is None:
             singbox.terminate()
             try:
@@ -400,20 +413,9 @@ def main():
         if log_file:
             log_file.close()
         peer.close()
-        if peer_adapter_created:
-            result = powershell(
-                f"if (Get-NetAdapter -Name '{peer_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
-                check=False,
-            )
-            if result.returncode != 0:
-                raise RuntimeError("The temporary Wintun peer adapter could not be removed")
-        if tun_created:
-            result = powershell(
-                f"if (Get-NetAdapter -Name '{tun_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
-                check=False,
-            )
-            if result.returncode != 0:
-                raise RuntimeError("sing-box left its temporary Wintun TUN adapter installed")
+        remove_wintun_adapter(peer_name)
+        # sing-box may have created its adapter even when TUN initialization timed out.
+        remove_wintun_adapter(tun_name)
 
     print("Windows Bridge sent a UDP packet to a distinct Wintun peer and returned the peer marker.")
 
