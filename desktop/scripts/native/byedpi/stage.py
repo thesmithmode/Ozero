@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -115,14 +116,22 @@ def download_archive(target_name, specification, temporary_directory):
         if error.code != 618:
             raise
         error.close()
-        byte_count, digest = download(
-            f"{archive_url}?retry={time.time_ns()}", archive_path, expected_size
-        )
+        retry_url = add_cache_buster(archive_url, time.time_ns())
+        byte_count, digest = download(retry_url, archive_path, expected_size)
     if byte_count != expected_size:
         fail(f"{target_name} archive size mismatch.")
     if digest != expected_digest:
         fail(f"{target_name} archive SHA-256 mismatch.")
     return archive_path
+
+
+def add_cache_buster(url, value):
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    query.append(("ozero_retry", str(value)))
+    return urllib.parse.urlunsplit(
+        parts._replace(query=urllib.parse.urlencode(query))
+    )
 
 
 def safe_archive_path(name):
