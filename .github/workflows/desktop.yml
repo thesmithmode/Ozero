@@ -423,6 +423,13 @@ jobs:
           package="$PWD/${packages[0]}"
           sudo apt-get install -y xvfb xauth xdotool "$package"
           package_name="$(dpkg-deb --field "$package" Package)"
+          menu_directory="$(
+            dpkg-query -L "$package_name" |
+              awk '$0 == "/usr/share/desktop-directories" {print; exit}'
+          )"
+          test "$menu_directory" = /usr/share/desktop-directories
+          test -d "$menu_directory"
+          test "$(stat -c '%U:%G:%a' "$menu_directory")" = root:root:755
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '

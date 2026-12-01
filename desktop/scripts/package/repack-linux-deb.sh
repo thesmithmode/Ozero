@@ -215,6 +215,7 @@ for directory in \
   "$package_root/usr/libexec" \
   "$package_root/usr/libexec/ozero" \
   "$package_root/usr/share" \
+  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1" \
   "$package_root/usr/share/polkit-1/actions"; do
   [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
@@ -222,10 +223,12 @@ for directory in \
 done
 install -d -m 0755 \
   "$package_root/usr/libexec/ozero" \
+  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1/actions"
 chmod 0755 \
   "$package_root/usr/libexec" \
   "$package_root/usr/libexec/ozero" \
+  "$package_root/usr/share/desktop-directories" \
   "$package_root/usr/share/polkit-1" \
   "$package_root/usr/share/polkit-1/actions"
 
@@ -267,6 +270,7 @@ import sys
 listing = Path(sys.argv[1]).read_text(encoding="utf-8", errors="strict").splitlines()
 expected = {
     "./usr/libexec/ozero": ("drwxr-xr-x", "root/root"),
+    "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
