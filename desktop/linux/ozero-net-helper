@@ -1242,7 +1242,7 @@ def is_json_route_table_query(arguments):
     )
 
 
-def run_ip(arguments, allow_missing=False, allow_missing_fib_table=False):
+def run_ip(arguments, allow_missing=False):
     try:
         result = subprocess.run(
             [IP_PATH, *arguments],
@@ -1262,7 +1262,7 @@ def run_ip(arguments, allow_missing=False, allow_missing_fib_table=False):
     if result.returncode == 0:
         return result.stdout
     if (
-        allow_missing_fib_table
+        allow_missing
         and is_json_route_table_query(arguments)
         and result.returncode == 2
         and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
@@ -1277,11 +1277,7 @@ def run_ip(arguments, allow_missing=False, allow_missing_fib_table=False):
 
 def query_ip_json(arguments, allow_missing=False):
     json_arguments = ["-j", *arguments]
-    output = run_ip(
-        json_arguments,
-        allow_missing=False,
-        allow_missing_fib_table=allow_missing and is_json_route_table_query(json_arguments),
-    )
+    output = run_ip(json_arguments, allow_missing=allow_missing)
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
