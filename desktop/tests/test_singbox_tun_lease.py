@@ -128,6 +128,53 @@ class SingboxTunLeaseTest(unittest.TestCase):
             with self.assertRaises(helper.HelperError):
                 helper.stop_lease(parent_id, 1000)
 
+    def test_stop_keeps_lease_when_persistent_tun_device_is_still_open(self):
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "uuid": lease_id,
+            "uid": 1000,
+            "mode": "singbox-tun",
+            "phase": "active",
+            "interfaceName": "ozero-sbox",
+        }
+        with mock.patch.object(helper, "read_state", return_value=state), \
+             mock.patch.object(helper, "lease_files", return_value=[]), \
+             mock.patch.object(helper, "write_state") as write_state, \
+             mock.patch.object(helper, "run_ip") as run_ip, \
+             mock.patch.object(helper.os.path, "lexists", return_value=True), \
+             mock.patch.object(helper, "remove_state") as remove_state:
+            with self.assertRaisesRegex(helper.HelperError, "still open"):
+                helper.stop_lease(lease_id, 1000)
+
+        run_ip.assert_called_once_with(
+            ["tuntap", "del", "dev", "ozero-sbox", "mode", "tun"],
+            allow_missing=True,
+        )
+        self.assertEqual(write_state.call_args.args[0]["phase"], "stopping")
+        remove_state.assert_not_called()
+
+    def test_start_rollback_keeps_lease_when_created_tun_device_is_still_open(self):
+        request = helper.validate_singbox_tun_request(self.request())
+        failure = helper.HelperError("interface setup failed")
+        with mock.patch.object(helper.os.path, "lexists", side_effect=[False, False, True]), \
+             mock.patch.object(helper, "lease_files", return_value=[]), \
+             mock.patch.object(helper, "write_state") as write_state, \
+             mock.patch.object(helper, "run_ip", side_effect=[b"", failure, b""]) as run_ip, \
+             mock.patch.object(helper, "remove_state") as remove_state:
+            with self.assertRaisesRegex(helper.HelperError, "cleanup must be retried"):
+                helper.start_singbox_tun("12345678-1234-4234-8234-123456789abc", 1000, 1000, request)
+
+        self.assertEqual(
+            [call.args[0] for call in run_ip.call_args_list],
+            [
+                ["tuntap", "add", "dev", "ozero-sbox", "mode", "tun", "user", "1000", "group", "1000"],
+                ["link", "set", "dev", "ozero-sbox", "alias", "Ozero sing-box 12345678-1234-4234-8234-123456789abc"],
+                ["tuntap", "del", "dev", "ozero-sbox", "mode", "tun"],
+            ],
+        )
+        self.assertEqual(write_state.call_args.args[0]["phase"], "stopping")
+        remove_state.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

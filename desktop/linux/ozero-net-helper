@@ -1780,6 +1780,12 @@ def ensure_singbox_tun_interface(state, plan):
         raise HelperError("The sing-box TUN route plan does not match its device lease")
 
 
+def remove_persistent_tun(interface_name):
+    run_ip(["tuntap", "del", "dev", interface_name, "mode", "tun"], allow_missing=True)
+    if os.path.lexists("/sys/class/net/" + interface_name):
+        raise HelperError("The TUN interface is still open; cleanup must be retried")
+
+
 def validate_route_network_state(interface_name):
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
@@ -2010,7 +2016,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -2051,7 +2057,7 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -2093,7 +2099,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", POLICY_TUN_INTERFACE, "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(POLICY_TUN_INTERFACE)
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -3074,7 +3080,7 @@ def stop_lease(lease_id, uid):
                 raise HelperError("The policy TUN must be stopped before its egress target")
         state["phase"] = "stopping"
         write_state(state)
-        run_ip(["tuntap", "del", "dev", state["interfaceName"], "mode", "tun"], allow_missing=True)
+        remove_persistent_tun(state["interfaceName"])
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":
