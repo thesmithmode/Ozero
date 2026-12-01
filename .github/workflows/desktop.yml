@@ -421,9 +421,7 @@ jobs:
           packages=(desktop/build/compose/binaries/main/deb/*.deb)
           test "${#packages[@]}" -eq 1
           package="$PWD/${packages[0]}"
-          sudo apt-get install -y gnome-menus xvfb xauth xdotool
-          test -d /usr/share/desktop-directories
-          sudo apt-get install -y "$package"
+          sudo apt-get install -y xvfb xauth xdotool "$package"
           package_name="$(dpkg-deb --field "$package" Package)"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
