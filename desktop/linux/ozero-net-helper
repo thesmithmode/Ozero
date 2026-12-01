@@ -35,6 +35,9 @@ HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
 LOCK_PATH = STATE_DIRECTORY + "/lock"
 PLAN_VERSION = 1
 STATE_VERSION = 1
+POLICY_TUN_INTERFACE = "ozero-sbox"
+POLICY_TUN_ADDRESSES = ["10.89.0.2/32", "fd89::2/128"]
+POLICY_TUN_MTU = 1420
 HEV_VERSION = "2.20.0"
 HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
 HEV_PLATFORM = "LINUX_X86_64"
@@ -467,7 +470,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value):
+def validate_routes_request(value, allow_egress_only=False):
     fields = {
         "version",
         "mode",
@@ -479,6 +482,8 @@ def validate_routes_request(value):
         "bypassRoutes",
     }
     optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
+    if allow_egress_only:
+        optional_fields.add("egressOnly")
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -496,7 +501,7 @@ def validate_routes_request(value):
     external_tunnel = value.get("externalTunnel", False)
     if (
         type(external_tunnel) is not bool
-        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet"})
+        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet", POLICY_TUN_INTERFACE})
     ):
         raise HelperError("Route plan external tunnel is invalid")
 
@@ -521,6 +526,9 @@ def validate_routes_request(value):
     bypass_lan = value.get("bypassLan", False)
     if type(bypass_lan) is not bool:
         raise HelperError("Route plan LAN bypass setting is invalid")
+    egress_only = value.get("egressOnly", False)
+    if type(egress_only) is not bool:
+        raise HelperError("Route plan egress-only setting is invalid")
 
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
@@ -535,7 +543,7 @@ def validate_routes_request(value):
 
     raw_tunnel_routes = require_list(
         value["tunnelRoutes"],
-        1,
+        0 if egress_only else 1,
         MAX_ROUTES,
         "Route plan tunnel routes are invalid",
     )
@@ -555,6 +563,8 @@ def validate_routes_request(value):
             expected_public_routes.add("2000::/3")
         if set(tunnel_routes) != expected_public_routes:
             raise HelperError("LAN bypass requires the validated public-unicast route set")
+    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers")):
+        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, or DNS")
 
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
@@ -584,6 +594,7 @@ def validate_routes_request(value):
         "bypassRoutes": bypass_routes,
         "bypassLan": bypass_lan,
         "externalTunnel": external_tunnel,
+        "egressOnly": egress_only,
         "dnsServers": dns_servers,
     }
 
@@ -622,6 +633,42 @@ def validate_urnetwork_tun_request(value):
         "interfaceName": "ozero-urnet",
         "addresses": canonical,
         "mtu": mtu,
+    }
+
+
+def validate_singbox_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    optional_fields = {"parentLeaseId"}
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
+        raise HelperError("sing-box TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
+        raise HelperError("sing-box TUN request version or mode is unsupported")
+    if value["interfaceName"] != POLICY_TUN_INTERFACE:
+        raise HelperError("The sing-box TUN interface name is invalid")
+    if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
+        raise HelperError("The sing-box TUN MTU is invalid")
+    addresses = require_list(value["addresses"], 2, 2, "The sing-box TUN addresses are invalid")
+    canonical = []
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_interface(raw).with_prefixlen
+        except (ValueError, TypeError):
+            raise HelperError("The sing-box TUN addresses are invalid") from None
+        if address in canonical:
+            raise HelperError("The sing-box TUN addresses contain duplicates")
+        canonical.append(address)
+    if canonical != POLICY_TUN_ADDRESSES:
+        raise HelperError("The sing-box TUN addresses are unsupported")
+    parent_lease_id = value.get("parentLeaseId")
+    if parent_lease_id is not None:
+        parent_lease_id = validate_uuid(parent_lease_id)
+    return {
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": POLICY_TUN_INTERFACE,
+        "addresses": canonical,
+        "mtu": POLICY_TUN_MTU,
+        "parentLeaseId": parent_lease_id,
     }
 
 
@@ -906,13 +953,15 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | {"egressOnly"}):
         raise HelperError("WARP request schema is invalid")
+    egress_only = value.get("egressOnly", False)
     if (
         type(value["version"]) is not int
         or value["version"] != PLAN_VERSION
         or value["mode"] != "warp"
         or value["runtimeCommit"] != AWG_GO_COMMIT
+        or type(egress_only) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
     route_value = {
@@ -924,8 +973,9 @@ def validate_warp_request(value):
         "fwmark": value["fwmark"],
         "tunnelRoutes": value["tunnelRoutes"],
         "bypassRoutes": value["bypassRoutes"],
+        "egressOnly": egress_only,
     }
-    plan = validate_routes_request(route_value)
+    plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
@@ -955,6 +1005,7 @@ def validate_warp_request(value):
         "plan": plan,
         "dnsServers": dns_servers,
         "profile": runtime_config,
+        "egressOnly": egress_only,
     }
 
 
@@ -1025,7 +1076,10 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
-    if set(plan["tunnelRoutes"]) != expected_routes:
+    if plan["egressOnly"]:
+        if not {"0.0.0.0/0", "::/0"}.issubset(set(canonical_allowed)):
+            raise HelperError("Egress-only WARP requires full IPv4 and IPv6 peer routes")
+    elif set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
 
     endpoint = peer.get("endpoint", "")
@@ -1231,6 +1285,8 @@ def read_state(lease_id):
 
 
 def planned_route_operations(plan):
+    if plan.get("egressOnly"):
+        return []
     operations = []
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
@@ -1254,9 +1310,11 @@ def planned_route_operations(plan):
 
 
 def validate_route_state(value, lease_id):
-    fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
-    if not isinstance(value, dict) or set(value) != fields:
+    old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
+    fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
+    if not isinstance(value, dict) or set(value) not in (old_fields, fields):
         raise HelperError("The route lease state is invalid")
+    tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -1264,12 +1322,12 @@ def validate_route_state(value, lease_id):
         or value["uuid"] != lease_id
         or type(value["uid"]) is not int
         or value["uid"] <= 0
-        or not isinstance(value["hevUuid"], str)
+        or not isinstance(tunnel_uuid, str)
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
         raise HelperError("The route lease state is invalid")
-    hev_uuid = validate_uuid(value["hevUuid"])
-    if hev_uuid == lease_id:
+    tunnel_uuid = validate_uuid(tunnel_uuid)
+    if tunnel_uuid == lease_id:
         raise HelperError("The route lease state is invalid")
     plan = validate_routes_request(value["plan"])
     expected = planned_route_operations(plan)
@@ -1282,7 +1340,7 @@ def validate_route_state(value, lease_id):
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": value["uid"],
-        "hevUuid": hev_uuid,
+        "tunnelUuid": tunnel_uuid,
         "mode": "routes",
         "phase": value["phase"],
         "plan": plan,
@@ -1348,6 +1406,40 @@ def validate_urnetwork_tun_state(value, lease_id):
     }
 
 
+def validate_singbox_tun_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu", "parentUuid"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The sing-box TUN lease state is invalid")
+    request = validate_singbox_tun_request({
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": value.get("interfaceName"),
+        "addresses": value.get("addresses"),
+        "mtu": value.get("mtu"),
+    })
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "singbox-tun"
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The sing-box TUN lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "singbox-tun",
+        "phase": value["phase"],
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+        "parentUuid": validate_uuid(value["parentUuid"]) if value["parentUuid"] is not None else None,
+    }
+
+
 def validate_hev_state(value, lease_id):
     fields = {
         "version",
@@ -1385,7 +1477,7 @@ def validate_warp_state(value, lease_id):
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
         raise HelperError("The WARP lease state is invalid")
-    plan = validate_routes_request(plan_value)
+    plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
         raise HelperError("The WARP lease state is invalid")
     raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
@@ -1410,7 +1502,9 @@ def validate_warp_state(value, lease_id):
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The WARP lease state is invalid")
-    if value["phase"] == "active" and (pid is None or applied != expected or not value["dnsApplied"]):
+    if value["phase"] == "active" and (
+        pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
+    ):
         raise HelperError("The WARP lease state is invalid")
     return {
         "version": STATE_VERSION,
@@ -1514,6 +1608,8 @@ def validate_state(value, lease_id):
         return validate_fptn_tun_state(value, lease_id)
     if value.get("mode") == "urnetwork-tun":
         return validate_urnetwork_tun_state(value, lease_id)
+    if value.get("mode") == "singbox-tun":
+        return validate_singbox_tun_state(value, lease_id)
     if value.get("mode") == "hev":
         return validate_hev_state(value, lease_id)
     if value.get("mode") == "warp":
@@ -1584,6 +1680,56 @@ def find_active_urnetwork_tun_lease(uid, interface_name):
     return matches[0]
 
 
+def find_active_singbox_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "singbox-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero sing-box TUN device lease is required before routes can be installed")
+    return matches[0]
+
+
+def validate_singbox_parent_lease(parent_lease_id, uid):
+    states = []
+    for existing_id in lease_files():
+        existing = read_state(existing_id)
+        if existing is not None:
+            states.append(existing)
+    if parent_lease_id is None:
+        if states:
+            raise HelperError("A policy TUN target lease is required when another Ozero session is active")
+        return None
+    matches = [state for state in states if state["uuid"] == parent_lease_id]
+    if len(matches) != 1:
+        raise HelperError("The policy TUN target lease is unavailable")
+    parent = matches[0]
+    if parent["uid"] != uid or parent["phase"] != "active":
+        raise HelperError("The policy TUN target lease is not active for this user")
+    if parent["mode"] == "warp":
+        permitted = parent.get("plan", {}).get("egressOnly") is True
+    elif parent["mode"] in {"fptn-tun", "urnetwork-tun"}:
+        permitted = True
+    else:
+        permitted = False
+    if not permitted:
+        raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
+    for state in states:
+        if state["uuid"] == parent_lease_id:
+            continue
+        if state["mode"] == "routes" and state.get("tunnelUuid", state.get("hevUuid")) == parent_lease_id:
+            raise HelperError("The policy TUN target already owns system routes")
+        raise HelperError("Only the selected egress-only target may coexist with a policy TUN")
+    return parent_lease_id
+
+
 def ensure_no_route_lease():
     for lease_id in lease_files():
         state = read_state(lease_id)
@@ -1622,6 +1768,22 @@ def ensure_tun_interface(interface_name, plan):
         expected = {ipaddress.ip_interface(value).ip for value in plan["addresses"]}
         if not expected.issubset(observed):
             raise HelperError("The tunnel addresses do not match the route plan")
+
+
+def ensure_singbox_tun_interface(state, plan):
+    ensure_tun_interface(state["interfaceName"], plan)
+    entries = query_ip_json(["-d", "link", "show", "dev", state["interfaceName"]])
+    expected_alias = "Ozero sing-box " + state["uuid"]
+    if not isinstance(entries, list) or len(entries) != 1 or entries[0].get("ifalias") != expected_alias:
+        raise HelperError("The sing-box TUN interface identity does not match its device lease")
+    if plan["addresses"] != state["addresses"] or plan["mtu"] != state["mtu"]:
+        raise HelperError("The sing-box TUN route plan does not match its device lease")
+
+
+def remove_persistent_tun(interface_name):
+    run_ip(["tuntap", "del", "dev", interface_name, "mode", "tun"], allow_missing=True)
+    if os.path.lexists("/sys/class/net/" + interface_name):
+        raise HelperError("The TUN interface is still open; cleanup must be retried")
 
 
 def validate_route_network_state(interface_name):
@@ -1789,6 +1951,9 @@ def start_routes(lease_id, uid, plan):
     ensure_no_route_lease()
     if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
         tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
+    elif plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE:
+        tunnel_state = find_active_singbox_tun_lease(uid, plan["interfaceName"])
+        ensure_singbox_tun_interface(tunnel_state, plan)
     elif plan["externalTunnel"]:
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
@@ -1799,7 +1964,7 @@ def start_routes(lease_id, uid, plan):
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": uid,
-        "hevUuid": tunnel_state["uuid"],
+        "tunnelUuid": tunnel_state["uuid"],
         "mode": "routes",
         "phase": "starting",
         "plan": plan,
@@ -1851,7 +2016,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -1892,12 +2057,54 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
             write_state(state)
             raise HelperError("URnetwork TUN setup failed; cleanup must be retried") from None
+        raise failure
+
+
+def start_singbox_tun(lease_id, uid, gid, request):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A sing-box TUN lease with this ID already exists")
+    parent_uuid = validate_singbox_parent_lease(request.get("parentLeaseId"), uid)
+    if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
+        raise HelperError("The sing-box TUN interface is already in use")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "singbox-tun",
+        "phase": "starting",
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+        "parentUuid": parent_uuid,
+    }
+    write_state(state, create=True)
+    try:
+        run_ip([
+            "tuntap", "add", "dev", POLICY_TUN_INTERFACE, "mode", "tun",
+            "user", str(uid), "group", str(gid),
+        ])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "alias", "Ozero sing-box " + lease_id])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "mtu", str(POLICY_TUN_MTU)])
+        for address in POLICY_TUN_ADDRESSES:
+            run_ip(["address", "add", address, "dev", POLICY_TUN_INTERFACE])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "up"])
+        ensure_singbox_tun_interface(state, state)
+        state["phase"] = "active"
+        write_state(state)
+    except HelperError as failure:
+        try:
+            remove_persistent_tun(POLICY_TUN_INTERFACE)
+            remove_state(lease_id)
+        except HelperError:
+            state["phase"] = "stopping"
+            write_state(state)
+            raise HelperError("sing-box TUN setup failed; cleanup must be retried") from None
         raise failure
 
 
@@ -2285,9 +2492,10 @@ def start_warp_lease(lease_id, uid, gid, request):
 
         apply_warp_routes(state, plan)
 
-        state["dnsApplied"] = True
-        write_state(state)
-        apply_warp_dns(interface_name, state["dnsServers"])
+        if not plan["egressOnly"]:
+            state["dnsApplied"] = True
+            write_state(state)
+            apply_warp_dns(interface_name, state["dnsServers"])
         verify_warp_handshake(interface_name, process)
         state["phase"] = "active"
         write_state(state)
@@ -2847,21 +3055,32 @@ def stop_lease(lease_id, uid):
         cleanup_failed_hev_for_route(state, uid)
         return
     if state["mode"] == "warp":
+        for dependent_id in lease_files():
+            dependent = read_state(dependent_id)
+            if dependent is not None and dependent["mode"] == "singbox-tun" and dependent.get("parentUuid") == lease_id:
+                raise HelperError("The policy TUN must be stopped before its WARP target")
         cleanup_warp_state(state)
         return
-    if state["mode"] in {"fptn-tun", "urnetwork-tun"}:
+    if state["mode"] in {"fptn-tun", "urnetwork-tun", "singbox-tun"}:
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
             if (
                 dependent is not None
                 and dependent["mode"] == "routes"
                 and dependent["uid"] == uid
-                and dependent["hevUuid"] == lease_id
+                and dependent.get("tunnelUuid", dependent.get("hevUuid")) == lease_id
             ):
                 raise HelperError("Tunnel routes must be removed before its TUN device")
+            if (
+                dependent is not None
+                and dependent["mode"] == "singbox-tun"
+                and dependent["uid"] == uid
+                and dependent.get("parentUuid") == lease_id
+            ):
+                raise HelperError("The policy TUN must be stopped before its egress target")
         state["phase"] = "stopping"
         write_state(state)
-        run_ip(["tuntap", "del", "dev", state["interfaceName"], "mode", "tun"], allow_missing=True)
+        remove_persistent_tun(state["interfaceName"])
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":
@@ -2888,7 +3107,7 @@ def stop_lease(lease_id, uid):
                 dependent is not None
                 and dependent["mode"] == "routes"
                 and dependent["uid"] == uid
-                and dependent["hevUuid"] == lease_id
+                and dependent.get("tunnelUuid", dependent.get("hevUuid")) == lease_id
                 and dependent["plan"]["interfaceName"] == state["interfaceName"]
             ):
                 rollback_routes(dependent)
@@ -2906,7 +3125,7 @@ def signal_stop_requested(_signal, _frame):
 
 
 def cleanup_failed_hev_for_route(route_state, uid):
-    hev_uuid = route_state["hevUuid"]
+    hev_uuid = route_state.get("tunnelUuid", route_state.get("hevUuid"))
     hev_state = read_state(hev_uuid)
     if (
         hev_state is None
@@ -3142,10 +3361,10 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
 def main(arguments):
     try:
         if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|stop <lease-uuid>")
         operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
+        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|stop <lease-uuid>")
         lease_id = validate_uuid(arguments[2])
         uid, gid = validate_caller_identity()
         validate_installation()
@@ -3166,6 +3385,11 @@ def main(arguments):
             request = validate_urnetwork_tun_request(request)
             with lease_lock():
                 start_urnetwork_tun(lease_id, uid, gid, request)
+            return 0
+        if operation == "start-singbox-tun":
+            request = validate_singbox_tun_request(request)
+            with lease_lock():
+                start_singbox_tun(lease_id, uid, gid, request)
             return 0
         if operation == "start-bydpi":
             if request["mode"] != "byedpi":

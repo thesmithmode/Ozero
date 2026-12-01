@@ -6,6 +6,7 @@ import com.sun.jna.NativeLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
+import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,6 +17,17 @@ import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
 class WindowsRouteConfigurator : RouteConfigurator {
+    fun verifyEgressTarget(plan: RoutePlan) {
+        require(plan.egressOnly) { "WARP egress validation requires an egress-only route plan" }
+        val endpoint = RouteInputs.network(plan.bypassRoutes.first()).address.literal
+        val upstream = PowerShellRunner().findRoute(plan.interfaceName, endpoint)
+        require(
+            upstream.tunnelIfIndex > 0 &&
+                upstream.tunnelIfIndex != upstream.interfaceIndex &&
+                upstream.hardwareInterface,
+        ) { "WARP egress interface or physical peer route is not ready" }
+    }
+
     internal fun recoverOrphanedEgressGuard() {
         var runner: PowerShellRunner? = null
         WindowsEgressGuard.recoverOrphanedLease { route ->
@@ -54,6 +66,18 @@ class WindowsRouteConfigurator : RouteConfigurator {
         if (!needsEgressGuard) recoverOrphanedEgressGuard()
 
         val runner = PowerShellRunner()
+        val permittedEgressInterfaceIndices = plan.permittedEgressInterfaces.map { name ->
+            val network = NetworkInterface.getNetworkInterfaces().toList()
+                .firstOrNull { it.name == name || it.displayName == name }
+                ?: throw RouteConfigurationException("The selected bridge egress interface is unavailable")
+            if (!network.isUp || network.index <= 0) {
+                throw RouteConfigurationException("The selected bridge egress interface is not ready")
+            }
+            network.index
+        }.distinct()
+        require(permittedEgressInterfaceIndices.size == plan.permittedEgressInterfaces.size) {
+            "Bridge egress interface identities must be unique"
+        }
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
         var dnsLease: AutoCloseable? = null
@@ -136,6 +160,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
                             listOf("2000::/3")
                         } else emptyList()
                     } else emptyList(),
+                    permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
                     recoverRoute = { route ->
                         runner.removeRoute(
                             RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),

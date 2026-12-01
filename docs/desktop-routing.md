@@ -6,4 +6,6 @@ Desktop routing supports system-wide VPN routing and an active `BYPASS_LAN` mode
 
 The privileged Linux helper accepts LAN mode only with the fixed public-unicast prefix set and derives the complementary bypass rules itself. Windows' WFP guard records the route lease before changing routes and removes it with the route lease. Upstream tunnel endpoint exceptions remain exact host routes.
 
+Windows CI currently exercises real HEV traffic through Wintun, but does not exercise sing-box Bridge traffic. Bridge requires an elevated WinDivert driver and rejects loopback or other addresses assigned to the local machine. The Windows job has no separate routed peer interface for a deterministic private endpoint, so a Bridge config check alone is not evidence of Windows Bridge traffic routing. A Windows Bridge traffic smoke needs an isolated peer on a separate routed interface; no public endpoint is used as a substitute.
+
 Per-app allowlist and blocklist routing is still a separate backend task: it needs process-scoped traffic marking on Linux and application-identity filters on Windows, integrated with every tunnel runtime. Those modes are not selectable until that routing contract exists.
