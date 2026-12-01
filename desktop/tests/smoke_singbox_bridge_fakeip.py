@@ -300,6 +300,34 @@ def setup_peer(namespace, host_interface, peer_interface, ownership):
     run(["ip", "-n", namespace, "-6", "route", "add", "fd42:4243::/126", "via", HOST_IPV6])
 
 
+def wait_for_ipv6_address(interface, address, namespace=None, timeout=8):
+    deadline = time.monotonic() + timeout
+    last_output = ""
+    while time.monotonic() < deadline:
+        command = ["ip"]
+        if namespace:
+            command.extend(["-n", namespace])
+        command.extend(["-6", "address", "show", "dev", interface])
+        result = run(command, check=False)
+        last_output = result.stdout.strip()
+        if result.returncode == 0:
+            matching = []
+            for line in result.stdout.splitlines():
+                fields = line.split()
+                for index, field in enumerate(fields[:-1]):
+                    if field == "inet6" and fields[index + 1].partition("/")[0] == address:
+                        matching.append(line)
+                        break
+            if matching:
+                line = matching[0]
+                if "dadfailed" in line:
+                    raise RuntimeError(f"IPv6 address {address} failed duplicate-address detection")
+                if "tentative" not in line:
+                    return
+        time.sleep(0.1)
+    raise RuntimeError(f"IPv6 address {address} was not ready on {interface}: {last_output}")
+
+
 def start_http(namespace, bind_address, body):
     code = (
         "import http.server,sys\n"
@@ -383,6 +411,8 @@ def run_linux_bridge_smoke(
     owned_routes = []
     try:
         setup_peer(namespace, host_interface, peer_interface, ownership)
+        wait_for_ipv6_address(host_interface, HOST_IPV6)
+        wait_for_ipv6_address(peer_interface, PEER_IPV6, namespace=namespace)
         server4 = start_http(namespace, PEER_IPV4, MARKER4)
         server6 = start_http(namespace, PEER_IPV6, MARKER6)
         wait_for_http(server4, PEER_IPV4)
