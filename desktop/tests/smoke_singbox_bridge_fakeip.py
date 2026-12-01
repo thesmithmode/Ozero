@@ -73,7 +73,6 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
                 {"ip_cidr": [FAKE_IPV6_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv6_only"},
                 {"action": "sniff", "sniffer": ["http", "quic"]},
                 {
-                    "preferred_by": ["bridge"],
                     "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
                     "action": "route",
                     "outbound": "bridge",
