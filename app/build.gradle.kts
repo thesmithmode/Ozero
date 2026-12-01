@@ -131,7 +131,6 @@ dependencies {
     implementation(project(":engine-warp"))
     implementation(project(":engine-masque"))
     implementation(project(":shared-warp-settings"))
-    implementation(project(":shared-routing-ui"))
     implementation(project(":engine-masterdns"))
     implementation(project(":engine-opera"))
     implementation(project(":engine-fptn"))
