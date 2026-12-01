@@ -29,6 +29,37 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+internal data class TelegramWssTransportClients(
+    val warpPort: Int?,
+    val primary: OkHttpClient,
+    val fallback: OkHttpClient?,
+)
+
+internal fun createTelegramWssTransportClients(
+    warpPort: Int?,
+    dns: okhttp3.Dns,
+    protectSocket: (Socket) -> Boolean,
+    directSocketFactory: SocketFactory?,
+): TelegramWssTransportClients {
+    val primary = OkHttpClient.Builder()
+        .socketFactory(directSocketFactory ?: TelegramSocketFactory(protectSocket))
+        .dns(dns)
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .build()
+    val fallback = warpPort?.let { port ->
+        OkHttpClient.Builder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+    return TelegramWssTransportClients(warpPort, primary, fallback)
+}
+
 class TelegramWssProxy internal constructor(
     private val webSockets: WebSocket.Factory,
     private val warpRelay: WarpSocksRelay? = null,
@@ -45,30 +76,18 @@ class TelegramWssProxy internal constructor(
         },
     )
 
+    private constructor(clients: TelegramWssTransportClients) : this(
+        clients.primary,
+        clients.warpPort,
+        clients.fallback,
+    )
+
     constructor(
         warpPort: Int? = null,
         dns: okhttp3.Dns = okhttp3.Dns.SYSTEM,
         protectSocket: (Socket) -> Boolean,
         directSocketFactory: SocketFactory? = null,
-    ) : this(
-        OkHttpClient.Builder()
-            .socketFactory(directSocketFactory ?: TelegramSocketFactory(protectSocket))
-            .dns(dns)
-            .proxy(Proxy.NO_PROXY)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .build(),
-        warpPort,
-        warpPort?.let { port ->
-            OkHttpClient.Builder()
-                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .build()
-        },
-    )
+    ) : this(createTelegramWssTransportClients(warpPort, dns, protectSocket, directSocketFactory))
     private val preferred = AtomicReference(webSockets)
 
     private fun transports(): List<WebSocket.Factory> =
