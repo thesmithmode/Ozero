@@ -243,7 +243,8 @@ def assert_bridge_slots_unused(table_index, rule_index):
             raise RuntimeError("The temporary Bridge policy-rule range is already in use")
 
 
-def verify_bridge_slots_clean(table_index, rule_index):
+def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process_log=""):
+    route_entries = []
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
         missing_table = (
@@ -254,12 +255,31 @@ def verify_bridge_slots_clean(table_index, rule_index):
                 "Dump terminated",
             ]
         )
-        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
+        if missing_table:
+            route_entries.append(f"{label}=<empty: table absent>")
+        elif result.returncode != 0 or result.stdout.strip():
             details = " ".join((result.stdout + " " + result.stderr).split())
-            raise RuntimeError(
-                "sing-box left entries in the temporary Bridge route table "
-                f"for {label} (exit {result.returncode}): {details or 'no command output'}"
+            route_entries.append(
+                f"{label}=<ip exit {result.returncode}: {details or 'no command output'}>"
             )
+        else:
+            route_entries.append(f"{label}=<empty>")
+
+    leaked_routes = [
+        entry for entry in route_entries if not entry.split("=", maxsplit=1)[1].startswith("<empty")
+    ]
+    if leaked_routes:
+        context = []
+        if shutdown is not None:
+            context.append(f"shutdown={shutdown}")
+        if process_log.strip():
+            context.append(f"sing-box log tail: {' '.join(process_log.split())[-4000:]}")
+        suffix = f"; {'; '.join(context)}" if context else ""
+        raise RuntimeError(
+            "sing-box left entries in the temporary Bridge route table: "
+            + "; ".join(route_entries)
+            + suffix
+        )
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
     if any(
@@ -375,14 +395,18 @@ def wait_for_http(process, address):
 
 
 def stop_process(process):
-    if process is None or process.poll() is not None:
-        return
+    if process is None:
+        return "not-started"
+    if process.poll() is not None:
+        return f"already-exited (exit {process.returncode})"
     process.terminate()
     try:
         process.wait(timeout=5)
+        return f"terminated (exit {process.returncode})"
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
+        return f"killed after graceful shutdown timeout (exit {process.returncode})"
 
 
 def run_linux_bridge_smoke(
@@ -480,8 +504,9 @@ def run_linux_bridge_smoke(
                     if owned_routes:
                         remove_test_routes(tun_name, owned_routes)
                 finally:
+                    shutdown = "unknown"
                     try:
-                        stop_process(singbox_process)
+                        shutdown = stop_process(singbox_process)
                     finally:
                         try:
                             if bridge_interface_created:
@@ -489,7 +514,15 @@ def run_linux_bridge_smoke(
                             if tun_interface_created:
                                 remove_interface_if_present(tun_name)
                             if bridge_resources_started:
-                                verify_bridge_slots_clean(table_index, rule_index)
+                                log_file.flush()
+                                log_file.seek(0)
+                                process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
+                                verify_bridge_slots_clean(
+                                    table_index,
+                                    rule_index,
+                                    shutdown=shutdown,
+                                    process_log=process_log,
+                                )
                         finally:
                             log_file.close()
     finally:
