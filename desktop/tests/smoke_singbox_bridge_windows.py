@@ -199,7 +199,7 @@ def build_config(tun_name, egress_name):
             "rules": [
                 {"port": [53], "action": "hijack-dns"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
-                {"preferred_by": ["bridge"], "domain": [DOMAIN], "action": "route", "outbound": "bridge"},
+                {"domain": [DOMAIN], "action": "route", "outbound": "bridge"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "reject"},
             ],
             "final": "block",
