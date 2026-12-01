@@ -55,7 +55,7 @@ def run(command, *, check=True):
 
 def build_config(tun_name, bridge_name, egress_interface, table_index, rule_index):
     return {
-        "log": {"level": "warn"},
+        "log": {"level": "debug"},
         "inbounds": [{
             "type": "tun",
             "tag": "fakeip-tun",

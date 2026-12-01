@@ -12,6 +12,12 @@ SPEC.loader.exec_module(SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_bridge_smoke_captures_route_decisions_in_its_failure_log(self):
+        config = SMOKE.build_config("tun-test", "bridge-test", "peer0", 20300, 18000)
+
+        self.assertEqual(config["log"]["level"], "debug")
+        self.assertEqual(config["route"]["final"], "block")
+
     def test_positive_probe_failure_includes_probe_and_singbox_output(self):
         log_file = BytesIO(b"listener ready\nbridge route rejected connection\n")
 
