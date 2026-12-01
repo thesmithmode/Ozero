@@ -127,6 +127,24 @@ class DesktopRoutingPolicyTest {
     }
 
     @Test
+    fun `compiler adds sing-box suffix marker while model stores canonical suffix`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            rules = listOf(
+                rule(domainSuffixes = listOf("example.org"), action = DesktopRoutingAction.ENGINE),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("active-outbound"),
+        )
+
+        assertEquals("example.org", policy.rules.single().domainSuffixes.single())
+        assertEquals(".example.org", compiled.getJSONObject(0).getJSONArray("domain_suffix").getString(0))
+    }
+
+    @Test
     fun `import canonicalizes international domains and IP prefixes`() {
         val source = DesktopRoutingPolicyJson.toJson(
             DesktopRoutingPolicy(
