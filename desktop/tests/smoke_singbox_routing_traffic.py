@@ -115,7 +115,7 @@ def interface_ready(process, log_file):
 
 def install_route(owned_routes):
     if os.name == "nt":
-        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
@@ -124,13 +124,13 @@ def install_route(owned_routes):
             )
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
-        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             run(["ip", "route", "add", prefix, "dev", INTERFACE])
 
 
 def assert_route_unused():
-    for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+    for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
         if os.name == "nt":
             result = powershell(
                 f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
@@ -140,6 +140,23 @@ def assert_route_unused():
             result = run(["ip", "-4", "route", "show", "exact", prefix], check=False)
         if result.returncode != 0 or result.stdout.strip():
             raise RuntimeError("A smoke destination already has an OS route")
+
+
+def assert_dns_target_uses_smoke_tun():
+    if os.name != "nt":
+        return
+    result = powershell(
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+        f"$found = Find-NetRoute -RemoteIPAddress '{DNS_TARGET}' -ErrorAction Stop; "
+        "$route = $found.NetRoute | Select-Object -First 1; "
+        "if ($null -eq $route) { $route = $found | Where-Object { $_.PSObject.Properties['InterfaceIndex'] } | Select-Object -First 1 }; "
+        "if ($null -eq $route) { throw 'No route was selected for the smoke DNS target' }; "
+        "if ($route.InterfaceIndex -ne $adapter.ifIndex) { "
+        "throw ('Smoke DNS target selected interface {0}, expected TUN interface {1}' -f $route.InterfaceIndex, $adapter.ifIndex) "
+        "}; Write-Output ('DNS_ROUTE|{0}|{1}' -f $route.InterfaceIndex, $route.DestinationPrefix)"
+    )
+    if not result.stdout.startswith("DNS_ROUTE|"):
+        raise RuntimeError("Windows did not confirm the selected route for the smoke DNS target")
 
 
 def assert_interface_unused():
@@ -230,7 +247,10 @@ def fake_ip(domain, query_type=1):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
         connection.settimeout(8)
         connection.sendto(query, (DNS_TARGET, 53))
-        response, _ = connection.recvfrom(4096)
+        try:
+            response, _ = connection.recvfrom(4096)
+        except TimeoutError as failure:
+            raise TimeoutError("sing-box FakeIP DNS query received no response") from failure
     if len(response) < 12 or int.from_bytes(response[:2], "big") != transaction:
         raise RuntimeError("sing-box did not return a valid DNS response")
     if int.from_bytes(response[6:8], "big") < 1:
@@ -299,6 +319,15 @@ def assert_marker(response, marker_name, selector=None):
     if not response.endswith(expected):
         context = f" for {selector}" if selector else ""
         raise RuntimeError(f"Expected {marker_name} routing marker{context}, received {response[-256:]!r}")
+
+
+def print_recent_singbox_log(log_file, limit=8000):
+    log_file.seek(0, os.SEEK_END)
+    size = log_file.tell()
+    log_file.seek(max(0, size - limit))
+    output = log_file.read(limit).decode("utf-8", errors="replace")
+    print("Recent sing-box debug log (bounded):")
+    print(output or "<empty>")
 
 
 def assert_blocked(process):
@@ -373,7 +402,7 @@ def main():
             ]
             policy_rules.sort(key=lambda rule: -rule["priority"])
             config = {
-                "log": {"level": "warn"},
+                "log": {"level": "debug"},
                 "inbounds": [{
                     "type": "tun",
                     "tag": "test-tun",
@@ -418,6 +447,8 @@ def main():
             route = config["route"]
             if route.get("find_process") is not True:
                 raise RuntimeError("The smoke must enable sing-box process metadata lookup")
+            if route.get("final") != "block":
+                raise RuntimeError("The synthetic priority fixture must fail closed with final block")
             process_name_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
             process_path_rule = next((index for index, rule in enumerate(route["rules"]) if "process_path" in rule), None)
             domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
@@ -450,11 +481,15 @@ def main():
                 # Each same-domain request must match its sole process selector before the domain rule.
                 assert_marker(request_with_curl(curl, DESTINATION_PORT), "process", "process_name")
                 assert_marker(request_with_curl(path_curl, DESTINATION_PORT), "process", "process_path")
-                assert_marker(request_with_fakeip(DESTINATION_PORT, DOMAIN), "domain")
+                assert_dns_target_uses_smoke_tun()
+                try:
+                    fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)
+                except TimeoutError as failure:
+                    raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
+                assert_marker(fakeip_response, "domain")
                 assert_blocked(process)
             except Exception:
-                log_file.seek(0)
-                print(log_file.read().decode("utf-8", errors="replace")[-8000:])
+                print_recent_singbox_log(log_file)
                 raise
             finally:
                 try:
