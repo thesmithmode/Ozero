@@ -16,6 +16,17 @@ import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
 class WindowsRouteConfigurator : RouteConfigurator {
+    fun verifyEgressTarget(plan: RoutePlan) {
+        require(plan.egressOnly) { "WARP egress validation requires an egress-only route plan" }
+        val endpoint = RouteInputs.network(plan.bypassRoutes.first()).address.literal
+        val upstream = PowerShellRunner().findRoute(plan.interfaceName, endpoint)
+        require(
+            upstream.tunnelIfIndex > 0 &&
+                upstream.tunnelIfIndex != upstream.interfaceIndex &&
+                upstream.hardwareInterface,
+        ) { "WARP egress interface or physical peer route is not ready" }
+    }
+
     internal fun recoverOrphanedEgressGuard() {
         var runner: PowerShellRunner? = null
         WindowsEgressGuard.recoverOrphanedLease { route ->

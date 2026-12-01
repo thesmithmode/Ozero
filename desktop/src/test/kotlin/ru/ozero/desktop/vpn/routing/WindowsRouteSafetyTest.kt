@@ -32,6 +32,20 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `egress-only WARP plan has no system routes`() {
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            egressOnly = true,
+        )
+
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertFalse(WindowsRouteSafety.isFullTunnel(plan))
+    }
+
+    @Test
     fun `Windows FPTN route plan accepts only numeric negotiated DNS`() {
         val plan = RoutePlan(
             interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,

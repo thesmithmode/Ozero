@@ -467,7 +467,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value):
+def validate_routes_request(value, allow_egress_only=False):
     fields = {
         "version",
         "mode",
@@ -479,6 +479,8 @@ def validate_routes_request(value):
         "bypassRoutes",
     }
     optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
+    if allow_egress_only:
+        optional_fields.add("egressOnly")
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -521,6 +523,9 @@ def validate_routes_request(value):
     bypass_lan = value.get("bypassLan", False)
     if type(bypass_lan) is not bool:
         raise HelperError("Route plan LAN bypass setting is invalid")
+    egress_only = value.get("egressOnly", False)
+    if type(egress_only) is not bool:
+        raise HelperError("Route plan egress-only setting is invalid")
 
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
@@ -535,7 +540,7 @@ def validate_routes_request(value):
 
     raw_tunnel_routes = require_list(
         value["tunnelRoutes"],
-        1,
+        0 if egress_only else 1,
         MAX_ROUTES,
         "Route plan tunnel routes are invalid",
     )
@@ -555,6 +560,8 @@ def validate_routes_request(value):
             expected_public_routes.add("2000::/3")
         if set(tunnel_routes) != expected_public_routes:
             raise HelperError("LAN bypass requires the validated public-unicast route set")
+    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers")):
+        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, or DNS")
 
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
@@ -584,6 +591,7 @@ def validate_routes_request(value):
         "bypassRoutes": bypass_routes,
         "bypassLan": bypass_lan,
         "externalTunnel": external_tunnel,
+        "egressOnly": egress_only,
         "dnsServers": dns_servers,
     }
 
@@ -906,13 +914,15 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | {"egressOnly"}):
         raise HelperError("WARP request schema is invalid")
+    egress_only = value.get("egressOnly", False)
     if (
         type(value["version"]) is not int
         or value["version"] != PLAN_VERSION
         or value["mode"] != "warp"
         or value["runtimeCommit"] != AWG_GO_COMMIT
+        or type(egress_only) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
     route_value = {
@@ -924,8 +934,9 @@ def validate_warp_request(value):
         "fwmark": value["fwmark"],
         "tunnelRoutes": value["tunnelRoutes"],
         "bypassRoutes": value["bypassRoutes"],
+        "egressOnly": egress_only,
     }
-    plan = validate_routes_request(route_value)
+    plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
@@ -955,6 +966,7 @@ def validate_warp_request(value):
         "plan": plan,
         "dnsServers": dns_servers,
         "profile": runtime_config,
+        "egressOnly": egress_only,
     }
 
 
@@ -1025,7 +1037,10 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
-    if set(plan["tunnelRoutes"]) != expected_routes:
+    if plan["egressOnly"]:
+        if not {"0.0.0.0/0", "::/0"}.issubset(set(canonical_allowed)):
+            raise HelperError("Egress-only WARP requires full IPv4 and IPv6 peer routes")
+    elif set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
 
     endpoint = peer.get("endpoint", "")
@@ -1231,6 +1246,8 @@ def read_state(lease_id):
 
 
 def planned_route_operations(plan):
+    if plan.get("egressOnly"):
+        return []
     operations = []
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
@@ -1385,7 +1402,7 @@ def validate_warp_state(value, lease_id):
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
         raise HelperError("The WARP lease state is invalid")
-    plan = validate_routes_request(plan_value)
+    plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
         raise HelperError("The WARP lease state is invalid")
     raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
@@ -1410,7 +1427,9 @@ def validate_warp_state(value, lease_id):
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The WARP lease state is invalid")
-    if value["phase"] == "active" and (pid is None or applied != expected or not value["dnsApplied"]):
+    if value["phase"] == "active" and (
+        pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
+    ):
         raise HelperError("The WARP lease state is invalid")
     return {
         "version": STATE_VERSION,
@@ -2285,9 +2304,10 @@ def start_warp_lease(lease_id, uid, gid, request):
 
         apply_warp_routes(state, plan)
 
-        state["dnsApplied"] = True
-        write_state(state)
-        apply_warp_dns(interface_name, state["dnsServers"])
+        if not plan["egressOnly"]:
+            state["dnsApplied"] = True
+            write_state(state)
+            apply_warp_dns(interface_name, state["dnsServers"])
         verify_warp_handshake(interface_name, process)
         state["phase"] = "active"
         write_state(state)
