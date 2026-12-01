@@ -20,13 +20,28 @@ internal class WarpTargetSocketConnection(
 
     @Synchronized
     override fun close() {
+        var failure: Throwable? = null
         if (!socketClosed) {
-            socket.close()
-            socketClosed = true
+            try {
+                socket.close()
+                socketClosed = true
+            } catch (caught: Throwable) {
+                failure = caught
+            }
         }
         if (!leaseClosed) {
-            lease?.close()
-            leaseClosed = true
+            try {
+                lease?.close()
+                leaseClosed = true
+            } catch (caught: Throwable) {
+                val primary = failure
+                if (primary == null) {
+                    failure = caught
+                } else if (primary !== caught) {
+                    primary.addSuppressed(caught)
+                }
+            }
         }
+        failure?.let { throw it }
     }
 }
