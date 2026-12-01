@@ -110,7 +110,6 @@ def run_conan_install(args: list[str], env: dict[str, str]) -> None:
                 "Conan rejected a pinned source archive. Retrying once with the same "
                 "SHA-256 verification."
             )
-            print(failure)
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
