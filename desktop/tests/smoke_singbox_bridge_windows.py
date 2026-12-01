@@ -18,7 +18,7 @@ PEER_IPV4 = "192.0.2.2"
 EGRESS_IPV4 = "192.0.2.1"
 TUN_IPV4 = "172.20.0.1"
 FAKE_IPV4_RANGE = "198.18.0.0/15"
-DNS_IPV4 = "198.18.0.53"
+DNS_IPV4 = "192.0.2.53"
 DOMAIN = "bridge.test"
 PORT = 18443
 REQUEST = b"ozero-windows-bridge-request"
@@ -197,7 +197,7 @@ def build_config(tun_name, egress_name):
         ],
         "route": {
             "rules": [
-                {"protocol": ["dns"], "action": "hijack-dns"},
+                {"port": [53], "action": "hijack-dns"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
                 {"preferred_by": ["bridge"], "domain": [DOMAIN], "action": "route", "outbound": "bridge"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "reject"},
@@ -245,7 +245,21 @@ def configure_address(name, address, prefix, route=None):
             f"New-NetRoute -DestinationPrefix '{route}' -InterfaceIndex $adapter.ifIndex "
             "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null; "
         )
-    powershell(script)
+    result = powershell(script, check=False)
+    if result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        details = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Windows Bridge address setup::{details[-2048:]}")
+        raise RuntimeError(f"Wintun address setup failed: {details[-1500:]}")
+
+
+def configure_route(name, prefix):
+    powershell(
+        "$ErrorActionPreference='Stop'; "
+        f"$adapter=Get-NetAdapter -Name '{name}' -ErrorAction Stop; "
+        f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
+        "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null"
+    )
 
 
 def remove_network_state(tun_name, peer_name):
@@ -268,7 +282,9 @@ def remove_wintun_adapter(name):
         "$ErrorActionPreference='Stop'; "
         f"$adapter=Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue; "
         "if ($adapter) { "
-        "$instanceId=$adapter.PnPDeviceID; if (-not $instanceId) { throw 'Wintun PnP identity is missing' }; "
+        "$devices=@(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+        "if ($devices.Count -ne 1) { throw ('Expected one PnP adapter for interface index {0}, found {1}' -f $adapter.ifIndex, $devices.Count) }; "
+        "$instanceId=$devices[0].PNPDeviceID; if (-not $instanceId) { throw 'Wintun PnP identity is missing' }; "
         "& pnputil.exe /remove-device $instanceId | Out-Null; "
         "if ($LASTEXITCODE -ne 0) { throw 'pnputil could not remove the temporary Wintun device' }; "
         "}; "
@@ -276,7 +292,12 @@ def remove_wintun_adapter(name):
         f"while ((Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 100 }}; "
         f"if (Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0"
     )
-    powershell(script)
+    result = powershell(script, check=False)
+    if result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        details = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Windows Bridge Wintun cleanup::{details[-2048:]}")
+        raise RuntimeError(f"Wintun adapter removal failed: {details[-1500:]}")
 
 
 def assert_names_unused(tun_name, peer_name):
@@ -284,6 +305,7 @@ def assert_names_unused(tun_name, peer_name):
         f"if (Get-NetAdapter -Name '{tun_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
         f"if (Get-NetAdapter -Name '{peer_name}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
         f"if (Get-NetRoute -DestinationPrefix '{FAKE_IPV4_RANGE}' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
+        f"if (Get-NetRoute -DestinationPrefix '{DNS_IPV4}/32' -ErrorAction SilentlyContinue) {{ exit 1 }}; "
         "if (Get-NetRoute -DestinationPrefix '192.0.2.0/30' -ErrorAction SilentlyContinue) { exit 1 }; "
         f"if (Get-NetIPAddress -IPAddress '{PEER_IPV4}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
         check=False,
@@ -385,6 +407,7 @@ def main():
             )
             wait_interface(singbox, tun_name, log_file)
             configure_address(tun_name, TUN_IPV4, 30, FAKE_IPV4_RANGE)
+            configure_route(tun_name, f"{DNS_IPV4}/32")
 
             target = fake_ip(singbox)
             if singbox.poll() is not None:
@@ -401,6 +424,19 @@ def main():
                 raise RuntimeError("The isolated peer did not receive the Bridge UDP packet")
             if peer.failure:
                 raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
+    except Exception as failure:
+        if log_file:
+            log_file.flush()
+            log_file.seek(0, os.SEEK_END)
+            size = log_file.tell()
+            log_file.seek(max(0, size - 2048))
+            log_tail = log_file.read(2048).decode("utf-8", errors="replace")
+        else:
+            log_tail = ""
+        detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Windows Bridge traffic smoke::{detail}")
+        raise
     finally:
         remove_network_state(tun_name, peer_name)
         if singbox and singbox.poll() is None:
