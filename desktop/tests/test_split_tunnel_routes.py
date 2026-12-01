@@ -67,6 +67,27 @@ class SplitTunnelRouteTest(unittest.TestCase):
                     "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
                 })
 
+    def test_missing_bridge_fib_table_accepts_only_exact_empty_json_response(self):
+        expected_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
+        for stdout in (b"", b"[]", b"[]\n"):
+            with self.subTest(stdout=stdout), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=2, stdout=stdout, stderr=expected_stderr),
+            ):
+                self.assertEqual(
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4),
+                    [],
+                )
+
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=2, stdout=b"[", stderr=expected_stderr),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "Bridge route table state could not be inspected"):
+                helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
     def test_owned_bridge_table_cleanup_flushes_both_families_and_rechecks(self):
         with (
             mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
@@ -91,7 +112,12 @@ class SplitTunnelRouteTest(unittest.TestCase):
         run_ip.assert_not_called()
 
     def test_bridge_rule_cleanup_fails_closed_without_deleting_unmatched_rules(self):
-        bridge_rules = mock.Mock(side_effect=[[{"priority": helper.BRIDGE_RULE_INDEX_BASE}], []])
+        bridge_rules = mock.Mock(side_effect=[
+            [{"priority": helper.BRIDGE_RULE_INDEX_BASE}],
+            [{"priority": helper.BRIDGE_RULE_INDEX_BASE}],
+            [],
+            [],
+        ])
         with (
             mock.patch.object(helper, "bridge_route_table_routes", return_value=[]),
             mock.patch.object(helper, "bridge_route_table_rules", bridge_rules),
@@ -99,8 +125,69 @@ class SplitTunnelRouteTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(helper.HelperError, "ipv4 Bridge policy rules remain"):
                 helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
-        self.assertEqual(bridge_rules.call_count, 2)
+        self.assertEqual(bridge_rules.call_count, 4)
         run_ip.assert_not_called()
+
+    def test_bridge_rule_cleanup_deletes_only_complete_singbox_rule_shapes(self):
+        ipv4_bridge_iif = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE,
+            "src": "all",
+            "iif": "sb-bridge0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+        }
+        ipv4_bridge_destination = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE + 1,
+            "src": "all",
+            "dst": "198.18.0.10",
+            "table": "main",
+        }
+        foreign_priority = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE,
+            "src": "all",
+            "iif": "other0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+            "fwmark": "0x2/0xff",
+        }
+        foreign_table_rule = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE + 4,
+            "src": "all",
+            "iif": "other0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+        }
+        bridge_rules = mock.Mock(side_effect=[
+            [ipv4_bridge_iif, ipv4_bridge_destination, foreign_priority, foreign_table_rule],
+            [foreign_priority, foreign_table_rule],
+            [],
+            [foreign_priority, foreign_table_rule],
+        ])
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", return_value=[]),
+            mock.patch.object(helper, "bridge_route_table_rules", bridge_rules),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "ipv6 Bridge policy rules remain"):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+
+        self.assertEqual(
+            [call.args[0] for call in run_ip.call_args_list],
+            [
+                ["-4", "rule", "del", "priority", "18000", "iif", "sb-bridge0", "lookup", "20300"],
+                ["-4", "rule", "del", "priority", "18001", "to", "198.18.0.10/32", "lookup", "main"],
+            ],
+        )
+
+    def test_bridge_rule_cleanup_rejects_rules_with_extra_kernel_selectors(self):
+        cases = (
+            ({"priority": 18000, "iif": "sb-bridge0", "table": 20300, "fwmark": "0x1"}, 4),
+            ({"priority": 18001, "dst": "198.18.0.10", "table": "main", "protocol": "static"}, 4),
+            ({"priority": 18001, "dst": "198.18.0.10/32", "table": "main"}, 6),
+            ({"priority": 18001, "dst": "198.18.0.0/24", "table": "main"}, 4),
+        )
+        for rule, family in cases:
+            with self.subTest(rule=rule, family=family):
+                self.assertIsNone(helper.bridge_rule_delete_arguments(
+                    rule, helper.BRIDGE_TABLE_INDEX_BASE, family,
+                ))
 
     def test_bridge_table_cleanup_is_bound_to_the_route_lease_journal(self):
         plan = helper.validate_routes_request(self.bridge_route_plan())
