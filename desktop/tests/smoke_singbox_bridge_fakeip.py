@@ -222,9 +222,17 @@ def assert_routes_unused():
 
 
 def assert_bridge_slots_unused(table_index, rule_index):
-    for family in ("-4", "-6"):
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
-        if result.returncode != 0 or result.stdout.strip():
+        missing_table = (
+            result.returncode == 2
+            and not result.stdout.strip()
+            and result.stderr.splitlines() == [
+                f"Error: {label}: FIB table does not exist.",
+                "Dump terminated",
+            ]
+        )
+        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
             raise RuntimeError("The temporary Bridge route table is already in use")
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
@@ -235,9 +243,17 @@ def assert_bridge_slots_unused(table_index, rule_index):
 
 
 def verify_bridge_slots_clean(table_index, rule_index):
-    for family in ("-4", "-6"):
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
-        if result.returncode != 0 or result.stdout.strip():
+        missing_table = (
+            result.returncode == 2
+            and not result.stdout.strip()
+            and result.stderr.splitlines() == [
+                f"Error: {label}: FIB table does not exist.",
+                "Dump terminated",
+            ]
+        )
+        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
             raise RuntimeError("sing-box left entries in the temporary Bridge route table")
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
