@@ -38,7 +38,23 @@
   },
   "conan": {
     "version": "2.24.0",
-    "note": "Upstream conanfile.py pins package versions; Conan package revisions are resolved by the configured remote."
+    "conanCenterIndex": {
+      "repository": "https://github.com/conan-io/conan-center-index.git",
+      "commit": "c3995561c2d4ab63ae710fff82e06bd3cd953b47"
+    },
+    "sources": {
+      "fmt-12.1.0.zip": {
+        "url": "https://github.com/fmtlib/fmt/releases/download/12.1.0/fmt-12.1.0.zip",
+        "size": 1435256,
+        "sha256": "695fd197fa5aff8fc67b5f2bbc110490a875cdf7a41686ac8512fb480fa8ada7"
+      },
+      "re2-2025-11-05.tar.gz": {
+        "url": "https://github.com/google/re2/releases/download/2025-11-05/re2-2025-11-05.tar.gz",
+        "size": 397504,
+        "sha256": "87f6029d2f6de8aa023654240a03ada90e876ce9a4676e258dd01ea4c26ffd67"
+      }
+    },
+    "note": "Upstream conanfile.py pins package versions; checksums are from Conan Center Index."
   },
   "cmake": {
     "pythonPackageVersion": "4.4.5"
