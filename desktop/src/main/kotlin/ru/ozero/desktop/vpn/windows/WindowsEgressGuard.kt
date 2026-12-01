@@ -1510,7 +1510,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("size", "data")
-    private class ByteBlob : Structure() {
+    private class ByteBlob : Structure {
         @JvmField var size: Int = 0
         @JvmField var data: Pointer? = null
 
