@@ -1260,7 +1260,11 @@ def query_ip_json(arguments, allow_missing=False):
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        raise HelperError("The network state could not be inspected") from None
+        command = repr([IP_PATH, "-j", *arguments])
+        raise HelperError(
+            "The network state could not be inspected "
+            f"(invalid JSON from {command}; stdout_bytes={len(output)})"
+        ) from None
 
 
 def lan_bypass_networks(tunnel_routes):

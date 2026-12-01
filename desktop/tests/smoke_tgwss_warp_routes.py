@@ -83,18 +83,39 @@ def inside_namespace():
     lease_id = str(uuid.uuid4())
     original_state_directory = helper.STATE_DIRECTORY
     original_run_ip = helper.run_ip
+    original_query_ip_json = helper.query_ip_json
+    last_ip_output = None
 
     def diagnostic_run_ip(arguments, allow_missing=False):
+        nonlocal last_ip_output
         try:
-            return original_run_ip(arguments, allow_missing=allow_missing)
+            output = original_run_ip(arguments, allow_missing=allow_missing)
+            last_ip_output = (arguments, output)
+            return output
         except helper.HelperError as failure:
             raise RuntimeError(f"ip command {arguments!r} failed: {failure}") from failure
+
+    def diagnostic_query_ip_json(arguments, allow_missing=False):
+        nonlocal last_ip_output
+        try:
+            return original_query_ip_json(arguments, allow_missing=allow_missing)
+        except helper.HelperError as failure:
+            expected_command = ["-j", *arguments]
+            if last_ip_output is not None and last_ip_output[0] == expected_command:
+                output = last_ip_output[1]
+                raise RuntimeError(
+                    "ip command "
+                    f"{[IP_PATH, *expected_command]!r} returned invalid JSON "
+                    f"(stdout_bytes={len(output)}, prefix={output[:128]!r})"
+                ) from failure
+            raise RuntimeError(f"ip JSON query {arguments!r} failed: {failure}") from failure
 
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-tgwss-route-") as state_directory:
             os.chmod(state_directory, 0o700)
             helper.STATE_DIRECTORY = state_directory
             helper.run_ip = diagnostic_run_ip
+            helper.query_ip_json = diagnostic_query_ip_json
             parent = {"uuid": parent_id, "interfaceName": WARP_INTERFACE}
             with mock.patch.object(helper, "find_active_warp_egress_lease", return_value=parent):
                 state = helper.start_tgwss_underlay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
