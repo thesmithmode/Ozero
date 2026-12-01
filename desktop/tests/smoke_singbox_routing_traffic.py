@@ -309,7 +309,7 @@ def main():
             config_path = os.path.join(directory, "config.json")
             policy_rules = [
                 {
-                    "priority": 20,
+                    "priority": 30,
                     "match": {"process_name": [os.path.basename(curl)], "process_path": [curl]},
                     "action": "engine",
                 },
@@ -335,6 +335,7 @@ def main():
                     {"type": "block", "tag": "block"},
                 ],
                 "route": {
+                    "find_process": True,
                     "rules": [
                         {"protocol": ["dns"], "action": "hijack-dns"},
                         {"action": "sniff", "sniffer": ["http", "quic"]},
@@ -356,6 +357,13 @@ def main():
                     "final": "hosts",
                 },
             }
+            route = config["route"]
+            if route.get("find_process") is not True:
+                raise RuntimeError("The smoke must enable sing-box process metadata lookup")
+            process_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
+            domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
+            if process_rule is None or domain_rule is None or process_rule >= domain_rule:
+                raise RuntimeError("The higher-priority process route must precede the same-domain direct route")
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
@@ -375,6 +383,7 @@ def main():
                 interface_created = True
                 install_route(owned_routes)
 
+                # This same-domain request must match the process rule ahead of the domain direct rule.
                 assert_marker(request_with_curl(curl, DESTINATION_PORT), "process")
                 assert_marker(request_with_fakeip(DESTINATION_PORT, DOMAIN), "domain")
                 assert_blocked(process)
