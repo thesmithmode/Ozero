@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -106,9 +108,16 @@ def download_archive(target_name, specification, temporary_directory):
         fail(f"{target_name} archive SHA-256 is invalid.")
 
     archive_path = temporary_directory / archive_name
-    byte_count, digest = download(
-        specification["archive_url"], archive_path, expected_size
-    )
+    archive_url = specification["archive_url"]
+    try:
+        byte_count, digest = download(archive_url, archive_path, expected_size)
+    except urllib.error.HTTPError as error:
+        if error.code != 618:
+            raise
+        error.close()
+        byte_count, digest = download(
+            f"{archive_url}?retry={time.time_ns()}", archive_path, expected_size
+        )
     if byte_count != expected_size:
         fail(f"{target_name} archive size mismatch.")
     if digest != expected_digest:
