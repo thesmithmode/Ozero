@@ -82,10 +82,19 @@ def inside_namespace():
     parent_id = str(uuid.uuid4())
     lease_id = str(uuid.uuid4())
     original_state_directory = helper.STATE_DIRECTORY
+    original_run_ip = helper.run_ip
+
+    def diagnostic_run_ip(arguments, allow_missing=False):
+        try:
+            return original_run_ip(arguments, allow_missing=allow_missing)
+        except helper.HelperError as failure:
+            raise RuntimeError(f"ip command {arguments!r} failed: {failure}") from failure
+
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-tgwss-route-") as state_directory:
             os.chmod(state_directory, 0o700)
             helper.STATE_DIRECTORY = state_directory
+            helper.run_ip = diagnostic_run_ip
             parent = {"uuid": parent_id, "interfaceName": WARP_INTERFACE}
             with mock.patch.object(helper, "find_active_warp_egress_lease", return_value=parent):
                 state = helper.start_tgwss_underlay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
@@ -129,6 +138,7 @@ def inside_namespace():
             if any(rule.get("fwmark") in {"0x1b7", "439"} or rule.get("priority") == helper.TGWSS_MARK_PRIORITY for rule in rules):
                 raise RuntimeError("The TGWSS mark rule remained after lease shutdown")
     finally:
+        helper.run_ip = original_run_ip
         helper.STATE_DIRECTORY = original_state_directory
         os.close(warp_tun)
         os.close(policy_tun)
