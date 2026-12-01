@@ -1,8 +1,11 @@
 plugins {
-    alias(libs.plugins.kotlin.multiplatform)
-    alias(libs.plugins.compose.multiplatform)
-    alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.android.library)
+    // buildSrc pins these plugin implementations on the build classpath. Applying
+    // them without versions avoids Gradle's "already on the classpath with an
+    // unknown version" failure when plugin aliases request the same artifacts.
+    id("org.jetbrains.kotlin.multiplatform")
+    id("org.jetbrains.compose")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.android.library")
 }
 
 kotlin {
