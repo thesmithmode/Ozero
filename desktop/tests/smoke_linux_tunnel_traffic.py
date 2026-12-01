@@ -6,6 +6,7 @@ import ctypes
 import http.server
 import os
 import select
+import signal
 import socket
 import socketserver
 import subprocess
@@ -257,20 +258,65 @@ def remove_test_route(ip, prefix):
 
 def remove_test_interface(ip):
     if os.name == "nt":
-        run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
-                "if ($adapter) { $instanceId = $adapter.PnPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
-                "{ throw 'Smoke Wintun adapter has no PnP identity' }; pnputil.exe /remove-device $instanceId | Out-Null; "
-                "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }",
-            ]
+        command = (
+            "$ErrorActionPreference = 'Stop'; "
+            "try { "
+            f"$adapters = @(Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue); "
+            "if ($adapters.Count -eq 0) { Write-Output 'SMOKE_ADAPTER_ABSENT'; exit 0 }; "
+            "if ($adapters.Count -ne 1) { throw ('Expected one smoke adapter, found {0}' -f $adapters.Count) }; "
+            "$adapter = $adapters[0]; "
+            "Write-Output ('SMOKE_ADAPTER|{0}|{1}|{2}|{3}' -f $adapter.Name, $adapter.ifIndex, "
+            "$adapter.InterfaceGuid, $adapter.InterfaceDescription); "
+            "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+            "Write-Output ('SMOKE_CIM_COUNT|{0}' -f $devices.Count); "
+            "foreach ($device in $devices) { Write-Output ('SMOKE_CIM_DEVICE|{0}|{1}|{2}' -f "
+            "$device.InterfaceIndex, $device.Name, $device.PNPDeviceID) }; "
+            "if ($devices.Count -ne 1) { throw 'Smoke adapter does not have one matching PnP device' }; "
+            "if ([string]::IsNullOrWhiteSpace([string]$adapter.InterfaceGuid) -or "
+            "[string]::IsNullOrWhiteSpace([string]$devices[0].GUID)) { throw 'Smoke adapter identity is incomplete' }; "
+            "$adapterGuid = [Guid]$adapter.InterfaceGuid; $deviceGuid = [Guid]$devices[0].GUID; "
+            "if ($deviceGuid -ne $adapterGuid) { throw 'CIM PnP device does not match the smoke adapter GUID' }; "
+            "$instanceId = [string]$devices[0].PNPDeviceID; "
+            "if ([string]::IsNullOrWhiteSpace($instanceId)) { throw 'Smoke adapter has no PnP identity' }; "
+            "Write-Output ('SMOKE_PNP_ID|' + $instanceId); "
+            "} catch { Write-Output ('SMOKE_CLEANUP_ERROR|' + $_.Exception.Message); exit 1 }"
         )
-        deadline = time.monotonic() + 10
+        result = run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            check=False,
+        )
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Wintun adapter lookup/removal failed: "
+                f"{details[-1500:] or 'PowerShell returned no diagnostic output'}"
+            )
+        instance_ids = [
+            line.partition("|")[2].strip()
+            for line in result.stdout.splitlines()
+            if line.startswith("SMOKE_PNP_ID|")
+        ]
+        if len(instance_ids) > 1:
+            raise RuntimeError(f"Smoke cleanup resolved multiple PnP identities: {details[-1500:]}")
+        instance_id = instance_ids[0] if instance_ids else None
+        if instance_id:
+            removal = run(["pnputil.exe", "/remove-device", instance_id], check=False)
+            details = " ".join(
+                (
+                    details
+                    + f" pnputil exit={removal.returncode}"
+                    + f" stdout={removal.stdout.strip()} stderr={removal.stderr.strip()}"
+                ).split()
+            )
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
+            instance_check = ""
+            if instance_id:
+                escaped_id = instance_id.replace("'", "''")
+                instance_check = (
+                    f"$device = Get-PnpDevice -InstanceId '{escaped_id}' -PresentOnly "
+                    "-ErrorAction SilentlyContinue; if ($device) { exit 1 }; "
+                )
             result = run(
                 [
                     "powershell",
@@ -278,19 +324,41 @@ def remove_test_interface(ip):
                     "-NonInteractive",
                     "-Command",
                     f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) "
-                    "{ exit 1 }; exit 0",
+                    "{ exit 1 }; " + instance_check + "exit 0",
                 ],
                 check=False,
             )
             if result.returncode == 0:
                 return
             time.sleep(0.2)
-        raise RuntimeError("The smoke Wintun interface could not be removed")
+        raise RuntimeError(
+            "The smoke Wintun adapter/device remained present after removal; "
+            f"resolved PnP identity={instance_id or '<unresolved>'}; {details[-1500:]}"
+        )
     else:
         run([ip, "link", "del", "dev", INTERFACE], check=False)
         result = run([ip, "link", "show", "dev", INTERFACE], check=False)
         if result.returncode == 0:
             raise RuntimeError("The smoke TUN interface could not be removed")
+
+
+def stop_tunnel_process(process):
+    if process is None or process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+            process.wait(timeout=8)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            process.terminate()
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
 
 
 def request_through_tun(destination, port):
@@ -378,6 +446,7 @@ def main():
                 stdout=process_log,
                 stderr=subprocess.STDOUT,
                 cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
             wait_for_interface(process, args.ip, process_log)
             if os.name != "nt":
@@ -395,18 +464,16 @@ def main():
                 raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
     finally:
         cleanup_failures = []
+        if process is not None:
+            try:
+                stop_tunnel_process(process)
+            except Exception as failure:
+                cleanup_failures.append(failure)
         for prefix in reversed(owned_routes):
             try:
                 remove_test_route(args.ip, prefix)
             except Exception as failure:
                 cleanup_failures.append(failure)
-        if process is not None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
         try:
             remove_test_interface(args.ip)
         except Exception as failure:
