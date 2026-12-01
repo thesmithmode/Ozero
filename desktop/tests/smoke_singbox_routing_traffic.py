@@ -294,10 +294,11 @@ def request_with_curl(curl, port):
     return response.stdout.encode("utf-8")
 
 
-def assert_marker(response, marker_name):
+def assert_marker(response, marker_name, selector=None):
     expected = MARKERS[marker_name]
     if not response.endswith(expected):
-        raise RuntimeError(f"Expected {marker_name} routing marker, received {response[-256:]!r}")
+        context = f" for {selector}" if selector else ""
+        raise RuntimeError(f"Expected {marker_name} routing marker{context}, received {response[-256:]!r}")
 
 
 def assert_blocked(process):
@@ -353,10 +354,18 @@ def main():
         with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
             log_file = tempfile.TemporaryFile(mode="w+b")
             config_path = os.path.join(directory, "config.json")
+            path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
+            path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
+            shutil.copy2(curl, path_curl)
             policy_rules = [
                 {
                     "priority": 30,
                     "match": {"process_name": [os.path.basename(curl)]},
+                    "action": "engine",
+                },
+                {
+                    "priority": 30,
+                    "match": {"process_path": [path_curl]},
                     "action": "engine",
                 },
                 {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
@@ -385,11 +394,14 @@ def main():
                     "rules": [
                         {"protocol": ["dns"], "action": "hijack-dns"},
                         {"action": "sniff", "sniffer": ["http", "quic"]},
-                        {**policy_rules[0]["match"], "action": "route", "outbound": "engine"},
+                        *[
+                            {**rule["match"], "action": "route", "outbound": rule["action"]}
+                            for rule in policy_rules[:2]
+                        ],
                         {"ip_cidr": [FAKEIP_RANGE], "action": "resolve", "server": "hosts"},
                         *[
                             {**rule["match"], "action": "route", "outbound": rule["action"]}
-                            for rule in policy_rules[1:]
+                            for rule in policy_rules[2:]
                         ],
                     ],
                     "final": "engine",
@@ -406,10 +418,16 @@ def main():
             route = config["route"]
             if route.get("find_process") is not True:
                 raise RuntimeError("The smoke must enable sing-box process metadata lookup")
-            process_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
+            process_name_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
+            process_path_rule = next((index for index, rule in enumerate(route["rules"]) if "process_path" in rule), None)
             domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
-            if process_rule is None or domain_rule is None or process_rule >= domain_rule:
-                raise RuntimeError("The higher-priority process route must precede the same-domain direct route")
+            if process_name_rule is None or process_path_rule is None or domain_rule is None:
+                raise RuntimeError("The smoke must include both process-name and process-path routes")
+            if process_name_rule >= domain_rule or process_path_rule >= domain_rule:
+                raise RuntimeError("Higher-priority process routes must precede the same-domain direct route")
+            if route["rules"][process_name_rule].get("outbound") != "engine" or \
+                    route["rules"][process_path_rule].get("outbound") != "engine":
+                raise RuntimeError("Both process selectors must independently route through the engine outbound")
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
@@ -429,8 +447,9 @@ def main():
                 interface_ready(process, log_file)
                 install_route(owned_routes)
 
-                # This same-domain request must match the process rule ahead of the domain direct rule.
-                assert_marker(request_with_curl(curl, DESTINATION_PORT), "process")
+                # Each same-domain request must match its sole process selector before the domain rule.
+                assert_marker(request_with_curl(curl, DESTINATION_PORT), "process", "process_name")
+                assert_marker(request_with_curl(path_curl, DESTINATION_PORT), "process", "process_path")
                 assert_marker(request_with_fakeip(DESTINATION_PORT, DOMAIN), "domain")
                 assert_blocked(process)
             except Exception:
