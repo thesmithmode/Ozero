@@ -487,10 +487,7 @@ def main():
                     "auto_detect_interface": True,
                     "find_process": True,
                     "rules": [
-                        # The production policy TUN hijacks DNS unconditionally;
-                        # requiring sniffed `dns` metadata prevents the UDP
-                        # query from ever reaching the FakeIP DNS router.
-                        {"action": "hijack-dns"},
+                        {"port": [53], "action": "hijack-dns"},
                         {"action": "sniff", "sniffer": ["http", "quic"]},
                         *[
                             {**rule["match"], "action": "route", "outbound": rule["action"]}

@@ -42,7 +42,9 @@ class SingboxPolicyTunRunnerTest {
         val root = org.json.JSONObject(json)
         assertTrue(root.getJSONObject("route").getBoolean("find_process"))
         assertEquals("sniff", root.getJSONObject("route").getJSONArray("rules").getJSONObject(0).getString("action"))
-        assertEquals("hijack-dns", root.getJSONObject("route").getJSONArray("rules").getJSONObject(1).getString("action"))
+        val dnsRule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(1)
+        assertEquals("hijack-dns", dnsRule.getString("action"))
+        assertEquals(53, dnsRule.getJSONArray("port").getInt(0))
         assertEquals("fakeip", root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("type"))
         target.close()
     }
