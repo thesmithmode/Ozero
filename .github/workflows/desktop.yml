@@ -109,7 +109,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: bash
@@ -161,7 +161,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Upload Linux native runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -283,7 +283,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: pwsh
@@ -344,7 +344,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/**') }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Upload Windows native runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
