@@ -121,6 +121,10 @@ def download_conan_source(
             and sha256(cache_path) == expected_sha256
         )
         if cache_matches:
+            print(
+                f"Verified Conan source: {filename} ({expected_size} bytes, "
+                f"SHA-256 {expected_sha256[:12]})"
+            )
             return
         cache_path.unlink()
 
@@ -163,6 +167,13 @@ def download_conan_source(
                         f"Pinned Conan source archive download failed for {filename}"
                     ) from None
                 continue
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                temporary_path.unlink(missing_ok=True)
+                if attempt + 1 == CONAN_SOURCE_DOWNLOAD_ATTEMPTS:
+                    raise RuntimeError(
+                        f"Pinned Conan source archive download failed for {filename}"
+                    ) from None
+                continue
 
             if byte_count != expected_size or digest.hexdigest() != expected_sha256:
                 temporary_path.unlink(missing_ok=True)
@@ -173,6 +184,10 @@ def download_conan_source(
                 continue
 
             temporary_path.replace(cache_path)
+            print(
+                f"Verified Conan source: {filename} ({expected_size} bytes, "
+                f"SHA-256 {expected_sha256[:12]})"
+            )
             return
     finally:
         temporary_path.unlink(missing_ok=True)
@@ -181,6 +196,7 @@ def download_conan_source(
 
 
 def stage_conan_source_cache(cache_root: Path) -> None:
+    print("FPTN phase: pinned Conan source prefetch")
     for filename, pin in PINS["conan"]["sources"].items():
         digest = pin["sha256"]
         download_conan_source(
@@ -680,6 +696,7 @@ def build(target: str, output: Path) -> None:
         run(["conan", "profile", "detect", "--force"], env=env)
         conan_source_cache = workspace / "conan-source-cache"
         stage_conan_source_cache(conan_source_cache)
+        print("FPTN phase: Conan dependency install")
         run(
             [
                 "conan",
