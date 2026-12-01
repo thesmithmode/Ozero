@@ -79,21 +79,24 @@ internal class WarpRoutedSocksServer(
     fun start(): WarpRoutedSocksEndpoint {
         check(!closed.get()) { "WARP SOCKS server is closed" }
         listener?.let { return endpoint(it.localPort) }
-        check(isRouteActive()) { "WARP route lease is not active" }
-        val server = ServerSocket()
+        var server: ServerSocket? = null
         try {
-            server.reuseAddress = false
-            server.soTimeout = ROUTE_POLL_TIMEOUT_MS
-            server.bind(InetSocketAddress(LOOPBACK, 0), MAX_CLIENTS)
-            listener = server
-            acceptor = Thread({ accept(server) }, "ozero-warp-routed-socks").apply {
+            check(isRouteActive()) { "WARP route lease is not active" }
+            val startedServer = ServerSocket()
+            server = startedServer
+            startedServer.reuseAddress = false
+            startedServer.soTimeout = ROUTE_POLL_TIMEOUT_MS
+            startedServer.bind(InetSocketAddress(LOOPBACK, 0), MAX_CLIENTS)
+            listener = startedServer
+            acceptor = Thread({ accept(startedServer) }, "ozero-warp-routed-socks").apply {
                 isDaemon = true
                 start()
             }
-            return endpoint(server.localPort)
+            return endpoint(startedServer.localPort)
         } catch (failure: Throwable) {
             listener = null
-            runCatching { server.close() }.onFailure(failure::addSuppressed)
+            server?.let { runCatching { it.close() }.onFailure(failure::addSuppressed) }
+            runCatching(::closeResources).onFailure(failure::addSuppressed)
             throw failure
         }
     }
@@ -187,15 +190,30 @@ internal class WarpRoutedSocksServer(
         if (input.readUnsignedByte() != USERNAME_PASSWORD) return false
         val usernameLength = input.readUnsignedByte()
         if (usernameLength !in 1..MAX_CREDENTIAL_BYTES) return false
-        val username = ByteArray(usernameLength).also(input::readFully)
-        val passwordLength = input.readUnsignedByte()
-        if (passwordLength !in 1..MAX_CREDENTIAL_BYTES) return false
-        val password = ByteArray(passwordLength).also(input::readFully)
-        val valid = MessageDigest.isEqual(username, credentials.usernameBytes) &&
-            MessageDigest.isEqual(password, credentials.passwordBytes)
-        output.write(byteArrayOf(USERNAME_PASSWORD.toByte(), if (valid) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte()))
-        output.flush()
-        return valid
+        val username = ByteArray(usernameLength)
+        try {
+            input.readFully(username)
+            val passwordLength = input.readUnsignedByte()
+            if (passwordLength !in 1..MAX_CREDENTIAL_BYTES) return false
+            val password = ByteArray(passwordLength)
+            try {
+                input.readFully(password)
+                return synchronized(credentials) {
+                    val valid = !closed.get() && credentials.matches(username, password)
+                    val accepted = valid && !closed.get()
+                    output.write(byteArrayOf(
+                        USERNAME_PASSWORD.toByte(),
+                        if (accepted) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte(),
+                    ))
+                    output.flush()
+                    accepted
+                }
+            } finally {
+                password.fill(0)
+            }
+        } finally {
+            username.fill(0)
+        }
     }
 
     private fun connect(
@@ -505,7 +523,15 @@ internal class WarpRoutedSocksServer(
     private fun isRouteActive(): Boolean = !closed.get() && runCatching(routeActive).getOrDefault(false)
 
     private fun closeResources() {
-        if (!closed.compareAndSet(false, true)) return
+        val shouldClose = synchronized(credentials) {
+            if (!closed.compareAndSet(false, true)) {
+                false
+            } else {
+                credentials.wipe()
+                true
+            }
+        }
+        if (!shouldClose) return
         runCatching { listener?.close() }
         clients.forEach(::release)
         datagrams.forEach(::release)
@@ -644,12 +670,44 @@ internal class WarpRoutedSocksServer(
     }
 }
 
-private data class WarpRoutedSocksCredentials(
-    val username: String,
-    val password: String,
-    val usernameBytes: ByteArray,
-    val passwordBytes: ByteArray,
+/**
+ * Retains mutable verifier bytes only for the server lifetime. Endpoint/config values are immutable String
+ * copies needed by the client; they cannot be zeroed and must not be logged or retained after teardown.
+ */
+internal class WarpRoutedSocksCredentials private constructor(
+    username: String,
+    password: String,
+    private val usernameBytes: ByteArray,
+    private val passwordBytes: ByteArray,
 ) {
+    /** Strings are immutable; wipe verifier buffers and drop this holder's String references on teardown. */
+    @Volatile
+    var username: String = username
+        private set
+
+    @Volatile
+    var password: String = password
+        private set
+
+    private var wiped = false
+
+    @Synchronized
+    fun matches(candidateUsername: ByteArray, candidatePassword: ByteArray): Boolean {
+        val usernameMatches = MessageDigest.isEqual(candidateUsername, usernameBytes)
+        val passwordMatches = MessageDigest.isEqual(candidatePassword, passwordBytes)
+        return !wiped && usernameMatches && passwordMatches
+    }
+
+    @Synchronized
+    fun wipe() {
+        if (wiped) return
+        usernameBytes.fill(0)
+        passwordBytes.fill(0)
+        username = ""
+        password = ""
+        wiped = true
+    }
+
     companion object {
         fun create(): WarpRoutedSocksCredentials {
             val random = SecureRandom()
