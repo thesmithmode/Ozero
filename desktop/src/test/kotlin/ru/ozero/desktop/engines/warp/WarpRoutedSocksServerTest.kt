@@ -17,6 +17,74 @@ import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 
 class WarpRoutedSocksServerTest {
     @Test
+    fun `credential verifier buffers are wiped and holder drops immutable string references`() {
+        val credentials = WarpRoutedSocksCredentials.create()
+        val username = credentials.username
+        val password = credentials.password
+        val usernameBytes = username.toByteArray(Charsets.US_ASCII)
+        val passwordBytes = password.toByteArray(Charsets.US_ASCII)
+
+        assertTrue(credentials.matches(usernameBytes, passwordBytes))
+        credentials.wipe()
+        credentials.wipe()
+
+        assertFalse(credentials.matches(usernameBytes, passwordBytes))
+        assertEquals("", credentials.username)
+        assertEquals("", credentials.password)
+        val verifierFields = listOf("usernameBytes", "passwordBytes").map { name ->
+            WarpRoutedSocksCredentials::class.java.getDeclaredField(name).apply { isAccessible = true }
+        }
+        verifierFields.forEach { field ->
+            assertTrue((field.get(credentials) as ByteArray).all { it == 0.toByte() })
+        }
+        usernameBytes.fill(0)
+        passwordBytes.fill(0)
+    }
+
+    @Test
+    fun `failed startup closes the server and prevents retry with wiped credentials`() {
+        val server = WarpRoutedSocksServer({ false })
+
+        assertFalse(runCatching { server.start() }.isSuccess)
+        assertTrue(server.isClosed())
+        assertFalse(runCatching { server.start() }.isSuccess)
+        server.close()
+        server.close()
+        assertTrue(server.isClosed())
+    }
+
+    @Test
+    fun `close rejects a client waiting to authenticate and is idempotent`() {
+        val server = WarpRoutedSocksServer({ true })
+        val endpoint = server.start()
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 2_000
+            val input = DataInputStream(client.getInputStream())
+            val output = client.getOutputStream()
+            output.write(byteArrayOf(5, 1, 2))
+            output.flush()
+            assertEquals(5, input.readUnsignedByte())
+            assertEquals(2, input.readUnsignedByte())
+
+            server.close()
+            server.close()
+            runCatching {
+                val username = endpoint.username.toByteArray(Charsets.US_ASCII)
+                val password = endpoint.password.toByteArray(Charsets.US_ASCII)
+                try {
+                    output.write(byteArrayOf(1, username.size.toByte()) + username +
+                        byteArrayOf(password.size.toByte()) + password)
+                    output.flush()
+                } finally {
+                    username.fill(0)
+                    password.fill(0)
+                }
+            }
+            assertEquals(-1, input.read())
+        }
+    }
+
+    @Test
     fun `TCP CONNECT relays only to permitted destination and closes before route release`() {
         ServerSocket(0, 1, LOOPBACK).use { upstream ->
             val upstreamThread = Thread {
