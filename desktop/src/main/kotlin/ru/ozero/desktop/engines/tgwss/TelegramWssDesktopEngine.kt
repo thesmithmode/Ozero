@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.tgwss
 
 import okhttp3.Dns
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -14,8 +15,12 @@ import java.net.Socket
  */
 class TelegramWssDesktopEngine(
     private val directSocketGuard: (Socket) -> Boolean,
-    private val dns: Dns = Dns.SYSTEM,
+    dns: Dns? = null,
 ) : DesktopProxyEngine {
+    private val dns: Dns = dns ?: DnsOverHttpsUpstreamResolver(
+        socketFactory = TelegramSocketFactory(directSocketGuard),
+    ).asOkHttpDns()
+
     override val id: String = "tgwss"
 
     override fun start(configJson: String): ProxyEngineSession {

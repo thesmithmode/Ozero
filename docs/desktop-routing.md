@@ -6,4 +6,6 @@ Desktop routing supports system-wide VPN routing and an active `BYPASS_LAN` mode
 
 The privileged Linux helper accepts LAN mode only with the fixed public-unicast prefix set and derives the complementary bypass rules itself. Windows' WFP guard records the route lease before changing routes and removes it with the route lease. Upstream tunnel endpoint exceptions remain exact host routes.
 
+Before a route lease exists, domain-based upstream endpoints are resolved through HTTPS DNS at `cloudflare-dns.com` using pinned bootstrap addresses and normal TLS hostname verification. This bootstrap uses no system resolver or proxy fallback; inability to reach the DoH service or resolving a private split-horizon name blocks startup for profiles that use that domain. FPTN receives a numeric IPv4 endpoint and its native overlay rejects hostnames, so native startup cannot trigger plaintext DNS. Desktop Telegram WSS uses the same DoH resolver for Telegram hosts over a socket protected onto the physical uplink; Android Telegram WSS is unchanged.
+
 Per-app allowlist and blocklist routing is still a separate backend task: it needs process-scoped traffic marking on Linux and application-identity filters on Windows, integrated with every tunnel runtime. Those modes are not selectable until that routing contract exists.

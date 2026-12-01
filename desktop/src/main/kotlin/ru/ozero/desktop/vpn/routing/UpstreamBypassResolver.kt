@@ -4,8 +4,10 @@ import java.net.IDN
 import java.net.InetAddress
 import java.util.Locale
 
+private val defaultUpstreamLookup = DnsOverHttpsUpstreamResolver()::lookup
+
 class UpstreamBypassResolver(
-    private val lookup: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
+    private val lookup: (String) -> Array<InetAddress> = defaultUpstreamLookup,
 ) {
     fun resolve(hostnames: List<String>): List<String> {
         require(hostnames.isNotEmpty()) { "At least one explicit upstream hostname or IP is required" }
