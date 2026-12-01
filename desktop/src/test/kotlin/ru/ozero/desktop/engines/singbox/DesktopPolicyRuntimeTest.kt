@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopPolicyRuntimeTest {
     @Test
@@ -74,6 +75,37 @@ class DesktopPolicyRuntimeTest {
         deleteTree(directory)
     }
 
+    @Test
+    fun `failed startup retains only targets that still need cleanup`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-cleanup-test-")
+        val events = mutableListOf<String>()
+        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
+        val first = TestTarget("masque", 24001, events)
+        val retained = TestTarget("opera", 24002, events, failFirstClose = true)
+        try {
+            val result = runtime.startTargets(
+                targets = listOf(first, retained),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("masterdns") { error("Target startup failed") }),
+            ).get(5, TimeUnit.SECONDS)
+
+            assertEquals(DesktopProxyConnection.StartOutcome.Failed("Target startup failed", false), result)
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertEquals(listOf("target:opera", "target:masque"), events)
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Rejected,
+                runtime.startTargets(listOf(first), bypassLan = false).get(5, TimeUnit.SECONDS),
+            )
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            assertEquals(1, first.closeCount.get())
+            assertEquals(2, retained.closeCount.get())
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
     private fun fakeRunner(directory: Path, events: MutableList<String>) = SingboxPolicyTunRunner(
         process = FakeProcess(events),
         deviceFactory = PolicyTunDeviceLeaseFactory {
@@ -111,6 +143,7 @@ class DesktopPolicyRuntimeTest {
         override val engineId: String,
         port: Int,
         private val events: MutableList<String>,
+        private val failFirstClose: Boolean = false,
     ) : PolicyTunTarget {
         private val port = port
         val closeCount = AtomicInteger()
@@ -130,8 +163,9 @@ class DesktopPolicyRuntimeTest {
             .put("server_port", port)
 
         override fun close() {
-            closeCount.incrementAndGet()
+            val attempt = closeCount.incrementAndGet()
             events += "target:$engineId"
+            if (failFirstClose && attempt == 1) error("Target cleanup failed")
         }
     }
 
