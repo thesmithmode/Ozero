@@ -169,14 +169,7 @@ import sys
 
 control_directory = Path(sys.argv[1])
 path_setup = (
-    'if [ -z "${XDG_DATA_DIRS:-}" ]; then\n'
-    '    XDG_DATA_DIRS="/usr/local/share:/usr/share"\n'
-    'else\n'
-    '    case ":$XDG_DATA_DIRS:" in\n'
-    '        *:/usr/share:*) ;;\n'
-    '        *) XDG_DATA_DIRS="$XDG_DATA_DIRS:/usr/share" ;;\n'
-    '    esac\n'
-    'fi\n'
+    'XDG_DATA_DIRS="/usr/share"\n'
     'export XDG_DATA_DIRS\n'
 )
 patched_scripts = []
@@ -192,13 +185,15 @@ for name in ("preinst", "postinst", "prerm", "postrm"):
         raise SystemExit(f"cannot read Debian maintainer script {name}: {error}")
     if "xdg-desktop-menu" not in content:
         continue
-    if "export XDG_DATA_DIRS" in content:
-        raise SystemExit(f"Debian maintainer script already overrides XDG_DATA_DIRS: {name}")
+    if "XDG_DATA_DIRS" in content:
+        raise SystemExit(f"Debian maintainer script already references XDG_DATA_DIRS: {name}")
     lines = content.splitlines(keepends=True)
     if not lines or not lines[0].startswith("#!"):
         raise SystemExit(f"Debian maintainer script has no interpreter line: {name}")
     script = lines[0] + path_setup + "".join(lines[1:])
     path.write_text(script, encoding="utf-8", newline="\n")
+    if script.count(path_setup) != 1 or 'XDG_DATA_DIRS="${' in script:
+        raise SystemExit(f"Debian maintainer script does not use a fixed XDG data path: {name}")
     patched_scripts.append(name)
 
 if not patched_scripts:
