@@ -3,6 +3,8 @@
 
 import argparse
 import ctypes
+import importlib.machinery
+import importlib.util
 import ipaddress
 import json
 import os
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 BRIDGE_DOMAIN = "a.test"
@@ -30,6 +33,14 @@ TUN_IPV4 = "172.20.0.1/30"
 TUN_IPV6 = "fd42:4243::1/126"
 MARKER4 = b"ozero-bridge-fakeip-ipv4"
 MARKER6 = b"ozero-bridge-fakeip-ipv6"
+
+NETWORK_HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+NETWORK_HELPER_LOADER = importlib.machinery.SourceFileLoader(
+    "ozero_bridge_network_helper", str(NETWORK_HELPER_PATH)
+)
+NETWORK_HELPER_SPEC = importlib.util.spec_from_loader(NETWORK_HELPER_LOADER.name, NETWORK_HELPER_LOADER)
+NETWORK_HELPER = importlib.util.module_from_spec(NETWORK_HELPER_SPEC)
+NETWORK_HELPER_LOADER.exec_module(NETWORK_HELPER)
 
 
 def run(command, *, check=True):
@@ -243,7 +254,8 @@ def assert_bridge_slots_unused(table_index, rule_index):
             raise RuntimeError("The temporary Bridge policy-rule range is already in use")
 
 
-def verify_bridge_slots_clean(table_index, rule_index):
+def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process_log="", cleanup_status=None):
+    route_entries = []
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
         missing_table = (
@@ -254,16 +266,65 @@ def verify_bridge_slots_clean(table_index, rule_index):
                 "Dump terminated",
             ]
         )
-        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
-            raise RuntimeError("sing-box left entries in the temporary Bridge route table")
-    priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
+        if missing_table:
+            route_entries.append(f"{label}=<empty: table absent>")
+        elif result.returncode != 0 or result.stdout.strip():
+            details = " ".join((result.stdout + " " + result.stderr).split())
+            route_entries.append(
+                f"{label}=<ip exit {result.returncode}: {details or 'no command output'}>"
+            )
+        else:
+            route_entries.append(f"{label}=<empty>")
+
+    leaked_routes = [
+        entry for entry in route_entries if not entry.split("=", maxsplit=1)[1].startswith("<empty")
+    ]
     allocated = set(range(rule_index, rule_index + 32))
-    if any(
-        line.split(":", maxsplit=1)[0].strip().isdecimal() and
-        int(line.split(":", maxsplit=1)[0].strip()) in allocated
-        for line in priorities
-    ):
-        raise RuntimeError("sing-box left entries in the temporary Bridge policy-rule range")
+    rule_entries = []
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
+        result = run(["ip", "-j", family, "rule", "show"], check=False)
+        if result.returncode != 0:
+            rule_entries.append(
+                f"{label}=<ip exit {result.returncode}: "
+                f"{' '.join((result.stdout + ' ' + result.stderr).split())}>"
+            )
+            continue
+        try:
+            rules = json.loads(result.stdout)
+        except (json.JSONDecodeError, RecursionError):
+            rule_entries.append(f"{label}=<invalid JSON>")
+            continue
+        if not isinstance(rules, list):
+            rule_entries.append(f"{label}=<invalid rule list>")
+            continue
+        for rule in rules:
+            if not isinstance(rule, dict):
+                rule_entries.append(f"{label}=<invalid rule entry>")
+                continue
+            priority = rule.get("priority", rule.get("pref"))
+            if isinstance(priority, str) and priority.isdigit():
+                priority = int(priority)
+            target_table = rule.get("table", rule.get("lookup"))
+            if isinstance(target_table, str) and target_table.isdigit():
+                target_table = int(target_table)
+            if priority in allocated or target_table == table_index:
+                rule_entries.append(f"{label}={json.dumps(rule, sort_keys=True)}")
+
+    problems = []
+    if leaked_routes:
+        problems.append("route tables: " + "; ".join(route_entries))
+    if rule_entries:
+        problems.append("policy rules: " + "; ".join(rule_entries))
+    if problems:
+        context = []
+        if shutdown is not None:
+            context.append(f"shutdown={shutdown}")
+        if cleanup_status is not None:
+            context.append(f"helper_cleanup={cleanup_status}")
+        if process_log.strip():
+            context.append(f"sing-box log tail: {' '.join(process_log.split())[-4000:]}")
+        suffix = f"; {'; '.join(context)}" if context else ""
+        raise RuntimeError("sing-box Bridge cleanup left resources: " + " | ".join(problems) + suffix)
 
 
 def install_test_routes(tun_name, owned_routes):
@@ -371,14 +432,18 @@ def wait_for_http(process, address):
 
 
 def stop_process(process):
-    if process is None or process.poll() is not None:
-        return
+    if process is None:
+        return "not-started"
+    if process.poll() is not None:
+        return f"already-exited (exit {process.returncode})"
     process.terminate()
     try:
         process.wait(timeout=5)
+        return f"terminated (exit {process.returncode})"
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
+        return f"killed after graceful shutdown timeout (exit {process.returncode})"
 
 
 def run_linux_bridge_smoke(
@@ -399,6 +464,7 @@ def run_linux_bridge_smoke(
         raise RuntimeError("A temporary Bridge smoke network name is already in use")
     assert_routes_unused()
     assert_bridge_slots_unused(table_index, rule_index)
+    NETWORK_HELPER.validate_bridge_route_tables_available({"bridgeRouteTables": [table_index]})
 
     config = build_config(tun_name, bridge_name, host_interface, table_index, rule_index)
     singbox_process = None
@@ -476,8 +542,14 @@ def run_linux_bridge_smoke(
                     if owned_routes:
                         remove_test_routes(tun_name, owned_routes)
                 finally:
+                    shutdown = "unknown"
+                    cleanup_status = "not-started"
                     try:
-                        stop_process(singbox_process)
+                        shutdown = stop_process(singbox_process)
+                        if bridge_resources_started:
+                            cleanup_status = "running"
+                            NETWORK_HELPER.cleanup_bridge_route_table(table_index)
+                            cleanup_status = "completed"
                     finally:
                         try:
                             if bridge_interface_created:
@@ -485,7 +557,16 @@ def run_linux_bridge_smoke(
                             if tun_interface_created:
                                 remove_interface_if_present(tun_name)
                             if bridge_resources_started:
-                                verify_bridge_slots_clean(table_index, rule_index)
+                                log_file.flush()
+                                log_file.seek(0)
+                                process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
+                                verify_bridge_slots_clean(
+                                    table_index,
+                                    rule_index,
+                                    shutdown=shutdown,
+                                    process_log=process_log,
+                                    cleanup_status=cleanup_status,
+                                )
                         finally:
                             log_file.close()
     finally:
@@ -518,8 +599,8 @@ def main():
     host_interface = f"ozbh{suffix}"
     peer_interface = f"ozbp{suffix}"
     namespace = f"ozero-bridge-{suffix}"
-    table_index = 22000 + int(suffix) if os.name != "nt" else 0
-    rule_index = 10000 + int(suffix) if os.name != "nt" else 0
+    table_index = NETWORK_HELPER.BRIDGE_TABLE_INDEX_BASE if os.name != "nt" else 0
+    rule_index = NETWORK_HELPER.BRIDGE_RULE_INDEX_BASE if os.name != "nt" else 0
     egress_interface = host_interface if os.name != "nt" else ""
     config = build_config(tun_name, bridge_name, egress_interface, table_index, rule_index)
 

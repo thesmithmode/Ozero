@@ -337,6 +337,7 @@ internal class SingboxPolicyTunRunner(
                         bypassLan = config.bypassLan,
                         externalTunnel = linux,
                         permittedEgressInterfaces = config.permittedEgressInterfaces,
+                        bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
                     )
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
