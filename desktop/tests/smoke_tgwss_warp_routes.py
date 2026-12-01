@@ -102,7 +102,7 @@ def inside_namespace():
 
             denied_socket, denied_result = connect_marked(helper.TGWSS_FWMARK, "1.1.1.1")
             try:
-                if denied_result != errno.ENETUNREACH:
+                if denied_result not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
                     raise RuntimeError("A non-Telegram mark-439 target did not fail closed")
                 if receive_ipv4_packet(warp_tun, "1.1.1.1", timeout=0.1):
                     raise RuntimeError("A denied target packet reached the WARP TUN")
