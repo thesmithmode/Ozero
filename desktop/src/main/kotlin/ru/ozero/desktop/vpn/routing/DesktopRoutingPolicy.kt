@@ -308,6 +308,7 @@ object DesktopRoutingPolicySingboxCompiler {
         engineOutbounds: Map<String, DesktopRoutingEngineOutbound> = emptyMap(),
         directOutboundTag: String = DEFAULT_DIRECT_OUTBOUND_TAG,
         blockOutboundTag: String = DEFAULT_BLOCK_OUTBOUND_TAG,
+        resolveServerTag: String? = null,
     ): JSONArray {
         require(SINGBOX_TAG.matches(activeEngine.tag) && SINGBOX_TAG.matches(directOutboundTag) &&
             SINGBOX_TAG.matches(blockOutboundTag)
@@ -337,19 +338,30 @@ object DesktopRoutingPolicySingboxCompiler {
             directOutboundTag,
             blockOutboundTag,
         )
+        val hasBridgeTarget = ruleTargets.any { it.isBridge } || defaultTarget.isBridge
+        require(resolveServerTag == null || SINGBOX_TAG.matches(resolveServerTag)) {
+            "The sing-box resolve server tag is invalid"
+        }
+        require(!hasBridgeTarget || resolveServerTag != null) {
+            "Bridge routing requires an upstream DNS server tag that resolves FakeIP addresses to real records"
+        }
 
         return JSONArray().apply {
-            if (ruleTargets.any { it.isBridge } || defaultTarget.isBridge) {
-                put(JSONObject().put("action", "resolve"))
+            if (hasBridgeTarget) {
+                put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
             }
             ordered.forEachIndexed { index, indexed ->
                 val rule = indexed.value
                 val compiled = selectorRule(rule)
                     .put("action", "route")
                     .put("outbound", ruleTargets[index].tag)
+                if (ruleTargets[index].isBridge) {
+                    compiled.put("preferred_by", JSONArray().put("bridge"))
+                }
                 put(compiled)
             }
             val defaultRule = JSONObject().put("action", "route").put("outbound", defaultTarget.tag)
+            if (defaultTarget.isBridge) defaultRule.put("preferred_by", JSONArray().put("bridge"))
             put(defaultRule)
         }
     }
