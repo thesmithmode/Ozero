@@ -107,6 +107,24 @@ class RoutingPolicyModelTest {
         assertEquals(listOf("first", "draft"), removed.rules.map { it.id })
     }
 
+    @Test
+    fun editorDisplaysRulesByDescendingPriorityAndKeepsEqualPriorityOrderStable() {
+        val firstEqual = rule("equal-first", priority = 5, names = listOf("first.exe"))
+        val high = rule("high", priority = 10, names = listOf("high.exe"))
+        val secondEqual = rule("equal-second", priority = 5, names = listOf("second.exe"))
+        val low = rule("low", priority = 0, names = listOf("low.exe"))
+        val policy = RoutingPolicyModel(rules = listOf(firstEqual, high, secondEqual, low))
+
+        assertEquals(
+            listOf("high", "equal-first", "equal-second", "low"),
+            RoutingPolicyEditorEvents.rulesForDisplay(policy).map { it.id },
+        )
+        assertEquals(listOf("equal-first", "high", "equal-second", "low"), policy.rules.map { it.id })
+
+        val added = RoutingPolicyEditorEvents.addRule(policy, "new")
+        assertEquals("new", RoutingPolicyEditorEvents.rulesForDisplay(added).first().id)
+    }
+
     private fun rule(
         id: String,
         priority: Int = 0,
