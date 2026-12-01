@@ -58,4 +58,19 @@ class LinuxRouteCleanupTest {
 
         assertEquals(1, attempts)
     }
+
+    @Test
+    fun `FPTN helper lease exposes bounded UUID metadata without logging it`() {
+        var closed = false
+        val leaseId = "00000000-0000-0000-0000-000000000001"
+        val lease = LinuxHelperLease(leaseId) { closed = true }
+
+        assertEquals(leaseId, lease.leaseId)
+        assertEquals("LinuxHelperLease([redacted])", lease.toString())
+        lease.close()
+        assertEquals(true, closed)
+        assertThrows(IllegalArgumentException::class.java) {
+            LinuxHelperLease("x".repeat(1_000)) {}
+        }
+    }
 }
