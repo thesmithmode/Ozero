@@ -69,6 +69,12 @@ class MarkerHandler(socketserver.BaseRequestHandler):
             return
         read_exact(client, 2)
         client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+        request = bytearray()
+        while b"\r\n\r\n" not in request:
+            chunk = client.recv(4096)
+            if not chunk or len(request) + len(chunk) > 16384:
+                return
+            request.extend(chunk)
         body = self.server.marker
         client.sendall(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
@@ -282,7 +288,10 @@ def request_with_curl(curl, port):
         f"{DOMAIN}:{port}:{DESTINATION}",
         f"http://{DOMAIN}:{port}/traffic-check",
     ]
-    return run(command).stdout.encode("utf-8")
+    response = run(command, check=False)
+    if response.returncode:
+        raise RuntimeError(f"curl routing probe failed ({response.returncode}): {response.stderr.strip()}")
+    return response.stdout.encode("utf-8")
 
 
 def assert_marker(response, marker_name):
@@ -295,7 +304,7 @@ def assert_blocked(process):
     if process.poll() is not None:
         raise RuntimeError("sing-box exited before the IP blocking check")
     try:
-        response = request_with_python(DESTINATION_PORT, DESTINATION)
+        response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
     except (OSError, TimeoutError):
         if process.poll() is not None:
             raise RuntimeError("sing-box exited during the IP blocking check")
@@ -383,7 +392,7 @@ def main():
                             for rule in policy_rules[1:]
                         ],
                     ],
-                    "final": "engine",
+                    "final": "block",
                 },
                 "dns": {
                     "servers": [
@@ -424,6 +433,10 @@ def main():
                 assert_marker(request_with_curl(curl, DESTINATION_PORT), "process")
                 assert_marker(request_with_fakeip(DESTINATION_PORT, DOMAIN), "domain")
                 assert_blocked(process)
+            except Exception:
+                log_file.seek(0)
+                print(log_file.read().decode("utf-8", errors="replace")[-8000:])
+                raise
             finally:
                 try:
                     stop_process(process)
