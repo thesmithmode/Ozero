@@ -545,8 +545,11 @@ def main():
                     raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
                 assert_marker(fakeip_response, "domain")
                 assert_blocked(process)
-            except Exception:
+            except Exception as failure:
                 print_recent_singbox_log(log_file)
+                detail = f"{type(failure).__name__}: {failure}"[:512]
+                detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error title=Sing-box routing smoke::{detail}", file=sys.stderr)
                 raise
             finally:
                 try:
