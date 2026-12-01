@@ -20,25 +20,46 @@ data class RoutePlan(
     val externalTunnel: Boolean = false,
     /** DNS servers configured on the tunnel link by the platform route provider. */
     val dnsServers: List<String> = emptyList(),
+    val egressOnly: Boolean = false,
+    /** Exact egress-only engine interfaces accepted by the Windows packet kill-switch. */
+    val permittedEgressInterfaces: List<String> = emptyList(),
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
         require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
             "Interface name must be a non-empty literal"
         }
-        require(!externalTunnel || interfaceName == "ozero-fptn" || interfaceName == "ozero-urnet") {
+        require(!externalTunnel || interfaceName == "ozero-fptn" || interfaceName == "ozero-urnet" ||
+            interfaceName == SINGBOX_LINUX_INTERFACE
+        ) {
             "External tunnel routes require a helper-owned Ozero interface"
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
-        require(tunnelRoutes.size in 1..MAX_PLAN_ENTRIES) { "Tunnel route count is outside the supported limit" }
+        require(tunnelRoutes.size in (if (egressOnly) 0..MAX_PLAN_ENTRIES else 1..MAX_PLAN_ENTRIES)) {
+            "Tunnel route count is outside the supported limit"
+        }
+        require(!egressOnly || (!bypassLan && dnsServers.isEmpty() && tunnelRoutes.isEmpty())) {
+            "Egress-only route plans cannot own system tunnel routes, LAN policy, or DNS"
+        }
+        require(!egressOnly || bypassRoutes.isNotEmpty()) {
+            "Egress-only route plans require explicit upstream endpoint bypasses"
+        }
         // Marked CIADPI sockets use a main-table fwmark rule, so there is no fixed upstream host route.
         val minimumBypassRoutes = if (fwmark == MARKED_PROXY_FWMARK) 0 else 1
         require(bypassRoutes.size in minimumBypassRoutes..MAX_PLAN_ENTRIES) {
             "Bypass route count is outside the supported limit"
         }
         require(dnsServers.size <= MAX_DNS_SERVERS) { "Too many tunnel DNS servers" }
+        require(permittedEgressInterfaces.size <= 16 && permittedEgressInterfaces.distinct().size == permittedEgressInterfaces.size) {
+            "Permitted egress interface list is invalid"
+        }
+        permittedEgressInterfaces.forEach { name ->
+            require(name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
+                "Permitted egress interfaces must use reserved Ozero names"
+            }
+        }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
             "Tunnel DNS configuration is reserved for the external FPTN interface"
         }
@@ -65,6 +86,10 @@ data class RoutePlan(
         const val MAX_DNS_SERVERS = 8
         const val MARKED_PROXY_FWMARK = 438
         const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
+        const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"
+        const val SINGBOX_WINDOWS_INTERFACE = "ozero-sbox"
+        val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.2/32", "fd89::2/128")
+        const val SINGBOX_TUN_MTU = 1420
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }

@@ -87,12 +87,17 @@ internal object WindowsEgressGuard {
         bypassEndpoints: List<BypassEndpoint>,
         ownedRoutes: List<OwnedRoute>,
         protectedNetworks: List<String> = emptyList(),
+        permittedEgressInterfaceIndices: List<Int> = emptyList(),
         recoverRoute: (OwnedRoute) -> Unit,
     ): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows egress guard can only run on Windows"
         }
         validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks)
+        require(permittedEgressInterfaceIndices.size <= 16 &&
+            permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+            permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex }
+        ) { "Windows bridge egress interface list is invalid" }
         if (!activeInProcess.compareAndSet(false, true)) {
             throw WindowsEgressGuardException("A Windows full-tunnel WFP guard lease is already active in this process")
         }
@@ -104,7 +109,12 @@ internal object WindowsEgressGuard {
                 recoverPreviousLease(engine, recoverRoute)
                 ensureProviderAndSublayer(engine)
                 val owner = UUID.randomUUID()
-                val filters = buildFilters(tunnelInterfaceIndex, bypassEndpoints, protectedNetworks)
+                val filters = buildFilters(
+                    tunnelInterfaceIndex,
+                    permittedEgressInterfaceIndices,
+                    bypassEndpoints,
+                    protectedNetworks,
+                )
                 require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
                 val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
                 val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
@@ -240,6 +250,7 @@ internal object WindowsEgressGuard {
 
     private fun buildFilters(
         tunnelInterfaceIndex: Int,
+        permittedEgressInterfaceIndices: List<Int>,
         bypassEndpoints: List<BypassEndpoint>,
         protectedNetworks: List<String>,
     ): List<FilterSpec> {
@@ -258,6 +269,18 @@ internal object WindowsEgressGuard {
                 FWPM_FILTER_FLAG_PERSISTENT,
                 listOf(interfaceCondition(tunnelLuid, FWP_MATCH_EQUAL)),
             )
+            permittedEgressInterfaceIndices.forEach { interfaceIndex ->
+                filters += FilterSpec(
+                    UUID.randomUUID(),
+                    layer,
+                    "permit bridge egress interface $interfaceIndex IPv$family",
+                    FWP_ACTION_PERMIT,
+                    FWP_UINT8,
+                    0xFF,
+                    FWPM_FILTER_FLAG_PERSISTENT,
+                    listOf(interfaceCondition(interfaceLuid(interfaceIndex), FWP_MATCH_EQUAL)),
+                )
+            }
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layer,
@@ -969,6 +992,7 @@ internal object WindowsEgressGuard {
         constructor() : super()
         constructor(pointer: Pointer) : super(pointer)
 
+
         fun asUuid(): UUID {
             val most = ((data1.toLong() and 0xFFFFFFFFL) shl 32) or
                 ((data2.toLong() and 0xFFFFL) shl 16) or (data3.toLong() and 0xFFFFL)
@@ -1008,6 +1032,9 @@ internal object WindowsEgressGuard {
     private class ByteBlob : Structure() {
         @JvmField var size: Int = 0
         @JvmField var data: Pointer? = null
+
+        constructor() : super()
+        constructor(pointer: Pointer) : super(pointer)
     }
 
     @Structure.FieldOrder("type", "value")

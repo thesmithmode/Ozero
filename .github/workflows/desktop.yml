@@ -400,6 +400,12 @@ jobs:
           done
       - name: Run Linux network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify FakeIP Bridge routing and domain priority through isolated Linux peer
+        timeout-minutes: 10
+        run: sudo python desktop/tests/smoke_singbox_bridge_fakeip.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify native ByeDPI and sing-box chain traffic
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
@@ -408,6 +414,8 @@ jobs:
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
+      - name: Test shared routing editor model and events
+        run: ./gradlew -p desktop :shared-routing-ui:jvmTest
       - name: Run desktop unit tests and build Debian package
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
@@ -461,6 +469,12 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
+      - name: Verify Windows Bridge traffic reaches and returns from isolated Wintun peer
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
       - name: Verify native ByeDPI and sing-box chain traffic
         timeout-minutes: 5
         run: python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
@@ -478,7 +492,7 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run desktop unit tests and build Windows executable
-        run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS
+        run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS -Pkotlin.compiler.execution.strategy=in-process
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
         run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'

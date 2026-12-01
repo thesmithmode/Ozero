@@ -91,6 +91,7 @@ class LinuxWarpSessionProvider {
             .put("fwmark", REQUIRED_FWMARK)
             .put("tunnelRoutes", jsonArray(plan.tunnelRoutes))
             .put("bypassRoutes", jsonArray(plan.bypassRoutes))
+            .put("egressOnly", plan.egressOnly)
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
             .toString()
@@ -142,7 +143,7 @@ class LinuxWarpSessionProvider {
     }
 
     class LinuxWarpSession internal constructor(
-        private val leaseId: String,
+        val helperLeaseId: String,
         private val process: Process,
         private val input: OutputStream,
     ) : AutoCloseable {
@@ -172,7 +173,7 @@ class LinuxWarpSessionProvider {
                 throw IOException("Interrupted while stopping the Linux WARP helper.", failure)
             }
             val exitCode = if (process.isAlive) null else process.exitValue()
-            if (exitCode != 0) LinuxWarpSessionProvider().stopLease(leaseId)
+            if (exitCode != 0) LinuxWarpSessionProvider().stopLease(helperLeaseId)
             closed = true
         }
 

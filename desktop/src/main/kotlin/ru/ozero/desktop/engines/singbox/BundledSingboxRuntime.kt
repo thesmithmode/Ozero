@@ -21,8 +21,8 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
 
 class BundledSingboxRuntime private constructor(
-    private val executable: Path,
-    private val runtimeDirectory: Path,
+    internal val executable: Path,
+    internal val runtimeDirectory: Path,
 ) : AutoCloseable {
     fun createEngine(profile: SingboxDesktopProfile): SingboxDesktopProxyEngine {
         require(profile.socksHost == LOOPBACK_SOCKS_HOST) {
