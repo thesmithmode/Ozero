@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -58,8 +59,12 @@ class LinuxTelegramUnderlayRelay {
             control.write('\n'.code)
             control.flush()
             val fields = parseReady(ready.get(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            check(process.isAlive) { "Linux TGWSS underlay helper exited after readiness" }
-            return Session(leaseId, process, control, fields.first, fields.second)
+            try {
+                check(process.isAlive) { "Linux TGWSS underlay helper exited after readiness" }
+                return Session(leaseId, process, control, fields.first, fields.second)
+            } finally {
+                fields.second.fill(0)
+            }
         } catch (failure: Throwable) {
             runCatching { control.close() }
             process.destroy()
@@ -90,13 +95,18 @@ class LinuxTelegramUnderlayRelay {
             require(secret.size == TOKEN_SIZE)
         }
 
-        fun connectTelegram(host: String, destinationPort: Int): Socket {
-            require(host.matches(TELEGRAM_HOST)) { "TGWSS underlay destination host is not allowed" }
-            require(destinationPort in ALLOWED_PORTS) { "TGWSS underlay destination port is not allowed" }
+        fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory(::connectTelegram)
+
+        private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
+            val address = destination.address
+                ?: throw IOException("TGWSS underlay requires an already resolved destination")
+            require(TelegramDestination.resolve(address.hostAddress, destination.port) != null) {
+                "TGWSS underlay destination is not an allowed Telegram endpoint"
+            }
             check(!closed.get()) { "Linux TGWSS underlay relay is closed" }
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MILLIS)
+                socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMillis.coerceIn(1, CONNECT_TIMEOUT_MILLIS))
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
                 val input = socket.getInputStream()
                 val output = socket.getOutputStream()
@@ -111,9 +121,10 @@ class LinuxTelegramUnderlayRelay {
                 if (!input.readExact(2).contentEquals(byteArrayOf(1, 0))) {
                     throw IOException("Linux TGWSS helper rejected its session credential")
                 }
-                val hostname = host.toByteArray(StandardCharsets.US_ASCII)
-                output.write(byteArrayOf(5, 1, 0, 3, hostname.size.toByte()) + hostname +
-                    ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(destinationPort.toShort()).array())
+                val destinationBytes = address.address
+                val addressType = if (destinationBytes.size == 4) 1 else 4
+                output.write(byteArrayOf(5, 1, 0, addressType.toByte()) + destinationBytes +
+                    ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(destination.port.toShort()).array())
                 output.flush()
                 val header = input.readExact(4)
                 if (header[0].toInt() != 5 || header[1].toInt() != 0) {
@@ -190,7 +201,6 @@ class LinuxTelegramUnderlayRelay {
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
         private const val SOCKS_USERNAME = "ozero-tgwss"
         private val ALLOWED_PORTS = setOf(80, 443, 5222)
-        private val TELEGRAM_HOST = Regex("(?i)(?:kws[1-5](?:-1)?|pluto(?:-1)?|venus(?:-1)?|aurora(?:-1)?|vesta(?:-1)?|flora(?:-1)?)\\.web\\.telegram\\.org")
         private const val READY_TIMEOUT_SECONDS = 15L
         private const val STOP_TIMEOUT_SECONDS = 3L
         private const val FORCED_STOP_TIMEOUT_SECONDS = 2L

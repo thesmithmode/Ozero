@@ -71,18 +71,17 @@ class TgwssUnderlayTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
                 helper.validate_tgwss_underlay_request(invalid, 1000)
 
-    def test_socks_connect_accepts_only_telegram_hosts_and_ports(self):
-        host = b"kws2-1.web.telegram.org"
-        request = b"\x05\x01\x00\x03" + bytes([len(host)]) + host + struct.pack("!H", 443)
+    def test_socks_connect_accepts_only_allowlisted_telegram_ips_and_ports(self):
+        ip = socket.inet_aton("149.154.167.50")
+        request = b"\x05\x01\x00\x01" + ip + struct.pack("!H", 443)
         connection = RequestSocket(request)
-        self.assertEqual(helper.tgwss_socks_destination(connection), (host.decode(), 443))
+        self.assertEqual(helper.tgwss_socks_destination(connection), ("149.154.167.50", 443))
 
-        bad_host = b"example.org"
-        request = b"\x05\x01\x00\x03" + bytes([len(bad_host)]) + bad_host + struct.pack("!H", 443)
+        request = b"\x05\x01\x00\x01" + socket.inet_aton("1.1.1.1") + struct.pack("!H", 443)
         with self.assertRaises(helper.HelperError):
             helper.tgwss_socks_destination(RequestSocket(request))
 
-        request = b"\x05\x01\x00\x03" + bytes([len(host)]) + host + struct.pack("!H", 8443)
+        request = b"\x05\x01\x00\x01" + ip + struct.pack("!H", 8443)
         with self.assertRaises(helper.HelperError):
             helper.tgwss_socks_destination(RequestSocket(request))
 
@@ -99,7 +98,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             "getaddrinfo",
             return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("149.154.175.50", 443))],
         ), mock.patch.object(helper.socket, "socket", return_value=sock):
-            self.assertIs(helper.open_tgwss_underlay_socket("kws1.web.telegram.org", 443, 438), sock)
+            self.assertIs(helper.open_tgwss_underlay_socket("149.154.175.50", 443, 438), sock)
 
         mark_position = next(index for index, event in enumerate(events) if event[0] == "setsockopt")
         connect_position = next(index for index, event in enumerate(events) if event[0] == "connect")
@@ -109,16 +108,24 @@ class TgwssUnderlayTest(unittest.TestCase):
         with mock.patch.object(
             helper.socket,
             "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("1.1.1.1", 443))],
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("10.0.0.1", 443))],
         ), mock.patch.object(helper.socket, "socket") as create_socket:
             with self.assertRaisesRegex(OSError, "globally routable"):
-                helper.open_tgwss_underlay_socket("kws1.web.telegram.org", 443, 438)
+                helper.open_tgwss_underlay_socket("149.154.175.50", 443, 438)
+            create_socket.assert_not_called()
+
+        with mock.patch.object(helper.socket, "getaddrinfo") as resolve, mock.patch.object(
+            helper.socket, "socket"
+        ) as create_socket:
+            with self.assertRaisesRegex(helper.HelperError, "not allowed"):
+                helper.open_tgwss_underlay_socket("1.1.1.1", 443, 438)
+            resolve.assert_not_called()
             create_socket.assert_not_called()
 
     def test_socks_relay_requires_the_ephemeral_credential(self):
         token = b"A" * 32
         username = b"ozero-tgwss"
-        host = b"kws1.web.telegram.org"
+        host = socket.inet_aton("149.154.175.50")
         request = (
             b"\x05\x01\x02"
             + b"\x01"
@@ -126,8 +133,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             + username
             + bytes([len(token)])
             + token
-            + b"\x05\x01\x00\x03"
-            + bytes([len(host)])
+            + b"\x05\x01\x00\x01"
             + host
             + struct.pack("!H", 443)
         )

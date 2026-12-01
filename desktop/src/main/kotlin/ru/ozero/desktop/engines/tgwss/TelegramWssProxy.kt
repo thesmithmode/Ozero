@@ -15,6 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import javax.net.SocketFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
@@ -48,9 +49,10 @@ class TelegramWssProxy internal constructor(
         warpPort: Int? = null,
         dns: okhttp3.Dns = okhttp3.Dns.SYSTEM,
         protectSocket: (Socket) -> Boolean,
+        directSocketFactory: SocketFactory? = null,
     ) : this(
         OkHttpClient.Builder()
-            .socketFactory(TelegramSocketFactory(protectSocket))
+            .socketFactory(directSocketFactory ?: TelegramSocketFactory(protectSocket))
             .dns(dns)
             .proxy(Proxy.NO_PROXY)
             .followRedirects(false)

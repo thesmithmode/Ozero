@@ -51,10 +51,6 @@ BYEDPI_PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcab
 CAP_NET_ADMIN_MASK = 1 << 12
 FWMARK = 438
 SO_MARK = 36
-TGWSS_SOCKS_HOSTS = re.compile(
-    r"^(?:kws[1-5](?:-1)?|pluto(?:-1)?|venus(?:-1)?|aurora(?:-1)?|vesta(?:-1)?|flora(?:-1)?)\.web\.telegram\.org$",
-    re.IGNORECASE,
-)
 TGWSS_SOCKS_PORTS = {80, 443, 5222}
 TGWSS_SOCKS_IPS = frozenset({
     "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",
@@ -3407,22 +3403,21 @@ def tgwss_socks_destination(connection):
     version, command, reserved, address_type = read_socks_exact(connection, 4)
     if version != 5 or reserved != 0 or command != 1:
         raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
-    if address_type == 3:
-        size = read_socks_exact(connection, 1)[0]
-        if not 1 <= size <= 253:
-            raise HelperError("TGWSS SOCKS hostname length is invalid")
-        host = read_socks_exact(connection, size).decode("ascii", "strict").lower()
-        if TGWSS_SOCKS_HOSTS.fullmatch(host) is None:
-            raise HelperError("TGWSS SOCKS destination is not an allowed Telegram host")
+    if address_type == 1:
+        host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
+    elif address_type == 4:
+        host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
     else:
-        raise HelperError("TGWSS SOCKS requires a Telegram hostname")
+        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
     port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
-    if port not in TGWSS_SOCKS_PORTS:
-        raise HelperError("TGWSS SOCKS destination port is not allowed")
+    if port not in TGWSS_SOCKS_PORTS or host not in TGWSS_SOCKS_IPS:
+        raise HelperError("TGWSS SOCKS destination is not allowed")
     return host, port
 
 
 def open_tgwss_underlay_socket(host, port, socket_mark):
+    if host not in TGWSS_SOCKS_IPS or port not in TGWSS_SOCKS_PORTS:
+        raise HelperError("TGWSS underlay destination is not allowed")
     candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     last_error = None
     for family, socktype, protocol, _, address in candidates:
@@ -3458,12 +3453,11 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         auth_version, username_length = read_socks_exact(client, 2)
         username = read_socks_exact(client, username_length)
         password_length = read_socks_exact(client, 1)[0]
-        password = read_socks_exact(client, password_length)
-        authenticated = (
-            auth_version == 1
-            and username == b"ozero-tgwss"
-            and secrets.compare_digest(password, token)
-        )
+        password = bytearray(read_socks_exact(client, password_length))
+        try:
+            authenticated = auth_version == 1 and username == b"ozero-tgwss" and secrets.compare_digest(password, token)
+        finally:
+            password[:] = b"\x00" * len(password)
         client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
         if not authenticated or closing.is_set():
             return
@@ -3520,7 +3514,7 @@ upstream_lock = threading.Lock()
 
 def supervise_tgwss_underlay(socket_mark, control_fd=None):
     global STOP_REQUESTED
-    token = secrets.token_bytes(32)
+    token = bytearray(secrets.token_bytes(32))
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
     listener.bind(("127.0.0.1", 0))
@@ -3534,6 +3528,7 @@ def supervise_tgwss_underlay(socket_mark, control_fd=None):
         sys.stdout.flush()
     except OSError:
         listener.close()
+        token[:] = b"\x00" * len(token)
         return 1
     input_fd = sys.stdin.fileno() if control_fd is None else control_fd
     try:
@@ -3566,6 +3561,7 @@ def supervise_tgwss_underlay(socket_mark, control_fd=None):
         return 0
     finally:
         close_tgwss_underlay_resources(listener, closing, connections, workers)
+        token[:] = b"\x00" * len(token)
 
 
 def close_tgwss_underlay_resources(listener, closing, connections, workers):
