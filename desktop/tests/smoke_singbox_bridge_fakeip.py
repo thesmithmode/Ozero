@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""Exercise sing-box 1.14 Bridge and FakeIP against an isolated Linux peer."""
+
+import argparse
+import ctypes
+import ipaddress
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+BRIDGE_DOMAIN = "a.test"
+IP_DOMAIN = "b.test"
+SNIFF_DOMAIN = "c.test"
+DESTINATION_PORT = 18443
+FAKE_IPV4_RANGE = "198.18.0.0/15"
+FAKE_IPV6_RANGE = "2001:db8:100::/64"
+DNS_IPV4 = "198.18.0.53"
+DNS_IPV6 = "2001:db8:100::53"
+PEER_IPV4 = "192.0.2.2"
+HOST_IPV4 = "192.0.2.1"
+PEER_IPV6 = "fd42:4242::2"
+HOST_IPV6 = "fd42:4242::1"
+TUN_IPV4 = "172.20.0.1/30"
+TUN_IPV6 = "fd42:4243::1/126"
+MARKER4 = b"ozero-bridge-fakeip-ipv4"
+MARKER6 = b"ozero-bridge-fakeip-ipv6"
+
+
+def run(command, *, check=True):
+    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def build_config(tun_name, bridge_name, egress_interface, table_index, rule_index):
+    return {
+        "log": {"level": "warn"},
+        "inbounds": [{
+            "type": "tun",
+            "tag": "fakeip-tun",
+            "interface_name": tun_name,
+            "address": [TUN_IPV4, TUN_IPV6],
+            "mtu": 1500,
+            "auto_route": False,
+            "dns_mode": "hijack",
+            "stack": "system",
+        }],
+        "outbounds": [
+            {
+                "type": "bridge",
+                "tag": "bridge",
+                "interface": egress_interface,
+                "bridge_name": bridge_name,
+                "iproute2_table_index": table_index,
+                "iproute2_rule_index": rule_index,
+            },
+            {"type": "block", "tag": "block"},
+        ],
+        "route": {
+            "rules": [
+                {"protocol": ["dns"], "action": "hijack-dns"},
+                {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
+                {"ip_cidr": [FAKE_IPV6_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv6_only"},
+                {"action": "sniff", "sniffer": ["http", "quic"]},
+                {
+                    "preferred_by": ["bridge"],
+                    "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
+                    "action": "route",
+                    "outbound": "bridge",
+                },
+                {"ip_cidr": [f"{PEER_IPV4}/32", f"{PEER_IPV6}/128"], "action": "reject"},
+                {"ip_cidr": [FAKE_IPV4_RANGE, FAKE_IPV6_RANGE], "action": "reject"},
+            ],
+            "final": "block",
+        },
+        "dns": {
+            "servers": [
+                {
+                    "type": "fakeip",
+                    "tag": "fakeip",
+                    "inet4_range": FAKE_IPV4_RANGE,
+                    "inet6_range": FAKE_IPV6_RANGE,
+                },
+                {
+                    "type": "hosts",
+                    "tag": "hosts",
+                    "predefined": {
+                        BRIDGE_DOMAIN: [PEER_IPV4, PEER_IPV6],
+                        IP_DOMAIN: [PEER_IPV4, PEER_IPV6],
+                    },
+                },
+            ],
+            "rules": [{"domain": [BRIDGE_DOMAIN, IP_DOMAIN], "action": "route", "server": "fakeip"}],
+            "final": "hosts",
+        },
+    }
+
+
+def dns_query(name, record_type, server_address):
+    transaction = 0x4F5A
+    labels = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\x00"
+    query = (
+        struct.pack("!HHHHHH", transaction, 0x0100, 1, 0, 0, 0)
+        + labels
+        + struct.pack("!HH", record_type, 1)
+    )
+    family = socket.AF_INET6 if ":" in server_address else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as connection:
+        connection.settimeout(8)
+        connection.sendto(query, (server_address, 53))
+        response, _ = connection.recvfrom(4096)
+    if len(response) < 12 or struct.unpack("!H", response[:2])[0] != transaction:
+        raise RuntimeError("sing-box did not return a valid DNS response")
+    if struct.unpack("!H", response[6:8])[0] < 1:
+        raise RuntimeError("sing-box did not return a FakeIP answer")
+    offset = 12
+    while response[offset] != 0:
+        offset += response[offset] + 1
+    offset += 5
+    answer_count = struct.unpack("!H", response[6:8])[0]
+    for _ in range(answer_count):
+        if response[offset] & 0xC0 == 0xC0:
+            offset += 2
+        else:
+            while response[offset] != 0:
+                offset += response[offset] + 1
+            offset += 1
+        answer_type = struct.unpack("!H", response[offset:offset + 2])[0]
+        size = struct.unpack("!H", response[offset + 8:offset + 10])[0]
+        value = response[offset + 10:offset + 10 + size]
+        offset += 10 + size
+        if answer_type == record_type:
+            expected_size = 4 if record_type == 1 else 16
+            if size != expected_size:
+                raise RuntimeError("FakeIP answer has an unexpected address size")
+            return socket.inet_ntop(family, value)
+    raise RuntimeError("sing-box FakeIP response did not contain the requested address family")
+
+
+def fetch(address, host):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    sockaddr = (address, DESTINATION_PORT, 0, 0) if family == socket.AF_INET6 else (address, DESTINATION_PORT)
+    with socket.socket(family, socket.SOCK_STREAM) as connection:
+        connection.settimeout(8)
+        connection.connect(sockaddr)
+        connection.sendall(
+            f"GET /bridge-check HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii")
+        )
+        response = bytearray()
+        while True:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            response.extend(chunk)
+    return bytes(response)
+
+
+def assert_blocked(address, host, singbox_process):
+    if singbox_process.poll() is not None:
+        raise RuntimeError("sing-box exited before the IP priority check")
+    try:
+        response = fetch(address, host)
+    except (OSError, TimeoutError):
+        if singbox_process.poll() is not None:
+            raise RuntimeError("sing-box exited during the IP priority check")
+        return
+    if not response:
+        return
+    raise RuntimeError(f"The lower-priority IP rule did not block {host}: {response[-256:]!r}")
+
+
+def assert_windows_admin():
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        raise SystemExit("Run the sing-box Bridge config check with administrator rights")
+
+
+def run_windows_config_check(executable, config):
+    with tempfile.TemporaryDirectory(prefix="ozero-bridge-config-") as directory:
+        config_path = os.path.join(directory, "config.json")
+        with open(config_path, "w", encoding="utf-8") as output:
+            json.dump(config, output)
+        run([executable, "check", "-c", config_path])
+    print("Windows Bridge/FakeIP config validated; Bridge traffic is not exercised on Windows by this smoke.")
+
+
+def interface_exists(name):
+    return run(["ip", "link", "show", "dev", name], check=False).returncode == 0
+
+
+def remove_interface_if_present(name):
+    if interface_exists(name):
+        run(["ip", "link", "del", "dev", name], check=False)
+    if interface_exists(name):
+        raise RuntimeError(f"Temporary interface {name} could not be removed")
+
+
+def namespace_exists(name):
+    return any(line.split()[0] == name for line in run(["ip", "netns", "list"], check=True).stdout.splitlines())
+
+
+def assert_routes_unused():
+    for family, prefix in (
+        ("-4", FAKE_IPV4_RANGE),
+        ("-6", FAKE_IPV6_RANGE),
+        ("-4", f"{PEER_IPV4}/32"),
+        ("-6", f"{PEER_IPV6}/128"),
+    ):
+        result = run(["ip", family, "route", "show", "exact", prefix], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError(f"The FakeIP route {prefix} is already in use")
+
+
+def assert_bridge_slots_unused(table_index, rule_index):
+    for family in ("-4", "-6"):
+        result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError("The temporary Bridge route table is already in use")
+    priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
+    allocated = set(range(rule_index, rule_index + 32))
+    for line in priorities:
+        prefix = line.split(":", maxsplit=1)[0].strip()
+        if prefix.isdecimal() and int(prefix) in allocated:
+            raise RuntimeError("The temporary Bridge policy-rule range is already in use")
+
+
+def cleanup_bridge_slots(table_index, rule_index):
+    for family in ("-4", "-6"):
+        run(["ip", family, "route", "flush", "table", str(table_index)], check=False)
+    for priority in range(rule_index, rule_index + 32):
+        run(["ip", "rule", "del", "priority", str(priority)], check=False)
+    assert_bridge_slots_unused(table_index, rule_index)
+
+
+def install_test_routes(tun_name):
+    for prefix in (FAKE_IPV4_RANGE, f"{PEER_IPV4}/32"):
+        run(["ip", "route", "replace", prefix, "dev", tun_name])
+    for prefix in (FAKE_IPV6_RANGE, f"{PEER_IPV6}/128"):
+        run(["ip", "-6", "route", "replace", prefix, "dev", tun_name])
+
+
+def remove_test_routes(tun_name):
+    for family, prefix in (
+        ("-4", FAKE_IPV4_RANGE),
+        ("-6", FAKE_IPV6_RANGE),
+        ("-4", f"{PEER_IPV4}/32"),
+        ("-6", f"{PEER_IPV6}/128"),
+    ):
+        run(["ip", family, "route", "del", prefix, "dev", tun_name], check=False)
+        result = run(["ip", family, "route", "show", "exact", prefix], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError(f"The FakeIP route {prefix} could not be removed")
+
+
+def setup_peer(namespace, host_interface, peer_interface):
+    run(["ip", "netns", "add", namespace])
+    run(["ip", "link", "add", host_interface, "type", "veth", "peer", "name", peer_interface])
+    run(["ip", "link", "set", peer_interface, "netns", namespace])
+    run(["ip", "addr", "add", f"{HOST_IPV4}/24", "dev", host_interface])
+    run(["ip", "-6", "addr", "add", f"{HOST_IPV6}/64", "dev", host_interface])
+    run(["ip", "link", "set", host_interface, "up"])
+    run(["ip", "-n", namespace, "link", "set", "lo", "up"])
+    run(["ip", "-n", namespace, "addr", "add", f"{PEER_IPV4}/24", "dev", peer_interface])
+    run(["ip", "-n", namespace, "-6", "addr", "add", f"{PEER_IPV6}/64", "dev", peer_interface])
+    run(["ip", "-n", namespace, "link", "set", peer_interface, "up"])
+    run(["ip", "-n", namespace, "route", "add", "172.20.0.0/30", "via", HOST_IPV4])
+    run(["ip", "-n", namespace, "-6", "route", "add", "fd42:4243::/126", "via", HOST_IPV6])
+
+
+def start_http(namespace, bind_address, body):
+    code = (
+        "import http.server,sys\n"
+        "body=sys.argv[2].encode('ascii')\n"
+        "class Handler(http.server.BaseHTTPRequestHandler):\n"
+        " def do_GET(self):\n"
+        "  self.send_response(200); self.send_header('Content-Length',str(len(body))); "
+        "self.send_header('Connection','close'); self.end_headers(); self.wfile.write(body)\n"
+        " def log_message(self,*args): pass\n"
+        "class Server(http.server.ThreadingHTTPServer):\n"
+        " address_family=10 if ':' in sys.argv[1] else 2\n"
+        "Server((sys.argv[1],int(sys.argv[3])),Handler).serve_forever()\n"
+    )
+    return subprocess.Popen(
+        ["ip", "netns", "exec", namespace, sys.executable, "-c", code, bind_address, body.decode("ascii"), str(DESTINATION_PORT)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def wait_for_http(process, address):
+    deadline = time.monotonic() + 8
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    sockaddr = (address, DESTINATION_PORT, 0, 0) if family == socket.AF_INET6 else (address, DESTINATION_PORT)
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("The isolated HTTP endpoint exited before becoming ready")
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as connection:
+                connection.settimeout(0.5)
+                connection.connect(sockaddr)
+            return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError("The isolated HTTP endpoint did not become ready")
+
+
+def stop_process(process):
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def run_linux_bridge_smoke(
+    executable,
+    tun_name,
+    bridge_name,
+    host_interface,
+    peer_interface,
+    namespace,
+    table_index,
+    rule_index,
+):
+    if os.geteuid() != 0:
+        raise SystemExit("Run the sing-box Bridge traffic smoke as root")
+    if namespace_exists(namespace) or any(
+        interface_exists(name) for name in (host_interface, peer_interface, tun_name, bridge_name)
+    ):
+        raise RuntimeError("A temporary Bridge smoke network name is already in use")
+    assert_routes_unused()
+    assert_bridge_slots_unused(table_index, rule_index)
+
+    config = build_config(tun_name, bridge_name, host_interface, table_index, rule_index)
+    singbox_process = None
+    server4 = None
+    server6 = None
+    namespace_created = False
+    host_interface_created = False
+    route_cleanup_needed = False
+    try:
+        namespace_created = True
+        host_interface_created = True
+        setup_peer(namespace, host_interface, peer_interface)
+        server4 = start_http(namespace, PEER_IPV4, MARKER4)
+        server6 = start_http(namespace, PEER_IPV6, MARKER6)
+        wait_for_http(server4, PEER_IPV4)
+        wait_for_http(server6, PEER_IPV6)
+        with tempfile.TemporaryDirectory(prefix="ozero-bridge-fakeip-") as directory:
+            log_file = tempfile.TemporaryFile(mode="w+b")
+            config_path = os.path.join(directory, "config.json")
+            with open(config_path, "w", encoding="utf-8") as output:
+                json.dump(config, output)
+            try:
+                run([executable, "check", "-c", config_path])
+                singbox_process = subprocess.Popen(
+                    [executable, "run", "-c", config_path],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    cwd=os.path.dirname(executable),
+                )
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and not interface_exists(tun_name):
+                    if singbox_process.poll() is not None:
+                        log_file.flush()
+                        log_file.seek(0)
+                        raise RuntimeError(
+                            "sing-box exited before TUN initialization: "
+                            + log_file.read().decode("utf-8", errors="replace")[-8000:]
+                        )
+                    time.sleep(0.2)
+                if not interface_exists(tun_name):
+                    raise RuntimeError("sing-box did not create its Bridge test TUN")
+                route_cleanup_needed = True
+                install_test_routes(tun_name)
+
+                fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
+                if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
+                    raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
+                response4 = fetch(fake4, BRIDGE_DOMAIN)
+                if not response4.endswith(MARKER4):
+                    raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
+                response4_sniff = fetch(PEER_IPV4, SNIFF_DOMAIN)
+                if not response4_sniff.endswith(MARKER4):
+                    raise RuntimeError("IPv4 sniffed-domain traffic did not reach the isolated Bridge peer")
+                fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
+                assert_blocked(fake4_ip_rule, IP_DOMAIN, singbox_process)
+
+                fake6 = dns_query(BRIDGE_DOMAIN, 28, DNS_IPV6)
+                if ipaddress.ip_address(fake6) not in ipaddress.ip_network(FAKE_IPV6_RANGE):
+                    raise RuntimeError("A query through sing-box did not return an IPv6 FakeIP")
+                response6 = fetch(fake6, BRIDGE_DOMAIN)
+                if not response6.endswith(MARKER6):
+                    raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
+                response6_sniff = fetch(PEER_IPV6, SNIFF_DOMAIN)
+                if not response6_sniff.endswith(MARKER6):
+                    raise RuntimeError("IPv6 sniffed-domain traffic did not reach the isolated Bridge peer")
+                fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
+                assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
+            finally:
+                try:
+                    if route_cleanup_needed:
+                        remove_test_routes(tun_name)
+                finally:
+                    try:
+                        stop_process(singbox_process)
+                    finally:
+                        try:
+                            remove_interface_if_present(bridge_name)
+                            remove_interface_if_present(tun_name)
+                            cleanup_bridge_slots(table_index, rule_index)
+                        finally:
+                            log_file.close()
+    finally:
+        try:
+            stop_process(server4)
+        finally:
+            try:
+                stop_process(server6)
+            finally:
+                try:
+                    if host_interface_created and interface_exists(host_interface):
+                        run(["ip", "link", "del", "dev", host_interface], check=False)
+                    if interface_exists(host_interface):
+                        raise RuntimeError("The isolated peer interface could not be removed")
+                finally:
+                    if namespace_created:
+                        run(["ip", "netns", "del", namespace], check=False)
+                        if namespace_exists(namespace):
+                            raise RuntimeError("The isolated peer namespace could not be removed")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--singbox", required=True)
+    args = parser.parse_args()
+    executable = os.path.abspath(args.singbox)
+    suffix = f"{os.getpid() % 10000:04d}"
+    tun_name = f"ozbt{suffix}"
+    bridge_name = f"ozbb{suffix}"
+    host_interface = f"ozbh{suffix}"
+    peer_interface = f"ozbp{suffix}"
+    namespace = f"ozero-bridge-{suffix}"
+    table_index = 22000 + int(suffix) if os.name != "nt" else 0
+    rule_index = 10000 + int(suffix) if os.name != "nt" else 0
+    egress_interface = host_interface if os.name != "nt" else ""
+    config = build_config(tun_name, bridge_name, egress_interface, table_index, rule_index)
+
+    if os.name == "nt":
+        assert_windows_admin()
+        run_windows_config_check(executable, config)
+        return
+    run_linux_bridge_smoke(
+        executable,
+        tun_name,
+        bridge_name,
+        host_interface,
+        peer_interface,
+        namespace,
+        table_index,
+        rule_index,
+    )
+    print(
+        "IPv4 and IPv6 FakeIP traffic for a.test and sniffed Host c.test used Bridge; "
+        "the shared-IP rule blocked b.test."
+    )
+
+
+if __name__ == "__main__":
+    main()
