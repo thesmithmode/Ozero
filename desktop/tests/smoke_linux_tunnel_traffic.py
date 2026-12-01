@@ -96,16 +96,27 @@ class SocksHandler(socketserver.BaseRequestHandler):
 
 
 def run(command, *, check=True):
-    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if check and result.returncode != 0:
+        raise RuntimeError(
+            f"Command failed with exit code {result.returncode}: {command!r}\n"
+            f"stdout:\n{result.stdout.strip()}\nstderr:\n{result.stderr.strip()}"
+        )
+    return result
+
+
+def tail_process_log(process_log):
+    process_log.flush()
+    process_log.seek(max(0, process_log.tell() - 8192))
+    return process_log.read().decode("utf-8", errors="replace").strip()
 
 
 def wait_for_interface(process, executable, process_log):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 15
+    last_windows_state = None
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            process_log.flush()
-            process_log.seek(max(0, process_log.tell() - 8192))
-            output = process_log.read().decode("utf-8", errors="replace").strip()
+            output = tail_process_log(process_log)
             details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
             raise RuntimeError(
                 f"HEV exited with code {process.returncode} before creating its TUN interface.{details}"
@@ -117,18 +128,37 @@ def wait_for_interface(process, executable, process_log):
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    f"if (-not (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue)) {{ exit 1 }}",
+                    "$ErrorActionPreference = 'SilentlyContinue'; "
+                    f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
+                    "if (-not $adapter) { exit 1 }; "
+                    "if ($adapter.Status -ne 'Up') { exit 2 }; "
+                    "if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 "
+                    "-IPAddress '198.18.0.1' -ErrorAction SilentlyContinue)) { exit 3 }; "
+                    "if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv6 "
+                    "-IPAddress 'fc00::1' -ErrorAction SilentlyContinue)) { exit 4 }; exit 0",
                 ],
                 check=False,
             )
             if result.returncode == 0:
                 return
+            last_windows_state = result.returncode
             time.sleep(0.2)
             continue
         result = run([executable, "-o", "link", "show", "dev", INTERFACE], check=False)
         if result.returncode == 0:
             return
         time.sleep(0.1)
+    if os.name == "nt":
+        failures = {
+            1: "HEV did not create its Wintun adapter",
+            2: "HEV Wintun adapter did not reach the Up state",
+            3: "HEV Wintun adapter did not receive expected IPv4 address 198.18.0.1",
+            4: "HEV Wintun adapter did not receive expected IPv6 address fc00::1",
+        }
+        reason = failures.get(last_windows_state, "HEV Windows tunnel readiness check failed")
+        output = tail_process_log(process_log)
+        details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+        raise RuntimeError(f"{reason}.{details}")
     raise RuntimeError("HEV did not create its tunnel interface")
 
 
@@ -353,8 +383,14 @@ def main():
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_routes(args.ip, owned_routes)
-            request_through_tun(DESTINATION, http_server.server_address[1])
-            request_through_tun(DESTINATION_IPV6, http_server.server_address[1])
+            for destination in (DESTINATION, DESTINATION_IPV6):
+                try:
+                    request_through_tun(destination, http_server.server_address[1])
+                except Exception as failure:
+                    output = tail_process_log(process_log)
+                    details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+                    family = "IPv6" if ":" in destination else "IPv4"
+                    raise RuntimeError(f"HEV {family} traffic to {destination} failed: {failure}.{details}") from failure
             if not {4, 6}.issubset(socks.destination_families):
                 raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
     finally:
