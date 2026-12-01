@@ -36,6 +36,17 @@ class DesktopMasqueProfileStoreTest {
     }
 
     @Test
+    fun desktopEngineConfigEnablesIPv6ForTheValidatedDualStackProfile() {
+        val profile = MasqueProfile.parse(MASQUE_PROFILE_JSON)
+
+        val config = org.json.JSONObject(DesktopMasqueSettings(profile, MasqueTransport.H2).engineConfigJson())
+
+        assertEquals(profile.exportJson(), config.getString("profileJson"))
+        assertEquals("H2", config.getString("transport"))
+        assertEquals(true, config.getBoolean("ipv6Enabled"))
+    }
+
+    @Test
     fun rejectsMalformedOrNonRegularProfileFiles() {
         val path = directory.resolve("masque.json")
         Files.writeString(path, "not-json")

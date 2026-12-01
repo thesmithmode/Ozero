@@ -1,0 +1,111 @@
+package ru.ozero.desktop.settings
+
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.singboxconfig.BeanSupportDecision
+import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxfmt.StandardV2RayBean
+import ru.ozero.singboxsubscription.parser.Base64BundleParser
+import ru.ozero.singboxsubscription.parser.RawShareLinksParser
+
+internal data class DesktopImportedSingboxProfile(
+    val name: String,
+    val profile: SingboxDesktopProfile,
+)
+
+internal data class DesktopSingboxShareImportResult(
+    val profiles: List<DesktopImportedSingboxProfile>,
+    val skippedUnsupportedCount: Int,
+)
+
+internal class DesktopSingboxShareImportException(
+    val errorCode: String,
+    message: String,
+) : IllegalArgumentException(message)
+
+internal object DesktopSingboxShareLinkImporter {
+    fun parse(text: String): DesktopSingboxShareImportResult {
+        if (text.isBlank()) {
+            throw DesktopSingboxShareImportException(ERROR_EMPTY, "Вставьте одну или несколько ссылок sing-box.")
+        }
+        if (text.length > MAX_INPUT_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_INPUT_BYTES) {
+            throw DesktopSingboxShareImportException(ERROR_TOO_LARGE, "Текст профиля превышает допустимый размер.")
+        }
+
+        val beans = try {
+            Base64BundleParser.parse(text).ifEmpty { RawShareLinksParser.parse(text) }
+        } catch (_: Exception) {
+            throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")
+        }
+        if (beans.isEmpty()) {
+            throw DesktopSingboxShareImportException(ERROR_UNSUPPORTED, "Не найдены поддерживаемые серверы.")
+        }
+        if (beans.size > MAX_PROFILES) {
+            throw DesktopSingboxShareImportException(
+                ERROR_TOO_MANY,
+                "За один раз можно импортировать не более $MAX_PROFILES серверов.",
+            )
+        }
+
+        if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
+            throw DesktopSingboxShareImportException(
+                ERROR_INSECURE_TLS,
+                "Ссылка отключает проверку TLS-сертификата. Такой профиль не импортирован.",
+            )
+        }
+
+        val supportedBeans = beans.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+        val skippedUnsupportedCount = beans.size - supportedBeans.size
+        val profiles = try {
+            supportedBeans.asSequence()
+                .map { bean ->
+                    val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
+                        selected = ConfigBuilder.canonicalBean(bean),
+                        wrappers = emptyList(),
+                        socksPort = DESKTOP_SOCKS_PORT,
+                        ipv6Enabled = false,
+                    )
+                    val profile = try {
+                        SingboxDesktopProfile.parse(config)
+                    } catch (_: IllegalArgumentException) {
+                        throw DesktopSingboxShareImportException(
+                            ERROR_UNSUPPORTED,
+                            "Этот сервер несовместим с desktop-версией sing-box.",
+                        )
+                    }
+                    val name = bean.displayName()
+                        .filter { it >= ' ' && it.code != 0x7f }
+                        .take(MAX_PROFILE_NAME_LENGTH)
+                        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
+                    DesktopImportedSingboxProfile(name, profile)
+                }
+                .distinctBy { it.profile.sourceJson }
+                .toList()
+        } catch (failure: DesktopSingboxShareImportException) {
+            throw failure
+        } catch (_: Exception) {
+            throw DesktopSingboxShareImportException(
+                ERROR_UNSUPPORTED,
+                "Не удалось преобразовать сервер в desktop-профиль sing-box.",
+            )
+        }
+        if (profiles.isEmpty()) {
+            throw DesktopSingboxShareImportException(
+                ERROR_UNSUPPORTED,
+                "Не найдены серверы, поддерживаемые desktop-версией sing-box.",
+            )
+        }
+        return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
+    }
+
+    private const val MAX_INPUT_BYTES = 256 * 1024
+    private const val MAX_PROFILES = 50
+    private const val MAX_PROFILE_NAME_LENGTH = 256
+    private const val DESKTOP_SOCKS_PORT = 10_818
+
+    private const val ERROR_EMPTY = "empty"
+    private const val ERROR_TOO_LARGE = "too_large"
+    private const val ERROR_INVALID = "invalid"
+    private const val ERROR_UNSUPPORTED = "unsupported"
+    private const val ERROR_TOO_MANY = "too_many"
+    private const val ERROR_INSECURE_TLS = "insecure_tls"
+}

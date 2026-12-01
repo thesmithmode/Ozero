@@ -1,19 +1,22 @@
 package ru.ozero.desktop.settings
 
+import java.io.File
+import javax.swing.JFileChooser
+import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,11 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Composable
 internal fun SingboxProfileSettingsScreen(
@@ -63,6 +66,7 @@ internal fun SingboxProfileSettingsScreen(
     sortSubscriptionProfilesByName: Boolean = false,
     onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    onSelectImportedProfile: (SingboxDesktopProfile) -> Unit = {},
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
@@ -96,6 +100,11 @@ internal fun SingboxProfileSettingsScreen(
         ) {
             Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
         }
+
+        DesktopSingboxShareLinkImportSection(
+            enabled = canImport,
+            onSelectProfile = onSelectImportedProfile,
+        )
 
         importError?.let { ProfileMessageCard(it) }
         preferencesError?.let { ProfileMessageCard(it) }
@@ -138,6 +147,85 @@ internal fun SingboxProfileSettingsScreen(
             onToggleAutoUpdate = onToggleAutoUpdate,
             onSelectProfile = onSelectSubscriptionProfile,
         )
+    }
+}
+
+@Composable
+private fun DesktopSingboxShareLinkImportSection(
+    enabled: Boolean,
+    onSelectProfile: (SingboxDesktopProfile) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    var profiles by remember { mutableStateOf(emptyList<DesktopImportedSingboxProfile>()) }
+    var skippedUnsupportedCount by remember { mutableStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Или вставьте ссылки серверов", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Поддерживаются ссылки VLESS, VMess, Trojan и Shadowsocks. " +
+                "Можно вставить несколько строк.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it.take(MAX_SHARE_IMPORT_CHARACTERS) },
+            enabled = enabled,
+            label = { Text("Ссылки серверов") },
+            minLines = 3,
+            maxLines = 8,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                try {
+                    val result = DesktopSingboxShareLinkImporter.parse(text)
+                    profiles = result.profiles
+                    skippedUnsupportedCount = result.skippedUnsupportedCount
+                    text = ""
+                    error = null
+                } catch (failure: DesktopSingboxShareImportException) {
+                    profiles = emptyList()
+                    skippedUnsupportedCount = 0
+                    error = failure.message
+                }
+            },
+            enabled = enabled && text.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("Разобрать ссылки")
+        }
+        error?.let { ProfileMessageCard(it) }
+        if (skippedUnsupportedCount > 0) {
+            ProfileMessageCard(
+                "Пропущено серверов, не поддерживаемых desktop-версией sing-box: $skippedUnsupportedCount.",
+            )
+        }
+        profiles.forEach { imported ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(imported.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        imported.profile.upstreamHosts.joinToString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        onSelectProfile(imported.profile)
+                        profiles = emptyList()
+                    },
+                    enabled = enabled,
+                ) {
+                    Text("Выбрать")
+                }
+            }
+        }
     }
 }
 
@@ -455,6 +543,9 @@ private fun SingboxProfileSummary(
     subscriptionProfile: Boolean,
     onSaveSelection: () -> Unit,
 ) {
+    var confirmExport by remember { mutableStateOf(false) }
+    var exportError by remember { mutableStateOf(false) }
+    var exportComplete by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -511,7 +602,61 @@ private fun SingboxProfileSummary(
             ) {
                 Text(if (selectionSaved) "Выбор сохранён" else "Сохранить выбранный профиль")
             }
+            OutlinedButton(
+                onClick = {
+                    confirmExport = true
+                    exportError = false
+                    exportComplete = false
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Экспортировать JSON-профиль")
+            }
+            if (exportError) {
+                ProfileMessageCard("Не удалось экспортировать профиль. Выберите доступное место и повторите попытку.")
+            }
+            if (exportComplete) ProfileMessageCard("JSON-профиль экспортирован.")
         }
+    }
+    if (confirmExport) {
+        AlertDialog(
+            onDismissRequest = { confirmExport = false },
+            title = { Text("Экспортировать профиль sing-box?") },
+            text = {
+                Text("JSON-файл содержит адреса серверов и данные аутентификации. Храните его в безопасном месте.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmExport = false
+                        val chooser = JFileChooser().apply {
+                            dialogTitle = "Экспорт профиля sing-box"
+                            fileFilter = FileNameExtensionFilter("Профиль sing-box (*.json)", "json")
+                            selectedFile = File("sing-box-profile.json")
+                        }
+                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                            val selected = chooser.selectedFile.toPath()
+                            val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
+                                selected
+                            } else {
+                                selected.resolveSibling(selected.fileName.toString() + ".json")
+                            }
+                            val result = runCatching {
+                                DesktopSingboxProfileExport().write(destination, profile.sourceJson)
+                            }
+                            exportError = result.isFailure
+                            exportComplete = result.isSuccess
+                        }
+                    },
+                ) {
+                    Text("Выбрать файл")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmExport = false }) { Text("Отмена") }
+            },
+        )
     }
 }
 
@@ -533,3 +678,4 @@ private fun ProfileMessageCard(message: String) {
 }
 
 private const val MAX_VISIBLE_UPSTREAM_HOSTS = 5
+private const val MAX_SHARE_IMPORT_CHARACTERS = 256 * 1024
