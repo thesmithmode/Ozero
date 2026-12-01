@@ -117,13 +117,45 @@ class DesktopRoutingPolicyTest {
             policy = policy,
             activeEngine = DesktopRoutingEngineOutbound("active-outbound"),
             engineOutbounds = mapOf("WARP" to DesktopRoutingEngineOutbound("warp-bridge", isBridge = true)),
+            resolveServerTag = "real-upstream-dns",
         )
 
         assertEquals(4, compiled.length())
         assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("real-upstream-dns", compiled.getJSONObject(0).getString("server"))
         assertEquals("warp-bridge", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
         assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
         assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
+    }
+
+    @Test
+    fun `bridge compilation requires a valid upstream resolver tag`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.ENGINE,
+            rules = emptyList(),
+        )
+        val bridge = DesktopRoutingEngineOutbound("warp-bridge", isBridge = true)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(policy, bridge)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(policy, bridge, resolveServerTag = "invalid tag")
+        }
+    }
+
+    @Test
+    fun `bridge default route excludes local interface destinations`() {
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            activeEngine = DesktopRoutingEngineOutbound("bridge-out", isBridge = true),
+            resolveServerTag = "real-upstream-dns",
+        )
+
+        assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("bridge-out", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
     }
 
     @Test
