@@ -412,6 +412,64 @@ jobs:
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Install Debian package and verify its launcher opens
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'status=$?; printf "::error title=Linux DEB install smoke::command failed at line %s (exit %s): %s\n" "$LINENO" "$status" "$BASH_COMMAND"; exit "$status"' ERR
+          shopt -s nullglob
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          package="$PWD/${packages[0]}"
+          install_log="$RUNNER_TEMP/ozero-deb-install.log"
+          if sudo apt-get install -y xvfb xauth xdotool "$package" >"$install_log" 2>&1; then
+            cat "$install_log"
+          else
+            install_status=$?
+            cat "$install_log"
+            diagnostic="$(tail -n 60 "$install_log" | tr '\n' ' ')"
+            diagnostic="${diagnostic//%/%25}"
+            diagnostic="${diagnostic//$'\r'/%0D}"
+            printf '::error title=Linux DEB install smoke::apt-get failed (exit %s): %s\n' "$install_status" "$diagnostic"
+            exit "$install_status"
+          fi
+          package_name="$(dpkg-deb --field "$package" Package)"
+          for script in postinst prerm; do
+            maintainer_script="/var/lib/dpkg/info/${package_name}.${script}"
+            test -f "$maintainer_script"
+            grep -Fqx 'XDG_DATA_DIRS="/usr/share"' "$maintainer_script"
+            if grep -Fq 'XDG_DATA_DIRS="${' "$maintainer_script"; then
+              echo "::error::${script} preserves caller-controlled XDG_DATA_DIRS"
+              exit 1
+            fi
+          done
+          menu_directory="$(
+            dpkg-query -L "$package_name" |
+              awk '$0 == "/usr/share/desktop-directories" {print; exit}'
+          )"
+          test "$menu_directory" = /usr/share/desktop-directories
+          test -d "$menu_directory"
+          sudo test -w "$menu_directory"
+          applications_directory="$(dpkg-query -L "$package_name" | awk '$0 == "/usr/share/applications" {print; exit}')"
+          test "$applications_directory" = /usr/share/applications
+          test -d "$applications_directory"
+          sudo test -w "$applications_directory"
+          launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
+          test -x "$launcher"
+          timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
+            "$1" &
+            app_pid=$!
+            trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
+            while kill -0 "$app_pid" 2>/dev/null; do
+              if xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "::error::Ozero exited before opening its main window"
+            exit 1
+          ' bash "$launcher"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
