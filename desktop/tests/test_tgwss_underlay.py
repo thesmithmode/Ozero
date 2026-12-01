@@ -13,11 +13,16 @@ from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+SMOKE_PATH = Path(__file__).resolve().parent / "smoke_tgwss_warp_routes.py"
 DESTINATION_PATH = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop" / "engines" / "tgwss" / "TelegramDestination.kt"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_tgwss", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
+smoke_loader = importlib.machinery.SourceFileLoader("smoke_tgwss_warp_routes_test", str(SMOKE_PATH))
+smoke_spec = importlib.util.spec_from_loader(smoke_loader.name, smoke_loader)
+smoke = importlib.util.module_from_spec(smoke_spec)
+smoke_loader.exec_module(smoke)
 
 
 class RequestSocket:
@@ -91,6 +96,21 @@ class TgwssUnderlayTest(unittest.TestCase):
         self.assertIn("stdout_bytes=4105", message)
         self.assertNotIn("not-json", message)
         self.assertLess(len(message), 256)
+
+    def test_route_smoke_diagnostic_captures_original_ip_result_without_rerun(self):
+        command = ["-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
+        completed = subprocess.CompletedProcess(command, 0, b"[", b"ip route diagnostic")
+        with mock.patch.object(
+            smoke.helper.subprocess, "run", return_value=completed
+        ) as run_ip:
+            with self.assertRaisesRegex(RuntimeError, r"exit=0; stdout_bytes=1") as raised:
+                smoke.diagnostic_query_ip_json(command[1:], allow_missing=True)
+
+        run_ip.assert_called_once()
+        self.assertEqual(run_ip.call_args.args[0], [smoke.IP_PATH, *command])
+        self.assertIn("stdout_prefix=b'['", str(raised.exception))
+        self.assertIn("stderr_prefix=b'ip route diagnostic'", str(raised.exception))
+        self.assertIn("stderr_bytes=19", str(raised.exception))
 
     def test_tgwss_preflight_rejects_an_occupied_route_table(self):
         with (
