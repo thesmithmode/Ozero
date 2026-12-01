@@ -265,6 +265,11 @@ def conan_recipe_source_pin(conandata: Path, version: str) -> tuple[str, str]:
     return field("url"), field("sha256")
 
 
+def conan_source_cache_core_conf_args(cache_root: Path) -> list[str]:
+    absolute_cache_root = cache_root.resolve()
+    return ["--core-conf", f"core.sources:download_cache={absolute_cache_root}"]
+
+
 def replace_once(path: Path, old: str, new: str) -> None:
     source = path.read_text(encoding="utf-8")
     count = source.count(old)
@@ -772,8 +777,7 @@ def build(target: str, output: Path) -> None:
                 "-c",
                 "tools.cmake.cmaketoolchain:generator="
                 + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),
-                "-c",
-                "core.sources:download_cache=" + str(conan_source_cache),
+                *conan_source_cache_core_conf_args(conan_source_cache),
             ],
             env=env,
         )

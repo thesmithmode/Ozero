@@ -132,6 +132,18 @@ class FptnSourceCacheTest(unittest.TestCase):
 
         run.assert_not_called()
 
+    def test_source_cache_path_uses_conan_global_core_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache_root = Path(temporary) / "conan source cache"
+            arguments = stage.conan_source_cache_core_conf_args(cache_root)
+
+            self.assertEqual(arguments[0], "--core-conf")
+            self.assertEqual(
+                arguments[1],
+                f"core.sources:download_cache={cache_root.resolve()}",
+            )
+            self.assertTrue(Path(arguments[1].split("=", 1)[1]).is_absolute())
+
     def test_downloads_and_caches_only_the_pinned_archive(self):
         archive = b"verified Conan source archive"
         digest = hashlib.sha256(archive).hexdigest()
