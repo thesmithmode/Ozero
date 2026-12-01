@@ -168,7 +168,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         )
         try:
             invalid_worker.start()
-            invalid_client.sendall(b"\x05\x01\x00")
+            invalid_client.sendall(b"\x05\x01\x02")
             self.assertEqual(invalid_client.recv(2), b"\x05\x02")
             invalid_client.sendall(b"\x01\x01x\x01x")
             self.assertEqual(invalid_client.recv(2), b"\x01\x01")
@@ -176,6 +176,20 @@ class TgwssUnderlayTest(unittest.TestCase):
             self.assertFalse(invalid_worker.is_alive())
         finally:
             invalid_client.close()
+
+        unsupported_client, unsupported_peer = socket.socketpair()
+        unsupported_worker = threading.Thread(
+            target=helper.relay_tgwss_socks_connection,
+            args=(unsupported_peer, token, 438, closing, set()),
+        )
+        try:
+            unsupported_worker.start()
+            unsupported_client.sendall(b"\x05\x01\x00")
+            self.assertEqual(unsupported_client.recv(2), b"\x05\xff")
+            unsupported_worker.join(timeout=2)
+            self.assertFalse(unsupported_worker.is_alive())
+        finally:
+            unsupported_client.close()
 
     def test_cleanup_closes_listener_and_every_active_socket(self):
         listener, peer = socket.socketpair()
