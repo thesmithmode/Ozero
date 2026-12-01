@@ -3527,11 +3527,12 @@ private fun SettingsDestinationPage(
                 "но выбор не запускает VPN."
         SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
         SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
-            "URnetwork подключается через встроенный desktop host runtime на Windows/Linux x64. " +
-                "При первом подключении подтвердите условия сервиса; дополнительные параметры туннеля " +
-                "настраиваются приложением автоматически."
+            "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +
+                "трафика через удалённую инфраструктуру ещё не проверена. Доступность зависит от условий " +
+                "сервиса и учётной записи; перед первым запуском подтвердите условия."
         } else {
-            "URnetwork подключается только на Windows/Linux x64. На этой системе desktop runtime не поддерживается."
+            "Встроенный URnetwork desktop host runtime поддерживает только Windows/Linux x64; " +
+                "на этой системе он недоступен."
         }
         else ->
             "Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия " +
