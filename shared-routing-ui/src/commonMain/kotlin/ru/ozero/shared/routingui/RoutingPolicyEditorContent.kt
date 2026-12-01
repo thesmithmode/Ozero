@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlin.random.Random
 
 data class RoutingPolicyEditorLabels(
     val title: String = "Routing rules",
@@ -167,22 +166,18 @@ fun RoutingPolicyEditorContent(
                         labels = labels,
                         editable = editable,
                         onChange = { updated ->
-                            onPolicyChange(policy.copy(rules = policy.rules.map { if (it.id == rule.id) updated else it }))
+                            onPolicyChange(RoutingPolicyEditorEvents.updateRule(policy, updated))
                         },
                         onRemove = {
-                            onPolicyChange(policy.copy(rules = policy.rules.filterNot { it.id == rule.id }))
+                            onPolicyChange(RoutingPolicyEditorEvents.removeRule(policy, rule.id))
                         },
                     )
                 }
             }
         }
         Button(
-            onClick = {
-                val nextPriority = (policy.rules.maxOfOrNull { it.priority } ?: 0) + 1
-                val nextRule = RoutingPolicyRuleModel(id = "rule-${Random.nextLong()}", priority = nextPriority)
-                onPolicyChange(policy.copy(rules = policy.rules + nextRule))
-            },
-            enabled = editable,
+            onClick = { onPolicyChange(RoutingPolicyEditorEvents.addRule(policy, "rule-${kotlin.random.Random.nextLong()}")) },
+            enabled = editable && policy.rules.size < RoutingPolicyModelLimits.MAX_RULES,
             modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag(RoutingPolicyEditorTags.ADD_RULE),
         ) {
@@ -219,7 +214,7 @@ private fun RoutingRuleCard(
                     value = priorityText,
                     onValueChange = { value ->
                         priorityText = value
-                        value.toIntOrNull()?.let { onChange(rule.copy(priority = it)) }
+                        RoutingPolicyEditorEvents.parsePriority(value)?.let { onChange(rule.copy(priority = it)) }
                     },
                     label = { Text(labels.priority) },
                     enabled = editable,
@@ -229,19 +224,29 @@ private fun RoutingRuleCard(
                 TextButton(onClick = onRemove, enabled = editable) { Text(labels.removeRule) }
             }
             SelectorField(labels.processNames, rule.processNames, editable) {
-                onChange(rule.copy(processNames = it))
+                rule.copy(processNames = it).takeIf(RoutingPolicyRuleModel::hasSelectors)?.let(onChange)
             }
             SelectorField(labels.processPaths, rule.processPaths, editable) {
-                onChange(rule.copy(processPaths = it))
+                rule.copy(processPaths = it).takeIf(RoutingPolicyRuleModel::hasSelectors)?.let(onChange)
             }
-            SelectorField(labels.domains, rule.domains, editable) {
-                onChange(rule.copy(domains = it))
+            SelectorField(
+                labels.domains,
+                rule.domains,
+                editable,
+                normalizeValue = { RoutingPolicyEditorEvents.normalizeDomainSelector(it) },
+            ) {
+                rule.copy(domains = it).takeIf(RoutingPolicyRuleModel::hasSelectors)?.let(onChange)
             }
-            SelectorField(labels.domainSuffixes, rule.domainSuffixes, editable) {
-                onChange(rule.copy(domainSuffixes = it))
+            SelectorField(
+                labels.domainSuffixes,
+                rule.domainSuffixes,
+                editable,
+                normalizeValue = { RoutingPolicyEditorEvents.normalizeDomainSelector(it, suffix = true) },
+            ) {
+                rule.copy(domainSuffixes = it).takeIf(RoutingPolicyRuleModel::hasSelectors)?.let(onChange)
             }
             SelectorField(labels.ipCidrs, rule.ipCidrs, editable) {
-                onChange(rule.copy(ipCidrs = it))
+                rule.copy(ipCidrs = it).takeIf(RoutingPolicyRuleModel::hasSelectors)?.let(onChange)
             }
             RoutingPolicyActionEditor(
                 target = rule.action,
@@ -259,11 +264,17 @@ private fun SelectorField(
     label: String,
     values: List<String>,
     editable: Boolean,
+    normalizeValue: (String) -> String = { it },
     onValuesChange: (List<String>) -> Unit,
 ) {
+    var draft by remember(values) { mutableStateOf(values.joinToString("\n")) }
     OutlinedTextField(
-        value = values.joinToString("\n"),
-        onValueChange = { text -> onValuesChange(text.split('\n').map { it.trim() }) },
+        value = draft,
+        onValueChange = { text ->
+            draft = text
+            val cleaned = RoutingPolicyEditorEvents.normalizeSelectorLines(text, normalizeValue)
+            if (RoutingPolicyEditorEvents.isValidSelectorValues(cleaned)) onValuesChange(cleaned)
+        },
         label = { Text(label) },
         minLines = 2,
         enabled = editable,

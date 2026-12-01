@@ -382,6 +382,8 @@ jobs:
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
+      - name: Test shared routing editor model and events
+        run: ./gradlew :shared-routing-ui:jvmTest
       - name: Run desktop unit tests and build Debian package
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
