@@ -400,6 +400,15 @@ jobs:
           done
       - name: Run Linux network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify Telegram WSS underlay against the live service
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_uid="$(id -u)"
+          sudo install -d -o root -g root -m 0755 /usr/libexec/ozero
+          sudo install -o root -g root -m 0755 desktop/linux/ozero-net-helper /usr/libexec/ozero/ozero-net-helper
+          sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid"
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
