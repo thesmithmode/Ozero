@@ -23,7 +23,7 @@ class WarpEgressModeTest(unittest.TestCase):
             "tunnelRoutes": [],
             "bypassRoutes": ["198.51.100.8/32"],
             "egressOnly": True,
-        })
+        }, allow_egress_only=True)
 
         self.assertEqual(helper.planned_route_operations(plan), [])
 
@@ -41,6 +41,22 @@ class WarpEgressModeTest(unittest.TestCase):
         }
 
         with self.assertRaisesRegex(helper.HelperError, "cannot own tunnel routes"):
+            helper.validate_routes_request(request, allow_egress_only=True)
+
+    def test_generic_route_lease_rejects_egress_only_mode(self):
+        request = {
+            "version": 1,
+            "mode": "routes",
+            "interfaceName": "ozero123456789",
+            "addresses": [],
+            "mtu": 1280,
+            "fwmark": helper.FWMARK,
+            "tunnelRoutes": [],
+            "bypassRoutes": ["198.51.100.8/32"],
+            "egressOnly": True,
+        }
+
+        with self.assertRaisesRegex(helper.HelperError, "schema is invalid"):
             helper.validate_routes_request(request)
 
 if __name__ == "__main__":
