@@ -423,6 +423,15 @@ jobs:
           package="$PWD/${packages[0]}"
           sudo apt-get install -y xvfb xauth xdotool "$package"
           package_name="$(dpkg-deb --field "$package" Package)"
+          for script in postinst prerm; do
+            maintainer_script="/var/lib/dpkg/info/${package_name}.${script}"
+            test -f "$maintainer_script"
+            grep -Fqx 'XDG_DATA_DIRS="/usr/share"' "$maintainer_script"
+            if grep -Fq 'XDG_DATA_DIRS="${' "$maintainer_script"; then
+              echo "::error::${script} preserves caller-controlled XDG_DATA_DIRS"
+              exit 1
+            fi
+          done
           menu_directory="$(
             dpkg-query -L "$package_name" |
               awk '$0 == "/usr/share/desktop-directories" {print; exit}'
