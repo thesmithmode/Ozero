@@ -6,6 +6,8 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.net.Socket
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayRelay
+import javax.net.SocketFactory
 
 /**
  * Desktop TGWSS proxy adapter.
@@ -32,17 +34,30 @@ class TelegramWssDesktopEngine(
             "TGWSS listen port must differ from the WARP SOCKS port"
         }
 
-        val underlayRelay = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            LinuxTelegramUnderlayRelay().start()
-        } else {
-            null
+        val underlayRelay: AutoCloseable?
+        val directSocketFactory: SocketFactory?
+        when {
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> {
+                val session = LinuxTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
+                val session = WindowsTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            else -> {
+                underlayRelay = null
+                directSocketFactory = null
+            }
         }
         val proxy = try {
             TelegramWssProxy(
                 warpPort = warpPort,
                 dns = dns,
                 protectSocket = directSocketGuard,
-                directSocketFactory = underlayRelay?.socketFactory(),
+                directSocketFactory = directSocketFactory,
             )
         } catch (failure: Throwable) {
             runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)

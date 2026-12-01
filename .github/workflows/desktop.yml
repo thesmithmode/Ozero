@@ -174,6 +174,9 @@ jobs:
           - component: warp
             toolchain: go-1.25.14-windows-2022
             timeout: 40
+          - component: tgwss-underlay
+            toolchain: go-1.25.14-windows-2022
+            timeout: 20
           - component: masque
             toolchain: checksum-locked-windows-2022
             timeout: 20
@@ -202,9 +205,12 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp'
+        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay'
         with:
           go-version: '1.25.14'
+      - name: Verify Windows TGWSS helper endpoint and socket setup contracts
+        if: matrix.component == 'tgwss-underlay'
+        run: python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
       - name: Install NASM for BoringSSL
         if: matrix.component == 'fptn'
         shell: pwsh
@@ -281,6 +287,10 @@ jobs:
       - name: Stage HEV Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target windows-x86_64
+      - name: Build Windows TGWSS underlay helper
+        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'tgwss-underlay'
+        shell: pwsh
+        run: .\desktop\scripts\native\tgwss-underlay\build-windows.ps1
       - name: Build AmneziaWG Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'warp'
         shell: pwsh
@@ -450,6 +460,11 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
+        timeout-minutes: 8
+        env:
+          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
+        run: .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
         run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
