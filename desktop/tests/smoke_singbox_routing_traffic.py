@@ -302,6 +302,7 @@ def fake_ip(domain, query_type=1):
     )
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
         connection.settimeout(8)
+        connection.bind((TUN_IPV4_ADDRESS, 0))
         connection.sendto(query, (DNS_TARGET, 53))
         try:
             response, _ = connection.recvfrom(4096)
@@ -377,11 +378,15 @@ def assert_marker(response, marker_name, selector=None):
         raise RuntimeError(f"Expected {marker_name} routing marker{context}, received {response[-256:]!r}")
 
 
-def print_recent_singbox_log(log_file, limit=8000):
+def recent_singbox_log(log_file, limit=8000):
     log_file.seek(0, os.SEEK_END)
     size = log_file.tell()
     log_file.seek(max(0, size - limit))
-    output = log_file.read(limit).decode("utf-8", errors="replace")
+    return log_file.read(limit).decode("utf-8", errors="replace")
+
+
+def print_recent_singbox_log(log_file, limit=8000):
+    output = recent_singbox_log(log_file, limit)
     print("Recent sing-box debug log (bounded):")
     print(output or "<empty>")
 
@@ -535,9 +540,15 @@ def main():
                 interface_ready(process, log_file)
                 install_route(owned_routes, owned_addresses)
 
-                # Each same-domain request must match its sole process selector before the domain rule.
-                assert_marker(request_with_curl(curl, DESTINATION_PORT), "process", "process_name")
-                assert_marker(request_with_curl(path_curl, DESTINATION_PORT), "process", "process_path")
+                process_name_response = request_with_curl(curl, DESTINATION_PORT)
+                process_path_response = request_with_curl(path_curl, DESTINATION_PORT)
+                process_failures = []
+                if not process_name_response.endswith(MARKERS["process"]):
+                    process_failures.append(f"process_name received {process_name_response[-256:]!r}")
+                if not process_path_response.endswith(MARKERS["process"]):
+                    process_failures.append(f"process_path received {process_path_response[-256:]!r}")
+                if process_failures:
+                    raise RuntimeError("Expected process routing marker; " + "; ".join(process_failures))
                 assert_dns_target_uses_smoke_tun()
                 try:
                     fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)
@@ -547,7 +558,8 @@ def main():
                 assert_blocked(process)
             except Exception as failure:
                 print_recent_singbox_log(log_file)
-                detail = f"{type(failure).__name__}: {failure}"[:512]
+                log_tail = recent_singbox_log(log_file, 2048).replace("\r", " ").replace("\n", " | ")
+                detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
                 detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                 print(f"::error title=Sing-box routing smoke::{detail}")
                 raise
