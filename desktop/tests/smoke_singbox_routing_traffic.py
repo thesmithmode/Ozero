@@ -22,6 +22,8 @@ DESTINATION_PORT = 18443
 DOMAIN = "priority.test"
 FAKEIP_RANGE = "198.18.0.0/15"
 DNS_TARGET = "198.18.0.53"
+TUN_IPV4_ADDRESS = "172.19.0.1"
+TUN_IPV4_PREFIX_LENGTH = 30
 MARKERS = {
     "process": b"route-marker-process",
     "domain": b"route-marker-domain",
@@ -113,8 +115,41 @@ def interface_ready(process, log_file):
     raise RuntimeError("sing-box did not create its TUN interface")
 
 
-def install_route(owned_routes):
+def ensure_windows_tun_address(owned_addresses):
+    if os.name != "nt":
+        return
+    result = powershell(
+        "$ErrorActionPreference = 'Stop'; "
+        f"$address = '{TUN_IPV4_ADDRESS}'; "
+        f"$prefixLength = {TUN_IPV4_PREFIX_LENGTH}; "
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+        "$matches = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.IPAddress -eq $address }); "
+        "if ($matches.Count -gt 0) { "
+        "$owned = @($matches | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex -and $_.PrefixLength -eq $prefixLength }); "
+        "if ($matches.Count -ne 1 -or $owned.Count -ne 1) { "
+        "throw 'Expected smoke IPv4 address is already assigned to a different interface or prefix' "
+        "}; Write-Output ('TUN_ADDRESS|existing|{0}' -f $adapter.ifIndex); exit 0 }; "
+        "$created = New-NetIPAddress -IPAddress $address -PrefixLength $prefixLength "
+        "-InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop; "
+        "if ($created.InterfaceIndex -ne $adapter.ifIndex -or $created.PrefixLength -ne $prefixLength) { "
+        "throw 'Windows assigned the smoke IPv4 address to an unexpected interface or prefix' "
+        "}; Write-Output ('TUN_ADDRESS|created|{0}' -f $adapter.ifIndex)"
+    )
+    result_lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("TUN_ADDRESS|")]
+    if len(result_lines) != 1:
+        raise RuntimeError("Windows did not confirm the smoke IPv4 address on its exact TUN adapter")
+    fields = result_lines[0].split("|")
+    interface_index = int(fields[2]) if len(fields) == 3 and fields[2].isdigit() else 0
+    if interface_index <= 0 or fields[1] not in {"created", "existing"}:
+        raise RuntimeError("Windows returned invalid smoke IPv4 address ownership metadata")
+    if fields[1] == "created":
+        owned_addresses.append((TUN_IPV4_ADDRESS, TUN_IPV4_PREFIX_LENGTH, interface_index))
+
+
+def install_route(owned_routes, owned_addresses):
     if os.name == "nt":
+        ensure_windows_tun_address(owned_addresses)
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             powershell(
@@ -127,6 +162,27 @@ def install_route(owned_routes):
         for prefix in (f"{DESTINATION}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             run(["ip", "route", "add", prefix, "dev", INTERFACE])
+
+
+def remove_owned_windows_addresses(owned_addresses):
+    for address, prefix_length, interface_index in reversed(owned_addresses):
+        powershell(
+            "$ErrorActionPreference = 'Stop'; "
+            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
+            f"$interfaceIndex = {interface_index}; $address = '{address}'; $prefixLength = {prefix_length}; "
+            "if (-not $adapter) { "
+            "$remaining = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.InterfaceIndex -eq $interfaceIndex -and $_.IPAddress -eq $address }); "
+            "if ($remaining.Count -gt 0) { throw 'Smoke IPv4 address remains after its owning adapter disappeared' }; exit 0 }; "
+            "if ($adapter.ifIndex -ne $interfaceIndex) { throw 'Smoke TUN adapter identity changed before address cleanup' }; "
+            "$owned = @(Get-NetIPAddress -InterfaceIndex $interfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.IPAddress -eq $address -and $_.PrefixLength -eq $prefixLength }); "
+            "$owned | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop; "
+            "$remaining = @(Get-NetIPAddress -InterfaceIndex $interfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.IPAddress -eq $address }); "
+            "if ($remaining.Count -gt 0) { throw 'Owned smoke IPv4 address could not be removed' }; exit 0"
+        )
+    owned_addresses.clear()
 
 
 def assert_route_unused():
@@ -462,6 +518,7 @@ def main():
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
+            owned_addresses = []
             interface_may_exist = False
             try:
                 assert_interface_unused()
@@ -476,7 +533,7 @@ def main():
                     cwd=os.path.dirname(singbox) if os.name == "nt" else None,
                 )
                 interface_ready(process, log_file)
-                install_route(owned_routes)
+                install_route(owned_routes, owned_addresses)
 
                 # Each same-domain request must match its sole process selector before the domain rule.
                 assert_marker(request_with_curl(curl, DESTINATION_PORT), "process", "process_name")
@@ -500,9 +557,13 @@ def main():
                             remove_route(owned_routes)
                     finally:
                         try:
-                            if interface_may_exist:
-                                remove_interface()
-                            assert_interface_unused()
+                            try:
+                                if owned_addresses:
+                                    remove_owned_windows_addresses(owned_addresses)
+                            finally:
+                                if interface_may_exist:
+                                    remove_interface()
+                                assert_interface_unused()
                         finally:
                             try:
                                 assert_route_unused()
