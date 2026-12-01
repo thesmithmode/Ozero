@@ -15,7 +15,7 @@ data class HevSocksTunnelConfig(
     val interfaceName: String = "ozero",
     val mtu: Int = 1500,
     val ipv4Address: String = "198.18.0.1",
-    val ipv6Address: String? = null,
+    val ipv6Address: String? = "fc00::1",
     val udpMode: HevSocksUdpMode = HevSocksUdpMode.UDP,
     val wintunRingCapacityBytes: Long = 4_194_304,
     val startupGraceMillis: Long = 250,
