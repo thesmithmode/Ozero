@@ -1270,7 +1270,11 @@ def run_ip(arguments, allow_missing=False):
     ):
         return b"[]"
     detail = result.stderr.decode("utf-8", "replace")
-    if allow_missing and any(marker in detail for marker in MISSING_NETWORK_ERRORS):
+    if (
+        allow_missing
+        and not is_json_route_table_query(arguments)
+        and any(marker in detail for marker in MISSING_NETWORK_ERRORS)
+    ):
         return result.stdout
     raise HelperError("A network operation failed")
 
