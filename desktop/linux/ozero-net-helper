@@ -99,8 +99,11 @@ MISSING_NETWORK_ERRORS = (
     "No such process",
     "No such file or directory",
     "No such device",
-    "FIB table does not exist",
 )
+MISSING_JSON_ROUTE_TABLE_STDERR = {
+    "-4": b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+    "-6": b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
+}
 SAFE_ENVIRONMENT = {
     "LANG": "C",
     "LC_ALL": "C",
@@ -1228,7 +1231,17 @@ def parse_numeric_endpoint(value):
     return address, port
 
 
-def run_ip(arguments, allow_missing=False):
+def is_json_route_table_query(arguments):
+    return (
+        len(arguments) == 6
+        and arguments[0] == "-j"
+        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
+        and arguments[2:5] == ["route", "show", "table"]
+        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    )
+
+
+def run_ip(arguments, allow_missing=False, allow_missing_fib_table=False):
     try:
         result = subprocess.run(
             [IP_PATH, *arguments],
@@ -1247,6 +1260,14 @@ def run_ip(arguments, allow_missing=False):
         raise HelperError("A network operation returned excessive output")
     if result.returncode == 0:
         return result.stdout
+    if (
+        allow_missing_fib_table
+        and is_json_route_table_query(arguments)
+        and result.returncode == 2
+        and result.stdout == b"["
+        and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
+    ):
+        return b"[]"
     detail = result.stderr.decode("utf-8", "replace")
     if allow_missing and any(marker in detail for marker in MISSING_NETWORK_ERRORS):
         return result.stdout
@@ -1254,9 +1275,12 @@ def run_ip(arguments, allow_missing=False):
 
 
 def query_ip_json(arguments, allow_missing=False):
-    output = run_ip(["-j", *arguments], allow_missing=allow_missing)
-    if allow_missing and not output.strip():
-        return []
+    json_arguments = ["-j", *arguments]
+    output = run_ip(
+        json_arguments,
+        allow_missing=False,
+        allow_missing_fib_table=allow_missing and is_json_route_table_query(json_arguments),
+    )
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):

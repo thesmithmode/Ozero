@@ -66,7 +66,7 @@ class TgwssUnderlayTest(unittest.TestCase):
         missing_table = subprocess.CompletedProcess(
             [helper.IP_PATH, "-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
             2,
-            b"",
+            b"[",
             b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
         )
         rules = subprocess.CompletedProcess(
@@ -91,11 +91,40 @@ class TgwssUnderlayTest(unittest.TestCase):
             ) as raised:
                 helper.query_ip_json(command, allow_missing=True)
 
-        run_ip.assert_called_once_with(["-j", *command], allow_missing=True)
+        run_ip.assert_called_once_with(
+            ["-j", *command], allow_missing=False, allow_missing_fib_table=True
+        )
         message = str(raised.exception)
         self.assertIn("stdout_bytes=4105", message)
         self.assertNotIn("not-json", message)
         self.assertLess(len(message), 256)
+
+    def test_other_missing_network_errors_do_not_become_empty_route_tables(self):
+        command = ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
+        missing_device = subprocess.CompletedProcess(
+            [helper.IP_PATH, "-j", *command],
+            2,
+            b"",
+            b"Error: Cannot find device \"ozero-warp0\".\n",
+        )
+        with mock.patch.object(helper.subprocess, "run", return_value=missing_device):
+            with self.assertRaisesRegex(helper.HelperError, "A network operation failed"):
+                helper.query_ip_json(command, allow_missing=True)
+
+    def test_json_route_table_missing_response_must_match_exactly(self):
+        command = ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
+        exact_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
+        for result in (
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 1, b"[", exact_stderr),
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[\n", exact_stderr),
+            subprocess.CompletedProcess(
+                [helper.IP_PATH, "-j", *command], 2, b"[", exact_stderr + b"\n"
+            ),
+        ):
+            with self.subTest(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr):
+                with mock.patch.object(helper.subprocess, "run", return_value=result):
+                    with self.assertRaisesRegex(helper.HelperError, "A network operation failed"):
+                        helper.query_ip_json(command, allow_missing=True)
 
     def test_route_smoke_diagnostic_captures_original_ip_result_without_rerun(self):
         command = ["-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
