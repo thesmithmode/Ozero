@@ -550,7 +550,18 @@ jobs:
         timeout-minutes: 8
         env:
           OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
-        run: .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
+          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest -Pkotlin.compiler.execution.strategy=in-process 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
+            exit $gradleExit
+          }
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
         run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
