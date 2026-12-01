@@ -83,7 +83,6 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
                 {"action": "sniff", "sniffer": ["http", "quic"]},
                 {"action": "resolve", "server": "hosts"},
                 {
-                    "preferred_by": ["bridge"],
                     "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
                     "action": "route",
                     "outbound": "bridge",
