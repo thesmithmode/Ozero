@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.fptn
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -17,6 +18,7 @@ class DesktopFptnEgressTargetTest {
         assertEquals(listOf("10.7.0.2/32", "fd00::2/128"), target.addresses)
         assertEquals(1420, target.mtu)
         assertEquals(listOf("203.0.113.2", "2001:db8::8"), target.upstreamHosts)
+        assertEquals(HELPER_LEASE_ID, target.parentHelperLeaseId)
         assertTrue(target.readiness.isDone)
         assertTrue(target.isReady())
     }
@@ -24,7 +26,9 @@ class DesktopFptnEgressTargetTest {
     @Test
     fun `target stops being ready after runner exit or interface loss`() {
         val exit = CompletableFuture<Int>()
-        val target = DesktopFptnEgressTarget.create(plan(), { true }, exit) { true }
+        val target = DesktopFptnEgressTarget.create(
+            plan(), { true }, exit, { true }, HELPER_LEASE_ID, isWindows = false,
+        )
         exit.complete(0)
         assertFalse(target.isReady())
 
@@ -33,7 +37,10 @@ class DesktopFptnEgressTargetTest {
             plan(),
             { true },
             CompletableFuture(),
-        ) { interfaceAvailable }
+            { interfaceAvailable },
+            HELPER_LEASE_ID,
+            isWindows = false,
+        )
         interfaceAvailable = false
         assertFalse(interfaceTarget.isReady())
     }
@@ -47,6 +54,7 @@ class DesktopFptnEgressTargetTest {
                 addresses = listOf("10.7.0.2/32"),
                 mtu = 1420,
                 upstreamHosts = listOf("203.0.113.2"),
+                parentHelperLeaseId = HELPER_LEASE_ID,
                 readiness = CompletableFuture.completedFuture(Unit),
                 exit = exit,
                 processAlive = { true },
@@ -54,24 +62,40 @@ class DesktopFptnEgressTargetTest {
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopFptnEgressTarget.create(plan().copy(addresses = emptyList()), { true }, exit) { true }
+            DesktopFptnEgressTarget.create(
+                plan().copy(addresses = emptyList()), { true }, exit, { true }, HELPER_LEASE_ID, false,
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopFptnEgressTarget.create(plan().copy(mtu = 100), { true }, exit) { true }
+            DesktopFptnEgressTarget.create(plan().copy(mtu = 100), { true }, exit, { true }, HELPER_LEASE_ID, false)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopFptnEgressTarget.create(plan().copy(bypassRoutes = emptyList()), { true }, exit) { true }
+            DesktopFptnEgressTarget.create(
+                plan().copy(bypassRoutes = emptyList()), { true }, exit, { true }, HELPER_LEASE_ID, false,
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopFptnEgressTarget.create(plan().copy(bypassRoutes = listOf("203.0.113.0/24")), { true }, exit) { true }
+            DesktopFptnEgressTarget.create(
+                plan().copy(bypassRoutes = listOf("203.0.113.0/24")), { true }, exit, { true }, HELPER_LEASE_ID, false,
+            )
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopFptnEgressTarget.create(plan(), { true }, exit, { true }, null, isWindows = false)
+        }
+        val windowsTarget = DesktopFptnEgressTarget.create(
+            plan(), { true }, exit, { true }, null, isWindows = true,
+        )
+        assertNull(windowsTarget.parentHelperLeaseId)
     }
 
     private fun target(): DesktopFptnEgressTarget = DesktopFptnEgressTarget.create(
         plan(),
         { true },
         CompletableFuture(),
-    ) { true }
+        { true },
+        HELPER_LEASE_ID,
+        isWindows = false,
+    )
 
     private fun plan(): RoutePlan = RoutePlan(
         interfaceName = "ozero-fptn",
@@ -81,4 +105,8 @@ class DesktopFptnEgressTargetTest {
         tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
         bypassRoutes = listOf("203.0.113.2/32", "203.0.113.2/32", "2001:db8::8/128"),
     )
+
+    companion object {
+        private const val HELPER_LEASE_ID = "00000000-0000-0000-0000-000000000001"
+    }
 }

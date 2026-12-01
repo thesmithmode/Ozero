@@ -6,8 +6,9 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
-import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
+import ru.ozero.desktop.vpn.routing.LinuxHelperLease
+import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.io.BufferedReader
 import java.nio.charset.StandardCharsets
@@ -286,6 +287,8 @@ class FptnDesktopConnection(
                     processAlive = child::isAlive,
                     exit = child.onExit().thenApply { it.exitValue() },
                     interfaceExists = { isWindows() || tunInterfaceExists() },
+                    parentHelperLeaseId = (tunLease as? LinuxHelperLease)?.leaseId,
+                    isWindows = isWindows(),
                 )
             } else {
                 null
