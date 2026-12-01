@@ -10,6 +10,7 @@ import signal
 import socket
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -375,6 +376,15 @@ def request_through_tun(destination, port):
         raise RuntimeError("HTTP response did not traverse HEV and the SOCKS upstream")
 
 
+def report_github_actions_failure(failure):
+    message = f"{type(failure).__name__}: {failure}"
+    message = " ".join(message.split())
+    if len(message) > 3600:
+        message = message[:1750] + " ...<truncated>... " + message[-1750:]
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Linux HEV smoke failed::{message}", file=sys.stderr, flush=True)
+
+
 def main():
     global INTERFACE
     parser = argparse.ArgumentParser()
@@ -491,4 +501,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as failure:
+        report_github_actions_failure(failure)
+        raise
