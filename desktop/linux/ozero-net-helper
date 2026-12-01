@@ -1904,23 +1904,27 @@ def bridge_route_table_routes(table_index, family):
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        raise HelperError("Bridge route table state could not be inspected") from None
+    except subprocess.TimeoutExpired:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 route-table query timed out") from None
+    except OSError:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 could not be executed") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
         raise HelperError("Bridge route table inspection returned excessive output")
     expected_missing_table = (
         f"Error: {label}: FIB table does not exist.\nDump terminated\n".encode("ascii")
     )
-    if result.returncode == 2 and result.stdout in (b"", b"[]", b"[]\n") and result.stderr == expected_missing_table:
+    if result.returncode == 2 and result.stdout in (b"", b"[]", b"[]\n", b"[") and result.stderr == expected_missing_table:
         return []
     if result.returncode != 0:
-        raise HelperError("Bridge route table state could not be inspected")
+        raise HelperError(
+            f"Bridge route table state could not be inspected: iproute2 exited with status {result.returncode}"
+        )
     try:
         routes = json.loads(result.stdout.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        raise HelperError("Bridge route table state could not be inspected") from None
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned invalid route JSON") from None
     if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
-        raise HelperError("Bridge route table state could not be inspected")
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned an unexpected route JSON shape")
     return routes
 
 
