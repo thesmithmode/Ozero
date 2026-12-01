@@ -234,49 +234,80 @@ def remove_test_route(ip, prefix):
 
 def remove_test_interface(ip):
     if os.name == "nt":
-        command = (
-            "$ErrorActionPreference = 'Stop'; "
-            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
-            "if ($adapter) { "
-            "Write-Output ('SMOKE_ADAPTER|{0}|{1}|{2}' -f $adapter.Name, $adapter.ifIndex, $adapter.InterfaceDescription); "
-            "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
-            "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
-            "Write-Output ('SMOKE_CIM_COUNT|{0}' -f $devices.Count); "
-            "foreach ($device in $devices) { Write-Output ('SMOKE_CIM_DEVICE|{0}|{1}|{2}' -f "
-            "$device.InterfaceIndex, $device.Name, $device.PNPDeviceID) }; "
-            "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
-            "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
-            "{ throw 'Smoke Wintun adapter has no PnP identity' }; "
-            "$removeOutput = @(pnputil.exe /remove-device $instanceId 2>&1); "
-            "$removeOutput | ForEach-Object { Write-Output $_ }; "
-            "if ($LASTEXITCODE -ne 0) { throw ('pnputil failed with exit code {0}' -f $LASTEXITCODE) } }"
-        )
-        result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=False)
-        if result.returncode != 0:
-            details = " ".join((result.stdout + " " + result.stderr).split())
-            raise RuntimeError(f"Wintun adapter removal failed: {details[-1500:]}")
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            result = run(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) "
-                    "{ exit 1 }; exit 0",
-                ],
-                check=False,
-            )
-            if result.returncode == 0:
-                return
-            time.sleep(0.2)
-        raise RuntimeError("The smoke Wintun interface could not be removed")
+        instance_id = windows_adapter_instance_id()
+        if instance_id is None:
+            return
+        remove_windows_adapter(instance_id)
     else:
         run([ip, "link", "del", "dev", INTERFACE], check=False)
         result = run([ip, "link", "show", "dev", INTERFACE], check=False)
         if result.returncode == 0:
             raise RuntimeError("The smoke TUN interface could not be removed")
+
+
+def windows_adapter_instance_id():
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+        "if (-not $adapter) { Write-Output 'SMOKE_ADAPTER_MISSING'; exit 0 }; "
+        "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
+        "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+        "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+        "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
+        "{ throw 'Smoke Wintun adapter has no PnP identity' }; "
+        "Write-Output ('SMOKE_INSTANCE|{0}' -f $instanceId)"
+    )
+    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=False)
+    if result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        details = details or "<no PowerShell output>"
+        raise RuntimeError(f"PowerShell device lookup failed (exit {result.returncode}): {details[-1000:]}")
+    if "SMOKE_ADAPTER_MISSING" in result.stdout.splitlines():
+        return None
+    instance_ids = [
+        line.partition("|")[2].strip()
+        for line in result.stdout.splitlines()
+        if line.startswith("SMOKE_INSTANCE|") and line.partition("|")[2].strip()
+    ]
+    if len(instance_ids) != 1:
+        raise RuntimeError("PowerShell device lookup did not return exactly one PnP device")
+    return instance_ids[0]
+
+
+def remove_windows_adapter(instance_id):
+    removal = run(["pnputil.exe", "/remove-device", instance_id], check=False)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not windows_adapter_present():
+            return
+        time.sleep(0.2)
+    details = " ".join((removal.stdout + " " + removal.stderr).split())
+    details = details.replace(instance_id, "<adapter>") or "<no pnputil output>"
+    raise RuntimeError(
+        f"The smoke Wintun adapter remains after PnP removal "
+        f"(PnP removal exit {removal.returncode}): {details[-1000:]}"
+    )
+
+
+def windows_adapter_present():
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+        "if ($adapter) { Write-Output 'SMOKE_ADAPTER_PRESENT'; exit 0 }; "
+        "Write-Output 'SMOKE_ADAPTER_ABSENT'; exit 0"
+    )
+    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=False)
+    if result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split()) or "<no PowerShell output>"
+        raise RuntimeError(f"PowerShell adapter presence check failed (exit {result.returncode}): {details[-1000:]}")
+    states = [
+        line.strip()
+        for line in result.stdout.splitlines()
+        if line.strip() in {"SMOKE_ADAPTER_PRESENT", "SMOKE_ADAPTER_ABSENT"}
+    ]
+    if len(states) != 1:
+        raise RuntimeError("PowerShell adapter presence check returned an invalid state")
+    return states[0] == "SMOKE_ADAPTER_PRESENT"
 
 
 def stop_tunnel_process(process):
