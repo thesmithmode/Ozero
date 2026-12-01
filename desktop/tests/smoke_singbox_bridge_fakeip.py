@@ -33,7 +33,13 @@ MARKER6 = b"ozero-bridge-fakeip-ipv6"
 
 
 def run(command, *, check=True):
-    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if check and result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        raise RuntimeError(
+            f"Command {command!r} exited {result.returncode}: {details[-2000:]}"
+        )
+    return result
 
 
 def build_config(tun_name, bridge_name, egress_interface, table_index, rule_index):
@@ -488,4 +494,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as failure:
+        detail = f"{type(failure).__name__}: {failure}"[:4096]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Linux Bridge FakeIP smoke::{detail}")
+        raise
