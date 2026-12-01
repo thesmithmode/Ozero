@@ -84,10 +84,11 @@ class DnsOverHttpsUpstreamResolverTest {
             )
             server.start()
             val resolver = resolver(server)
-            val lookup = CompletableFuture.supplyAsync { resolver.lookup("slow.example") }
+            val cancellation = UpstreamDnsCancellation()
+            val lookup = CompletableFuture.supplyAsync { resolver.lookup("slow.example", cancellation) }
 
             server.takeRequest()
-            resolver.cancelOutstanding()
+            cancellation.cancel()
 
             assertThrows(java.util.concurrent.ExecutionException::class.java) {
                 lookup.get(1, TimeUnit.SECONDS)

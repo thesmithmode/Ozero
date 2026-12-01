@@ -20,7 +20,12 @@ class UpstreamBypassResolver private constructor(
         lookup: (String) -> Array<InetAddress>,
         totalTimeoutMillis: Long = DEFAULT_TOTAL_TIMEOUT_MILLIS,
         cancelPending: () -> Unit = {},
-    ) : this(LookupBackend(lookup, cancelPending), totalTimeoutMillis)
+    ) : this(LookupBackend({ host, _ -> lookup(host) }, cancelPending), totalTimeoutMillis)
+
+    internal constructor(
+        scopedLookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
+        totalTimeoutMillis: Long = DEFAULT_TOTAL_TIMEOUT_MILLIS,
+    ) : this(LookupBackend(scopedLookup, {}), totalTimeoutMillis)
 
     constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS)
 
@@ -37,6 +42,7 @@ class UpstreamBypassResolver private constructor(
         val bypassRoutes = sortedSetOf<String>()
         val pending = mutableListOf<PendingHost>()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMillis)
+        val cancellation = UpstreamDnsCancellation()
 
         try {
             for ((host, required) in requiredHosts.map { it to true } + optionalHosts.map { it to false }) {
@@ -46,13 +52,13 @@ class UpstreamBypassResolver private constructor(
                     if (required) throw failure else continue
                 }
                 if (numericAddress != null) {
-                    addRoute(bypassRoutes, numericAddress)
+                    includeRoutes(bypassRoutes, listOf(routeFor(numericAddress)), required)
                 } else {
                     try {
                         pending += PendingHost(
                             required = required,
                             future = LOOKUP_EXECUTOR.submit<List<String>> {
-                                lookupHostname(host).map { address ->
+                                lookupHostname(host, cancellation).map { address ->
                                     val ip = try {
                                         RouteInputs.ip(address.hostAddress)
                                     } catch (failure: Exception) {
@@ -81,10 +87,11 @@ class UpstreamBypassResolver private constructor(
                     break
                 }
                 try {
-                    bypassRoutes += item.future.get(remainingNanos, TimeUnit.NANOSECONDS)
-                    require(bypassRoutes.size <= RoutePlan.MAX_PLAN_ENTRIES) {
-                        "Resolved upstream endpoints exceed the route plan limit"
-                    }
+                    includeRoutes(
+                        bypassRoutes,
+                        item.future.get(remainingNanos, TimeUnit.NANOSECONDS),
+                        item.required,
+                    )
                 } catch (failure: TimeoutException) {
                     if (item.required) throw failure
                 } catch (failure: ExecutionException) {
@@ -101,20 +108,23 @@ class UpstreamBypassResolver private constructor(
             Thread.currentThread().interrupt()
             throw RouteConfigurationException("Upstream DNS resolution was interrupted", failure)
         } finally {
-            cancel(pending)
+            cancel(pending, cancellation)
         }
 
         return bypassRoutes.toList()
     }
 
-    private fun cancel(pending: List<PendingHost>) {
+    private fun cancel(pending: List<PendingHost>, cancellation: UpstreamDnsCancellation) {
         val unfinished = pending.filterNot { it.future.isDone }
         unfinished.forEach { it.future.cancel(true) }
-        if (unfinished.isNotEmpty()) backend.cancelPending()
+        if (unfinished.isNotEmpty()) {
+            cancellation.cancel()
+            backend.cancelPending()
+        }
     }
 
-    private fun lookupHostname(hostname: String): Array<InetAddress> = try {
-        backend.lookup(hostname)
+    private fun lookupHostname(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> = try {
+        backend.lookup(hostname, cancellation)
     } catch (failure: Exception) {
         throw RouteConfigurationException("Could not resolve an explicit upstream hostname", failure)
     }
@@ -158,11 +168,14 @@ class UpstreamBypassResolver private constructor(
         else -> null
     }
 
-    private fun addRoute(routes: MutableSet<String>, address: IpAddress) {
-        routes += "${address.literal}/${address.prefixBits}"
-        require(routes.size <= RoutePlan.MAX_PLAN_ENTRIES) {
-            "Resolved upstream endpoints exceed the route plan limit"
+    private fun routeFor(address: IpAddress): String = "${address.literal}/${address.prefixBits}"
+
+    private fun includeRoutes(routes: MutableSet<String>, hostRoutes: List<String>, required: Boolean) {
+        if ((routes + hostRoutes).size > RoutePlan.MAX_PLAN_ENTRIES) {
+            if (required) throw RouteConfigurationException("Resolved required upstream endpoints exceed the route plan limit")
+            return
         }
+        routes += hostRoutes
     }
 
     private companion object {
@@ -186,14 +199,15 @@ class UpstreamBypassResolver private constructor(
 
         fun defaultBackend(): LookupBackend {
             val resolver = DnsOverHttpsUpstreamResolver()
-            return LookupBackend(resolver::lookup, resolver::cancelOutstanding)
+            return LookupBackend(resolver::lookup, {})
         }
     }
 
     private data class PendingHost(val required: Boolean, val future: Future<List<String>>)
 
     private data class LookupBackend(
-        val lookup: (String) -> Array<InetAddress>,
+        val lookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
         val cancelPending: () -> Unit,
     )
+
 }

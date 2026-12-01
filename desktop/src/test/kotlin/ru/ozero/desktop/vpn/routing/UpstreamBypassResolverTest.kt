@@ -110,4 +110,82 @@ class UpstreamBypassResolverTest {
             resolver.resolve(listOf("required.example"), listOf("optional.example")),
         )
     }
+
+    @Test
+    fun `cancelling one concurrent batch leaves sibling batch DoH calls active`() {
+        val slowStarted = CountDownLatch(1)
+        val slowCancelled = AtomicBoolean(false)
+        val fastCancelled = AtomicBoolean(false)
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { hostname, cancellation ->
+                val flag = if (hostname == "slow.example") slowCancelled else fastCancelled
+                cancellation.register { flag.set(true) }
+                if (hostname == "slow.example") {
+                    slowStarted.countDown()
+                    CountDownLatch(1).await()
+                }
+                arrayOf(InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 88)))
+            },
+            totalTimeoutMillis = 250,
+        )
+        val slowBatch = java.util.concurrent.CompletableFuture.runAsync {
+            assertThrows(RouteConfigurationException::class.java) {
+                resolver.resolve(listOf("slow.example"))
+            }
+        }
+
+        assertTrue(slowStarted.await(1, TimeUnit.SECONDS))
+        assertEquals(listOf("192.0.2.88/32"), resolver.resolve(listOf("fast.example")))
+        slowBatch.get(2, TimeUnit.SECONDS)
+        assertTrue(slowCancelled.get())
+        assertEquals(false, fastCancelled.get(), "A completed sibling batch must not be cancelled")
+    }
+
+    @Test
+    fun `optional numeric endpoint is skipped atomically at route limit`() {
+        val fullTable = Array(256) { index -> testAddress(index) }
+        val resolver = UpstreamBypassResolver { arrayOf(*fullTable) }
+
+        val routes = resolver.resolve(listOf("required.example"), listOf("192.0.2.200"))
+
+        assertEquals(256, routes.size)
+        assertEquals(false, routes.contains("192.0.2.200/32"))
+    }
+
+    @Test
+    fun `optional DNS endpoint is skipped without partial routes at route limit`() {
+        val requiredRoutes = Array(255) { index -> testAddress(index) }
+        val resolver = UpstreamBypassResolver { hostname ->
+            if (hostname == "optional.example") {
+                arrayOf(testAddress(300), testAddress(301))
+            } else {
+                requiredRoutes
+            }
+        }
+
+        val routes = resolver.resolve(listOf("required.example"), listOf("optional.example"))
+
+        assertEquals(255, routes.size)
+        assertEquals(false, routes.contains("10.0.1.44/32"))
+        assertEquals(false, routes.contains("10.0.1.45/32"))
+    }
+
+    @Test
+    fun `required routes fail closed when they exceed route limit`() {
+        val tooManyRoutes = Array(257) { index -> testAddress(index) }
+        val resolver = UpstreamBypassResolver { arrayOf(*tooManyRoutes) }
+
+        assertThrows(RouteConfigurationException::class.java) {
+            resolver.resolve(listOf("required.example"))
+        }
+    }
+
+    private fun testAddress(index: Int): InetAddress = InetAddress.getByAddress(
+        byteArrayOf(
+            10,
+            (index ushr 16).toByte(),
+            (index ushr 8).toByte(),
+            index.toByte(),
+        ),
+    )
 }

@@ -7,7 +7,6 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import okhttp3.Call
@@ -26,17 +25,13 @@ internal class DnsOverHttpsUpstreamResolver(
     socketFactory: SocketFactory? = null,
 ) {
     private val client = client ?: createPinnedClient(socketFactory)
-    private val pendingCalls = ConcurrentHashMap.newKeySet<Call>()
 
-    fun lookup(hostname: String): Array<InetAddress> = listOf(A_TYPE, AAAA_TYPE)
-        .flatMap { type -> queryAddress(hostname, type) }
+    fun lookup(hostname: String): Array<InetAddress> = lookup(hostname, UpstreamDnsCancellation())
+
+    internal fun lookup(hostname: String, cancellation: UpstreamDnsCancellation): Array<InetAddress> = listOf(A_TYPE, AAAA_TYPE)
+        .flatMap { type -> queryAddress(hostname, type, cancellation) }
         .distinctBy { it.hostAddress }
         .toTypedArray()
-
-    /** Cancels currently executing DoH exchanges when an enclosing bounded batch expires. */
-    fun cancelOutstanding() {
-        pendingCalls.forEach { it.cancel() }
-    }
 
     /** OkHttp DNS adapter that preserves fail-closed behavior and never consults system DNS. */
     fun asOkHttpDns(): Dns = Dns { hostname ->
@@ -52,7 +47,7 @@ internal class DnsOverHttpsUpstreamResolver(
         }
     }
 
-    private fun queryAddress(hostname: String, type: Int): List<InetAddress> {
+    private fun queryAddress(hostname: String, type: Int, cancellation: UpstreamDnsCancellation): List<InetAddress> {
         check(!Thread.currentThread().isInterrupted) { "Secure upstream DNS lookup was cancelled" }
         val requestBytes = DnsMessage.query(hostname, type, transactionId())
         val request = Request.Builder()
@@ -61,9 +56,10 @@ internal class DnsOverHttpsUpstreamResolver(
             .post(requestBytes.toRequestBody(DNS_MEDIA_TYPE))
             .build()
         val call = client.newCall(request)
-        pendingCalls += call
+        val cancelCall: () -> Unit = call::cancel
+        cancellation.register(cancelCall)
         try {
-            if (Thread.currentThread().isInterrupted) call.cancel()
+            if (Thread.currentThread().isInterrupted) cancellation.cancel()
             val responseBytes = call.execute().use { response ->
                 require(response.code == 200) { "Secure upstream DNS returned an unsuccessful HTTP status" }
                 require(response.body?.contentType()?.type == "application" &&
@@ -78,7 +74,7 @@ internal class DnsOverHttpsUpstreamResolver(
             }
             return DnsMessage.addresses(responseBytes, hostname, type, DnsMessage.id(requestBytes))
         } finally {
-            pendingCalls -= call
+            cancellation.unregister(cancelCall)
         }
     }
 
@@ -134,6 +130,32 @@ internal class DnsOverHttpsUpstreamResolver(
                 }
                 return output.toByteArray()
             }
+        }
+    }
+}
+
+/** A cancellation scope used by one upstream route-resolution batch. */
+internal class UpstreamDnsCancellation {
+    private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val actions = java.util.concurrent.ConcurrentHashMap.newKeySet<() -> Unit>()
+
+    fun register(action: () -> Unit) {
+        if (cancelled.get()) {
+            action()
+            return
+        }
+        actions += action
+        if (cancelled.get() && actions.remove(action)) action()
+    }
+
+    fun unregister(action: () -> Unit) {
+        actions -= action
+    }
+
+    fun cancel() {
+        if (!cancelled.compareAndSet(false, true)) return
+        actions.toList().forEach { action ->
+            if (actions.remove(action)) runCatching(action)
         }
     }
 }
