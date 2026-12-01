@@ -1,11 +1,26 @@
 package ru.ozero.desktop.vpn.windows
 
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
+
+    @Test
+    fun `egress-only session leaves route ownership with the policy supervisor`() {
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.1/32"),
+            fwmark = null,
+            egressOnly = true,
+        )
+
+        assertFalse(shouldActivateWindowsWarpRouteLease(plan))
+    }
 
     @Test
     fun `routing is delegated to the guarded Windows route lease`() {
