@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import socket
 import struct
+import subprocess
 import threading
 import unittest
 from io import StringIO
@@ -55,6 +56,68 @@ class FakeUpstreamSocket:
 
 
 class TgwssUnderlayTest(unittest.TestCase):
+    def test_exact_missing_json_route_table_responses_are_empty_ipv4_ipv6(self):
+        canonical_stdout = (b"", b"[", b"[]\n")
+        for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
+            command = [family, "route", "show", "table", "20281"]
+            stderr = f"Error: {label}: FIB table does not exist.\nDump terminated\n".encode()
+            for stdout in canonical_stdout:
+                result = subprocess.CompletedProcess(
+                    [helper.IP_PATH, "-j", *command], 2, stdout, stderr
+                )
+                with self.subTest(family=family, stdout=stdout), mock.patch.object(
+                    helper.subprocess, "run", return_value=result
+                ):
+                    self.assertEqual(helper.query_ip_json(command, allow_missing=True), [])
+
+    def test_json_route_table_error_requires_exact_missing_fib_tuple(self):
+        command = ["-4", "route", "show", "table", "20281"]
+        exact_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
+        invalid_results = (
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 1, b"[", exact_stderr),
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[]", exact_stderr),
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[\n", exact_stderr),
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[]\n", exact_stderr + b"\n"),
+            subprocess.CompletedProcess(
+                [helper.IP_PATH, "-j", *command], 2, b"[]", b"Error: Cannot find device \"tun0\".\n"
+            ),
+        )
+        for result in invalid_results:
+            with self.subTest(result=result):
+                with mock.patch.object(helper.subprocess, "run", return_value=result):
+                    with self.assertRaises(helper.HelperError):
+                        helper.query_ip_json(command, allow_missing=True)
+
+    def test_successful_malformed_json_remains_fail_closed_without_raw_output(self):
+        command = ["-4", "route", "show", "table", "20281"]
+        malformed = subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 0, b"[", b"")
+        with mock.patch.object(helper.subprocess, "run", return_value=malformed):
+            with self.assertRaisesRegex(helper.HelperError, "invalid JSON") as raised:
+                helper.query_ip_json(command, allow_missing=True)
+        self.assertIn("stdout_bytes=1", str(raised.exception))
+        self.assertNotIn("prefix", str(raised.exception))
+
+    def test_exact_missing_fib_response_works_with_legacy_run_ip_wrapper(self):
+        command = ["-4", "route", "show", "table", "20281"]
+        completed = subprocess.CompletedProcess(
+            [helper.IP_PATH, "-j", *command],
+            2,
+            b"[",
+            b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+        )
+        original_run_ip = helper.run_ip
+
+        def legacy_diagnostic_run_ip(arguments, allow_missing=False):
+            return original_run_ip(arguments, allow_missing=allow_missing)
+
+        with (
+            mock.patch.object(helper, "run_ip", side_effect=legacy_diagnostic_run_ip) as run_ip,
+            mock.patch.object(helper.subprocess, "run", return_value=completed) as subprocess_run,
+        ):
+            self.assertEqual(helper.query_ip_json(command, allow_missing=True), [])
+        run_ip.assert_called_once_with(["-j", *command], allow_missing=True)
+        subprocess_run.assert_called_once()
+
     def test_request_is_bound_to_pkexec_owner_and_reserved_socket_mark(self):
         request = {
             "version": 1,
