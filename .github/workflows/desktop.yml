@@ -19,6 +19,10 @@ on:
         description: Commit SHA from the desktop branch to build
         required: true
         type: string
+      package-version:
+        description: Release version to use for desktop installer metadata
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -395,6 +399,8 @@ jobs:
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
       - name: Run desktop unit tests and build Debian package
+        env:
+          OZERO_DESKTOP_PACKAGE_VERSION: ${{ inputs.package-version }}
         run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
@@ -454,6 +460,8 @@ jobs:
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
       - name: Run desktop unit tests and build Windows executable
+        env:
+          OZERO_DESKTOP_PACKAGE_VERSION: ${{ inputs.package-version }}
         run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
