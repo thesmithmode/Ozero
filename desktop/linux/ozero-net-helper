@@ -54,6 +54,9 @@ ROUTE_GUARD_METRIC = 32767
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 10002
+BRIDGE_TABLE_INDEX_BASE = 20300
+BRIDGE_TABLE_INDEX_COUNT = 1
+BRIDGE_RULE_INDEX_BASE = 18000
 MIN_MTU = 576
 MAX_MTU = 9000
 MAX_PLAN_BYTES = 262144
@@ -481,9 +484,7 @@ def validate_routes_request(value, allow_egress_only=False):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
-    if allow_egress_only:
-        optional_fields.add("egressOnly")
+    optional_fields = {"externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables"}
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -504,6 +505,20 @@ def validate_routes_request(value, allow_egress_only=False):
         or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet", POLICY_TUN_INTERFACE})
     ):
         raise HelperError("Route plan external tunnel is invalid")
+
+    raw_bridge_tables = require_list(
+        value.get("bridgeRouteTables", []),
+        0,
+        BRIDGE_TABLE_INDEX_COUNT,
+        "Route plan Bridge tables are invalid",
+    )
+    bridge_tables = []
+    for raw_table in raw_bridge_tables:
+        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE or raw_table in bridge_tables:
+            raise HelperError("Route plan Bridge tables are invalid")
+        bridge_tables.append(raw_table)
+    if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
+        raise HelperError("Bridge route tables require the helper-owned sing-box TUN")
 
     raw_dns_servers = require_list(
         value.get("dnsServers", []),
@@ -529,6 +544,8 @@ def validate_routes_request(value, allow_egress_only=False):
     egress_only = value.get("egressOnly", False)
     if type(egress_only) is not bool:
         raise HelperError("Route plan egress-only setting is invalid")
+    if egress_only and not allow_egress_only:
+        raise HelperError("Egress-only route plans are not allowed for this operation")
 
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
@@ -563,8 +580,8 @@ def validate_routes_request(value, allow_egress_only=False):
             expected_public_routes.add("2000::/3")
         if set(tunnel_routes) != expected_public_routes:
             raise HelperError("LAN bypass requires the validated public-unicast route set")
-    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers")):
-        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, or DNS")
+    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers") or bridge_tables):
+        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, DNS, or Bridge tables")
 
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
@@ -596,6 +613,7 @@ def validate_routes_request(value, allow_egress_only=False):
         "externalTunnel": external_tunnel,
         "egressOnly": egress_only,
         "dnsServers": dns_servers,
+        "bridgeRouteTables": bridge_tables,
     }
 
 
@@ -1288,6 +1306,8 @@ def planned_route_operations(plan):
     if plan.get("egressOnly"):
         return []
     operations = []
+    for table_index in plan["bridgeRouteTables"]:
+        operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
     for route in plan["tunnelRoutes"]:
@@ -1807,9 +1827,105 @@ def validate_route_network_state(interface_name):
                 raise HelperError("An Ozero route rule priority is already in use")
 
 
+def bridge_route_table_routes(table_index, family):
+    label = "ipv4" if family == 4 else "ipv6"
+    arguments = ["-j", "-" + str(family), "route", "show", "table", str(table_index)]
+    try:
+        result = subprocess.run(
+            [IP_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("Bridge route table state could not be inspected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("Bridge route table inspection returned excessive output")
+    if result.returncode == 2 and not result.stdout.strip() and result.stderr.decode("utf-8", "replace").splitlines() == [
+        f"Error: {label}: FIB table does not exist.",
+        "Dump terminated",
+    ]:
+        return []
+    if result.returncode != 0:
+        raise HelperError("Bridge route table state could not be inspected")
+    try:
+        routes = json.loads(result.stdout.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise HelperError("Bridge route table state could not be inspected") from None
+    if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+        raise HelperError("Bridge route table state could not be inspected")
+    return routes
+
+
+def validate_bridge_route_tables_available(plan):
+    for table_index in plan["bridgeRouteTables"]:
+        for family in FAMILIES:
+            if bridge_route_table_routes(table_index, family):
+                raise HelperError("An Ozero Bridge route table is already in use")
+            if bridge_route_table_rules(table_index, family):
+                raise HelperError("An Ozero Bridge policy rule is already in use")
+
+
+def bridge_route_table_rules(table_index, family):
+    rules = query_ip_json(["-" + str(family), "rule", "show"])
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise HelperError("Network rules could not be inspected")
+    bridge_index = table_index - BRIDGE_TABLE_INDEX_BASE
+    reserved_priorities = {
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2,
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2 + 1,
+    }
+    matches = []
+    for rule in rules:
+        priority = rule.get("priority", rule.get("pref"))
+        if isinstance(priority, str) and priority.isdigit():
+            priority = int(priority)
+        target_table = rule.get("table", rule.get("lookup"))
+        if isinstance(target_table, str) and target_table.isdigit():
+            target_table = int(target_table)
+        if (isinstance(priority, int) and priority in reserved_priorities) or target_table == table_index:
+            matches.append(rule)
+    return matches
+
+
+def cleanup_bridge_route_table(table_index):
+    if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
+        raise HelperError("The Ozero Bridge route table is outside its reserved range")
+    failures = []
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            routes = bridge_route_table_routes(table_index, family)
+            if routes:
+                run_ip(["-" + str(family), "route", "flush", "table", str(table_index)])
+                if bridge_route_table_routes(table_index, family):
+                    failures.append(f"{label} routes remain")
+        except HelperError:
+            failures.append(f"{label} routes could not be inspected or flushed")
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            rules = bridge_route_table_rules(table_index, family)
+            if rules:
+                failures.append(f"{label} Bridge policy rules remain")
+        except HelperError:
+            failures.append(f"{label} Bridge policy rules could not be inspected")
+    if failures:
+        raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
+
+
 def add_route_operation(operation, plan):
     if operation["kind"] == "dns":
         apply_warp_dns(plan["interfaceName"], operation["servers"])
+        return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
@@ -1880,6 +1996,11 @@ def remove_route_operation(operation, plan):
         interface_name = plan["interfaceName"]
         if os.path.exists("/sys/class/net/" + interface_name):
             revert_warp_dns(interface_name)
+        return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
+        cleanup_bridge_route_table(operation["value"])
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
@@ -1960,6 +2081,7 @@ def start_routes(lease_id, uid, plan):
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
     ensure_tun_interface(plan["interfaceName"], plan)
     validate_route_network_state(plan["interfaceName"])
+    validate_bridge_route_tables_available(plan)
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,

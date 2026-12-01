@@ -23,6 +23,8 @@ data class RoutePlan(
     val egressOnly: Boolean = false,
     /** Exact egress-only engine interfaces accepted by the Windows packet kill-switch. */
     val permittedEgressInterfaces: List<String> = emptyList(),
+    /** Bridge tables whose lifecycle is covered by this helper route lease on Linux. */
+    val bridgeRouteTables: List<Int> = emptyList(),
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
@@ -36,6 +38,12 @@ data class RoutePlan(
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
+        require(bridgeRouteTables.size <= 1 && bridgeRouteTables.distinct().size == bridgeRouteTables.size &&
+            bridgeRouteTables.all { it == SINGBOX_BRIDGE_TABLE_INDEX_BASE }
+        ) { "Bridge route tables must use the reserved sing-box table range." }
+        require(bridgeRouteTables.isEmpty() || (
+            externalTunnel && interfaceName == SINGBOX_LINUX_INTERFACE && !egressOnly
+        )) { "Bridge route tables require a full sing-box TUN route lease." }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
         require(tunnelRoutes.size in (if (egressOnly) 0..MAX_PLAN_ENTRIES else 1..MAX_PLAN_ENTRIES)) {
             "Tunnel route count is outside the supported limit"
@@ -87,6 +95,7 @@ data class RoutePlan(
         const val MARKED_PROXY_FWMARK = 438
         const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
         const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"
+        const val SINGBOX_BRIDGE_TABLE_INDEX_BASE = 20_300
         const val SINGBOX_WINDOWS_INTERFACE = "ozero-sbox"
         val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.2/32", "fd89::2/128")
         const val SINGBOX_TUN_MTU = 1420

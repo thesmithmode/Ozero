@@ -101,6 +101,7 @@ class SingboxPolicyTunRunnerTest {
         }
         val parsed = SingboxPolicyTunConfig.parse(json, target)
         assertEquals("12345678-1234-4234-8234-123456789abc", parsed.parentHelperLeaseId)
+        assertEquals(listOf(SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE), parsed.bridgeRouteTables)
         assertFalse(parsed.upstreamHosts.contains(SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS))
     }
 

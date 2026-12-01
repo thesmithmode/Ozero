@@ -56,7 +56,7 @@ class WarpEgressModeTest(unittest.TestCase):
             "egressOnly": True,
         }
 
-        with self.assertRaisesRegex(helper.HelperError, "schema is invalid"):
+        with self.assertRaisesRegex(helper.HelperError, "Egress-only route plans are not allowed"):
             helper.validate_routes_request(request)
 
 if __name__ == "__main__":
