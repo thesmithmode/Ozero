@@ -154,5 +154,8 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, RuntimeError, subprocess.SubprocessError, helper.HelperError) as failure:
-        print("TGWSS WARP route smoke failed: " + type(failure).__name__ + ": " + str(failure), file=sys.stderr)
+        detail = "TGWSS WARP route smoke failed: " + type(failure).__name__ + ": " + str(failure)
+        annotation = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=TGWSS WARP route smoke::{annotation[:2048]}")
+        print(detail, file=sys.stderr)
         sys.exit(1)
