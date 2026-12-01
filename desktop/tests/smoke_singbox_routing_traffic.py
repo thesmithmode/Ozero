@@ -480,6 +480,9 @@ def main():
                     {"type": "block", "tag": "block"},
                 ],
                 "route": {
+                    # Mirror Ozero's production policy TUN config so sing-box
+                    # initializes the same interface/process discovery path.
+                    "auto_detect_interface": True,
                     "find_process": True,
                     "rules": [
                         {"protocol": ["dns"], "action": "hijack-dns"},
