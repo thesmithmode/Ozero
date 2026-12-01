@@ -157,6 +157,7 @@ private fun DesktopSingboxShareLinkImportSection(
 ) {
     var text by remember { mutableStateOf("") }
     var profiles by remember { mutableStateOf(emptyList<DesktopImportedSingboxProfile>()) }
+    var skippedUnsupportedCount by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Или вставьте ссылки серверов", style = MaterialTheme.typography.titleMedium)
@@ -178,11 +179,14 @@ private fun DesktopSingboxShareLinkImportSection(
         Button(
             onClick = {
                 try {
-                    profiles = DesktopSingboxShareLinkImporter.parse(text)
+                    val result = DesktopSingboxShareLinkImporter.parse(text)
+                    profiles = result.profiles
+                    skippedUnsupportedCount = result.skippedUnsupportedCount
                     text = ""
                     error = null
                 } catch (failure: DesktopSingboxShareImportException) {
                     profiles = emptyList()
+                    skippedUnsupportedCount = 0
                     error = failure.message
                 }
             },
@@ -193,6 +197,11 @@ private fun DesktopSingboxShareLinkImportSection(
             Text("Разобрать ссылки")
         }
         error?.let { ProfileMessageCard(it) }
+        if (skippedUnsupportedCount > 0) {
+            ProfileMessageCard(
+                "Пропущено серверов, не поддерживаемых desktop-версией sing-box: $skippedUnsupportedCount.",
+            )
+        }
         profiles.forEach { imported ->
             Row(
                 modifier = Modifier.fillMaxWidth(),

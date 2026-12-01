@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 class DesktopSingboxShareLinkImporterTest {
     @Test
     fun `imports one supported VLESS link into a validated desktop SOCKS profile`() {
-        val imported = DesktopSingboxShareLinkImporter.parse(vlessLink("edge.example", "Primary"))
+        val imported = DesktopSingboxShareLinkImporter.parse(vlessLink("edge.example", "Primary")).profiles
 
         assertEquals(1, imported.size)
         assertEquals("Primary", imported.single().name)
@@ -22,7 +22,7 @@ class DesktopSingboxShareLinkImporterTest {
     fun `imports multiple server links for explicit selection`() {
         val imported = DesktopSingboxShareLinkImporter.parse(
             listOf(vlessLink("one.example", "One"), vlessLink("two.example", "Two")).joinToString("\n"),
-        )
+        ).profiles
 
         assertEquals(listOf("One", "Two"), imported.map { it.name })
         assertEquals(listOf("one.example", "two.example"), imported.map { it.profile.upstreamHosts.single() })
@@ -43,7 +43,7 @@ class DesktopSingboxShareLinkImporterTest {
             "ss://YWVzLTI1Ni1nYzp4@ss.example:443#Shadowsocks",
         ).joinToString("\n")
 
-        val imported = DesktopSingboxShareLinkImporter.parse(links)
+        val imported = DesktopSingboxShareLinkImporter.parse(links).profiles
 
         assertEquals(listOf("VLESS", "VMess", "Trojan", "Shadowsocks"), imported.map { it.name })
         assertEquals(
@@ -57,7 +57,7 @@ class DesktopSingboxShareLinkImporterTest {
         val raw = listOf(vlessLink("one.example", "One"), vlessLink("two.example", "Two")).joinToString("\n")
         val bundle = java.util.Base64.getEncoder().encodeToString(raw.toByteArray(Charsets.UTF_8))
 
-        assertEquals(2, DesktopSingboxShareLinkImporter.parse(bundle).size)
+        assertEquals(2, DesktopSingboxShareLinkImporter.parse(bundle).profiles.size)
     }
 
     @Test
@@ -95,6 +95,74 @@ class DesktopSingboxShareLinkImporterTest {
 
         assertEquals("too_many", tooMany.errorCode)
         assertTrue(tooMany.message.orEmpty().contains("50"))
+    }
+
+    @Test
+    fun `rejects every VLESS insecure TLS alias and truthy value casing`() {
+        val aliases = listOf(
+            "allowInsecure",
+            "allow-insecure",
+            "allow_insecure",
+            "insecure",
+            "skip-cert-verify",
+            "skipCertVerify",
+            "skip_cert_verify",
+        )
+        val truthyValues = listOf("true", "TRUE", "yes", "YES", "1")
+
+        aliases.forEach { alias ->
+            truthyValues.forEach { value ->
+                val link = vlessLink("edge.example", "Primary").replace("#Primary", "&$alias=$value#Primary")
+                val failure = assertThrows(DesktopSingboxShareImportException::class.java) {
+                    DesktopSingboxShareLinkImporter.parse(link)
+                }
+                assertEquals("insecure_tls", failure.errorCode, "$alias=$value")
+                assertTrue(failure.message.orEmpty().contains("TLS"))
+                assertFalse(failure.message.orEmpty().contains(alias))
+            }
+        }
+    }
+
+    @Test
+    fun `rejects every VMess JSON insecure TLS alias and truthy value casing`() {
+        val aliases = listOf(
+            "allowInsecure",
+            "allow-insecure",
+            "allow_insecure",
+            "insecure",
+            "skip-cert-verify",
+            "skipCertVerify",
+            "skip_cert_verify",
+        )
+        val truthyValues = listOf("true", "TRUE", "yes", "YES", "1")
+
+        aliases.forEach { alias ->
+            truthyValues.forEach { value ->
+                val link = vmessLink(alias, value)
+                val failure = assertThrows(DesktopSingboxShareImportException::class.java) {
+                    DesktopSingboxShareLinkImporter.parse(link)
+                }
+                assertEquals("insecure_tls", failure.errorCode, "$alias=$value")
+                assertTrue(failure.message.orEmpty().contains("TLS"))
+            }
+        }
+    }
+
+    @Test
+    fun `reports secure profile imports and unsupported server count`() {
+        val supported = vlessLink("edge.example", "Primary")
+        val unsupported = vlessLink("other.example", "Other")
+            .replace("sni=other.example", "sni=other.example&type=splithttp")
+
+        val result = DesktopSingboxShareLinkImporter.parse("$supported\n$unsupported")
+
+        assertEquals(1, result.profiles.size)
+        assertEquals(1, result.skippedUnsupportedCount)
+    }
+
+    private fun vmessLink(alias: String, value: String): String {
+        val json = """{"add":"edge.example","port":"443","id":"00000000-0000-4000-8000-000000000000","tls":"tls","$alias":"$value"}"""
+        return "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
     }
 
     private fun vlessLink(host: String, name: String): String =
