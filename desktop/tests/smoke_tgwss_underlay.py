@@ -5,6 +5,7 @@ import argparse
 import base64
 import binascii
 import errno
+import hashlib
 import ipaddress
 import json
 import os
@@ -216,16 +217,29 @@ def perform_websocket_upgrade(connection):
             if not chunk or len(response) + len(chunk) > MAX_RESPONSE_BYTES:
                 raise RuntimeError("Telegram returned an incomplete WebSocket response")
             response.extend(chunk)
-        headers = bytes(response).decode("iso-8859-1").split("\r\n")
-        status = headers[0]
-        normalized = {line.partition(":")[0].lower(): line.partition(":")[2].strip().lower() for line in headers[1:] if ":" in line}
-        if " 101 " not in f" {status} ":
-            raise RuntimeError("Telegram WebSocket upgrade failed: " + status[:160])
-        if normalized.get("sec-websocket-protocol") != "binary":
-            raise RuntimeError("Telegram WebSocket upgrade did not negotiate the binary protocol")
-        return status
+        return validate_websocket_response(bytes(response), key)
     finally:
         tls.close()
+
+
+def validate_websocket_response(response, key):
+    headers = response.decode("iso-8859-1").split("\r\n")
+    status = headers[0]
+    normalized = {
+        line.partition(":")[0].lower(): line.partition(":")[2].strip()
+        for line in headers[1:]
+        if ":" in line
+    }
+    if " 101 " not in f" {status} ":
+        raise RuntimeError("Telegram WebSocket upgrade failed: " + status[:160])
+    expected_accept = base64.b64encode(
+        hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+    ).decode("ascii")
+    if normalized.get("sec-websocket-accept") != expected_accept:
+        raise RuntimeError("Telegram WebSocket upgrade returned an invalid accept value")
+    if normalized.get("sec-websocket-protocol", "").lower() != "binary":
+        raise RuntimeError("Telegram WebSocket upgrade did not negotiate the binary protocol")
+    return status
 
 
 def start_helper(owner_uid):
