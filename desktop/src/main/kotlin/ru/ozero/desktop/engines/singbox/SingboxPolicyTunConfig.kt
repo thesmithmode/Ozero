@@ -19,6 +19,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val upstreamHosts: List<String>,
     val parentHelperLeaseId: String?,
     val permittedEgressInterfaces: List<String>,
+    val bridgeRouteTables: List<Int>,
     val bypassLan: Boolean,
     internal val sourceJson: String,
 ) {
@@ -285,6 +286,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 permittedEgressInterfaces = expectedTargets.filter { (tag, engineTarget) ->
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
+                bridgeRouteTables = bridgeTags.indices.map { BRIDGE_TABLE_INDEX_BASE + it },
                 bypassLan = bypassLan,
                 sourceJson = sourceJson,
             )
@@ -334,7 +336,7 @@ internal class SingboxPolicyTunConfig private constructor(
         private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
 
-        const val BRIDGE_TABLE_INDEX_BASE = 20_300
+        const val BRIDGE_TABLE_INDEX_BASE = RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE
         const val BRIDGE_RULE_INDEX_BASE = 18_000
 
         private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =

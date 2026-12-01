@@ -107,6 +107,8 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"bypassLan\":").append(bypassLan).append(',')
         append("\"dnsServers\":").append(jsonArray(dnsServers)).append(',')
         append("\"externalTunnel\":").append(externalTunnel)
+        append(',')
+        append("\"bridgeRouteTables\":").append(bridgeRouteTables.joinToString(prefix = "[", postfix = "]"))
         append('}')
     }
 
