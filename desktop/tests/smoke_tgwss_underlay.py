@@ -3,10 +3,13 @@
 
 import argparse
 import base64
+import errno
+import ipaddress
 import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import socket
 import ssl
 import struct
@@ -16,10 +19,148 @@ import uuid
 
 
 HELPER = Path("/usr/libexec/ozero/ozero-net-helper")
+IP = Path("/usr/sbin/ip")
 HOST = "kws1.web.telegram.org"
 PORT = 443
 SOCKS_USERNAME = b"ozero-tgwss"
 MAX_RESPONSE_BYTES = 16_384
+
+
+def iproute(*arguments, check=True):
+    result = subprocess.run(
+        [str(IP), "-4", *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError("ip " + " ".join(arguments) + " failed: " + result.stderr.strip()[:240])
+    return result
+
+
+class DifferentialRouteGate:
+    """Block unmarked Telegram /32 traffic while allowing helper fwmark=438 through main."""
+
+    def __init__(self, addresses):
+        self.addresses = sorted({str(ipaddress.IPv4Address(address)) for address in addresses})
+        if not self.addresses:
+            raise RuntimeError("DNS returned no IPv4 Telegram endpoints for the route gate")
+        if any(not ipaddress.IPv4Address(address).is_global for address in self.addresses):
+            raise RuntimeError("Telegram DNS returned a non-global endpoint")
+        self.table = self._choose_table()
+        self.mark_priority = self._choose_priorities(len(self.addresses) + 1)
+        self.route_entries = []
+        self.rule_entries = []
+        self.closed = False
+
+    def _choose_table(self):
+        rules = iproute("rule", "show").stdout
+        for _ in range(256):
+            table = 40_000 + secrets.randbelow(20_000)
+            if f"lookup {table}" in rules or f"table {table}" in rules:
+                continue
+            existing = iproute("route", "show", "table", str(table))
+            if existing.returncode == 0 and not existing.stdout.strip():
+                return table
+        raise RuntimeError("Could not find an unused temporary route table")
+
+    def _choose_priorities(self, count):
+        used = set()
+        for line in iproute("rule", "show").stdout.splitlines():
+            priority = line.partition(":")[0].strip()
+            if priority.isdigit():
+                used.add(int(priority))
+        for first in range(10_000, 30_000 - count):
+            if all(priority not in used for priority in range(first, first + count)):
+                return first
+        raise RuntimeError("Could not find free temporary routing rule priorities")
+
+    def install(self):
+        try:
+            for address in self.addresses:
+                iproute("route", "add", "unreachable", address + "/32", "table", str(self.table))
+                self.route_entries.append(address)
+
+            mark_rule = ["priority", str(self.mark_priority), "fwmark", "438", "lookup", "main"]
+            iproute("rule", "add", *mark_rule)
+            self.rule_entries.append(mark_rule)
+            for offset, address in enumerate(self.addresses, start=1):
+                route_rule = [
+                    "priority", str(self.mark_priority + offset),
+                    "to", address + "/32", "lookup", str(self.table),
+                ]
+                iproute("rule", "add", *route_rule)
+                self.rule_entries.append(route_rule)
+
+            for address in self.addresses:
+                marked = iproute("route", "get", address, "mark", "438", check=False)
+                if marked.returncode != 0:
+                    raise RuntimeError("fwmark=438 cannot use the main route to " + address)
+                unmarked = iproute("route", "get", address, check=False)
+                if unmarked.returncode == 0:
+                    raise RuntimeError("Unmarked route to Telegram endpoint was not blocked: " + address)
+        except Exception:
+            self.close()
+            raise
+
+    def assert_unmarked_connect_blocked(self, address):
+        if address not in self.addresses:
+            raise RuntimeError("Unmarked connection check used an endpoint outside the route gate")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(3)
+            try:
+                probe.connect((address, PORT))
+            except OSError as failure:
+                if failure.errno not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
+                    raise RuntimeError("Unmarked Telegram connection failed for an unexpected reason") from failure
+            else:
+                raise RuntimeError("Unmarked connection reached Telegram despite the route gate")
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        failures = []
+        owned_priorities = {int(selectors[1]) for selectors in self.rule_entries}
+        for selectors in reversed(self.rule_entries):
+            try:
+                result = iproute("rule", "del", *selectors, check=False)
+                if result.returncode != 0:
+                    failures.append("rule " + " ".join(selectors) + ": " + result.stderr.strip())
+            except Exception as failure:
+                failures.append("rule " + " ".join(selectors) + ": " + str(failure))
+        self.rule_entries.clear()
+        for address in reversed(self.route_entries):
+            try:
+                result = iproute("route", "del", "unreachable", address + "/32", "table", str(self.table), check=False)
+                if result.returncode != 0:
+                    failures.append("route " + address + ": " + result.stderr.strip())
+            except Exception as failure:
+                failures.append("route " + address + ": " + str(failure))
+        self.route_entries.clear()
+        remaining_rules = iproute("rule", "show").stdout
+        remaining_priorities = {
+            int(line.partition(":")[0].strip())
+            for line in remaining_rules.splitlines()
+            if line.partition(":")[0].strip().isdigit()
+        }
+        remaining_routes = iproute("route", "show", "table", str(self.table)).stdout
+        if owned_priorities & remaining_priorities:
+            failures.append("temporary policy rule priorities remain")
+        if f"lookup {self.table}" in remaining_rules or f"table {self.table}" in remaining_rules:
+            failures.append("temporary policy rule remains")
+        if remaining_routes.strip():
+            failures.append("temporary route-table entries remain")
+        if failures:
+            raise RuntimeError("Could not clean the temporary Telegram route gate: " + "; ".join(failures))
+
+    def __enter__(self):
+        self.install()
+        return self
+
+    def __exit__(self, _exception_type, _exception, _traceback):
+        self.close()
 
 
 def read_exact(connection, size):
@@ -134,6 +275,11 @@ def stop_helper(process):
 
 
 def main():
+    def interrupt_smoke(signum, _frame):
+        raise RuntimeError("Telegram underlay smoke interrupted by signal " + str(signum))
+
+    signal.signal(signal.SIGINT, interrupt_smoke)
+    signal.signal(signal.SIGTERM, interrupt_smoke)
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
     arguments = parser.parse_args()
@@ -143,24 +289,33 @@ def main():
         raise RuntimeError("The installed Ozero network helper is missing")
 
     process, port, token = start_helper(arguments.owner_uid)
-    failure = None
     try:
         addresses = sorted(
-            {item[4][0] for item in socket.getaddrinfo(HOST, PORT, type=socket.SOCK_STREAM)}
+            {
+                item[4][0]
+                for item in socket.getaddrinfo(HOST, PORT, family=socket.AF_INET, type=socket.SOCK_STREAM)
+            }
         )
-        for address in addresses:
-            connection = None
-            try:
-                connection = connect_via_socks(port, token, address)
-                print("Telegram WebSocket upgrade succeeded via " + address + ": " + perform_websocket_upgrade(connection))
-                break
-            except Exception as error:
-                failure = error
-            finally:
-                if connection is not None:
-                    connection.close()
-        else:
-            raise RuntimeError("No Telegram endpoint completed a verified WSS upgrade: " + str(failure))
+        with DifferentialRouteGate(addresses) as route_gate:
+            failure = None
+            for address in addresses:
+                connection = None
+                try:
+                    connection = connect_via_socks(port, token, address)
+                    status = perform_websocket_upgrade(connection)
+                    route_gate.assert_unmarked_connect_blocked(address)
+                    print(
+                        "Marked Telegram WSS succeeded while unmarked egress was blocked via "
+                        + address + ": " + status
+                    )
+                    break
+                except Exception as error:
+                    failure = error
+                finally:
+                    if connection is not None:
+                        connection.close()
+            else:
+                raise RuntimeError("No marked Telegram endpoint completed a verified WSS upgrade: " + str(failure))
     finally:
         token[:] = b"\x00" * len(token)
         stop_helper(process)
