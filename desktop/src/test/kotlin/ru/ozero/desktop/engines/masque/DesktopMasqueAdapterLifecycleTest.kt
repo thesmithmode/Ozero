@@ -59,6 +59,23 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `desktop socks tunnel keeps IPv6 enabled for dual stack traffic`() {
+        val process = FakeProcess(forceAfter = 2)
+        var launchedCommand = emptyList<String>()
+        val runtime = runtime(process, ready = true, onLaunch = { launchedCommand = it })
+        val adapter = adapter(runtime)
+        val config = JSONObject()
+            .put("profileJson", PROFILE_JSON)
+            .put("transport", "H2")
+            .put("ipv6Enabled", true)
+            .toString()
+
+        adapter.start(config).close()
+
+        assertFalse("--no-tunnel-ipv6" in launchedCommand)
+    }
+
+    @Test
     fun `process exit during startup removes workspace without probing`() {
         val process = FakeProcess().apply { finish() }
         var probes = 0
@@ -103,9 +120,11 @@ class DesktopMasqueAdapterLifecycleTest {
         sleep: (Long) -> Unit = Thread::sleep,
         probe: () -> Boolean = { ready },
         launchFailure: Boolean = false,
+        onLaunch: (List<String>) -> Unit = {},
     ) = DesktopMasqueRuntime(
-        launch = { _, workspace, readyFile ->
+        launch = { command, workspace, readyFile ->
             if (launchFailure) throw IOException("test launch failure")
+            onLaunch(command)
             if (ready) Files.writeString(readyFile, "ready")
             process
         },
