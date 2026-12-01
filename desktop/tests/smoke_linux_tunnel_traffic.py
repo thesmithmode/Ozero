@@ -6,16 +6,19 @@ import ctypes
 import http.server
 import os
 import select
+import signal
 import socket
 import socketserver
 import subprocess
 import tempfile
 import threading
 import time
+import uuid
 
 
 DESTINATION = "203.0.113.7"
-INTERFACE = "ozero-smoke"
+DESTINATION_IPV6 = "2001:db8::7"
+INTERFACE = "ozero-v6"
 BODY = b"ozero-hev-tun-traffic-ok"
 
 
@@ -47,6 +50,7 @@ class UpstreamServer(socketserver.ThreadingTCPServer):
 
     def __init__(self, address, target):
         self.target = target
+        self.destination_families = set()
         super().__init__(address, SocksHandler)
 
 
@@ -64,10 +68,13 @@ class SocksHandler(socketserver.BaseRequestHandler):
             return
         if address_type == 1:
             read_exact(client, 4)
+            self.server.destination_families.add(4)
         elif address_type == 3:
             read_exact(client, read_exact(client, 1)[0])
+            self.server.destination_families.add(0)
         elif address_type == 4:
             read_exact(client, 16)
+            self.server.destination_families.add(6)
         else:
             return
         read_exact(client, 2)
@@ -93,13 +100,19 @@ def run(command, *, check=True):
     return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
+def recent_process_log(process_log, limit=4096):
+    process_log.flush()
+    process_log.seek(0, os.SEEK_END)
+    size = process_log.tell()
+    process_log.seek(max(0, size - limit))
+    return process_log.read(limit).decode("utf-8", errors="replace")
+
+
 def wait_for_interface(process, executable, process_log):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            process_log.flush()
-            process_log.seek(max(0, process_log.tell() - 8192))
-            output = process_log.read().decode("utf-8", errors="replace").strip()
+            output = recent_process_log(process_log, 8192).strip()
             details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
             raise RuntimeError(
                 f"HEV exited with code {process.returncode} before creating its TUN interface.{details}"
@@ -126,39 +139,165 @@ def wait_for_interface(process, executable, process_log):
     raise RuntimeError("HEV did not create its tunnel interface")
 
 
-def add_test_route(ip):
+def test_routes():
+    return [f"{DESTINATION}/32", f"{DESTINATION_IPV6}/128"]
+
+
+def assert_interface_unused(ip):
     if os.name == "nt":
-        return run(
+        result = run(
             [
                 "powershell",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                f"New-NetRoute -DestinationPrefix '{DESTINATION}/32' -InterfaceAlias '{INTERFACE}' "
-                "-NextHop '0.0.0.0' -PolicyStore ActiveStore | Out-Null",
-            ]
-        )
-    return run([ip, "route", "replace", f"{DESTINATION}/32", "dev", INTERFACE])
-
-
-def remove_test_route(ip):
-    if os.name == "nt":
-        return run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"Get-NetRoute -DestinationPrefix '{DESTINATION}/32' -InterfaceAlias '{INTERFACE}' "
-                "-ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue",
+                f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) "
+                "{ exit 1 }; exit 0",
             ],
             check=False,
         )
-    return run([ip, "route", "del", f"{DESTINATION}/32", "dev", INTERFACE], check=False)
+        if result.returncode != 0:
+            raise RuntimeError("The smoke Wintun interface name is already in use")
+    else:
+        result = run([ip, "link", "show", "dev", INTERFACE], check=False)
+        if result.returncode == 0:
+            raise RuntimeError("The smoke TUN interface name is already in use")
 
 
-def request_through_tun(port):
-    with socket.create_connection((DESTINATION, port), timeout=8) as connection:
+def assert_test_route_unused(ip, prefix):
+    if os.name == "nt":
+        result = run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"if (Get-NetRoute -DestinationPrefix '{prefix}' -PolicyStore ActiveStore "
+                "-ErrorAction SilentlyContinue) { exit 1 }; exit 0",
+            ],
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("A smoke IPv4 or IPv6 destination already has an OS route")
+    else:
+        family = "-6" if ":" in prefix else "-4"
+        result = run([ip, family, "route", "show", "exact", prefix], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError("A smoke IPv4 or IPv6 destination already has an OS route")
+
+
+def add_test_routes(ip, owned_routes):
+    for prefix in test_routes():
+        assert_test_route_unused(ip, prefix)
+        if os.name == "nt":
+            next_hop = "::" if ":" in prefix else "0.0.0.0"
+            run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceAlias '{INTERFACE}' "
+                    f"-NextHop '{next_hop}' -RouteMetric 50000 -PolicyStore ActiveStore | Out-Null",
+                ]
+            )
+        else:
+            family = "-6" if ":" in prefix else "-4"
+            run([ip, family, "route", "add", prefix, "dev", INTERFACE])
+        owned_routes.append(prefix)
+
+
+def remove_test_route(ip, prefix):
+    if os.name == "nt":
+        next_hop = "::" if ":" in prefix else "0.0.0.0"
+        run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"$route = Get-NetRoute -DestinationPrefix '{prefix}' -InterfaceAlias '{INTERFACE}' "
+                f"-NextHop '{next_hop}' -RouteMetric 50000 -PolicyStore ActiveStore "
+                "-ErrorAction SilentlyContinue; if ($route) { Remove-NetRoute -InputObject $route "
+                "-Confirm:$false -ErrorAction Stop }; if (Get-NetRoute -DestinationPrefix "
+                f"'{prefix}' -InterfaceAlias '{INTERFACE}' -PolicyStore ActiveStore -ErrorAction "
+                "SilentlyContinue) { exit 1 }; exit 0",
+            ]
+        )
+    else:
+        family = "-6" if ":" in prefix else "-4"
+        run([ip, family, "route", "del", prefix, "dev", INTERFACE])
+        remaining = run([ip, family, "route", "show", "exact", prefix], check=False)
+        if remaining.returncode != 0 or remaining.stdout.strip():
+            raise RuntimeError("A test IPv4 or IPv6 route could not be removed")
+
+
+def remove_test_interface(ip):
+    if os.name == "nt":
+        run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+                "if ($adapter) { $devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
+                "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); if ($devices.Count -ne 1) "
+                "{ throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+                "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
+                "{ throw 'Smoke Wintun adapter has no PnP identity' }; pnputil.exe /remove-device $instanceId | Out-Null; "
+                "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }",
+            ]
+        )
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) "
+                    "{ exit 1 }; exit 0",
+                ],
+                check=False,
+            )
+            if result.returncode == 0:
+                return
+            time.sleep(0.2)
+        raise RuntimeError("The smoke Wintun interface could not be removed")
+    else:
+        run([ip, "link", "del", "dev", INTERFACE], check=False)
+        result = run([ip, "link", "show", "dev", INTERFACE], check=False)
+        if result.returncode == 0:
+            raise RuntimeError("The smoke TUN interface could not be removed")
+
+
+def stop_tunnel_process(process):
+    if process is None or process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            # HEV owns a persistent Wintun adapter. Give it a console shutdown so
+            # its Wintun session can close before Windows device cleanup begins.
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        except OSError:
+            process.terminate()
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def request_through_tun(destination, port):
+    with socket.create_connection((destination, port), timeout=8) as connection:
         connection.settimeout(8)
         connection.sendall(b"GET /traffic-check HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n")
         response = bytearray()
@@ -172,6 +311,7 @@ def request_through_tun(port):
 
 
 def main():
+    global INTERFACE
     parser = argparse.ArgumentParser()
     parser.add_argument("--hev", required=True)
     parser.add_argument("--ip", default="ip")
@@ -182,13 +322,18 @@ def main():
     elif os.geteuid() != 0:
         raise SystemExit("Run the Linux TUN smoke test as root")
 
+    INTERFACE = "ozero-v6" + uuid.uuid4().hex[:6]
+    assert_interface_unused(args.ip)
+    assert_test_route_unused(args.ip, f"{DESTINATION}/32")
+    assert_test_route_unused(args.ip, f"{DESTINATION_IPV6}/128")
+
     http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ResponseHandler)
     threading.Thread(target=http_server.serve_forever, daemon=True).start()
     socks = UpstreamServer(("127.0.0.1", 0), http_server.server_address)
     threading.Thread(target=socks.serve_forever, daemon=True).start()
     process = None
     process_log = tempfile.TemporaryFile(mode="w+b")
-    route_installed = False
+    owned_routes = []
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-hev-smoke-") as directory:
             config_path = os.path.join(directory, "hev.yaml")
@@ -197,6 +342,7 @@ def main():
                     f"  name: '{INTERFACE}'",
                     "  mtu: 1500",
                     "  ipv4: '198.18.0.1'",
+                    "  ipv6: 'fc00::1'",
             ]
             if os.name == "nt":
                 config_lines.append("  icmp: 'off'")
@@ -235,31 +381,51 @@ def main():
                 stdout=process_log,
                 stderr=subprocess.STDOUT,
                 cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
             wait_for_interface(process, args.ip, process_log)
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
-            add_test_route(args.ip)
-            route_installed = True
-            request_through_tun(http_server.server_address[1])
-    finally:
-        if route_installed:
-            remove_test_route(args.ip)
-        if process is not None:
-            process.terminate()
+            add_test_routes(args.ip, owned_routes)
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        if os.name != "nt":
-            run([args.ip, "link", "del", "dev", INTERFACE], check=False)
+                request_through_tun(DESTINATION, http_server.server_address[1])
+            except Exception as failure:
+                raise RuntimeError(f"HEV IPv4 traffic failed: {failure}") from failure
+            try:
+                request_through_tun(DESTINATION_IPV6, http_server.server_address[1])
+            except Exception as failure:
+                raise RuntimeError(f"HEV IPv6 traffic failed: {failure}") from failure
+            if not {4, 6}.issubset(socks.destination_families):
+                raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
+    except Exception as failure:
+        log_tail = recent_process_log(process_log, 2048).replace("\r", " ").replace("\n", " | ")
+        detail = f"{type(failure).__name__}: {failure}; HEV={log_tail}"[:4096]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=HEV IPv4/IPv6 smoke::{detail}")
+        raise
+    finally:
+        cleanup_failures = []
+        for prefix in reversed(owned_routes):
+            try:
+                remove_test_route(args.ip, prefix)
+            except Exception as failure:
+                cleanup_failures.append(failure)
+        if process is not None:
+            stop_tunnel_process(process)
+        try:
+            remove_test_interface(args.ip)
+        except Exception as failure:
+            cleanup_failures.append(failure)
         socks.shutdown()
         socks.server_close()
         http_server.shutdown()
         http_server.server_close()
         process_log.close()
-    print("Real HEV TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
+        if cleanup_failures:
+            detail = "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
+            print(f"::error title=HEV smoke cleanup::{detail[:2048]}")
+            raise RuntimeError(detail)
+    print("Real HEV IPv4 and IPv6 TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 
 if __name__ == "__main__":
