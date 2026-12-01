@@ -147,9 +147,7 @@ internal class UrnetworkDesktopHostAdapter(
 
         fun createRoutePlan(interfaceName: String, linux: Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", true)): RoutePlan {
             val resolver = UpstreamBypassResolver()
-            val bypassRoutes = (resolver.resolve(REQUIRED_CONTROL_PLANE_HOSTS) + OPTIONAL_CONTROL_PLANE_HOSTS.flatMap { host ->
-                runCatching { resolver.resolve(listOf(host)) }.getOrDefault(emptyList())
-            }).distinct()
+            val bypassRoutes = resolver.resolve(REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS)
             return RoutePlan(
                 interfaceName = interfaceName,
                 addresses = TUN_ADDRESSES,

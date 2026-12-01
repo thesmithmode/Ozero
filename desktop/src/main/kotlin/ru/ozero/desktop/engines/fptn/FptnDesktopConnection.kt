@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 class FptnDesktopConnection(
     private val routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
     private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
+    private val resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
 ) : AutoCloseable {
     enum class RoutingMode { FULL_TUNNEL, EGRESS_ONLY }
 
@@ -226,6 +227,9 @@ class FptnDesktopConnection(
         bypassLan: Boolean,
         routingMode: RoutingMode,
     ): RunnerSession {
+        // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
+        // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
+        val serverIpv4 = resolveServerIpv4(server.host)
         val workspace = Files.createTempDirectory("ozero-fptn-")
         var process: Process? = null
         var routeLease: AutoCloseable? = null
@@ -257,7 +261,7 @@ class FptnDesktopConnection(
                 .apply { isDaemon = true; start() }
             val request = JSONObject()
                 .put("version", 1)
-                .put("serverHost", server.host)
+                .put("serverHost", serverIpv4)
                 .put("serverPort", server.port)
                 .put("sni", sni)
                 .put("md5Fingerprint", server.md5Fingerprint)
