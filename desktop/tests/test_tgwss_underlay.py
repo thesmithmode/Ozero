@@ -76,6 +76,22 @@ class TgwssUnderlayTest(unittest.TestCase):
         ):
             helper.validate_tgwss_route_network_state("ozero-warp0")
 
+    def test_invalid_ip_json_has_non_sensitive_command_context_and_stays_fail_closed(self):
+        command = ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
+        malformed_output = b"not-json " + b"x" * 4096
+        with mock.patch.object(helper, "run_ip", return_value=malformed_output) as run_ip:
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                r"invalid JSON from \['/usr/sbin/ip', '-j', '-4', 'route', 'show', 'table', '20281'\]",
+            ) as raised:
+                helper.query_ip_json(command, allow_missing=True)
+
+        run_ip.assert_called_once_with(["-j", *command], allow_missing=True)
+        message = str(raised.exception)
+        self.assertIn("stdout_bytes=4105", message)
+        self.assertNotIn("not-json", message)
+        self.assertLess(len(message), 256)
+
     def test_tgwss_preflight_rejects_an_occupied_route_table(self):
         with (
             mock.patch.object(helper, "active_interface", return_value=True),
