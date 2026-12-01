@@ -7,8 +7,10 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
+import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -24,11 +26,17 @@ internal class DnsOverHttpsUpstreamResolver(
     socketFactory: SocketFactory? = null,
 ) {
     private val client = client ?: createPinnedClient(socketFactory)
+    private val pendingCalls = ConcurrentHashMap.newKeySet<Call>()
 
     fun lookup(hostname: String): Array<InetAddress> = listOf(A_TYPE, AAAA_TYPE)
         .flatMap { type -> queryAddress(hostname, type) }
         .distinctBy { it.hostAddress }
         .toTypedArray()
+
+    /** Cancels currently executing DoH exchanges when an enclosing bounded batch expires. */
+    fun cancelOutstanding() {
+        pendingCalls.forEach { it.cancel() }
+    }
 
     /** OkHttp DNS adapter that preserves fail-closed behavior and never consults system DNS. */
     fun asOkHttpDns(): Dns = Dns { hostname ->
@@ -45,25 +53,33 @@ internal class DnsOverHttpsUpstreamResolver(
     }
 
     private fun queryAddress(hostname: String, type: Int): List<InetAddress> {
+        check(!Thread.currentThread().isInterrupted) { "Secure upstream DNS lookup was cancelled" }
         val requestBytes = DnsMessage.query(hostname, type, transactionId())
         val request = Request.Builder()
             .url(endpoint)
             .header("Accept", DNS_MEDIA_TYPE.toString())
             .post(requestBytes.toRequestBody(DNS_MEDIA_TYPE))
             .build()
-        val responseBytes = client.newCall(request).execute().use { response ->
-            require(response.code == 200) { "Secure upstream DNS returned an unsuccessful HTTP status" }
-            require(response.body?.contentType()?.type == "application" &&
-                response.body?.contentType()?.subtype == "dns-message"
-            ) { "Secure upstream DNS returned an unexpected media type" }
-            val body = response.body ?: throw IOException("Secure upstream DNS response has no body")
-            val contentLength = body.contentLength()
-            require(contentLength == -1L || contentLength <= MAX_RESPONSE_BYTES) {
-                "Secure upstream DNS response exceeds the size limit"
+        val call = client.newCall(request)
+        pendingCalls += call
+        try {
+            if (Thread.currentThread().isInterrupted) call.cancel()
+            val responseBytes = call.execute().use { response ->
+                require(response.code == 200) { "Secure upstream DNS returned an unsuccessful HTTP status" }
+                require(response.body?.contentType()?.type == "application" &&
+                    response.body?.contentType()?.subtype == "dns-message"
+                ) { "Secure upstream DNS returned an unexpected media type" }
+                val body = response.body ?: throw IOException("Secure upstream DNS response has no body")
+                val contentLength = body.contentLength()
+                require(contentLength == -1L || contentLength <= MAX_RESPONSE_BYTES) {
+                    "Secure upstream DNS response exceeds the size limit"
+                }
+                readBounded(body.byteStream())
             }
-            readBounded(body.byteStream())
+            return DnsMessage.addresses(responseBytes, hostname, type, DnsMessage.id(requestBytes))
+        } finally {
+            pendingCalls -= call
         }
-        return DnsMessage.addresses(responseBytes, hostname, type, DnsMessage.id(requestBytes))
     }
 
     companion object {

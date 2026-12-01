@@ -4,6 +4,7 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -69,6 +70,28 @@ class DnsOverHttpsUpstreamResolverTest {
                 setOf("198.51.100.8", "2001:db8:0:0:0:0:0:8"),
                 addresses.map(InetAddress::getHostAddress).toSet(),
             )
+        }
+    }
+
+    @Test
+    fun `cancels outstanding HTTPS DNS calls when batch deadline expires`() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "application/dns-message")
+                    .setBody(Buffer().write(ByteArray(DNS_HEADER_SIZE)))
+                    .setBodyDelay(20, TimeUnit.SECONDS),
+            )
+            server.start()
+            val resolver = resolver(server)
+            val lookup = CompletableFuture.supplyAsync { resolver.lookup("slow.example") }
+
+            server.takeRequest()
+            resolver.cancelOutstanding()
+
+            assertThrows(java.util.concurrent.ExecutionException::class.java) {
+                lookup.get(1, TimeUnit.SECONDS)
+            }
         }
     }
 
