@@ -6,6 +6,7 @@ import ctypes
 import http.server
 import os
 import select
+import signal
 import socket
 import socketserver
 import subprocess
@@ -269,6 +270,29 @@ def remove_test_interface(ip):
             raise RuntimeError("The smoke TUN interface could not be removed")
 
 
+def stop_tunnel_process(process):
+    if process is None or process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            # HEV owns a persistent Wintun adapter. Give it a console shutdown so
+            # its Wintun session can close before Windows device cleanup begins.
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        except OSError:
+            process.terminate()
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
 def request_through_tun(destination, port):
     with socket.create_connection((destination, port), timeout=8) as connection:
         connection.settimeout(8)
@@ -354,6 +378,7 @@ def main():
                 stdout=process_log,
                 stderr=subprocess.STDOUT,
                 cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
             wait_for_interface(process, args.ip, process_log)
             if os.name != "nt":
@@ -383,12 +408,7 @@ def main():
             except Exception as failure:
                 cleanup_failures.append(failure)
         if process is not None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+            stop_tunnel_process(process)
         try:
             remove_test_interface(args.ip)
         except Exception as failure:
