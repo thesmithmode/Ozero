@@ -160,6 +160,7 @@ class DesktopWarpConnection : AutoCloseable {
                                             profile.config.interfaceAddressV6.takeIf(String::isNotBlank),
                                         ),
                                         upstreamHosts = outcome.upstreamHosts,
+                                        parentHelperLeaseId = (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.helperLeaseId,
                                         ready = true,
                                         peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
                                     )

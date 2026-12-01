@@ -29,6 +29,7 @@ class DesktopProxyConnection internal constructor(
         val disconnecting: Boolean,
         val engineId: String?,
         val errorMessage: String?,
+        val liveEngineIds: List<String> = emptyList(),
     )
 
     sealed interface StartOutcome {

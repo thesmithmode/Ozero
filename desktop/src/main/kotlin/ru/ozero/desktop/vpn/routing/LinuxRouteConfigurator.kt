@@ -12,7 +12,32 @@ import java.util.concurrent.TimeUnit
  * The desktop process never edits routes directly and never invokes a shell.
  */
 class LinuxRouteConfigurator : RouteConfigurator {
-    fun createUrnetworkTunLease(addresses: List<String>, mtu: Int): AutoCloseable {
+    fun createSingboxPolicyTunLease(addresses: List<String>, mtu: Int, parentLeaseId: String? = null): AutoCloseable {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "Linux sing-box TUN provisioning can only run on Linux"
+        }
+        require(addresses == RoutePlan.SINGBOX_TUN_ADDRESSES) {
+            "Linux sing-box TUN addresses must match the helper-owned policy interface"
+        }
+        require(mtu == RoutePlan.SINGBOX_TUN_MTU) {
+            "Linux sing-box TUN MTU must match the helper-owned policy interface"
+        }
+        val leaseId = UUID.randomUUID().toString()
+        val helper = NetHelperRunner()
+        val request = buildString {
+            append("{\"version\":1,\"mode\":\"singbox-tun\",\"interfaceName\":\"ozero-sbox\",\"addresses\":")
+            append(jsonArray(addresses))
+            append(",\"mtu\":").append(mtu)
+            parentLeaseId?.let { append(",\"parentLeaseId\":\"").append(it).append('"') }
+            append('}')
+        }
+        return activateLinuxRouteLease(
+            start = { helper.startSingboxTun(leaseId, request) },
+            stop = { helper.stop(leaseId) },
+        )
+    }
+
+    fun createUrnetworkTunLease(addresses: List<String>, mtu: Int): LinuxHelperLease {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux URnetwork TUN provisioning can only run on Linux"
         }
@@ -25,10 +50,11 @@ class LinuxRouteConfigurator : RouteConfigurator {
             append(jsonArray(addresses))
             append(",\"mtu\":").append(mtu).append('}')
         }
-        return activateLinuxRouteLease(
+        val lease = activateLinuxRouteLease(
             start = { helper.startUrnetworkTun(leaseId, request) },
             stop = { helper.stop(leaseId) },
         )
+        return LinuxHelperLease(leaseId, lease)
     }
 
     fun createFptnTunLease(): LinuxHelperLease {
@@ -118,6 +144,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
 
         fun startUrnetworkTun(leaseId: String, request: String) {
             run(listOf("start-urnetwork-tun", leaseId), request)
+        }
+
+        fun startSingboxTun(leaseId: String, request: String) {
+            run(listOf("start-singbox-tun", leaseId), request)
         }
 
         fun stop(leaseId: String) {
