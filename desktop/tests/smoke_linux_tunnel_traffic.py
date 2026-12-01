@@ -234,21 +234,27 @@ def remove_test_route(ip, prefix):
 
 def remove_test_interface(ip):
     if os.name == "nt":
-        run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
-                "if ($adapter) { $devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
-                "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); if ($devices.Count -ne 1) "
-                "{ throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
-                "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
-                "{ throw 'Smoke Wintun adapter has no PnP identity' }; pnputil.exe /remove-device $instanceId | Out-Null; "
-                "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }",
-            ]
+        command = (
+            "$ErrorActionPreference = 'Stop'; "
+            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+            "if ($adapter) { "
+            "Write-Output ('SMOKE_ADAPTER|{0}|{1}|{2}' -f $adapter.Name, $adapter.ifIndex, $adapter.InterfaceDescription); "
+            "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
+            "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+            "Write-Output ('SMOKE_CIM_COUNT|{0}' -f $devices.Count); "
+            "foreach ($device in $devices) { Write-Output ('SMOKE_CIM_DEVICE|{0}|{1}|{2}' -f "
+            "$device.InterfaceIndex, $device.Name, $device.PNPDeviceID) }; "
+            "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+            "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
+            "{ throw 'Smoke Wintun adapter has no PnP identity' }; "
+            "$removeOutput = @(pnputil.exe /remove-device $instanceId 2>&1); "
+            "$removeOutput | ForEach-Object { Write-Output $_ }; "
+            "if ($LASTEXITCODE -ne 0) { throw ('pnputil failed with exit code {0}' -f $LASTEXITCODE) } }"
         )
+        result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=False)
+        if result.returncode != 0:
+            details = " ".join((result.stdout + " " + result.stderr).split())
+            raise RuntimeError(f"Wintun adapter removal failed: {details[-1500:]}")
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             result = run(
