@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -114,31 +115,43 @@ class UpstreamBypassResolverTest {
     @Test
     fun `cancelling one concurrent batch leaves sibling batch DoH calls active`() {
         val slowStarted = CountDownLatch(1)
+        val siblingStarted = CountDownLatch(1)
+        val siblingRelease = CountDownLatch(1)
         val slowCancelled = AtomicBoolean(false)
-        val fastCancelled = AtomicBoolean(false)
+        val siblingCancelled = AtomicBoolean(false)
         val resolver = UpstreamBypassResolver(
             scopedLookup = { hostname, cancellation ->
-                val flag = if (hostname == "slow.example") slowCancelled else fastCancelled
+                val flag = if (hostname == "slow.example") slowCancelled else siblingCancelled
                 cancellation.register { flag.set(true) }
                 if (hostname == "slow.example") {
                     slowStarted.countDown()
                     CountDownLatch(1).await()
+                } else {
+                    siblingStarted.countDown()
+                    assertTrue(siblingRelease.await(5, TimeUnit.SECONDS))
                 }
                 arrayOf(InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 88)))
             },
-            totalTimeoutMillis = 250,
+            totalTimeoutMillis = 10_000,
         )
         val slowBatch = java.util.concurrent.CompletableFuture.runAsync {
             assertThrows(RouteConfigurationException::class.java) {
-                resolver.resolve(listOf("slow.example"))
+                resolver.resolveWithTimeout(listOf("slow.example"), 250)
             }
         }
 
         assertTrue(slowStarted.await(1, TimeUnit.SECONDS))
-        assertEquals(listOf("192.0.2.88/32"), resolver.resolve(listOf("fast.example")))
-        slowBatch.get(2, TimeUnit.SECONDS)
+        val siblingBatch = java.util.concurrent.CompletableFuture.supplyAsync {
+            resolver.resolve(listOf("sibling.example"))
+        }
+        assertTrue(siblingStarted.await(1, TimeUnit.SECONDS))
+        slowBatch.get(3, TimeUnit.SECONDS)
         assertTrue(slowCancelled.get())
-        assertEquals(false, fastCancelled.get(), "A completed sibling batch must not be cancelled")
+        assertFalse(siblingCancelled.get(), "An active sibling batch must not be cancelled")
+        assertFalse(siblingBatch.isDone, "Sibling batch remains active until explicitly released")
+        siblingRelease.countDown()
+        assertEquals(listOf("192.0.2.88/32"), siblingBatch.get(2, TimeUnit.SECONDS))
+        assertFalse(siblingCancelled.get(), "Completed sibling batch must remain unaffected")
     }
 
     @Test
