@@ -21,3 +21,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Ozero Desktop"
+
+include(":shared-routing-ui")
+project(":shared-routing-ui").projectDir = file("../shared-routing-ui")
