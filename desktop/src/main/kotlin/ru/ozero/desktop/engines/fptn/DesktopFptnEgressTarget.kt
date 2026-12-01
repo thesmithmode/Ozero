@@ -9,6 +9,7 @@ class DesktopFptnEgressTarget internal constructor(
     val addresses: List<String>,
     val mtu: Int,
     val upstreamHosts: List<String>,
+    val parentHelperLeaseId: String?,
     val readiness: CompletableFuture<Unit>,
     val exit: CompletableFuture<Int>,
     private val processAlive: () -> Boolean,
@@ -25,6 +26,9 @@ class DesktopFptnEgressTarget internal constructor(
             "FPTN egress target requires bounded upstream endpoints"
         }
         upstreamHosts.forEach(RouteInputs::ip)
+        require(parentHelperLeaseId == null || isCanonicalUuid(parentHelperLeaseId)) {
+            "Invalid FPTN parent helper lease identifier"
+        }
     }
 
     fun isReady(): Boolean = readiness.isDone && !readiness.isCompletedExceptionally &&
@@ -37,9 +41,14 @@ class DesktopFptnEgressTarget internal constructor(
             processAlive: () -> Boolean,
             exit: CompletableFuture<Int>,
             interfaceExists: () -> Boolean,
+            parentHelperLeaseId: String?,
+            isWindows: Boolean,
         ): DesktopFptnEgressTarget {
             require(plan.interfaceName == RoutePlan.FPTN_WINDOWS_INTERFACE) { "Unexpected FPTN interface" }
             require(plan.addresses.isNotEmpty()) { "FPTN egress target has no interface addresses" }
+            require(isWindows == (parentHelperLeaseId == null)) {
+                "FPTN helper lease identifier must be present on Linux only"
+            }
             val upstreamHosts = plan.bypassRoutes.map { route ->
                 val network = RouteInputs.network(route)
                 require(network.prefix.substringAfterLast('/').toInt() == network.address.prefixBits) {
@@ -53,6 +62,7 @@ class DesktopFptnEgressTarget internal constructor(
                 addresses = plan.addresses.toList(),
                 mtu = plan.mtu,
                 upstreamHosts = upstreamHosts,
+                parentHelperLeaseId = parentHelperLeaseId,
                 readiness = ready,
                 exit = exit,
                 processAlive = processAlive,
@@ -61,5 +71,8 @@ class DesktopFptnEgressTarget internal constructor(
             require(target.isReady()) { "FPTN egress target is not ready" }
             return target
         }
+
+        private fun isCanonicalUuid(value: String): Boolean = value.length == 36 &&
+            runCatching { java.util.UUID.fromString(value).toString() == value }.getOrDefault(false)
     }
 }
