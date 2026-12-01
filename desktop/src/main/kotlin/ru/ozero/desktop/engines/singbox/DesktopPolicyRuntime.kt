@@ -248,8 +248,8 @@ internal class DesktopPolicyRuntime(
             var stopped = false
             try {
                 val active = synchronized(lock) { runner }
-                if (active == null || active.stop() == SingboxPolicyTunRunner.State.Stopped) {
-                    active?.close()
+                active?.close()
+                if (active == null || active.state() == SingboxPolicyTunRunner.State.Stopped) {
                     val retainedTargets = closeUnownedTargets(synchronized(lock) { pendingTargets })
                     synchronized(lock) {
                         runner = null
