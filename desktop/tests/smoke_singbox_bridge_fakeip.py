@@ -69,10 +69,10 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
         "route": {
             "rules": [
                 {"port": [53], "action": "hijack-dns"},
-                {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
-                {"ip_cidr": [FAKE_IPV6_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv6_only"},
                 {"action": "sniff", "sniffer": ["http", "quic"]},
+                {"action": "resolve", "server": "hosts"},
                 {
+                    "preferred_by": ["bridge"],
                     "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
                     "action": "route",
                     "outbound": "bridge",
@@ -96,6 +96,7 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
                     "predefined": {
                         BRIDGE_DOMAIN: [PEER_IPV4, PEER_IPV6],
                         IP_DOMAIN: [PEER_IPV4, PEER_IPV6],
+                        SNIFF_DOMAIN: [PEER_IPV4, PEER_IPV6],
                     },
                 },
             ],
@@ -316,7 +317,7 @@ def start_http(namespace, bind_address, body):
         ["ip", "netns", "exec", namespace, sys.executable, "-c", code, bind_address, body.decode("ascii"), str(DESTINATION_PORT)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
 
 
@@ -326,7 +327,11 @@ def wait_for_http(process, address):
     sockaddr = (address, DESTINATION_PORT, 0, 0) if family == socket.AF_INET6 else (address, DESTINATION_PORT)
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError("The isolated HTTP endpoint exited before becoming ready")
+            _, stderr = process.communicate()
+            details = stderr.decode("utf-8", errors="replace").strip() if stderr else "no startup diagnostics"
+            raise RuntimeError(
+                f"The isolated HTTP endpoint on {address} exited with code {process.returncode}: {details}"
+            )
         try:
             with socket.socket(family, socket.SOCK_STREAM) as connection:
                 connection.settimeout(0.5)
