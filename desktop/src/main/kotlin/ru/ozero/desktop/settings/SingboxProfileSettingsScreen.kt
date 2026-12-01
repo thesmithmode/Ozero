@@ -66,6 +66,7 @@ internal fun SingboxProfileSettingsScreen(
     sortSubscriptionProfilesByName: Boolean = false,
     onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    onSelectImportedProfile: (SingboxDesktopProfile) -> Unit = {},
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
@@ -99,6 +100,11 @@ internal fun SingboxProfileSettingsScreen(
         ) {
             Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
         }
+
+        DesktopSingboxShareLinkImportSection(
+            enabled = canImport,
+            onSelectProfile = onSelectImportedProfile,
+        )
 
         importError?.let { ProfileMessageCard(it) }
         preferencesError?.let { ProfileMessageCard(it) }
@@ -141,6 +147,85 @@ internal fun SingboxProfileSettingsScreen(
             onToggleAutoUpdate = onToggleAutoUpdate,
             onSelectProfile = onSelectSubscriptionProfile,
         )
+    }
+}
+
+@Composable
+private fun DesktopSingboxShareLinkImportSection(
+    enabled: Boolean,
+    onSelectProfile: (SingboxDesktopProfile) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    var profiles by remember { mutableStateOf(emptyList<DesktopImportedSingboxProfile>()) }
+    var skippedUnsupportedCount by remember { mutableStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Или вставьте ссылки серверов", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Поддерживаются ссылки VLESS, VMess, Trojan и Shadowsocks. " +
+                "Можно вставить несколько строк.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it.take(MAX_SHARE_IMPORT_CHARACTERS) },
+            enabled = enabled,
+            label = { Text("Ссылки серверов") },
+            minLines = 3,
+            maxLines = 8,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                try {
+                    val result = DesktopSingboxShareLinkImporter.parse(text)
+                    profiles = result.profiles
+                    skippedUnsupportedCount = result.skippedUnsupportedCount
+                    text = ""
+                    error = null
+                } catch (failure: DesktopSingboxShareImportException) {
+                    profiles = emptyList()
+                    skippedUnsupportedCount = 0
+                    error = failure.message
+                }
+            },
+            enabled = enabled && text.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("Разобрать ссылки")
+        }
+        error?.let { ProfileMessageCard(it) }
+        if (skippedUnsupportedCount > 0) {
+            ProfileMessageCard(
+                "Пропущено серверов, не поддерживаемых desktop-версией sing-box: $skippedUnsupportedCount.",
+            )
+        }
+        profiles.forEach { imported ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(imported.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        imported.profile.upstreamHosts.joinToString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        onSelectProfile(imported.profile)
+                        profiles = emptyList()
+                    },
+                    enabled = enabled,
+                ) {
+                    Text("Выбрать")
+                }
+            }
+        }
     }
 }
 
@@ -593,3 +678,4 @@ private fun ProfileMessageCard(message: String) {
 }
 
 private const val MAX_VISIBLE_UPSTREAM_HOSTS = 5
+private const val MAX_SHARE_IMPORT_CHARACTERS = 256 * 1024

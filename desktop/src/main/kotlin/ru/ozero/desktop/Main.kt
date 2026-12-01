@@ -2322,6 +2322,12 @@ private fun OzeroDesktopApp(
                                 sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
                                 onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
                                 onSelectSubscriptionProfile = selectSubscriptionProfile,
+                                onSelectImportedProfile = { importedProfile ->
+                                    profile = importedProfile
+                                    profileError = null
+                                    profileSaveError = null
+                                    subscriptionError = null
+                                },
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
