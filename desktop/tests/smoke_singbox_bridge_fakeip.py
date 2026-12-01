@@ -176,21 +176,24 @@ def fetch(address, host):
     return bytes(response)
 
 
+def recent_process_log(log_file, limit=4096):
+    position = log_file.tell()
+    log_file.flush()
+    log_file.seek(0, os.SEEK_END)
+    size = log_file.tell()
+    log_file.seek(max(0, size - limit))
+    output = log_file.read().decode("utf-8", errors="replace")
+    log_file.seek(position)
+    return " ".join(output.split())[-2048:] or "<empty>"
+
+
 def fetch_positive(address, host, probe, singbox_log):
     try:
         return fetch(address, host)
     except OSError as failure:
-        position = singbox_log.tell()
-        singbox_log.flush()
-        singbox_log.seek(0, os.SEEK_END)
-        size = singbox_log.tell()
-        singbox_log.seek(max(0, size - 4096))
-        log_tail = singbox_log.read().decode("utf-8", errors="replace")
-        singbox_log.seek(position)
-        safe_log_tail = " ".join(log_tail.split())[-2048:] or "<empty>"
         raise RuntimeError(
             f"{probe} failed ({type(failure).__name__}: {failure}); "
-            f"sing-box log tail: {safe_log_tail}"
+            f"sing-box log tail: {recent_process_log(singbox_log)}"
         ) from failure
 
 
@@ -224,6 +227,39 @@ def run_windows_config_check(executable, config):
 
 def interface_exists(name):
     return run(["ip", "link", "show", "dev", name], check=False).returncode == 0
+
+
+def interface_is_up(name):
+    result = run(["ip", "-j", "link", "show", "dev", name], check=False)
+    if result.returncode != 0:
+        return False
+    try:
+        interfaces = json.loads(result.stdout)
+    except json.JSONDecodeError as failure:
+        raise RuntimeError("The TUN interface returned invalid JSON link state") from failure
+    if not isinstance(interfaces, list) or len(interfaces) != 1 or not isinstance(interfaces[0], dict):
+        raise RuntimeError("The TUN interface returned an invalid JSON link entry")
+    flags = interfaces[0].get("flags")
+    if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+        raise RuntimeError("The TUN interface returned invalid JSON link flags")
+    return "UP" in flags
+
+
+def wait_for_interface_up(name, process, log_file, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                "sing-box exited before its TUN interface became UP; "
+                f"sing-box log tail: {recent_process_log(log_file)}"
+            )
+        if interface_is_up(name):
+            return
+        time.sleep(0.1)
+    raise RuntimeError(
+        f"sing-box TUN interface {name} did not become administratively UP; "
+        f"sing-box log tail: {recent_process_log(log_file)}"
+    )
 
 
 def remove_interface_if_present(name):
@@ -532,6 +568,7 @@ def run_linux_bridge_smoke(
                 if not interface_exists(tun_name):
                     raise RuntimeError("sing-box did not create its Bridge test TUN")
                 tun_interface_created = True
+                wait_for_interface_up(tun_name, singbox_process, log_file)
                 bridge_interface_created = interface_exists(bridge_name)
                 install_test_routes(tun_name, owned_routes)
 

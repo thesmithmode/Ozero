@@ -1,6 +1,7 @@
 import importlib.util
 from io import BytesIO
 from pathlib import Path
+import subprocess
 import unittest
 from unittest import mock
 
@@ -12,6 +13,39 @@ SPEC.loader.exec_module(SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_tun_link_readiness_requires_the_kernel_up_flag(self):
+        down = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout='[{"ifname":"ozbt1234","flags":["POINTOPOINT"]}]', stderr=""
+        )
+        up = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout='[{"ifname":"ozbt1234","flags":["POINTOPOINT","UP"]}]', stderr=""
+        )
+
+        with mock.patch.object(SMOKE, "run", side_effect=[down, up]):
+            self.assertFalse(SMOKE.interface_is_up("ozbt1234"))
+            self.assertTrue(SMOKE.interface_is_up("ozbt1234"))
+
+    def test_wait_for_tun_link_until_kernel_marks_it_up(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        log_file = BytesIO()
+
+        with mock.patch.object(SMOKE, "interface_is_up", side_effect=[False, True]):
+            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 1]):
+                with mock.patch.object(SMOKE.time, "sleep"):
+                    SMOKE.wait_for_interface_up("ozbt1234", process, log_file)
+
+    def test_wait_for_tun_link_fails_with_runtime_log_when_singbox_exits(self):
+        process = mock.Mock()
+        process.poll.return_value = 1
+        log_file = BytesIO(b"tun initialization failed\n")
+
+        with self.assertRaises(RuntimeError) as failure:
+            SMOKE.wait_for_interface_up("ozbt1234", process, log_file)
+
+        self.assertIn("before its TUN interface became UP", str(failure.exception))
+        self.assertIn("tun initialization failed", str(failure.exception))
+
     def test_bridge_smoke_captures_route_decisions_in_its_failure_log(self):
         config = SMOKE.build_config("tun-test", "bridge-test", "peer0", 20300, 18000)
 
