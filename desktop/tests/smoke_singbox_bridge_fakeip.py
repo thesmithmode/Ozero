@@ -235,29 +235,28 @@ def cleanup_bridge_slots(table_index, rule_index):
     assert_bridge_slots_unused(table_index, rule_index)
 
 
-def install_test_routes(tun_name):
+def install_test_routes(tun_name, owned_routes):
     for prefix in (FAKE_IPV4_RANGE, f"{PEER_IPV4}/32"):
-        run(["ip", "route", "replace", prefix, "dev", tun_name])
+        run(["ip", "route", "add", prefix, "dev", tun_name])
+        owned_routes.append(("-4", prefix))
     for prefix in (FAKE_IPV6_RANGE, f"{PEER_IPV6}/128"):
-        run(["ip", "-6", "route", "replace", prefix, "dev", tun_name])
+        run(["ip", "-6", "route", "add", prefix, "dev", tun_name])
+        owned_routes.append(("-6", prefix))
 
 
-def remove_test_routes(tun_name):
-    for family, prefix in (
-        ("-4", FAKE_IPV4_RANGE),
-        ("-6", FAKE_IPV6_RANGE),
-        ("-4", f"{PEER_IPV4}/32"),
-        ("-6", f"{PEER_IPV6}/128"),
-    ):
+def remove_test_routes(tun_name, owned_routes):
+    for family, prefix in reversed(owned_routes):
         run(["ip", family, "route", "del", prefix, "dev", tun_name], check=False)
         result = run(["ip", family, "route", "show", "exact", prefix], check=False)
         if result.returncode != 0 or result.stdout.strip():
             raise RuntimeError(f"The FakeIP route {prefix} could not be removed")
 
 
-def setup_peer(namespace, host_interface, peer_interface):
+def setup_peer(namespace, host_interface, peer_interface, ownership):
     run(["ip", "netns", "add", namespace])
+    ownership["namespace_created"] = True
     run(["ip", "link", "add", host_interface, "type", "veth", "peer", "name", peer_interface])
+    ownership["host_interface_created"] = True
     run(["ip", "link", "set", peer_interface, "netns", namespace])
     run(["ip", "addr", "add", f"{HOST_IPV4}/24", "dev", host_interface])
     run(["ip", "-6", "addr", "add", f"{HOST_IPV6}/64", "dev", host_interface])
@@ -342,13 +341,13 @@ def run_linux_bridge_smoke(
     singbox_process = None
     server4 = None
     server6 = None
-    namespace_created = False
-    host_interface_created = False
-    route_cleanup_needed = False
+    tun_interface_created = False
+    bridge_interface_created = False
+    bridge_resources_started = False
+    ownership = {"namespace_created": False, "host_interface_created": False}
+    owned_routes = []
     try:
-        namespace_created = True
-        host_interface_created = True
-        setup_peer(namespace, host_interface, peer_interface)
+        setup_peer(namespace, host_interface, peer_interface, ownership)
         server4 = start_http(namespace, PEER_IPV4, MARKER4)
         server6 = start_http(namespace, PEER_IPV6, MARKER6)
         wait_for_http(server4, PEER_IPV4)
@@ -367,6 +366,7 @@ def run_linux_bridge_smoke(
                     stderr=subprocess.STDOUT,
                     cwd=os.path.dirname(executable),
                 )
+                bridge_resources_started = True
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline and not interface_exists(tun_name):
                     if singbox_process.poll() is not None:
@@ -379,8 +379,9 @@ def run_linux_bridge_smoke(
                     time.sleep(0.2)
                 if not interface_exists(tun_name):
                     raise RuntimeError("sing-box did not create its Bridge test TUN")
-                route_cleanup_needed = True
-                install_test_routes(tun_name)
+                tun_interface_created = True
+                bridge_interface_created = interface_exists(bridge_name)
+                install_test_routes(tun_name, owned_routes)
 
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
@@ -407,16 +408,19 @@ def run_linux_bridge_smoke(
                 assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
             finally:
                 try:
-                    if route_cleanup_needed:
-                        remove_test_routes(tun_name)
+                    if owned_routes:
+                        remove_test_routes(tun_name, owned_routes)
                 finally:
                     try:
                         stop_process(singbox_process)
                     finally:
                         try:
-                            remove_interface_if_present(bridge_name)
-                            remove_interface_if_present(tun_name)
-                            cleanup_bridge_slots(table_index, rule_index)
+                            if bridge_interface_created:
+                                remove_interface_if_present(bridge_name)
+                            if tun_interface_created:
+                                remove_interface_if_present(tun_name)
+                            if bridge_resources_started:
+                                cleanup_bridge_slots(table_index, rule_index)
                         finally:
                             log_file.close()
     finally:
@@ -427,12 +431,12 @@ def run_linux_bridge_smoke(
                 stop_process(server6)
             finally:
                 try:
-                    if host_interface_created and interface_exists(host_interface):
+                    if ownership["host_interface_created"] and interface_exists(host_interface):
                         run(["ip", "link", "del", "dev", host_interface], check=False)
                     if interface_exists(host_interface):
                         raise RuntimeError("The isolated peer interface could not be removed")
                 finally:
-                    if namespace_created:
+                    if ownership["namespace_created"]:
                         run(["ip", "netns", "del", namespace], check=False)
                         if namespace_exists(namespace):
                             raise RuntimeError("The isolated peer namespace could not be removed")
