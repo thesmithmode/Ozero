@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -124,7 +125,7 @@ class DesktopRoutingPolicyTest {
         assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
         assertEquals("real-upstream-dns", compiled.getJSONObject(0).getString("server"))
         assertEquals("warp-bridge", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
+        assertFalse(compiled.getJSONObject(1).has("preferred_by"))
         assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
         assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
     }

@@ -20,8 +20,8 @@ SNIFF_DOMAIN = "c.test"
 DESTINATION_PORT = 18443
 FAKE_IPV4_RANGE = "198.18.0.0/15"
 FAKE_IPV6_RANGE = "2001:db8:100::/64"
-DNS_IPV4 = "198.18.0.53"
-DNS_IPV6 = "2001:db8:100::53"
+DNS_IPV4 = "192.0.2.53"
+DNS_IPV6 = "2001:db8:ffff::53"
 PEER_IPV4 = "192.0.2.2"
 HOST_IPV4 = "192.0.2.1"
 PEER_IPV6 = "fd42:4242::2"
@@ -33,7 +33,13 @@ MARKER6 = b"ozero-bridge-fakeip-ipv6"
 
 
 def run(command, *, check=True):
-    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if check and result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split())
+        raise RuntimeError(
+            f"Command {command!r} exited {result.returncode}: {details[-2000:]}"
+        )
+    return result
 
 
 def build_config(tun_name, bridge_name, egress_interface, table_index, rule_index):
@@ -62,12 +68,11 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
         ],
         "route": {
             "rules": [
-                {"protocol": ["dns"], "action": "hijack-dns"},
+                {"port": [53], "action": "hijack-dns"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
                 {"ip_cidr": [FAKE_IPV6_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv6_only"},
                 {"action": "sniff", "sniffer": ["http", "quic"]},
                 {
-                    "preferred_by": ["bridge"],
                     "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
                     "action": "route",
                     "outbound": "bridge",
@@ -206,6 +211,8 @@ def assert_routes_unused():
     for family, prefix in (
         ("-4", FAKE_IPV4_RANGE),
         ("-6", FAKE_IPV6_RANGE),
+        ("-4", f"{DNS_IPV4}/32"),
+        ("-6", f"{DNS_IPV6}/128"),
         ("-4", f"{PEER_IPV4}/32"),
         ("-6", f"{PEER_IPV6}/128"),
     ):
@@ -215,9 +222,17 @@ def assert_routes_unused():
 
 
 def assert_bridge_slots_unused(table_index, rule_index):
-    for family in ("-4", "-6"):
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
-        if result.returncode != 0 or result.stdout.strip():
+        missing_table = (
+            result.returncode == 2
+            and not result.stdout.strip()
+            and result.stderr.splitlines() == [
+                f"Error: {label}: FIB table does not exist.",
+                "Dump terminated",
+            ]
+        )
+        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
             raise RuntimeError("The temporary Bridge route table is already in use")
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
@@ -228,9 +243,17 @@ def assert_bridge_slots_unused(table_index, rule_index):
 
 
 def verify_bridge_slots_clean(table_index, rule_index):
-    for family in ("-4", "-6"):
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
-        if result.returncode != 0 or result.stdout.strip():
+        missing_table = (
+            result.returncode == 2
+            and not result.stdout.strip()
+            and result.stderr.splitlines() == [
+                f"Error: {label}: FIB table does not exist.",
+                "Dump terminated",
+            ]
+        )
+        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
             raise RuntimeError("sing-box left entries in the temporary Bridge route table")
     priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
     allocated = set(range(rule_index, rule_index + 32))
@@ -243,10 +266,10 @@ def verify_bridge_slots_clean(table_index, rule_index):
 
 
 def install_test_routes(tun_name, owned_routes):
-    for prefix in (FAKE_IPV4_RANGE, f"{PEER_IPV4}/32"):
+    for prefix in (FAKE_IPV4_RANGE, f"{DNS_IPV4}/32", f"{PEER_IPV4}/32"):
         run(["ip", "route", "add", prefix, "dev", tun_name])
         owned_routes.append(("-4", prefix))
-    for prefix in (FAKE_IPV6_RANGE, f"{PEER_IPV6}/128"):
+    for prefix in (FAKE_IPV6_RANGE, f"{DNS_IPV6}/128", f"{PEER_IPV6}/128"):
         run(["ip", "-6", "route", "add", prefix, "dev", tun_name])
         owned_routes.append(("-6", prefix))
 
@@ -486,4 +509,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as failure:
+        detail = f"{type(failure).__name__}: {failure}"[:4096]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Linux Bridge FakeIP smoke::{detail}")
+        raise
