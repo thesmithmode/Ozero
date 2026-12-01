@@ -1,19 +1,22 @@
 package ru.ozero.desktop.settings
 
+import java.io.File
+import javax.swing.JFileChooser
+import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,11 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Composable
 internal fun SingboxProfileSettingsScreen(
@@ -455,6 +458,8 @@ private fun SingboxProfileSummary(
     subscriptionProfile: Boolean,
     onSaveSelection: () -> Unit,
 ) {
+    var confirmExport by remember { mutableStateOf(false) }
+    var exportError by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -511,7 +516,54 @@ private fun SingboxProfileSummary(
             ) {
                 Text(if (selectionSaved) "Выбор сохранён" else "Сохранить выбранный профиль")
             }
+            OutlinedButton(
+                onClick = { confirmExport = true; exportError = false },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Экспортировать JSON-профиль")
+            }
+            if (exportError) {
+                ProfileMessageCard("Не удалось экспортировать профиль. Выберите доступное место и повторите попытку.")
+            }
         }
+    }
+    if (confirmExport) {
+        AlertDialog(
+            onDismissRequest = { confirmExport = false },
+            title = { Text("Экспортировать профиль sing-box?") },
+            text = {
+                Text("JSON-файл содержит адреса серверов и данные аутентификации. Храните его в безопасном месте.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmExport = false
+                        val chooser = JFileChooser().apply {
+                            dialogTitle = "Экспорт профиля sing-box"
+                            fileFilter = FileNameExtensionFilter("Профиль sing-box (*.json)", "json")
+                            selectedFile = File("sing-box-profile.json")
+                        }
+                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                            val selected = chooser.selectedFile.toPath()
+                            val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
+                                selected
+                            } else {
+                                selected.resolveSibling(selected.fileName.toString() + ".json")
+                            }
+                            exportError = runCatching {
+                                DesktopSingboxProfileExport().write(destination, profile.sourceJson)
+                            }.isFailure
+                        }
+                    },
+                ) {
+                    Text("Выбрать файл")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmExport = false }) { Text("Отмена") }
+            },
+        )
     }
 }
 
