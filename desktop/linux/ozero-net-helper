@@ -104,6 +104,7 @@ MISSING_JSON_ROUTE_TABLE_STDERR = {
     "-4": b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
     "-6": b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
 }
+MISSING_JSON_ROUTE_TABLE_STDOUT = {b"[", b"[]\n"}
 SAFE_ENVIRONMENT = {
     "LANG": "C",
     "LC_ALL": "C",
@@ -1264,7 +1265,7 @@ def run_ip(arguments, allow_missing=False, allow_missing_fib_table=False):
         allow_missing_fib_table
         and is_json_route_table_query(arguments)
         and result.returncode == 2
-        and result.stdout == b"["
+        and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
         and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
     ):
         return b"[]"

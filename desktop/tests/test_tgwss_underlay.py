@@ -63,23 +63,36 @@ class FakeUpstreamSocket:
 
 class TgwssUnderlayTest(unittest.TestCase):
     def test_missing_tgwss_route_table_is_an_empty_table_during_preflight(self):
+        for stdout in (b"[", b"[]\n"):
+            with self.subTest(stdout=stdout):
+                missing_table = subprocess.CompletedProcess(
+                    [helper.IP_PATH, "-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+                    2,
+                    stdout,
+                    b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+                )
+                rules = subprocess.CompletedProcess(
+                    [helper.IP_PATH, "-j", "-4", "rule", "show"],
+                    0,
+                    b"[]",
+                    b"",
+                )
+                with (
+                    mock.patch.object(helper, "active_interface", return_value=True),
+                    mock.patch.object(helper.subprocess, "run", side_effect=[missing_table, rules]),
+                ):
+                    helper.validate_tgwss_route_network_state("ozero-warp0")
+
+    def test_exact_ipv6_missing_fib_json_response_is_an_empty_table(self):
+        command = ["-6", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
         missing_table = subprocess.CompletedProcess(
-            [helper.IP_PATH, "-j", "-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+            [helper.IP_PATH, "-j", *command],
             2,
-            b"[",
-            b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+            b"[]\n",
+            b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
         )
-        rules = subprocess.CompletedProcess(
-            [helper.IP_PATH, "-j", "-4", "rule", "show"],
-            0,
-            b"[]",
-            b"",
-        )
-        with (
-            mock.patch.object(helper, "active_interface", return_value=True),
-            mock.patch.object(helper.subprocess, "run", side_effect=[missing_table, rules]),
-        ):
-            helper.validate_tgwss_route_network_state("ozero-warp0")
+        with mock.patch.object(helper.subprocess, "run", return_value=missing_table):
+            self.assertEqual(helper.query_ip_json(command, allow_missing=True), [])
 
     def test_invalid_ip_json_has_non_sensitive_command_context_and_stays_fail_closed(self):
         command = ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)]
@@ -117,6 +130,10 @@ class TgwssUnderlayTest(unittest.TestCase):
         for result in (
             subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 1, b"[", exact_stderr),
             subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[\n", exact_stderr),
+            subprocess.CompletedProcess([helper.IP_PATH, "-j", *command], 2, b"[]", exact_stderr),
+            subprocess.CompletedProcess(
+                [helper.IP_PATH, "-j", *command], 2, b"[] \n", exact_stderr
+            ),
             subprocess.CompletedProcess(
                 [helper.IP_PATH, "-j", *command], 2, b"[", exact_stderr + b"\n"
             ),
