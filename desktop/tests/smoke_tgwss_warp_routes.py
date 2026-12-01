@@ -21,12 +21,40 @@ loader = importlib.machinery.SourceFileLoader("ozero_net_helper_tgwss_routes", s
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
+HELPER_QUERY_IP_JSON = helper.query_ip_json
 IP_PATH = "/usr/sbin/ip"
 WARP_INTERFACE = "ozero-warp0"
 POLICY_INTERFACE = "ozero-policy0"
 TUNSETIFF = 0x400454CA
 IFF_TUN = 0x0001
 IFF_NO_PI = 0x1000
+
+
+def diagnostic_query_ip_json(arguments, allow_missing=False):
+    completed = []
+    original_subprocess_run = helper.subprocess.run
+
+    def capture_ip_result(command, *args, **kwargs):
+        result = original_subprocess_run(command, *args, **kwargs)
+        if command and command[0] == IP_PATH and command[1:2] == ["-j"]:
+            completed.append((command, result))
+        return result
+
+    try:
+        with mock.patch.object(helper.subprocess, "run", side_effect=capture_ip_result):
+            return HELPER_QUERY_IP_JSON(arguments, allow_missing=allow_missing)
+    except helper.HelperError as failure:
+        if completed:
+            command, result = completed[-1]
+            stdout = result.stdout or b""
+            stderr = result.stderr or b""
+            raise RuntimeError(
+                f"ip command {command!r} failed while querying JSON "
+                f"(exit={result.returncode}; stdout_bytes={len(stdout)}; "
+                f"stdout_prefix={stdout[:128]!r}; stderr_bytes={len(stderr)}; "
+                f"stderr_prefix={stderr[:128]!r})"
+            ) from failure
+        raise RuntimeError(f"ip JSON query {arguments!r} failed: {failure}") from failure
 
 
 def run(arguments):
@@ -83,32 +111,12 @@ def inside_namespace():
     lease_id = str(uuid.uuid4())
     original_state_directory = helper.STATE_DIRECTORY
     original_run_ip = helper.run_ip
-    original_query_ip_json = helper.query_ip_json
-    last_ip_output = None
 
     def diagnostic_run_ip(arguments, allow_missing=False):
-        nonlocal last_ip_output
         try:
-            output = original_run_ip(arguments, allow_missing=allow_missing)
-            last_ip_output = (arguments, output)
-            return output
+            return original_run_ip(arguments, allow_missing=allow_missing)
         except helper.HelperError as failure:
             raise RuntimeError(f"ip command {arguments!r} failed: {failure}") from failure
-
-    def diagnostic_query_ip_json(arguments, allow_missing=False):
-        nonlocal last_ip_output
-        try:
-            return original_query_ip_json(arguments, allow_missing=allow_missing)
-        except helper.HelperError as failure:
-            expected_command = ["-j", *arguments]
-            if last_ip_output is not None and last_ip_output[0] == expected_command:
-                output = last_ip_output[1]
-                raise RuntimeError(
-                    "ip command "
-                    f"{[IP_PATH, *expected_command]!r} returned invalid JSON "
-                    f"(stdout_bytes={len(output)}, prefix={output[:128]!r})"
-                ) from failure
-            raise RuntimeError(f"ip JSON query {arguments!r} failed: {failure}") from failure
 
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-tgwss-route-") as state_directory:
