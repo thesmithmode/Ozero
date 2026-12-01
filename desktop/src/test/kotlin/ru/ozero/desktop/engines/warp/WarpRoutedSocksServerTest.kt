@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 
 class WarpRoutedSocksServerTest {
     @Test
@@ -30,7 +31,7 @@ class WarpRoutedSocksServerTest {
                 client.soTimeout = 2_000
                 val input = DataInputStream(client.getInputStream())
                 val output = client.getOutputStream()
-                handshake(input, output)
+                handshake(input, output, endpoint)
                 output.write(connectRequest(upstream.localPort))
                 output.flush()
                 assertEquals(5, input.readUnsignedByte())
@@ -64,7 +65,7 @@ class WarpRoutedSocksServerTest {
                 control.soTimeout = 2_000
                 val input = DataInputStream(control.getInputStream())
                 val output = control.getOutputStream()
-                handshake(input, output)
+                handshake(input, output, endpoint)
                 output.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
                 output.flush()
                 assertEquals(5, input.readUnsignedByte())
@@ -102,6 +103,58 @@ class WarpRoutedSocksServerTest {
     }
 
     @Test
+    fun `UDP ASSOCIATE enforces the requested nonzero client port`() {
+        DatagramSocket(0, LOOPBACK).use { upstream ->
+            upstream.soTimeout = 2_000
+            val echoThread = Thread {
+                val request = DatagramPacket(ByteArray(64), 64)
+                upstream.receive(request)
+                upstream.send(DatagramPacket(request.data, request.length, request.socketAddress))
+            }.apply { isDaemon = true; start() }
+            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val endpoint = server.start()
+            try {
+                DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { udpClient ->
+                    udpClient.soTimeout = 2_000
+                    Socket(endpoint.host, endpoint.port).use { control ->
+                        val input = DataInputStream(control.getInputStream())
+                        val output = control.getOutputStream()
+                        handshake(input, output, endpoint)
+                        val localPort = udpClient.localPort
+                        output.write(byteArrayOf(
+                            5, 3, 0, 1, 127, 0, 0, 1,
+                            (localPort shr 8).toByte(), localPort.toByte(),
+                        ))
+                        output.flush()
+                        input.readFully(ByteArray(4))
+                        input.readFully(ByteArray(4))
+                        val relayPort = input.readUnsignedShort()
+                        val frame = byteArrayOf(
+                            0, 0, 0, 1, 127, 0, 0, 1,
+                            (upstream.localPort shr 8).toByte(), upstream.localPort.toByte(), 77,
+                        )
+
+                        DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { wrongPortClient ->
+                            wrongPortClient.soTimeout = 150
+                            wrongPortClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+                            val packet = DatagramPacket(ByteArray(64), 64)
+                            assertFalse(runCatching { upstream.receive(packet) }.isSuccess)
+                        }
+
+                        udpClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+                        val response = DatagramPacket(ByteArray(64), 64)
+                        udpClient.receive(response)
+                        assertEquals(77, response.data[10].toInt())
+                    }
+                }
+                assertTrue(echoThread.joinResult())
+            } finally {
+                server.close()
+            }
+        }
+    }
+
+    @Test
     fun `BIND and malformed control requests fail closed`() {
         val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
         val endpoint = server.start()
@@ -110,7 +163,7 @@ class WarpRoutedSocksServerTest {
                 client.soTimeout = 2_000
                 val input = DataInputStream(client.getInputStream())
                 val output = client.getOutputStream()
-                handshake(input, output)
+                handshake(input, output, endpoint)
                 output.write(byteArrayOf(5, 2, 0, 1, 127, 0, 0, 1, 0, 80))
                 output.flush()
                 assertEquals(7, input.readUnsignedByte())
@@ -119,10 +172,47 @@ class WarpRoutedSocksServerTest {
                 client.soTimeout = 2_000
                 val input = DataInputStream(client.getInputStream())
                 val output = client.getOutputStream()
-                handshake(input, output)
+                handshake(input, output, endpoint)
                 output.write(byteArrayOf(5, 1, 1, 1, 127, 0, 0, 1, 0, 80))
                 output.flush()
                 assertEquals(-1, input.read(), "A nonzero SOCKS RSV field must close the client")
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `SOCKS requires per-session credentials and refuses no-auth`() {
+        val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                output.write(byteArrayOf(5, 1, 0))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(0xff, input.readUnsignedByte())
+                assertEquals(-1, input.read())
+            }
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                output.write(byteArrayOf(5, 1, 2))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(2, input.readUnsignedByte())
+                val wrongUser = "wrong-user".toByteArray(Charsets.US_ASCII)
+                val wrongPass = "wrong-password".toByteArray(Charsets.US_ASCII)
+                output.write(byteArrayOf(1, wrongUser.size.toByte()) + wrongUser +
+                    byteArrayOf(wrongPass.size.toByte()) + wrongPass)
+                output.flush()
+                assertEquals(1, input.readUnsignedByte())
+                assertEquals(1, input.readUnsignedByte())
+                assertEquals(-1, input.read())
             }
         } finally {
             server.close()
@@ -139,7 +229,7 @@ class WarpRoutedSocksServerTest {
                 Socket(endpoint.host, endpoint.port).use { control ->
                     val input = DataInputStream(control.getInputStream())
                     val output = control.getOutputStream()
-                    handshake(input, output)
+                    handshake(input, output, endpoint)
                     output.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
                     output.flush()
                     input.readFully(ByteArray(4))
@@ -180,17 +270,52 @@ class WarpRoutedSocksServerTest {
 
     @Test
     fun `endpoint is loopback-only and injects only its port`() {
-        val endpoint = WarpRoutedSocksEndpoint("127.0.0.1", 43210)
+        val endpoint = WarpRoutedSocksEndpoint("127.0.0.1", 43210, "user-123", "secret-456")
         val config = endpoint.applyToTelegramEngineConfig("{\"socksPort\":1080}")
         assertTrue(config.contains("\"warpSocksPort\":43210"))
+        assertTrue(config.contains("\"warpSocksUsername\":\"user-123\""))
+        assertTrue(config.contains("\"warpSocksPassword\":\"secret-456\""))
         assertTrue(config.contains("\"socksPort\":1080"))
         assertFalse(config.contains("0.0.0.0"))
     }
 
-    private fun handshake(input: DataInputStream, output: java.io.OutputStream) {
-        output.write(byteArrayOf(5, 1, 0))
+    @Test
+    fun `authenticated WARP socket factory relays TCP through the session endpoint`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            val upstreamThread = Thread {
+                upstream.accept().use { socket ->
+                    socket.getInputStream().copyTo(socket.getOutputStream())
+                }
+            }.apply { isDaemon = true; start() }
+            val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+            val endpoint = server.start()
+            try {
+                val socket = WarpSocksSocketFactory(endpoint.port, endpoint.username, endpoint.password).createSocket()
+                socket.use {
+                    it.soTimeout = 2_000
+                    it.connect(InetSocketAddress("127.0.0.1", upstream.localPort), 2_000)
+                    it.getOutputStream().write(byteArrayOf(21, 22))
+                    it.getOutputStream().flush()
+                    assertEquals(21, it.getInputStream().read())
+                    assertEquals(22, it.getInputStream().read())
+                }
+                assertTrue(upstreamThread.joinResult())
+            } finally {
+                server.close()
+            }
+        }
+    }
+
+    private fun handshake(input: DataInputStream, output: java.io.OutputStream, endpoint: WarpRoutedSocksEndpoint) {
+        output.write(byteArrayOf(5, 1, 2))
         output.flush()
         assertEquals(5, input.readUnsignedByte())
+        assertEquals(2, input.readUnsignedByte())
+        val username = endpoint.username.toByteArray(Charsets.US_ASCII)
+        val password = endpoint.password.toByteArray(Charsets.US_ASCII)
+        output.write(byteArrayOf(1, username.size.toByte()) + username + byteArrayOf(password.size.toByte()) + password)
+        output.flush()
+        assertEquals(1, input.readUnsignedByte())
         assertEquals(0, input.readUnsignedByte())
     }
 

@@ -30,17 +30,25 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal data class TelegramWssTransportClients(
-    val warpPort: Int?,
+    val warpRelay: WarpSocksRelay?,
     val primary: OkHttpClient,
     val fallback: OkHttpClient?,
 )
 
 internal fun createTelegramWssTransportClients(
     warpPort: Int?,
+    warpUsername: String?,
+    warpPassword: String?,
     dns: okhttp3.Dns,
     protectSocket: (Socket) -> Boolean,
     directSocketFactory: SocketFactory?,
 ): TelegramWssTransportClients {
+    if (warpPort != null) {
+        require(warpPort in 1..65_535) { "WARP SOCKS port is invalid" }
+        require(warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
+            warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
+        ) { "Per-session WARP SOCKS credentials are required" }
+    }
     val primary = OkHttpClient.Builder()
         .socketFactory(directSocketFactory ?: TelegramSocketFactory(protectSocket))
         .dns(dns)
@@ -50,14 +58,25 @@ internal fun createTelegramWssTransportClients(
         .connectTimeout(5, TimeUnit.SECONDS)
         .build()
     val fallback = warpPort?.let { port ->
+        val username = requireNotNull(warpUsername) { "WARP SOCKS username is required" }
+        val password = requireNotNull(warpPassword) { "WARP SOCKS password is required" }
         OkHttpClient.Builder()
-            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+            .socketFactory(WarpSocksSocketFactory(port, username, password))
+            .proxy(Proxy.NO_PROXY)
+            .dns(dns)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .build()
     }
-    return TelegramWssTransportClients(warpPort, primary, fallback)
+    val relay = warpPort?.let { port ->
+        WarpSocksRelay(
+            port,
+            requireNotNull(warpUsername) { "WARP SOCKS username is required" },
+            requireNotNull(warpPassword) { "WARP SOCKS password is required" },
+        )
+    }
+    return TelegramWssTransportClients(relay, primary, fallback)
 }
 
 class TelegramWssProxy internal constructor(
@@ -66,8 +85,11 @@ class TelegramWssProxy internal constructor(
     private val fallbackWebSockets: WebSocket.Factory? = null,
     private val closeTransport: () -> Unit,
 ) : Closeable {
-    private constructor(client: OkHttpClient, warpPort: Int?, fallback: OkHttpClient?) : this(
-        client, warpPort?.let(::WarpSocksRelay), fallback, {
+    private constructor(client: OkHttpClient, warpRelay: WarpSocksRelay?, fallback: OkHttpClient?) : this(
+        client,
+        warpRelay,
+        fallback,
+        {
             listOfNotNull(client, fallback).forEach {
                 it.dispatcher.cancelAll()
                 it.connectionPool.evictAll()
@@ -78,16 +100,18 @@ class TelegramWssProxy internal constructor(
 
     private constructor(clients: TelegramWssTransportClients) : this(
         clients.primary,
-        clients.warpPort,
+        clients.warpRelay,
         clients.fallback,
     )
 
     constructor(
         warpPort: Int? = null,
+        warpUsername: String? = null,
+        warpPassword: String? = null,
         dns: okhttp3.Dns = okhttp3.Dns.SYSTEM,
         protectSocket: (Socket) -> Boolean,
         directSocketFactory: SocketFactory? = null,
-    ) : this(createTelegramWssTransportClients(warpPort, dns, protectSocket, directSocketFactory))
+    ) : this(createTelegramWssTransportClients(warpPort, warpUsername, warpPassword, dns, protectSocket, directSocketFactory))
     private val preferred = AtomicReference(webSockets)
 
     private fun transports(): List<WebSocket.Factory> =

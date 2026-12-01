@@ -30,10 +30,15 @@ class TelegramWssDesktopEngine(
         require(configJson.length <= MAX_CONFIG_LENGTH) { "TGWSS config is too large" }
         val config = JSONObject(configJson)
         val warpPort = config.optInt(KEY_WARP_SOCKS_PORT, -1)
+        val warpUsername = config.optString(KEY_WARP_SOCKS_USERNAME).takeIf(String::isNotBlank)
+        val warpPassword = config.optString(KEY_WARP_SOCKS_PASSWORD).takeIf(String::isNotBlank)
         val listenPort = config.optInt(KEY_LISTEN_PORT, DEFAULT_LISTEN_PORT)
         require(warpPort in 1..MAX_PORT) {
             "TGWSS requires a running WARP SOCKS endpoint in '$KEY_WARP_SOCKS_PORT'"
         }
+        require(warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
+            warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
+        ) { "TGWSS requires per-session WARP SOCKS credentials" }
         require(listenPort in 0..MAX_PORT) { "Invalid TGWSS listen port" }
         require(listenPort == 0 || listenPort != warpPort) {
             "TGWSS listen port must differ from the WARP SOCKS port"
@@ -60,6 +65,8 @@ class TelegramWssDesktopEngine(
         val proxy = try {
             TelegramWssProxy(
                 warpPort = warpPort,
+                warpUsername = warpUsername,
+                warpPassword = warpPassword,
                 dns = dns,
                 protectSocket = directSocketGuard,
                 directSocketFactory = directSocketFactory,
@@ -92,6 +99,8 @@ class TelegramWssDesktopEngine(
 
     private companion object {
         const val KEY_WARP_SOCKS_PORT = "warpSocksPort"
+        const val KEY_WARP_SOCKS_USERNAME = "warpSocksUsername"
+        const val KEY_WARP_SOCKS_PASSWORD = "warpSocksPassword"
         const val KEY_LISTEN_PORT = "socksPort"
         const val DEFAULT_LISTEN_PORT = 0
         const val MAX_PORT = 65_535

@@ -13,6 +13,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
@@ -21,17 +24,31 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
-internal data class WarpRoutedSocksEndpoint(val host: String, val port: Int) {
+internal data class WarpRoutedSocksEndpoint(
+    val host: String,
+    val port: Int,
+    val username: String,
+    val password: String,
+) {
     init {
         require(host == LOOPBACK_HOST && port in 1..65_535)
+        require(username.isNotBlank() && username.length <= MAX_CREDENTIAL_BYTES)
+        require(password.isNotBlank() && password.length <= MAX_CREDENTIAL_BYTES)
     }
 
     fun applyToTelegramEngineConfig(configJson: String): String =
-        JSONObject(configJson).put(TELEGRAM_WARP_SOCKS_PORT, port).toString()
+        JSONObject(configJson)
+            .put(TELEGRAM_WARP_SOCKS_PORT, port)
+            .put(TELEGRAM_WARP_SOCKS_USERNAME, username)
+            .put(TELEGRAM_WARP_SOCKS_PASSWORD, password)
+            .toString()
 
     private companion object {
         const val LOOPBACK_HOST = "127.0.0.1"
         const val TELEGRAM_WARP_SOCKS_PORT = "warpSocksPort"
+        const val TELEGRAM_WARP_SOCKS_USERNAME = "warpSocksUsername"
+        const val TELEGRAM_WARP_SOCKS_PASSWORD = "warpSocksPassword"
+        const val MAX_CREDENTIAL_BYTES = 255
     }
 }
 
@@ -43,6 +60,7 @@ internal class WarpRoutedSocksServer(
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val datagrams = ConcurrentHashMap.newKeySet<DatagramSocket>()
     private val relayThreads = ConcurrentHashMap.newKeySet<Thread>()
+    private val credentials = WarpRoutedSocksCredentials.create()
     private val workers = ThreadPoolExecutor(
         0,
         MAX_CLIENTS,
@@ -60,7 +78,7 @@ internal class WarpRoutedSocksServer(
     @Synchronized
     fun start(): WarpRoutedSocksEndpoint {
         check(!closed.get()) { "WARP SOCKS server is closed" }
-        listener?.let { return WarpRoutedSocksEndpoint(LOOPBACK_HOST, it.localPort) }
+        listener?.let { return endpoint(it.localPort) }
         check(isRouteActive()) { "WARP route lease is not active" }
         val server = ServerSocket()
         try {
@@ -72,7 +90,7 @@ internal class WarpRoutedSocksServer(
                 isDaemon = true
                 start()
             }
-            return WarpRoutedSocksEndpoint(LOOPBACK_HOST, server.localPort)
+            return endpoint(server.localPort)
         } catch (failure: Throwable) {
             listener = null
             runCatching { server.close() }.onFailure(failure::addSuppressed)
@@ -81,6 +99,13 @@ internal class WarpRoutedSocksServer(
     }
 
     fun isClosed(): Boolean = closed.get()
+
+    private fun endpoint(port: Int) = WarpRoutedSocksEndpoint(
+        LOOPBACK_HOST,
+        port,
+        credentials.username,
+        credentials.password,
+    )
 
     private fun accept(server: ServerSocket) {
         try {
@@ -136,10 +161,13 @@ internal class WarpRoutedSocksServer(
             val methodCount = input.readUnsignedByte()
             if (methodCount !in 1..MAX_AUTH_METHODS) return
             val methods = ByteArray(methodCount).also(input::readFully)
-            val acceptsNoAuth = methods.any { it.toInt() == NO_AUTH }
-            output.write(byteArrayOf(SOCKS_VERSION.toByte(), if (acceptsNoAuth) NO_AUTH.toByte() else NO_ACCEPTABLE.toByte()))
+            val acceptsPasswordAuth = methods.any { it.toInt() == USERNAME_PASSWORD }
+            output.write(byteArrayOf(
+                SOCKS_VERSION.toByte(),
+                if (acceptsPasswordAuth) USERNAME_PASSWORD.toByte() else NO_ACCEPTABLE.toByte(),
+            ))
             output.flush()
-            if (!acceptsNoAuth) return
+            if (!acceptsPasswordAuth || !authenticate(input, output)) return
             val request = readRequest(input, output) ?: return
             if (!isRouteActive()) {
                 reply(output, SOCKS_GENERAL_FAILURE)
@@ -153,6 +181,21 @@ internal class WarpRoutedSocksServer(
         } catch (_: IOException) {
             Unit
         }
+    }
+
+    private fun authenticate(input: DataInputStream, output: java.io.OutputStream): Boolean {
+        if (input.readUnsignedByte() != USERNAME_PASSWORD) return false
+        val usernameLength = input.readUnsignedByte()
+        if (usernameLength !in 1..MAX_CREDENTIAL_BYTES) return false
+        val username = ByteArray(usernameLength).also(input::readFully)
+        val passwordLength = input.readUnsignedByte()
+        if (passwordLength !in 1..MAX_CREDENTIAL_BYTES) return false
+        val password = ByteArray(passwordLength).also(input::readFully)
+        val valid = MessageDigest.isEqual(username, credentials.usernameBytes) &&
+            MessageDigest.isEqual(password, credentials.passwordBytes)
+        output.write(byteArrayOf(USERNAME_PASSWORD.toByte(), if (valid) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte()))
+        output.flush()
+        return valid
     }
 
     private fun connect(
@@ -237,8 +280,13 @@ internal class WarpRoutedSocksServer(
         request: SocksRequest,
     ) {
         if (request.port != 0) {
-            val requestedAddresses = resolve(request.host, request.port).map { it.address }
-            if (client.inetAddress !in requestedAddresses) {
+            if (!isIpLiteral(request.host)) {
+                reply(output, SOCKS_ADDRESS_UNSUPPORTED)
+                return
+            }
+            val requestedAddresses = runCatching { listOf(InetAddress.getByName(request.host)) }.getOrDefault(emptyList())
+            val addressMatches = requestedAddresses.any { it.isAnyLocalAddress || it == client.inetAddress }
+            if (!addressMatches) {
                 reply(output, SOCKS_ADDRESS_UNSUPPORTED)
                 return
             }
@@ -298,6 +346,7 @@ internal class WarpRoutedSocksServer(
             if (packet.address.isLoopbackAddress) {
                 if (clientEndpoint == null) {
                     if (packet.address != client.inetAddress) continue
+                    if (request.port != 0 && packet.port != request.port) continue
                     clientEndpoint = packet.socketAddress
                 } else if (packet.socketAddress != clientEndpoint) {
                     continue
@@ -520,7 +569,9 @@ internal class WarpRoutedSocksServer(
         private const val LOOPBACK_HOST = "127.0.0.1"
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         private const val SOCKS_VERSION = 5
-        private const val NO_AUTH = 0
+        private const val USERNAME_PASSWORD = 2
+        private const val AUTH_SUCCESS = 0
+        private const val AUTH_FAILURE = 1
         private const val NO_ACCEPTABLE = 0xff
         private const val SOCKS_CONNECT = 1
         private const val SOCKS_UDP_ASSOCIATE = 3
@@ -589,6 +640,35 @@ internal class WarpRoutedSocksServer(
             if (remainingBits == 0) return true
             val mask = (0xff shl (Byte.SIZE_BITS - remainingBits)) and 0xff
             return (address[fullBytes].toInt() and mask) == (network[fullBytes].toInt() and mask)
+        }
+    }
+}
+
+private data class WarpRoutedSocksCredentials(
+    val username: String,
+    val password: String,
+    val usernameBytes: ByteArray,
+    val passwordBytes: ByteArray,
+) {
+    companion object {
+        fun create(): WarpRoutedSocksCredentials {
+            val random = SecureRandom()
+            fun token(): String {
+                val bytes = ByteArray(32).also(random::nextBytes)
+                return try {
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+            val username = token()
+            val password = token()
+            return WarpRoutedSocksCredentials(
+                username,
+                password,
+                username.toByteArray(Charsets.US_ASCII),
+                password.toByteArray(Charsets.US_ASCII),
+            )
         }
     }
 }
