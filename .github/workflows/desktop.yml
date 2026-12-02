@@ -45,6 +45,9 @@ jobs:
       - name: Verify Linux RPDB preflight in an isolated namespace
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
+      - name: Verify Telegram WARP target route isolation and cleanup
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
 
   desktop-kotlin-coverage:
     name: Desktop Kotlin coverage
