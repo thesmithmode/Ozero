@@ -256,14 +256,7 @@ class WintunTunnelProvider(
             dllPath = dllPath,
             config = WintunConfig(adapterName = options.name, mtu = options.mtu),
         )
-        try {
-            configurator?.configure(options)
-        } catch (failure: Throwable) {
-            runCatching { configurator?.cleanup(options) }
-            runCatching { tunnel.close() }
-            throw failure
-        }
-        return ConfiguredWindowsTunnel(tunnel, options, configurator)
+        return configureWindowsTunnel(tunnel, options, configurator)
     }
 
     private fun validateNetworkOptions(options: TunnelOptions) {
@@ -302,24 +295,66 @@ class WintunTunnelProvider(
     }
 }
 
-private class ConfiguredWindowsTunnel(
-    private val delegate: WintunTunnel,
+internal fun configureWindowsTunnel(
+    tunnel: PacketTunnelDevice,
+    options: TunnelOptions,
+    configurator: WindowsTunnelConfigurator?,
+): PacketTunnelDevice {
+    val configured = ConfiguredWindowsTunnel(tunnel, options, configurator)
+    try {
+        configurator?.configure(options)
+    } catch (failure: Throwable) {
+        try {
+            configured.close()
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+            throw WintunStartupCleanupException(failure, configured)
+        }
+        throw failure
+    }
+    return configured
+}
+
+class WintunStartupCleanupException(
+    cause: Throwable,
+    val pendingCleanup: AutoCloseable,
+) : IllegalStateException("Windows TUN startup failed and interface cleanup must be retried", cause)
+
+internal class ConfiguredWindowsTunnel(
+    private val delegate: PacketTunnelDevice,
     private val options: TunnelOptions,
     private val configurator: WindowsTunnelConfigurator?,
 ) : PacketTunnelDevice {
-    private val closed = AtomicBoolean(false)
+    private var configurationCleaned = configurator == null
+    private var deviceClosed = false
+    private var closed = false
     override val name: String get() = delegate.name
 
     override fun readPacket(): ByteArray? = delegate.readPacket()
     override fun writePacket(packet: ByteArray) = delegate.writePacket(packet)
 
+    @Synchronized
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        try {
-            configurator?.cleanup(options)
-        } finally {
-            delegate.close()
+        if (closed) return
+        var failure: Throwable? = null
+        if (!configurationCleaned) {
+            try {
+                configurator?.cleanup(options)
+                configurationCleaned = true
+            } catch (cleanupFailure: Throwable) {
+                failure = cleanupFailure
+            }
         }
+        if (!deviceClosed) {
+            try {
+                delegate.close()
+                deviceClosed = true
+            } catch (deviceFailure: Throwable) {
+                if (failure == null) failure = deviceFailure else failure.addSuppressed(deviceFailure)
+            }
+        }
+        if (failure != null) throw failure
+        closed = true
     }
 }
 
