@@ -70,7 +70,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 engineOutbounds = engineOutbounds,
                 resolveServerTag = if (targets.any(DesktopPolicyTunOutboundTarget::isBridge)) RESOLVE_DNS_TAG else null,
             )
-            val usedTags = routeRules.toList().mapNotNull { (it as? JSONObject)?.optString("outbound") }.toSet()
+            val usedTags = (0 until routeRules.length())
+                .mapNotNull { routeRules.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
+                .toSet()
             val usedBridge = targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val dns = JSONObject()
                 .put("servers", JSONArray()
@@ -242,8 +244,11 @@ internal class SingboxPolicyTunConfig private constructor(
                     }
                 }
             }
-            val usedTags = (route.optJSONArray("rules")?.toList().orEmpty()
-                .mapNotNull { (it as? JSONObject)?.optString("outbound") } + finalOutbound).toSet()
+            val routeRules = route.optJSONArray("rules")
+            val usedTags = (0 until (routeRules?.length() ?: 0))
+                .mapNotNull { routeRules?.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
+                .plus(finalOutbound)
+                .toSet()
             val usedBridge = expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
             val dns = root.optJSONObject("dns")
