@@ -83,15 +83,22 @@ jobs:
           def safe_text(value):
               value = re.sub(r"https?://[^\s]+", "<url>", value)
               value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+              value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
               value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
               return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
           log_path = Path("${{ runner.temp }}") / "desktop-kotlin-coverage.log"
           patterns = ("e: ", "FAILURE:", "Execution failed for task", "Could not resolve ", "Could not GET ", "What went wrong:", "Caused by:")
+          selected = []
           if log_path.is_file():
-              selected = [line.strip() for line in log_path.read_text(errors="replace").splitlines() if any(token in line for token in patterns)]
+              lines = log_path.read_text(errors="replace").splitlines()
+              selected = [line.strip() for line in lines if any(token in line for token in patterns)]
               for line in selected[-12:]:
                   print("::error title=Desktop Kotlin coverage diagnostic::" + safe_text(line[:700]))
+              if not selected:
+                  tail = [line.strip() for line in lines if line.strip()][-24:]
+                  if tail:
+                      print("::error title=Desktop Kotlin coverage log tail::" + safe_text("\n".join(tail)[:6000]))
 
           test_reports = list(Path("desktop/build/test-results/test").glob("TEST-*.xml"))
           test_reports += list(Path("shared-routing-ui/build/test-results/jvmTest").glob("TEST-*.xml"))
