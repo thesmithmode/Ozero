@@ -6,6 +6,7 @@ import com.sun.jna.NativeLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
+import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -151,7 +152,7 @@ class WindowsRouteConfigurator internal constructor(
                 ?: throw RouteConfigurationException("The selected WARP Telegram route interface is unavailable")
             if (!networkInterface.isUp || networkInterface.index <= 0 ||
                 networkInterface.name == plan.interfaceName ||
-                networkInterface.inetAddresses.none { it is java.net.Inet4Address }
+                networkInterface.inetAddresses.asSequence().none { it is java.net.Inet4Address }
             ) {
                 throw RouteConfigurationException("The selected WARP Telegram route interface is not ready")
             }
