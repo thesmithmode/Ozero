@@ -310,7 +310,7 @@ def remove_windows_adapter(instance_id):
     escaped_id = instance_id.replace("'", "''")
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        if not windows_adapter_present() and windows_pnp_device_present(escaped_id):
+        if not windows_adapter_present() and not windows_pnp_device_present(escaped_id):
             return
         time.sleep(0.2)
     details = " ".join((removal.stdout + " " + removal.stderr).split())
