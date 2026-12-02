@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -12,6 +13,49 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def test_route_preflight_rejects_earlier_rule_that_can_route_around_tunnel(self):
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 1000, "src": "all", "table": "main"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "An earlier routing policy rule can bypass the Ozero tunnel",
+            ):
+                helper.validate_route_network_state("ozero-sbox")
+
+    def test_route_preflight_preserves_standard_local_main_and_default_rules(self):
+        standard_rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], standard_rules, [], standard_rules],
+             ):
+            helper.validate_route_network_state("ozero-sbox")
+
+    def test_route_preflight_rejects_unknown_or_unsupported_earlier_rules(self):
+        earlier_rules = (
+            {"priority": 1000, "uidrange": "1000-1000", "table": "main"},
+            {"priority": 1000, "fwmark": "0x1", "table": "main"},
+            {"priority": "unknown", "table": "main"},
+            {"priority": 0, "src": "all", "table": "main"},
+        )
+        for rule in earlier_rules:
+            with self.subTest(rule=rule):
+                with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                     mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                    with self.assertRaises(helper.HelperError):
+                        helper.validate_route_network_state("ozero-sbox")
+
     def test_validated_lan_mode_preserves_full_tunnel_safety_for_public_networks(self):
         plan = {
             "version": helper.PLAN_VERSION,
