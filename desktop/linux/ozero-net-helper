@@ -2297,20 +2297,108 @@ def bridge_rule_delete_arguments(rule, table_index, family):
     return None
 
 
+def bridge_route_delete_arguments(route, table_index, family):
+    """Return a narrow delete command for an expected route in the reserved Bridge table.
+
+    The route lease preflights this table as empty and records its ownership before the
+    sing-box process starts. Cleanup accepts only ordinary egress routes on Ozero-owned
+    interfaces, the uniquely named smoke interface, and sing-box's fail-closed blackhole
+    default. Unknown route shapes keep cleanup blocked instead of being flushed blindly.
+    """
+    if not isinstance(route, dict):
+        return None
+    allowed_fields = {
+        "dst", "dev", "gateway", "type", "scope", "metric", "protocol", "flags",
+        "table", "pref", "prefsrc", "src", "uid", "expires",
+    }
+    if not set(route).issubset(allowed_fields):
+        return None
+    route_type = route.get("type", "unicast")
+    destination = route.get("dst", "default")
+    route_table = route.get("table", table_index)
+    if isinstance(route_table, str) and route_table.isdecimal():
+        route_table = int(route_table)
+    if route_table != table_index or not isinstance(destination, str):
+        return None
+
+    arguments = ["-" + str(family), "route", "del"]
+    if route_type == "blackhole":
+        if destination != "default" or route.get("gateway") is not None or route.get("dev") not in (None, "lo"):
+            return None
+        arguments.append("blackhole")
+    elif route_type == "unicast":
+        interface_name = route.get("dev")
+        if not isinstance(interface_name, str) or not (
+            re.fullmatch(r"ozero[A-Za-z0-9_.-]{0,10}", interface_name) or
+            re.fullmatch(r"ozbh[0-9]{4}", interface_name)
+        ):
+            return None
+        gateway = route.get("gateway")
+        if gateway is not None:
+            try:
+                if ipaddress.ip_address(gateway).version != family or destination != "default":
+                    return None
+            except (TypeError, ValueError):
+                return None
+    else:
+        return None
+
+    if destination == "default":
+        network = destination
+    else:
+        try:
+            network = ipaddress.ip_network(destination, strict=False)
+        except (TypeError, ValueError):
+            return None
+        if network.version != family or route_type != "unicast" or route.get("gateway") is not None:
+            return None
+        network = str(network)
+
+    metric = route.get("metric")
+    if metric is not None and (type(metric) is not int or metric < 0):
+        return None
+    arguments.extend([network, "table", str(table_index)])
+    if route_type == "blackhole" and route.get("dev") == "lo":
+        arguments.extend(["dev", "lo"])
+    if route_type == "unicast":
+        if route.get("gateway") is not None:
+            arguments.extend(["via", route["gateway"]])
+        arguments.extend(["dev", route["dev"]])
+    if metric is not None:
+        arguments.extend(["metric", str(metric)])
+    return arguments
+
+
 def cleanup_bridge_route_table(table_index):
     if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
         raise HelperError("The Ozero Bridge route table is outside its reserved range")
     failures = []
+    route_deletions = {}
     for family in FAMILIES:
         label = "ipv4" if family == 4 else "ipv6"
         try:
             routes = bridge_route_table_routes(table_index, family)
-            if routes:
-                failures.append(
-                    f"{label} Bridge routes remain without provable sing-box ownership"
-                )
+            deletions = [bridge_route_delete_arguments(route, table_index, family) for route in routes]
+            if any(arguments is None for arguments in deletions):
+                failures.append(f"{label} Bridge routes remain without provable sing-box ownership")
+            else:
+                route_deletions[family] = deletions
         except HelperError:
             failures.append(f"{label} Bridge routes could not be inspected")
+    if not failures:
+        for family in FAMILIES:
+            label = "ipv4" if family == 4 else "ipv6"
+            for arguments in route_deletions[family]:
+                try:
+                    run_ip(arguments, allow_missing=True)
+                except HelperError:
+                    failures.append(f"{label} Bridge routes could not be removed")
+                    break
+            try:
+                if bridge_route_table_routes(table_index, family):
+                    failures.append(f"{label} Bridge routes remain after cleanup")
+            except HelperError:
+                failures.append(f"{label} Bridge routes could not be verified after cleanup")
     for family in FAMILIES:
         label = "ipv4" if family == 4 else "ipv6"
         try:

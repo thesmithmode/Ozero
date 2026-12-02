@@ -1,4 +1,6 @@
 import importlib.util
+import ipaddress
+import json
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -17,6 +19,12 @@ WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_isolated_bridge_peer_subnet_does_not_overlap_singbox_bridge_port_pool(self):
+        peer_network = ipaddress.ip_network(f"{SMOKE.HOST_IPV4}/24", strict=False)
+        self.assertIn(ipaddress.ip_address(SMOKE.PEER_IPV4), peer_network)
+        self.assertNotIn(ipaddress.ip_address(SMOKE.HOST_IPV4), ipaddress.ip_network("192.0.2.0/24"))
+        self.assertNotIn(ipaddress.ip_address(SMOKE.PEER_IPV4), ipaddress.ip_network("192.0.2.0/24"))
+
     def test_tun_link_readiness_requires_the_kernel_up_flag(self):
         down = subprocess.CompletedProcess(
             args=[], returncode=0, stdout='[{"ifname":"ozbt1234","flags":["POINTOPOINT"]}]', stderr=""
@@ -69,6 +77,57 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertEqual(rules[1]["action"], "resolve")
         self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
         self.assertEqual(config["route"]["final"], "block")
+
+    def test_windows_fakeip_preflight_accepts_the_exact_dns_route_on_expected_tun(self):
+        state = {
+            "expectedInterfaceIndex": 17,
+            "selectedInterfaceIndex": 17,
+            "routes": [{"interfaceIndex": 17, "nextHop": "0.0.0.0", "routeMetric": 1}],
+        }
+
+        with mock.patch.object(
+            WINDOWS_SMOKE,
+            "powershell",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(state), ""),
+        ) as powershell:
+            WINDOWS_SMOKE.verify_dns_route("ozbt1234", WINDOWS_SMOKE.DNS_IPV4)
+        script = powershell.call_args.args[0]
+        self.assertIn("Get-NetRoute -DestinationPrefix '192.0.2.53/32'", script)
+        self.assertIn("Find-NetRoute -RemoteIPAddress '192.0.2.53'", script)
+
+    def test_windows_fakeip_preflight_reports_when_effective_route_uses_another_interface(self):
+        state = {
+            "expectedInterfaceIndex": 17,
+            "selectedInterfaceIndex": 3,
+            "routes": [{"interfaceIndex": 17, "nextHop": "0.0.0.0", "routeMetric": 1}],
+        }
+
+        with mock.patch.object(
+            WINDOWS_SMOKE,
+            "powershell",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(state), ""),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "selected interface 3 instead of expected 17"):
+                WINDOWS_SMOKE.verify_dns_route("ozbt1234", WINDOWS_SMOKE.DNS_IPV4)
+
+    def test_windows_fakeip_preflight_rejects_a_route_with_the_wrong_next_hop(self):
+        state = {
+            "expectedInterfaceIndex": 17,
+            "selectedInterfaceIndex": 17,
+            "routes": [{"interfaceIndex": 17, "nextHop": "192.0.2.1", "routeMetric": 1}],
+        }
+
+        with mock.patch.object(
+            WINDOWS_SMOKE,
+            "powershell",
+            return_value=subprocess.CompletedProcess([], 2, json.dumps(state), ""),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exact DNS route is not owned by the expected tunnel"):
+                WINDOWS_SMOKE.verify_dns_route("ozbt1234", WINDOWS_SMOKE.DNS_IPV4)
+
+    def test_windows_fakeip_preflight_rejects_untrusted_adapter_names(self):
+        with self.assertRaisesRegex(ValueError, "Invalid Windows Bridge smoke TUN adapter name"):
+            WINDOWS_SMOKE.verify_dns_route("ozbt1234'; exit 0; '", WINDOWS_SMOKE.DNS_IPV4)
 
     def test_positive_probe_failure_includes_probe_and_singbox_output(self):
         log_file = BytesIO(b"listener ready\nbridge route rejected connection\n")

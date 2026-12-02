@@ -25,8 +25,10 @@ FAKE_IPV4_RANGE = "198.18.0.0/15"
 FAKE_IPV6_RANGE = "2001:db8:100::/64"
 DNS_IPV4 = "192.0.2.53"
 DNS_IPV6 = "2001:db8:ffff::53"
-PEER_IPV4 = "192.0.2.2"
-HOST_IPV4 = "192.0.2.1"
+# Keep the peer link clear of sing-box 1.14.6's allocated Bridge ports, which
+# begin at 192.0.2.1 and 2001:db8::1.
+PEER_IPV4 = "10.254.254.2"
+HOST_IPV4 = "10.254.254.1"
 PEER_IPV6 = "fd42:4242::2"
 HOST_IPV6 = "fd42:4242::1"
 TUN_IPV4 = "172.20.0.1/30"

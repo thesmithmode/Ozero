@@ -272,6 +272,77 @@ def configure_route(name, prefix):
     )
 
 
+def verify_dns_route(name, address):
+    if not name.startswith("ozbt") or not name[4:].isalnum():
+        raise ValueError("Invalid Windows Bridge smoke TUN adapter name")
+    parsed_address = ipaddress.ip_address(address)
+    if parsed_address.version != 4:
+        raise ValueError("Windows Bridge smoke DNS route must use IPv4")
+    prefix = f"{parsed_address}/32"
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        f"$adapter=Get-NetAdapter -Name '{name}' -ErrorAction Stop; "
+        f"$routes=@(Get-NetRoute -DestinationPrefix '{prefix}' -AddressFamily IPv4 "
+        "-PolicyStore ActiveStore -ErrorAction SilentlyContinue); "
+        f"$selected=Find-NetRoute -RemoteIPAddress '{parsed_address}' -ErrorAction Stop; "
+        "$routeState=@($routes | ForEach-Object { "
+        "@{interfaceIndex=[int]$_.InterfaceIndex;nextHop=[string]$_.NextHop;routeMetric=[int]$_.RouteMetric} "
+        "}); "
+        "$state=@{expectedInterfaceIndex=[int]$adapter.ifIndex; "
+        "selectedInterfaceIndex=[int]$selected[0].InterfaceIndex; routes=$routeState}; "
+        "$state | ConvertTo-Json -Compress -Depth 3; "
+        "if ($selected[0].InterfaceIndex -ne $adapter.ifIndex -or $routes.Count -ne 1 -or "
+        "$routes[0].InterfaceIndex -ne $adapter.ifIndex -or $routes[0].NextHop -ne '0.0.0.0') { exit 2 }; exit 0"
+    )
+    result = powershell(script, check=False)
+    try:
+        state = json.loads(result.stdout)
+    except (TypeError, ValueError):
+        state = {}
+    expected_index = _positive_int(state.get("expectedInterfaceIndex"))
+    selected_index = _positive_int(state.get("selectedInterfaceIndex"))
+    routes = state.get("routes")
+    safe_routes = []
+    if isinstance(routes, list):
+        for route in routes[:4]:
+            if not isinstance(route, dict):
+                continue
+            safe_routes.append({
+                "interfaceIndex": _positive_int(route.get("interfaceIndex")),
+                "nextHop": "0.0.0.0" if route.get("nextHop") == "0.0.0.0" else "non-zero",
+                "routeMetric": _nonnegative_int(route.get("routeMetric")),
+            })
+    exact_route = (
+        len(safe_routes) == 1
+        and expected_index is not None
+        and safe_routes[0]["interfaceIndex"] == expected_index
+        and safe_routes[0]["nextHop"] == "0.0.0.0"
+    )
+    if expected_index is None or selected_index != expected_index:
+        raise RuntimeError(
+            "The Windows DNS route selected interface " + str(selected_index) +
+            " instead of expected " + str(expected_index) +
+            "; route state: " + json.dumps(safe_routes, sort_keys=True)
+        )
+    if result.returncode != 0 or not exact_route:
+        raise RuntimeError(
+            "The exact DNS route is not owned by the expected tunnel; route state: " +
+            json.dumps(safe_routes, sort_keys=True)
+        )
+
+
+def _positive_int(value):
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _nonnegative_int(value):
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
 def remove_network_state(tun_name, peer_name):
     script = (
         "$ErrorActionPreference='SilentlyContinue'; "
@@ -420,6 +491,7 @@ def main():
             wait_interface(singbox, tun_name, log_file)
             configure_address(tun_name, TUN_IPV4, 30, FAKE_IPV4_RANGE)
             configure_route(tun_name, f"{DNS_IPV4}/32")
+            verify_dns_route(tun_name, DNS_IPV4)
 
             target = fake_ip(singbox)
             if singbox.poll() is not None:
