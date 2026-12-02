@@ -226,24 +226,25 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaisesRegex(helper.HelperError, "iproute2 returned an unexpected route JSON shape"):
                 helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
 
-    def test_owned_bridge_table_cleanup_flushes_both_families_and_rechecks(self):
+    def test_bridge_cleanup_preserves_foreign_route_added_after_preflight(self):
+        foreign_route = {"dst": "default", "dev": "other0", "protocol": "static"}
         with (
             mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
-                [{"dst": "default"}], [],
-                [{"type": "blackhole", "dst": "default"}], [],
+                [], [], [foreign_route], [],
             ]),
             mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
-            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+            helper.validate_bridge_route_tables_available({
+                "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+            })
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "ipv4 Bridge routes remain without provable sing-box ownership",
+            ):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
 
-        self.assertEqual(
-            [call.args[0] for call in run_ip.call_args_list],
-            [
-                ["-4", "route", "flush", "table", str(helper.BRIDGE_TABLE_INDEX_BASE)],
-                ["-6", "route", "flush", "table", str(helper.BRIDGE_TABLE_INDEX_BASE)],
-            ],
-        )
+        run_ip.assert_not_called()
         with mock.patch.object(helper, "run_ip") as run_ip:
             with self.assertRaises(helper.HelperError):
                 helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
@@ -368,7 +369,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper.start_routes(lease_id, 1000, request)
         write_state.assert_not_called()
 
-    def test_partial_bridge_flush_keeps_lease_for_retry_and_blocks_parent_stop(self):
+    def test_unowned_bridge_route_keeps_lease_for_retry_and_blocks_parent_stop(self):
         plan = helper.validate_routes_request(self.bridge_route_plan())
         lease_id = "12345678-1234-4234-8234-123456789abc"
         bridge_operation = {"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}
@@ -382,21 +383,24 @@ class SplitTunnelRouteTest(unittest.TestCase):
             "plan": plan,
             "applied": [bridge_operation],
         }
-        bridge_route = [{"dst": "default"}]
+        foreign_route = {"dst": "198.51.100.0/24", "dev": "other0", "protocol": "static"}
         with (
             mock.patch.object(helper, "write_state"),
             mock.patch.object(helper, "remove_state") as remove_state,
             mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
-                bridge_route, [], bridge_route,
-                [], bridge_route, [],
+                [foreign_route], [], [], [],
             ]),
             mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
-            mock.patch.object(helper, "run_ip", side_effect=[None, helper.HelperError("IPv6 flush failed"), None]),
+            mock.patch.object(helper, "run_ip") as run_ip,
         ):
-            with self.assertRaisesRegex(helper.HelperError, "ipv6 routes could not be inspected or flushed"):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "ipv4 Bridge routes remain without provable sing-box ownership",
+            ):
                 helper.rollback_routes(state)
             self.assertEqual(state["applied"], [bridge_operation])
             remove_state.assert_not_called()
+            run_ip.assert_not_called()
 
             parent_id = state["tunnelUuid"]
             parent = {
