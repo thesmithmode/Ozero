@@ -82,6 +82,11 @@ MISSING_NETWORK_ERRORS = (
     "No such file or directory",
     "No such device",
 )
+MISSING_JSON_ROUTE_TABLE_STDERR = {
+    "-4": b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+    "-6": b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
+}
+MISSING_JSON_ROUTE_TABLE_STDOUT = {b"", b"[", b"[]\n"}
 SAFE_ENVIRONMENT = {
     "LANG": "C",
     "LC_ALL": "C",
@@ -1121,6 +1126,16 @@ def parse_numeric_endpoint(value):
     return address, port
 
 
+def is_json_route_table_query(arguments):
+    return (
+        len(arguments) == 6
+        and arguments[0] == "-j"
+        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
+        and arguments[2:5] == ["route", "show", "table"]
+        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    )
+
+
 def run_ip(arguments, allow_missing=False):
     try:
         result = subprocess.run(
@@ -1140,14 +1155,26 @@ def run_ip(arguments, allow_missing=False):
         raise HelperError("A network operation returned excessive output")
     if result.returncode == 0:
         return result.stdout
+    if (
+        allow_missing
+        and is_json_route_table_query(arguments)
+        and result.returncode == 2
+        and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
+        and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
+    ):
+        return b"[]"
     detail = result.stderr.decode("utf-8", "replace")
-    if allow_missing and any(marker in detail for marker in MISSING_NETWORK_ERRORS):
+    if (
+        allow_missing
+        and not is_json_route_table_query(arguments)
+        and any(marker in detail for marker in MISSING_NETWORK_ERRORS)
+    ):
         return result.stdout
     raise HelperError("A network operation failed")
 
 
-def query_ip_json(arguments):
-    output = run_ip(["-j", *arguments])
+def query_ip_json(arguments, allow_missing=False):
+    output = run_ip(["-j", *arguments], allow_missing=allow_missing)
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
@@ -1624,11 +1651,38 @@ def ensure_tun_interface(interface_name, plan):
             raise HelperError("The tunnel addresses do not match the route plan")
 
 
+def route_rule_priority(rule):
+    raw_priority = rule.get("priority", rule.get("pref"))
+    if type(raw_priority) is int and 0 <= raw_priority <= 0xFFFFFFFF:
+        return raw_priority
+    if isinstance(raw_priority, str) and raw_priority.isascii() and raw_priority.isdecimal():
+        priority = int(raw_priority)
+        if priority <= 0xFFFFFFFF:
+            return priority
+    return None
+
+
+def is_standard_local_rule(rule, priority):
+    if priority != 0:
+        return False
+    priority_key = "priority" if "priority" in rule else "pref" if "pref" in rule else None
+    table_key = "table" if "table" in rule else "lookup" if "lookup" in rule else None
+    if priority_key is None or table_key is None or set(rule) != {priority_key, table_key, "src"}:
+        return False
+    table = rule[table_key]
+    return rule["src"] == "all" and (
+        table == "local" or (type(table) is int and table == 255) or table == "255"
+    )
+
+
 def validate_route_network_state(interface_name):
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
     for family in FAMILIES:
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)])
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
+            allow_missing=True,
+        )
         if not isinstance(routes, list) or routes:
             raise HelperError("The Ozero route table is already in use")
         rules = query_ip_json(["-" + str(family), "rule", "show"])
@@ -1638,11 +1692,13 @@ def validate_route_network_state(interface_name):
         for rule in rules:
             if not isinstance(rule, dict):
                 raise HelperError("Network rules could not be inspected")
-            priority = rule.get("priority", rule.get("pref"))
-            if isinstance(priority, int) and priority in reserved:
+            priority = route_rule_priority(rule)
+            if priority is None:
+                raise HelperError("Network rules could not be inspected")
+            if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
-            if isinstance(priority, str) and priority.isdigit() and int(priority) in reserved:
-                raise HelperError("An Ozero route rule priority is already in use")
+            if priority < BYPASS_PRIORITY and not is_standard_local_rule(rule, priority):
+                raise HelperError("An earlier routing policy rule can bypass the Ozero tunnel")
 
 
 def add_route_operation(operation, plan):
