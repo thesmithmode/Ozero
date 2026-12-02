@@ -42,6 +42,9 @@ jobs:
           python-version: '3.12.16'
       - name: Run desktop network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify Linux RPDB preflight in an isolated namespace
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
 
   desktop-kotlin-coverage:
     name: Desktop Kotlin coverage
