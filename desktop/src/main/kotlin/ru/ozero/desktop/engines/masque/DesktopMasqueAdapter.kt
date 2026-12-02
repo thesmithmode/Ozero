@@ -156,8 +156,10 @@ class DesktopMasqueAdapter internal constructor(
     @Synchronized
     fun isReady(): Boolean {
         val session = active ?: return false
-        return session.process.isAlive && Files.isRegularFile(session.readyMarker) &&
-            runtime.readinessProbe(session.port) && session.process.isAlive
+        return session.process.isAlive &&
+            Files.isRegularFile(session.readyMarker) &&
+            runtime.readinessProbe(session.port) &&
+            session.process.isAlive
     }
 
     @Synchronized
@@ -458,9 +460,11 @@ class MasqueProfile private constructor(internal val json: String) {
             require(fields.optString("endpoint_h2_v4").let { it.isEmpty() || isIpv4(it) }) {
                 "Invalid MASQUE HTTP/2 endpoint"
             }
-            require(listOf("endpoint_v6", "endpoint_h2_v6").all { key ->
-                fields.optString(key).let { value -> value.isEmpty() || isIpv6(value) }
-            }) { "Invalid MASQUE IPv6 endpoint" }
+            require(
+                listOf("endpoint_v6", "endpoint_h2_v6").all { key ->
+                    fields.optString(key).let { value -> value.isEmpty() || isIpv6(value) }
+                }
+            ) { "Invalid MASQUE IPv6 endpoint" }
             return MasqueProfile(json)
         }
 

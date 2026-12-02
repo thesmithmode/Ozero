@@ -12,6 +12,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
+private const val TUNSETIFF = 0x400454CA
+
 class LinuxTunDevice private constructor(
     val interfaceName: String,
     private var descriptor: Int,
@@ -63,7 +65,13 @@ class LinuxTunDevice private constructor(
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
-            val packet = if (offset == 0 && length == source.size) source else source.copyOfRange(offset, offset + length)
+            val packet = if (offset == 0 &&
+                length == source.size
+            ) {
+                source
+            } else {
+                source.copyOfRange(offset, offset + length)
+            }
             try {
                 val bytesWritten = nativeCalls.write(fd, packet, length)
                 if (bytesWritten != length) {
@@ -97,7 +105,6 @@ class LinuxTunDevice private constructor(
     companion object {
         private const val IFF_TUN = 0x0001
         private const val IFF_NO_PI = 0x1000
-        private const val TUNSETIFF = 0x400454CA
         private const val O_RDWR = 0x0002
         private const val O_NONBLOCK = 0x0800
         private const val O_CLOEXEC = 0x80000
@@ -147,7 +154,7 @@ class LinuxTunDevice private constructor(
                 19 -> "the Linux TUN device is not supported by this kernel"
                 else -> "native error ${failure.errorCode}"
             }
-            return IOException("${operation} failed: ${detail}", failure)
+            return IOException("$operation failed: $detail", failure)
         }
     }
 }
@@ -187,7 +194,7 @@ private class NativeCalls private constructor(
     fun attach(descriptor: Int, request: ByteArray): String {
         val memory = memoryConstructor.newInstance(request.size.toLong())
         memoryWrite.invoke(memory, 0L, request, 0, request.size)
-        call("ioctl", descriptor, 0x400454CA, memory)
+        call("ioctl", descriptor, TUNSETIFF, memory)
         val getByteArray = memory.javaClass.getMethod(
             "getByteArray",
             Long::class.javaPrimitiveType,
@@ -212,12 +219,13 @@ private class NativeCalls private constructor(
             val cause = failure.targetException
             val errorCode = try {
                 cause.javaClass.getMethod("getErrorCode").invoke(cause) as Int
-            } catch (_: Throwable) {
+            } catch (errorLookupFailure: Throwable) {
+                cause.addSuppressed(errorLookupFailure)
                 -1
             }
             throw NativeCallFailure(functionName, errorCode, cause)
         } catch (failure: ReflectiveOperationException) {
-            throw IllegalStateException("Could not call Linux system function ${functionName}", failure)
+            throw IllegalStateException("Could not call Linux system function $functionName", failure)
         }
     }
 
@@ -228,7 +236,11 @@ private class NativeCalls private constructor(
                 val functionClass = Class.forName("com.sun.jna.Function")
                 val memoryClass = Class.forName("com.sun.jna.Memory")
                 val library = libraryClass.getMethod("getInstance", String::class.java).invoke(null, "c")
-                val getFunction = libraryClass.getMethod("getFunction", String::class.java, Int::class.javaPrimitiveType)
+                val getFunction = libraryClass.getMethod(
+                    "getFunction",
+                    String::class.java,
+                    Int::class.javaPrimitiveType,
+                )
                 val invokeInt = functionClass.getMethod("invokeInt", Array<Any>::class.java)
                 val memoryConstructor = memoryClass.getConstructor(Long::class.javaPrimitiveType)
                 val memoryWrite = memoryClass.getMethod(
@@ -254,4 +266,4 @@ private class NativeCallFailure(
     val functionName: String,
     val errorCode: Int,
     cause: Throwable,
-) : RuntimeException("Linux system call ${functionName} failed with errno ${errorCode}", cause)
+) : RuntimeException("Linux system call $functionName failed with errno $errorCode", cause)

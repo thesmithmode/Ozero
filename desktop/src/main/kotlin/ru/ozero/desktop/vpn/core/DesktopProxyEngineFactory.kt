@@ -1,5 +1,7 @@
 package ru.ozero.desktop.vpn.core
 
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -103,20 +105,20 @@ object DesktopProxyEngineFactory {
     private fun copyResource(resource: String, destination: Path) {
         val source = DesktopProxyEngineFactory::class.java.getResourceAsStream(resource)
             ?: throw IOException("A required desktop proxy runtime is missing from the package.")
-        source.use { input ->
-            Files.newOutputStream(destination).use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > MAX_RUNTIME_BYTES) throw IOException("A desktop proxy runtime exceeds the size limit.")
-                    output.write(buffer, 0, count)
-                }
-                if (total == 0L) throw IOException("A required desktop proxy runtime is empty.")
-            }
+        source.use { input -> Files.newOutputStream(destination).use { output -> copyRuntime(input, output) } }
+    }
+
+    private fun copyRuntime(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > MAX_RUNTIME_BYTES) throw IOException("A desktop proxy runtime exceeds the size limit.")
+            output.write(buffer, 0, count)
         }
+        if (total == 0L) throw IOException("A required desktop proxy runtime is empty.")
     }
 
     private fun setPermissions(path: Path, permissions: Set<PosixFilePermission>) {
@@ -148,19 +150,27 @@ object DesktopProxyEngineFactory {
             require(config.keys().asSequence().toSet() == DesktopProxyEngineFactory.MASTER_DNS_CONFIG_FIELDS) {
                 "Invalid desktop MasterDNS config fields"
             }
-            require(config.opt("configToml") is String && config.opt("resolvers") is org.json.JSONArray &&
-                config.opt("socksPort") is Number
+            require(
+                config.opt("configToml") is String &&
+                    config.opt("resolvers") is org.json.JSONArray &&
+                    config.opt("socksPort") is Number
             ) { "Invalid desktop MasterDNS config values" }
             return delegate.start(config.put("executable", runtimeBinary.toAbsolutePath().toString()).toString())
         }
 
         override fun close() {
+            var failure: Throwable? = null
             try {
                 (delegate as? AutoCloseable)?.close()
-            } catch (failure: Throwable) {
-                throw failure
+            } catch (closeFailure: Throwable) {
+                failure = closeFailure
             }
-            deleteTree(workspace)
+            try {
+                deleteTree(workspace)
+            } catch (cleanupFailure: Throwable) {
+                if (failure == null) failure = cleanupFailure else failure?.addSuppressed(cleanupFailure)
+            }
+            failure?.let { throw it }
         }
     }
 

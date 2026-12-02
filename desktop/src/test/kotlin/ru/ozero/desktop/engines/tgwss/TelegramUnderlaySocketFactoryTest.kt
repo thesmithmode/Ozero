@@ -10,7 +10,6 @@ import java.net.SocketAddress
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -18,7 +17,8 @@ import org.junit.jupiter.api.Test
 class TelegramUnderlaySocketFactoryTest {
     @Test
     fun `delegates a resolved endpoint and applies options set before connect`() {
-        val destination = InetSocketAddress(InetAddress.getByAddress(byteArrayOf(149.toByte(), 154.toByte(), 175.toByte(), 50)), 443)
+        val destination =
+            InetSocketAddress(InetAddress.getByAddress(byteArrayOf(149.toByte(), 154.toByte(), 175.toByte(), 50)), 443)
         val delegate = RecordingSocket()
         var observedDestination: InetSocketAddress? = null
         var observedTimeout = -1

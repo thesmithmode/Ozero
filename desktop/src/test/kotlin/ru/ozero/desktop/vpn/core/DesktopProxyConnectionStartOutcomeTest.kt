@@ -8,6 +8,7 @@ import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 
 class DesktopProxyConnectionStartOutcomeTest {
     @Test
@@ -43,8 +44,11 @@ class DesktopProxyConnectionStartOutcomeTest {
 
             val failure = result as DesktopProxyConnection.StartOutcome.Failed
             assertTrue(failure.cleanupComplete)
+            assertEquals("untrusted detail", failure.failure?.message)
             assertTrue(engine.closed)
             assertFalse(failure.message.contains("untrusted detail"))
+            assertFalse(connection.snapshot().operationPending)
+            assertEquals("untrusted detail", connection.snapshot().diagnosticFailure?.message)
         } finally {
             assertTrue(connection.stopAndClose())
         }
@@ -115,6 +119,38 @@ class DesktopProxyConnectionStartOutcomeTest {
         }
     }
 
+    @Test
+    fun `cancel during connect stops the session and releases engine without an error`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val controller = FakeController().apply {
+            connectBarrier = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val engine = FakeEngine()
+        val connection = newConnection(controller)
+
+        try {
+            val attempt = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopVpnController.State.STOPPED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertEquals(null, snapshot.errorMessage)
+            assertEquals(null, snapshot.diagnosticFailure)
+            assertTrue(engine.closed)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private fun newConnection(controller: FakeController) = DesktopProxyConnection(
         controller = controller,
         tunnelConfig = HevSocksTunnelConfig(),
@@ -128,6 +164,7 @@ class DesktopProxyConnectionStartOutcomeTest {
     private class FakeController : DesktopProxyRuntimeController {
         override var currentState = DesktopVpnController.State.STOPPED
         var connectFailure: Throwable? = null
+        var connectBarrier: (() -> Unit)? = null
         var stopState = DesktopVpnController.State.STOPPED
 
         override fun connect(
@@ -137,6 +174,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             routePlan: RoutePlan,
             privilegedProvider: HevPrivilegedProvider,
         ): DesktopVpnController.State {
+            connectBarrier?.invoke()
             connectFailure?.let {
                 currentState = DesktopVpnController.State.FAILED
                 throw it

@@ -9,7 +9,6 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
-import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -69,8 +68,9 @@ internal class DnsOverHttpsUpstreamResolver(
             if (Thread.currentThread().isInterrupted) cancellation.cancel()
             val responseBytes = call.execute().use { response ->
                 require(response.code == 200) { "Secure upstream DNS returned an unsuccessful HTTP status" }
-                require(response.body?.contentType()?.type == "application" &&
-                    response.body?.contentType()?.subtype == "dns-message"
+                require(
+                    response.body?.contentType()?.type == "application" &&
+                        response.body?.contentType()?.subtype == "dns-message"
                 ) { "Secure upstream DNS returned an unexpected media type" }
                 val body = response.body ?: throw IOException("Secure upstream DNS response has no body")
                 val contentLength = body.contentLength()
@@ -98,10 +98,14 @@ internal class DnsOverHttpsUpstreamResolver(
         private val bootstrapAddresses = listOf(
             byteArrayOf(1, 1, 1, 1),
             byteArrayOf(1, 0, 0, 1),
-            byteArrayOf(0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11),
-            byteArrayOf(0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01),
+            byteArrayOf(
+                0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11
+            ),
+            byteArrayOf(
+                0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01
+            ),
         )
 
         internal fun createPinnedClient(socketFactory: SocketFactory? = null): OkHttpClient = OkHttpClient.Builder()
@@ -183,8 +187,11 @@ internal object DnsMessage {
         val question = ByteArrayOutputStream()
         labels.forEach { label ->
             val bytes = label.lowercase(Locale.ROOT).toByteArray(Charsets.US_ASCII)
-            require(bytes.size == label.length && label.first().isAsciiAlphaNumeric() && label.last().isAsciiAlphaNumeric() &&
-                label.all { it.isAsciiAlphaNumeric() || it == '-' }
+            require(
+                bytes.size == label.length &&
+                    label.first().isAsciiAlphaNumeric() &&
+                    label.last().isAsciiAlphaNumeric() &&
+                    label.all { it.isAsciiAlphaNumeric() || it == '-' }
             ) { "Upstream hostname must be a normalized DNS name" }
             question.write(bytes.size)
             question.write(bytes)
@@ -213,8 +220,11 @@ internal object DnsMessage {
         val reader = Reader(packet)
         val id = reader.u16(0)
         val flags = reader.u16(2)
-        require(id == expectedId && (flags and QR_FLAG) != 0 && (flags and OPCODE_MASK) == 0 &&
-            (flags and TRUNCATED_FLAG) == 0
+        require(
+            id == expectedId &&
+                (flags and QR_FLAG) != 0 &&
+                (flags and OPCODE_MASK) == 0 &&
+                (flags and TRUNCATED_FLAG) == 0
         ) { "Secure upstream DNS response does not match the query" }
         require((flags and RCODE_MASK) == 0) { "Secure upstream DNS returned a DNS error" }
         val questionCount = reader.u16(4)
@@ -231,7 +241,11 @@ internal object DnsMessage {
         val questionType = reader.u16(offset)
         val questionClass = reader.u16(offset + 2)
         offset += 4
-        require(questionName.value == normalizeName(expectedHostname) && questionType == expectedType && questionClass == CLASS_IN) {
+        require(
+            questionName.value == normalizeName(expectedHostname) &&
+                questionType == expectedType &&
+                questionClass == CLASS_IN
+        ) {
             "Secure upstream DNS response question does not match the query"
         }
 
@@ -328,7 +342,9 @@ internal object DnsMessage {
                         break
                     }
                     (length and POINTER_MASK) == POINTER_MASK -> {
-                        require(offset + 1 < packet.size) { "Secure upstream DNS response contains a truncated pointer" }
+                        require(offset + 1 < packet.size) {
+                            "Secure upstream DNS response contains a truncated pointer"
+                        }
                         val pointer = ((length and POINTER_VALUE_MASK) shl 8) or (packet[offset + 1].toInt() and 0xff)
                         require(pointer < packet.size && visited.add(pointer) && jumps++ < MAX_NAME_POINTERS) {
                             "Secure upstream DNS response contains an invalid name pointer"
@@ -347,7 +363,9 @@ internal object DnsMessage {
                         labels += labelBytes.toString(Charsets.US_ASCII).lowercase(Locale.ROOT)
                         offset += 1 + length
                     }
-                    else -> throw IllegalArgumentException("Secure upstream DNS response uses an unsupported label type")
+                    else -> throw IllegalArgumentException(
+                        "Secure upstream DNS response uses an unsupported label type",
+                    )
                 }
             }
             require(labels.sumOf(String::length) + labels.size <= MAX_HOSTNAME_BYTES) {

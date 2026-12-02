@@ -70,8 +70,10 @@ internal fun SingboxProfileSettingsScreen(
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val canImport = !anotherSessionActive && connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-        !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
+    val canImport = !anotherSessionActive &&
+        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+        !connectionSnapshot.operationPending &&
+        !connectionSnapshot.disconnecting
 
     Column(
         modifier = modifier
@@ -298,8 +300,11 @@ private fun DesktopSubscriptionsSection(
         Button(
             onClick = {
                 val currentEditId = editingId
-                if (currentEditId == null) onAdd(name.trim(), url.trim())
-                else onEdit(currentEditId, name.trim(), url.trim())
+                if (currentEditId == null) {
+                    onAdd(name.trim(), url.trim())
+                } else {
+                    onEdit(currentEditId, name.trim(), url.trim())
+                }
                 name = ""
                 url = ""
                 editingId = null
@@ -331,7 +336,11 @@ private fun DesktopSubscriptionsSection(
         }
         if (editingId != null) {
             TextButton(
-                onClick = { editingId = null; name = ""; url = "" },
+                onClick = {
+                    editingId = null
+                    name = ""
+                    url = ""
+                },
                 enabled = enabled,
             ) { Text("Отменить изменение") }
         }
@@ -401,7 +410,11 @@ private fun DesktopSubscriptionsSection(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { editingId = group.id; name = group.name; url = group.url },
+                            onClick = {
+                                editingId = group.id
+                                name = group.name
+                                url = group.url
+                            },
                             enabled = enabled && busyGroupId == null,
                             shape = RoundedCornerShape(14.dp),
                         ) { Text("Изменить") }
@@ -503,7 +516,10 @@ private fun DesktopSubscriptionsSection(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { onAllowInsecureTlsRetry(id); pendingInsecureRetry = null }) {
+                TextButton(onClick = {
+                    onAllowInsecureTlsRetry(id)
+                    pendingInsecureRetry = null
+                }) {
                     Text("Доверять и повторить")
                 }
             },

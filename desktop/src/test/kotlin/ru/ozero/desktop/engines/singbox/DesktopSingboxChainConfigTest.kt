@@ -32,11 +32,19 @@ class DesktopSingboxChainConfigTest {
     @Test
     fun `empty engine chain rejects routes that bypass the selected proxy`() {
         val bypassing = JSONObject(profile("selected"))
-            .put("route", JSONObject()
-                .put("final", "proxy")
-                .put("rules", org.json.JSONArray().put(JSONObject()
-                    .put("action", "route")
-                    .put("outbound", "direct"))))
+            .put(
+                "route",
+                JSONObject()
+                    .put("final", "proxy")
+                    .put(
+                        "rules",
+                        org.json.JSONArray().put(
+                            JSONObject()
+                                .put("action", "route")
+                                .put("outbound", "direct")
+                        )
+                    )
+            )
             .toString()
 
         assertThrows(java.io.IOException::class.java) {
@@ -47,17 +55,33 @@ class DesktopSingboxChainConfigTest {
     @Test
     fun `chain rejects profiles with extra outbounds or nested route bypass`() {
         val unsupported = JSONObject(profile("wrapper"))
-            .put("outbounds", JSONObject(profile("wrapper")).getJSONArray("outbounds")
-                .put(JSONObject().put("type", "direct").put("tag", "bypass")))
+            .put(
+                "outbounds",
+                JSONObject(profile("wrapper")).getJSONArray("outbounds")
+                    .put(JSONObject().put("type", "direct").put("tag", "bypass"))
+            )
             .toString()
         val bypassing = JSONObject(profile("selected"))
-            .put("route", JSONObject()
-                .put("final", "proxy")
-                .put("rules", org.json.JSONArray().put(JSONObject()
-                    .put("type", "logical")
-                    .put("rules", org.json.JSONArray().put(JSONObject()
-                        .put("action", "route")
-                        .put("outbound", "direct"))))))
+            .put(
+                "route",
+                JSONObject()
+                    .put("final", "proxy")
+                    .put(
+                        "rules",
+                        org.json.JSONArray().put(
+                            JSONObject()
+                                .put("type", "logical")
+                                .put(
+                                    "rules",
+                                    org.json.JSONArray().put(
+                                        JSONObject()
+                                            .put("action", "route")
+                                            .put("outbound", "direct")
+                                    )
+                                )
+                        )
+                    )
+            )
             .toString()
 
         assertThrows(java.io.IOException::class.java) {
@@ -77,9 +101,12 @@ class DesktopSingboxChainConfigTest {
 
     private fun profile(server: String): String = JSONObject()
         .put("inbounds", org.json.JSONArray().put(JSONObject().put("type", "socks").put("tag", "socks-in")))
-        .put("outbounds", org.json.JSONArray()
-            .put(JSONObject().put("type", "shadowsocks").put("tag", "proxy").put("server", server))
-            .put(JSONObject().put("type", "direct").put("tag", "direct")))
+        .put(
+            "outbounds",
+            org.json.JSONArray()
+                .put(JSONObject().put("type", "shadowsocks").put("tag", "proxy").put("server", server))
+                .put(JSONObject().put("type", "direct").put("tag", "direct"))
+        )
         .put("route", JSONObject().put("final", "proxy"))
         .toString()
 }

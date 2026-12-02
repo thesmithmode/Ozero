@@ -259,8 +259,10 @@ internal object DesktopBackupArchive {
             BYEDPI_FORMAT_VERSION -> BYEDPI_ROOT_FIELDS
             else -> emptySet()
         }
-        if (rootFields != expectedRootFields || root.opt("version") !is Number ||
-            root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES
+        if (rootFields != expectedRootFields ||
+            root.opt("version") !is Number ||
+            root.opt("appMode") !is String ||
+            root.optString("appMode") !in APP_MODES
         ) {
             throw IOException("Backup data format is not supported")
         }
@@ -338,8 +340,12 @@ internal object DesktopBackupArchive {
                 val id = item.optString("id")
                 val name = item.optString("name")
                 val config = item.optString("config")
-                if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String ||
-                    !isUuid(id) || !ids.add(id) || !isProfileName(name) ||
+                if (item.opt("id") !is String ||
+                    item.opt("name") !is String ||
+                    item.opt("config") !is String ||
+                    !isUuid(id) ||
+                    !ids.add(id) ||
+                    !isProfileName(name) ||
                     config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
                 ) {
                     throw IOException("Backup WARP profile is invalid")
@@ -374,8 +380,11 @@ internal object DesktopBackupArchive {
                 JSONObject.NULL -> null
                 is JSONObject -> {
                     if (value.keys().asSequence().toSet() != MASQUE_FIELDS ||
-                        value.opt("profileJson") !is String || value.opt("transport") !is String
-                    ) throw IOException("Backup MASQUE profile is invalid")
+                        value.opt("profileJson") !is String ||
+                        value.opt("transport") !is String
+                    ) {
+                        throw IOException("Backup MASQUE profile is invalid")
+                    }
                     try {
                         MasqueProfile.parse(value.getString("profileJson"))
                         MasqueTransport.valueOf(value.getString("transport"))
@@ -401,8 +410,11 @@ internal object DesktopBackupArchive {
         } else {
             val value = root.optJSONObject("masterDns") ?: throw IOException("Backup MasterDNS config is invalid")
             if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
-                value.opt("configToml") !is String || value.opt("resolvers") !is JSONArray
-            ) throw IOException("Backup MasterDNS config is invalid")
+                value.opt("configToml") !is String ||
+                value.opt("resolvers") !is JSONArray
+            ) {
+                throw IOException("Backup MasterDNS config is invalid")
+            }
             val resolversJson = value.getJSONArray("resolvers")
             val resolvers = (0 until resolversJson.length()).map { index ->
                 val resolver = resolversJson.opt(index)
@@ -418,14 +430,18 @@ internal object DesktopBackupArchive {
         val subscriptionGroups = if (version < SUBSCRIPTION_FORMAT_VERSION) {
             emptyList()
         } else {
-            decodeSubscriptionGroups(root.optJSONArray("subscriptionGroups")
-                ?: throw IOException("Backup subscription list is invalid"))
+            decodeSubscriptionGroups(
+                root.optJSONArray("subscriptionGroups")
+                    ?: throw IOException("Backup subscription list is invalid")
+            )
         }
         val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
             DesktopByeDpiSettings()
         } else {
-            decodeByeDpiSettings(root.optJSONObject("byeDpiSettings")
-                ?: throw IOException("Backup ByeDPI settings are invalid"))
+            decodeByeDpiSettings(
+                root.optJSONObject("byeDpiSettings")
+                    ?: throw IOException("Backup ByeDPI settings are invalid")
+            )
         }
         return DesktopBackupData(
             preferences = preferences,
@@ -444,8 +460,12 @@ internal object DesktopBackupArchive {
 
     private fun decodeByeDpiSettings(value: JSONObject): DesktopByeDpiSettings {
         if (value.keys().asSequence().toSet() != BYEDPI_SETTINGS_FIELDS ||
-            value.opt("args") !is String || value.opt("hostsMode") !is String || value.opt("hosts") !is JSONArray
-        ) throw IOException("Backup ByeDPI settings are invalid")
+            value.opt("args") !is String ||
+            value.opt("hostsMode") !is String ||
+            value.opt("hosts") !is JSONArray
+        ) {
+            throw IOException("Backup ByeDPI settings are invalid")
+        }
         val hostsJson = value.getJSONArray("hosts")
         val hosts = (0 until hostsJson.length()).map { index ->
             hostsJson.opt(index) as? String ?: throw IOException("Backup ByeDPI settings are invalid")
@@ -527,9 +547,12 @@ internal object DesktopBackupArchive {
                         val profile = profilesJson.optJSONObject(profileIndex)
                             ?: throw IOException("Backup subscription profile is invalid")
                         if (profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS ||
-                            profile.opt("id") !is String || profile.opt("name") !is String ||
+                            profile.opt("id") !is String ||
+                            profile.opt("name") !is String ||
                             profile.opt("profileJson") !is String
-                        ) throw IOException("Backup subscription profile format is not supported")
+                        ) {
+                            throw IOException("Backup subscription profile format is not supported")
+                        }
                         add(
                             DesktopSubscriptionProfile(
                                 id = profile.getString("id"),
@@ -683,7 +706,8 @@ internal object DesktopBackupArchive {
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted",
     )
-    private val BOOLEAN_PREFERENCE_FIELDS = setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
+    private val BOOLEAN_PREFERENCE_FIELDS =
+        setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

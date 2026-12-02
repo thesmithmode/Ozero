@@ -118,7 +118,10 @@ class DesktopBackupArchiveTest {
     @Test
     fun `encrypt rejects short passwords`() {
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopBackupArchive.encrypt(DesktopBackupData(DesktopUserPreferences(), emptyList()), "short".toCharArray())
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList()),
+                "short".toCharArray(),
+            )
         }
     }
 
@@ -154,14 +157,20 @@ class DesktopBackupArchiveTest {
             .put("fptnToken", FPTN_TOKEN)
         val versionThreeMasterDns = JSONObject(versionTwo.toString())
             .put("version", 3)
-            .put("masterDns", JSONObject()
-                .put("configToml", MASTER_DNS_TOML)
-                .put("resolvers", JSONArray().put("1.1.1.1")))
+            .put(
+                "masterDns",
+                JSONObject()
+                    .put("configToml", MASTER_DNS_TOML)
+                    .put("resolvers", JSONArray().put("1.1.1.1"))
+            )
         val versionFour = JSONObject(versionThreeFptn.toString())
             .put("version", 4)
-            .put("masterDns", JSONObject()
-                .put("configToml", MASTER_DNS_TOML)
-                .put("resolvers", JSONArray().put("1.1.1.1")))
+            .put(
+                "masterDns",
+                JSONObject()
+                    .put("configToml", MASTER_DNS_TOML)
+                    .put("resolvers", JSONArray().put("1.1.1.1"))
+            )
 
         val restoredV1 = DesktopBackupArchive.decrypt(legacyArchive(versionOne.toString(), 1, password), password)
         val restoredV2 = DesktopBackupArchive.decrypt(legacyArchive(versionTwo.toString(), 2, password), password)
@@ -397,7 +406,9 @@ class DesktopBackupArchiveTest {
         const val FPTN_USERNAME = "fptn-user-secret"
         const val FPTN_PASSWORD = "fptn-password-secret"
         val FPTN_TOKEN = fptnToken(FPTN_USERNAME, FPTN_PASSWORD)
-        const val MASQUE_PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+        const val MASQUE_PROFILE_JSON =
+            """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
         const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
         const val WARP_CONFIG = """
             [Interface]

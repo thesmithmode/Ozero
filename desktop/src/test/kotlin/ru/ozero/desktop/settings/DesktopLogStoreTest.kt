@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -73,6 +74,26 @@ class DesktopLogStoreTest {
         assertTrue(entry.contains("jwt=<redacted>"))
         assertTrue(entry.contains("password=<redacted>"))
         assertTrue(entry.contains("claim <redacted-token>"))
+    }
+
+    @Test
+    fun `append failure includes sanitized causes and stack frames`() {
+        val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
+        val root = IllegalArgumentException("token=private-token")
+        val failure = IllegalStateException("startup failed", root).apply {
+            addSuppressed(IOException("password=suppressed-secret"))
+        }
+
+        DesktopConnectionDiagnostics.recordFailure(store, "Linux VPN", "Connect failed", failure)
+
+        val entries = store.readRecent()
+        assertTrue(entries.any { it.contains("ERROR [Linux VPN] Connect failed") })
+        assertTrue(entries.any { it.contains("failure: java.lang.IllegalStateException: startup failed") })
+        assertTrue(entries.any { it.contains("caused by: java.lang.IllegalArgumentException: token=<redacted>") })
+        assertTrue(entries.any { it.contains("suppressed: java.io.IOException: password=<redacted>") })
+        assertTrue(entries.any { it.contains("at ru.ozero.desktop.settings.DesktopLogStoreTest") })
+        assertFalse(entries.joinToString("\n").contains("private-token"))
+        assertFalse(entries.joinToString("\n").contains("suppressed-secret"))
     }
 
     @Test

@@ -84,7 +84,11 @@ internal class TelegramUnderlaySocketFactory(
     override fun createSocket(host: InetAddress, port: Int, localHost: InetAddress, localPort: Int): Socket =
         connectWithLocalBinding(InetSocketAddress(host, port), localHost, localPort)
 
-    private fun connectWithLocalBinding(destination: InetSocketAddress, localHost: InetAddress, localPort: Int): Socket {
+    private fun connectWithLocalBinding(
+        destination: InetSocketAddress,
+        localHost: InetAddress,
+        localPort: Int,
+    ): Socket {
         if (localPort != 0 || !localHost.isAnyLocalAddress) {
             throw IOException("TGWSS underlay sockets do not support caller-selected local bindings")
         }

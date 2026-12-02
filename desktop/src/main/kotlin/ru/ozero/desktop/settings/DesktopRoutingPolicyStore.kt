@@ -170,7 +170,9 @@ class DesktopRoutingPolicyStore(
             current = current.resolve(component)
             val leaf = index == components.lastIndex
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(current)) throw IOException("Routing policy path cannot contain symbolic links")
+                if (Files.isSymbolicLink(current)) {
+                    throw IOException("Routing policy path cannot contain symbolic links")
+                }
                 if (!leaf && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
                     throw IOException("Routing policy parent path is not a directory")
                 }

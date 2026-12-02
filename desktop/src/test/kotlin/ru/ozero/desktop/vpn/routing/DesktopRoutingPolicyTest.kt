@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -76,10 +75,26 @@ class DesktopRoutingPolicyTest {
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.BLOCK,
             rules = listOf(
-                rule(id = "first", priority = 5, processNames = listOf("one.exe"), action = DesktopRoutingAction.DIRECT),
-                rule(id = "disabled", priority = 99, enabled = false, processNames = listOf("off.exe"), action = DesktopRoutingAction.BLOCK),
+                rule(
+                    id = "first",
+                    priority = 5,
+                    processNames = listOf("one.exe"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
+                rule(
+                    id = "disabled",
+                    priority = 99,
+                    enabled = false,
+                    processNames = listOf("off.exe"),
+                    action = DesktopRoutingAction.BLOCK,
+                ),
                 rule(id = "high", priority = 10, domains = listOf("example.org"), action = DesktopRoutingAction.ENGINE),
-                rule(id = "second", priority = 5, ipCidrs = listOf("203.0.113.0/24"), action = DesktopRoutingAction.BLOCK),
+                rule(
+                    id = "second",
+                    priority = 5,
+                    ipCidrs = listOf("203.0.113.0/24"),
+                    action = DesktopRoutingAction.BLOCK,
+                ),
             ),
         )
 
@@ -103,7 +118,12 @@ class DesktopRoutingPolicyTest {
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.DIRECT,
             rules = listOf(
-                rule(id = "direct-first", priority = 5, processNames = listOf("first"), action = DesktopRoutingAction.DIRECT),
+                rule(
+                    id = "direct-first",
+                    priority = 5,
+                    processNames = listOf("first"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
                 rule(
                     id = "warp-second",
                     priority = 10,

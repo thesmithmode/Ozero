@@ -30,13 +30,17 @@ class LinuxTelegramUnderlayRelayTest {
             LinuxTelegramUnderlayRelay.parseReady("READY 0 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII))
         }
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady("READY 65536 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII))
+            LinuxTelegramUnderlayRelay.parseReady(
+                "READY 65536 ${"A".repeat(43)}".toByteArray(StandardCharsets.US_ASCII),
+            )
         }
         assertThrows(IOException::class.java) {
             LinuxTelegramUnderlayRelay.parseReady("READY 43210 short".toByteArray(StandardCharsets.US_ASCII))
         }
         assertThrows(IOException::class.java) {
-            LinuxTelegramUnderlayRelay.parseReady("READY 43210 ${"!".repeat(43)}".toByteArray(StandardCharsets.US_ASCII))
+            LinuxTelegramUnderlayRelay.parseReady(
+                "READY 43210 ${"!".repeat(43)}".toByteArray(StandardCharsets.US_ASCII),
+            )
         }
     }
 }

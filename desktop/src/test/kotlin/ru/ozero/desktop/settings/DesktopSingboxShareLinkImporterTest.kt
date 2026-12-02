@@ -161,7 +161,8 @@ class DesktopSingboxShareLinkImporterTest {
     }
 
     private fun vmessLink(alias: String, value: String): String {
-        val json = """{"add":"edge.example","port":"443","id":"00000000-0000-4000-8000-000000000000","tls":"tls","$alias":"$value"}"""
+        val json = """{"add":"edge.example","port":"443","id":"00000000-0000-4000-8000-000000000000",""" +
+            """"tls":"tls","$alias":"$value"}"""
         return "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
     }
 

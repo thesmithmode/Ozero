@@ -58,8 +58,10 @@ class DesktopRoutingPolicyStoreTest {
             )
         } else {
             val owner = Files.getOwner(file)
-            assertTrue(Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView::class.java)
-                .acl.all { it.principal() == owner && it.permissions().containsAll(ALL_ACL_PERMISSIONS) })
+            assertTrue(
+                Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView::class.java)
+                    .acl.all { it.principal() == owner && it.permissions().containsAll(ALL_ACL_PERMISSIONS) }
+            )
         }
     }
 
@@ -135,7 +137,9 @@ class DesktopRoutingPolicyStoreTest {
         Files.writeString(exportedTarget, "existing")
         val exportedLink = directory.resolve("export-link.json")
         createSymlinkOrSkip(exportedLink, exportedTarget)
-        assertThrows(IOException::class.java) { DesktopRoutingPolicyStore(directory.resolve("store.json")).exportPolicy(exportedLink, policy()) }
+        assertThrows(IOException::class.java) {
+            DesktopRoutingPolicyStore(directory.resolve("store.json")).exportPolicy(exportedLink, policy())
+        }
         assertEquals("existing", Files.readString(exportedTarget))
     }
 

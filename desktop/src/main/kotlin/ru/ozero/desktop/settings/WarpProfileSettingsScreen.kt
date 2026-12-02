@@ -100,7 +100,15 @@ internal fun WarpProfileSettingsScreen(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
             ) {
-                Text(if (connectionSnapshot.state == DesktopWarpConnection.State.STARTING) "Подключение…" else "Подключить")
+                Text(
+                    if (connectionSnapshot.state ==
+                        DesktopWarpConnection.State.STARTING
+                    ) {
+                        "Подключение…"
+                    } else {
+                        "Подключить"
+                    }
+                )
             }
             OutlinedButton(
                 onClick = onDisconnect,
@@ -108,7 +116,15 @@ internal fun WarpProfileSettingsScreen(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
             ) {
-                Text(if (connectionSnapshot.state == DesktopWarpConnection.State.STOPPING) "Отключение…" else "Отключить")
+                Text(
+                    if (connectionSnapshot.state ==
+                        DesktopWarpConnection.State.STOPPING
+                    ) {
+                        "Отключение…"
+                    } else {
+                        "Отключить"
+                    }
+                )
             }
         }
 
@@ -164,7 +180,10 @@ internal fun WarpProfileSettingsScreen(
                 shape = RoundedCornerShape(20.dp),
             ) {
                 if (registrationInProgress) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text("Отменить генерацию")
                     }
@@ -324,7 +343,10 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "Профили сохраняются в приватном локальном хранилище пользователя и входят в зашифрованные резервные копии. На Windows временный конфиг runtime защищён machine DPAPI и удаляется после отключения.",
+                text =
+                "Профили сохраняются в приватном локальном хранилище пользователя и входят в " +
+                    "зашифрованные резервные копии. На Windows временный конфиг runtime защищён " +
+                    "machine DPAPI и удаляется после отключения.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -339,7 +361,11 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text,
             )
             connection.activeProfileName?.let {
-                Text("Профиль туннеля: $it", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+                Text(
+                    "Профиль туннеля: $it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
             }
             if (!runtimeSupport.canConnect) {
                 Text(
@@ -373,7 +399,9 @@ private fun WarpEmptyProfileCard() {
         ) {
             Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. После добавления можно выбирать, переименовывать и удалять профили.",
+                text =
+                "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. " +
+                    "После добавления можно выбирать, переименовывать и удалять профили.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )

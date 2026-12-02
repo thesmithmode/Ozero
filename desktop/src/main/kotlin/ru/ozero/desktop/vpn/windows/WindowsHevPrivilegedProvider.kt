@@ -233,12 +233,13 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
 
     private fun isIpv4Literal(value: String): Boolean {
         val octets = value.split('.')
-        return octets.size == 4 && octets.all { octet ->
-            octet.isNotEmpty() &&
-                octet.all { it in '0'..'9' } &&
-                (octet == "0" || !octet.startsWith('0')) &&
-                octet.toIntOrNull()?.let { it in 0..255 } == true
-        }
+        return octets.size == 4 &&
+            octets.all { octet ->
+                octet.isNotEmpty() &&
+                    octet.all { it in '0'..'9' } &&
+                    (octet == "0" || !octet.startsWith('0')) &&
+                    octet.toIntOrNull()?.let { it in 0..255 } == true
+            }
     }
 
     private fun isIpv6Literal(value: String): Boolean {

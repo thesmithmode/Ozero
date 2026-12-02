@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.vpn.routing.pkexecDidNotRunCommand
 
 /** Launches the root-owned marked CIADPI build through the lease-based Linux helper. */
 internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
@@ -124,13 +125,17 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
 
         private fun isTrustedExecutable(path: Path): Boolean {
             return try {
-                if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(path)) {
+                if (Files.isSymbolicLink(path) ||
+                    !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.isExecutable(path)
+                ) {
                     false
                 } else {
                     val uid = Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS) as? Number
                         ?: return false
                     val permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
-                    uid.toInt() == 0 && PosixFilePermission.GROUP_WRITE !in permissions &&
+                    uid.toInt() == 0 &&
+                        PosixFilePermission.GROUP_WRITE !in permissions &&
                         PosixFilePermission.OTHERS_WRITE !in permissions
                 }
             } catch (_: Exception) {
@@ -215,13 +220,20 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
                 Thread.currentThread().interrupt()
                 return IOException("Interrupted while cleaning up a failed Linux ByeDPI start", interrupted)
             }
-            if (!process.isAlive && process.exitValue() == 0) return null
+            if (!process.isAlive &&
+                (process.exitValue() == 0 || pkexecDidNotRunCommand(process.exitValue()))
+            ) {
+                return null
+            }
             return try {
                 stopLease(leaseId)
                 null
             } catch (failure: Exception) {
-                if (failure is IOException) failure
-                else IOException("Could not clean up the failed Linux ByeDPI lease", failure)
+                if (failure is IOException) {
+                    failure
+                } else {
+                    IOException("Could not clean up the failed Linux ByeDPI lease", failure)
+                }
             }
         }
 
@@ -243,7 +255,6 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
             }
             if (cleanup.exitValue() != 0) throw IOException("Linux ByeDPI lease cleanup failed")
         }
-
     }
 }
 
@@ -282,6 +293,10 @@ private class LinuxManagedByeDpiProcess(
         }
 
         val exitCode = if (helper.isAlive) null else helper.exitValue()
+        if (helperAliveAtClose && (exitCode == 0 || exitCode?.let(::pkexecDidNotRunCommand) == true)) {
+            closed.set(true)
+            return true
+        }
         if (!helperAliveAtClose || exitCode != 0 || helper.isAlive) {
             LinuxByeDpiProcessLauncher.stopLease(leaseId)
         }

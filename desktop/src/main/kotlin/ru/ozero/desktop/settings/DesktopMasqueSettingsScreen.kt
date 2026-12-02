@@ -65,7 +65,17 @@ fun DesktopMasqueSettingsScreen(
                     selected = transport == option,
                     onClick = { onTransport(option) },
                     enabled = !busy && !active,
-                    label = { Text(if (option == MasqueTransport.AUTO) "Авто" else "HTTP/${if (option == MasqueTransport.H3) "3" else "2"}") },
+                    label = {
+                        Text(
+                            if (option ==
+                                MasqueTransport.AUTO
+                            ) {
+                                "Авто"
+                            } else {
+                                "HTTP/${if (option == MasqueTransport.H3) "3" else "2"}"
+                            }
+                        )
+                    },
                 )
             }
         }

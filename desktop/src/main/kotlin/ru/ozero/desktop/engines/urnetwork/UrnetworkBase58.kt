@@ -4,10 +4,6 @@ internal object UrnetworkBase58 {
     private const val ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     private const val BASE_58 = 58
     private const val BASE_256 = 256
-    private val indices = IntArray(BASE_256) { -1 }.apply {
-        ALPHABET.forEachIndexed { index, char -> this[char.code] = index }
-    }
-
     fun encode(input: ByteArray): String {
         if (input.isEmpty()) return ""
         var zeros = 0

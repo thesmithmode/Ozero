@@ -2,8 +2,10 @@ package ru.ozero.desktop.engines.fptn
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 
 class FptnStartAttemptResultTest {
     @Test
@@ -34,5 +36,35 @@ class FptnStartAttemptResultTest {
             FptnDesktopConnection.StartAttemptResult.ACTIVE,
             completion.future.get(1, TimeUnit.SECONDS),
         )
+    }
+
+    @Test
+    fun `cancel during server resolution clears pending state without cleanup lease`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val token = FptnDesktopToken(1, "user", "password", emptyList())
+        val server = FptnDesktopServer("test", "127.0.0.1", 443, "fingerprint", null)
+        val connection = FptnDesktopConnection(resolveServerIpv4 = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException("synthetic startup failure")
+        })
+
+        try {
+            val attempt = connection.connectAsync(token, server, "example.org")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
+            val snapshot = connection.snapshot()
+            assertEquals(ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertEquals(null, snapshot.errorMessage)
+            assertEquals(null, snapshot.diagnosticFailure)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
     }
 }

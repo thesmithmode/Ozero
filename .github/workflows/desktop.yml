@@ -653,6 +653,9 @@ jobs:
           sudo test -w "$applications_directory"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
+          smoke_output="$(xvfb-run -a "$launcher" --linux-package-smoke)"
+          printf '%s\n' "$smoke_output"
+          grep -Fqx 'OZERO_LINUX_PACKAGE_SMOKE_OK' <<<"$smoke_output"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
             "$1" &
             app_pid=$!

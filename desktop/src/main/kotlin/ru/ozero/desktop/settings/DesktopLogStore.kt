@@ -47,13 +47,41 @@ class DesktopLogStore(
     }
 
     @Throws(IOException::class)
+    fun appendFailure(component: String, message: String, failure: Throwable) {
+        append(Level.ERROR, component, message)
+        val pending = ArrayDeque<Pair<String, Throwable>>()
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        pending.addLast("failure" to failure)
+        var records = 0
+        while (pending.isNotEmpty() && records < MAX_FAILURE_RECORDS) {
+            val (kind, current) = pending.removeFirst()
+            if (!seen.add(current)) continue
+            val type = current.javaClass.name
+            val detail = current.message?.let { ": $it" }.orEmpty()
+            append(Level.ERROR, component, "$kind: $type$detail")
+            records++
+            current.stackTrace.take(MAX_FAILURE_STACK_FRAMES).forEach { frame ->
+                if (records >= MAX_FAILURE_RECORDS) return@forEach
+                append(Level.ERROR, component, "  at $frame")
+                records++
+            }
+            current.suppressed.take(MAX_FAILURE_CAUSES).forEach { suppressed ->
+                pending.addLast("suppressed" to suppressed)
+            }
+            current.cause?.let { cause -> pending.addLast("caused by" to cause) }
+        }
+    }
+
+    @Throws(IOException::class)
     fun readRecent(limit: Int = MAX_RECENT_LINES): List<String> {
         require(limit in 1..MAX_RECENT_LINES) { "Log line limit is out of range" }
         synchronized(FILE_LOCK) {
             validateRegularFile(backupFile)
             validateRegularFile(logFile)
-            return (listOf(backupFile, logFile).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
-                .flatMap { Files.readAllLines(it, Charsets.UTF_8) })
+            return (
+                listOf(backupFile, logFile).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+                    .flatMap { Files.readAllLines(it, Charsets.UTF_8) }
+                )
                 .map(::sanitizeForDisplay)
                 .takeLast(limit)
         }
@@ -112,6 +140,9 @@ class DesktopLogStore(
     companion object {
         const val MAX_FILE_SIZE_BYTES = 1_048_576L
         const val MAX_RECENT_LINES = 500
+        private const val MAX_FAILURE_RECORDS = 80
+        private const val MAX_FAILURE_STACK_FRAMES = 24
+        private const val MAX_FAILURE_CAUSES = 4
         private const val MAX_COMPONENT_LENGTH = 48
         private const val MAX_MESSAGE_LENGTH = 2_048
         private const val WINDOWS_FALLBACK_CONFIG = "AppData/Local"
@@ -119,7 +150,8 @@ class DesktopLogStore(
         private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
         private val CONTROL_CHARACTERS = Regex("[\\p{Cc}]")
         private val USERINFO_URI = Regex("(?i)(\\b[a-z][a-z0-9+.-]*://)[^\\s/@]+(?::[^\\s/@]*)?@([^\\s/]+)")
-        private val PROXY_URI = Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
+        private val PROXY_URI =
+            Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
         private val SENSITIVE_ASSIGNMENT = Regex(
             "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential|cookie|client[_-]?jwt|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
         )

@@ -38,9 +38,11 @@ data class DesktopRoutingRule(
         require(priority in 0..DesktopRoutingPolicyJson.MAX_RULE_PRIORITY) {
             "Routing priority is outside the supported range"
         }
-        require(listOf(processNames, processPaths, domains, domainSuffixes, ipCidrs).all {
-            it.size <= DesktopRoutingPolicyJson.MAX_VALUES_PER_SELECTOR
-        }) {
+        require(
+            listOf(processNames, processPaths, domains, domainSuffixes, ipCidrs).all {
+                it.size <= DesktopRoutingPolicyJson.MAX_VALUES_PER_SELECTOR
+            }
+        ) {
             "A routing selector contains too many values"
         }
         require(
@@ -56,7 +58,8 @@ data class DesktopRoutingRule(
             "Process paths must be unique absolute paths"
         }
         require(
-            domains.all { DesktopRoutingPolicyJson.normalizeDomain(it) == it } && domains.distinct().size == domains.size,
+            domains.all { DesktopRoutingPolicyJson.normalizeDomain(it) == it } &&
+                domains.distinct().size == domains.size,
         ) {
             "Domains must be unique canonical domain names"
         }
@@ -67,12 +70,17 @@ data class DesktopRoutingRule(
             "Domain suffixes must be unique canonical domain names"
         }
         require(
-            ipCidrs.all { DesktopRoutingPolicyJson.normalizeIpCidr(it) == it } && ipCidrs.distinct().size == ipCidrs.size,
+            ipCidrs.all { DesktopRoutingPolicyJson.normalizeIpCidr(it) == it } &&
+                ipCidrs.distinct().size == ipCidrs.size,
         ) {
             "IP networks must be unique canonical CIDR prefixes"
         }
-        require(processNames.isNotEmpty() || processPaths.isNotEmpty() || domains.isNotEmpty() ||
-            domainSuffixes.isNotEmpty() || ipCidrs.isNotEmpty()
+        require(
+            processNames.isNotEmpty() ||
+                processPaths.isNotEmpty() ||
+                domains.isNotEmpty() ||
+                domainSuffixes.isNotEmpty() ||
+                ipCidrs.isNotEmpty()
         ) { "A routing rule must contain at least one selector" }
         require(engineId == null || DesktopRoutingPolicyJson.isRoutingIdentifier(engineId)) {
             "Routing engine identifier is invalid"
@@ -114,7 +122,9 @@ object DesktopRoutingPolicyJson {
     private val ROUTING_IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
     fun fromJson(json: String): DesktopRoutingPolicy {
-        require(json.toByteArray(Charsets.UTF_8).size <= MAX_JSON_BYTES) { "Routing policy JSON exceeds the size limit" }
+        require(json.toByteArray(Charsets.UTF_8).size <= MAX_JSON_BYTES) {
+            "Routing policy JSON exceeds the size limit"
+        }
         val root = try {
             JSONObject(json)
         } catch (_: JSONException) {
@@ -139,16 +149,16 @@ object DesktopRoutingPolicyJson {
             val rule = rulesJson.objectValue(index)
             val action = parseAction(rule.stringValue("action"))
             val ruleKeys = setOf(
-                    "id",
-                    "priority",
-                    "enabled",
-                    "processNames",
-                    "processPaths",
-                    "domains",
-                    "domainSuffixes",
-                    "ipCidrs",
-                    "action",
-                )
+                "id",
+                "priority",
+                "enabled",
+                "processNames",
+                "processPaths",
+                "domains",
+                "domainSuffixes",
+                "ipCidrs",
+                "action",
+            )
             requireExactKeys(
                 rule,
                 if (action == DesktopRoutingAction.ENGINE && rule.has("engineId")) ruleKeys + "engineId" else ruleKeys,
@@ -175,22 +185,27 @@ object DesktopRoutingPolicyJson {
             put("version", SCHEMA_VERSION)
             put("defaultAction", policy.defaultAction.name)
             policy.defaultEngineId?.let { put("defaultEngineId", it) }
-            put("rules", JSONArray().apply {
-                policy.rules.forEach { rule ->
-                    put(JSONObject().apply {
-                        put("id", rule.id)
-                        put("priority", rule.priority)
-                        put("enabled", rule.enabled)
-                        put("processNames", JSONArray(rule.processNames))
-                        put("processPaths", JSONArray(rule.processPaths))
-                        put("domains", JSONArray(rule.domains))
-                        put("domainSuffixes", JSONArray(rule.domainSuffixes))
-                        put("ipCidrs", JSONArray(rule.ipCidrs))
-                        put("action", rule.action.name)
-                        rule.engineId?.let { put("engineId", it) }
-                    })
+            put(
+                "rules",
+                JSONArray().apply {
+                    policy.rules.forEach { rule ->
+                        put(
+                            JSONObject().apply {
+                                put("id", rule.id)
+                                put("priority", rule.priority)
+                                put("enabled", rule.enabled)
+                                put("processNames", JSONArray(rule.processNames))
+                                put("processPaths", JSONArray(rule.processPaths))
+                                put("domains", JSONArray(rule.domains))
+                                put("domainSuffixes", JSONArray(rule.domainSuffixes))
+                                put("ipCidrs", JSONArray(rule.ipCidrs))
+                                put("action", rule.action.name)
+                                rule.engineId?.let { put("engineId", it) }
+                            }
+                        )
+                    }
                 }
-            })
+            )
         }.toString(2)
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_JSON_BYTES) {
             "Routing policy JSON exceeds the size limit"
@@ -206,25 +221,35 @@ object DesktopRoutingPolicyJson {
     }
 
     private fun validateProcessPath(value: String): String {
-        require(value.length <= MAX_SELECTOR_VALUE_LENGTH && value == value.trim() &&
-            (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) &&
-            value.none(Char::isISOControl)
+        require(
+            value.length <= MAX_SELECTOR_VALUE_LENGTH &&
+                value == value.trim() &&
+                (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) &&
+                value.none(Char::isISOControl)
         ) { "Process path must be a bounded absolute path" }
         return value
     }
 
     internal fun normalizeDomain(value: String): String {
-        require(value.length <= MAX_SELECTOR_VALUE_LENGTH && value == value.trim() &&
-            value.isNotEmpty() && !value.startsWith('.') && !value.endsWith('.')
+        require(
+            value.length <= MAX_SELECTOR_VALUE_LENGTH &&
+                value == value.trim() &&
+                value.isNotEmpty() &&
+                !value.startsWith('.') &&
+                !value.endsWith('.')
         ) { "Domain selector is invalid" }
         val ascii = try {
             IDN.toASCII(value, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
         } catch (_: IllegalArgumentException) {
             throw IllegalArgumentException("Domain selector is invalid")
         }
-        require(ascii.length <= 253 && ascii.split('.').all { label ->
-            label.length in 1..63 && label.first() != '-' && label.last() != '-'
-        } && !ascii.contains(':')) { "Domain selector is invalid" }
+        require(
+            ascii.length <= 253 &&
+                ascii.split('.').all { label ->
+                    label.length in 1..63 && label.first() != '-' && label.last() != '-'
+                } &&
+                !ascii.contains(':')
+        ) { "Domain selector is invalid" }
         require(ascii.toByteArray(Charsets.US_ASCII).all { it.toInt() in 0x21..0x7e }) {
             "Domain selector is invalid"
         }
@@ -247,8 +272,10 @@ object DesktopRoutingPolicyJson {
         value.length <= MAX_SELECTOR_VALUE_LENGTH && value == value.trim() && PROCESS_NAME.matches(value)
 
     internal fun isProcessPath(value: String): Boolean =
-        value.length <= MAX_SELECTOR_VALUE_LENGTH && value == value.trim() &&
-            (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) && value.none(Char::isISOControl)
+        value.length <= MAX_SELECTOR_VALUE_LENGTH &&
+            value == value.trim() &&
+            (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) &&
+            value.none(Char::isISOControl)
 
     internal fun parseAction(value: String): DesktopRoutingAction =
         runCatching { DesktopRoutingAction.valueOf(value) }
@@ -310,8 +337,10 @@ object DesktopRoutingPolicySingboxCompiler {
         blockOutboundTag: String = DEFAULT_BLOCK_OUTBOUND_TAG,
         resolveServerTag: String? = null,
     ): JSONArray {
-        require(SINGBOX_TAG.matches(activeEngine.tag) && SINGBOX_TAG.matches(directOutboundTag) &&
-            SINGBOX_TAG.matches(blockOutboundTag)
+        require(
+            SINGBOX_TAG.matches(activeEngine.tag) &&
+                SINGBOX_TAG.matches(directOutboundTag) &&
+                SINGBOX_TAG.matches(blockOutboundTag)
         ) { "A sing-box outbound tag is invalid" }
         engineOutbounds.forEach { (engineId, outbound) ->
             require(DesktopRoutingPolicyJson.isRoutingIdentifier(engineId) && SINGBOX_TAG.matches(outbound.tag)) {
@@ -320,8 +349,10 @@ object DesktopRoutingPolicySingboxCompiler {
         }
         val ordered = policy.rules.withIndex()
             .filter { it.value.enabled }
-            .sortedWith(compareByDescending<IndexedValue<DesktopRoutingRule>> { it.value.priority }
-                .thenBy { it.index })
+            .sortedWith(
+                compareByDescending<IndexedValue<DesktopRoutingRule>> { it.value.priority }
+                    .thenBy { it.index }
+            )
         val ruleTargets = ordered.map { indexed ->
             indexed.value.action.target(
                 indexed.value.engineId,

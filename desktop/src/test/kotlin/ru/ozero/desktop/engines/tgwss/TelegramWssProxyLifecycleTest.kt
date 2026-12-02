@@ -172,6 +172,7 @@ class TelegramWssProxyLifecycleTest {
         val listener: WebSocketListener,
     ) : WebSocket {
         val sent = LinkedBlockingQueue<ByteString>()
+
         @Volatile
         var cancelled = false
             private set

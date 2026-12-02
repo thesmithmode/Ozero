@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
@@ -76,20 +77,122 @@ class DesktopPolicyRuntimeTest {
     }
 
     @Test
+    fun `failed target preparation preserves its diagnostic cause and clears pending state`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-diagnostics-test-")
+        val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
+        val startFailure = IllegalStateException("startup token=private-value")
+
+        try {
+            val result = runtime.startTargets(
+                targets = emptyList(),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("smoke") { throw startFailure }),
+                activeEngineId = "smoke",
+            ).get(5, TimeUnit.SECONDS)
+
+            val failed = result as? DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(failed != null)
+            assertEquals(startFailure, failed?.failure)
+            assertFalse(runtime.snapshot().operationPending)
+            assertEquals(startFailure, runtime.snapshot().diagnosticFailure)
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
+    fun `cancel during runner start cleans routes and target without recording a failure`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-cancel-test-")
+        val events = mutableListOf<String>()
+        val runnerEntered = CountDownLatch(1)
+        val finishRunnerStart = CountDownLatch(1)
+        val process = object : PolicyTunProcess {
+            @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+
+            override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
+                events += "process:start"
+                runnerEntered.countDown()
+                check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                return PolicyTunProcess.State.Running(77).also { current = it }
+            }
+
+            override fun state(): PolicyTunProcess.State = current
+            override fun exitSignal(): CompletableFuture<Int>? = null
+            override fun stop(): PolicyTunProcess.State {
+                events += "process:stop"
+                current = PolicyTunProcess.State.Stopped
+                return current
+            }
+        }
+        val target = TestTarget("masque", 24001, events)
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = process,
+                    deviceFactory = PolicyTunDeviceLeaseFactory {
+                        events += "device:create"
+                        AutoCloseable { events += "device:close" }
+                    },
+                    routeFactory = PolicyTunRouteLeaseFactory {
+                        events += "routes:activate"
+                        AutoCloseable { events += "routes:close" }
+                    },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
+
+        try {
+            val attempt = runtime.startTargets(
+                targets = listOf(target),
+                bypassLan = false,
+                activeEngineId = "masque",
+            )
+            assertTrue(runnerEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(runtime.cancelConnect())
+            finishRunnerStart.countDown()
+
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            val snapshot = runtime.snapshot()
+            assertEquals(DesktopVpnController.State.STOPPED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertEquals(null, snapshot.errorMessage)
+            assertEquals(null, snapshot.diagnosticFailure)
+            assertEquals(1, target.closeCount.get())
+            assertTrue(events.indexOf("routes:close") > events.indexOf("routes:activate"))
+            assertTrue(events.indexOf("device:close") > events.indexOf("routes:close"))
+            assertTrue(events.indexOf("target:masque") > events.indexOf("device:close"))
+        } finally {
+            finishRunnerStart.countDown()
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
     fun `failed startup retains only targets that still need cleanup`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-cleanup-test-")
         val events = mutableListOf<String>()
         val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
         val first = TestTarget("masque", 24001, events)
         val retained = TestTarget("opera", 24002, events, failFirstClose = true)
+        val targetFailure = IllegalStateException("Target startup failed")
         try {
             val result = runtime.startTargets(
                 targets = listOf(first, retained),
                 bypassLan = false,
-                targetFactories = listOf(PolicyTunTargetFactory("masterdns") { error("Target startup failed") }),
+                targetFactories = listOf(PolicyTunTargetFactory("masterdns") { throw targetFailure }),
             ).get(5, TimeUnit.SECONDS)
 
-            assertEquals(DesktopProxyConnection.StartOutcome.Failed("Target startup failed", false), result)
+            val failed = result as? DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(failed != null)
+            assertEquals("Target startup failed", failed?.message)
+            assertFalse(failed?.cleanupComplete ?: true)
+            assertEquals(targetFailure, failed?.failure)
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
             assertEquals(listOf("target:opera", "target:masque"), events)
             assertEquals(
@@ -107,16 +210,19 @@ class DesktopPolicyRuntimeTest {
     }
 
     @Test
-    fun `disconnect retries bundled runtime cleanup without closing targets twice`() {
+    fun `disconnect retries cleanup and repeated stopped disconnect is idempotent`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-owner-test-")
         val events = mutableListOf<String>()
         val cleanupAttempts = AtomicInteger()
         val runtime = DesktopPolicyRuntime(
             policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
             runnerFactory = {
-                fakeRunner(directory, events, AutoCloseable {
-                    if (cleanupAttempts.incrementAndGet() == 1) error("Runtime cleanup failed")
-                })
+                fakeRunner(
+                    directory, events,
+                    AutoCloseable {
+                        if (cleanupAttempts.incrementAndGet() == 1) error("Runtime cleanup failed")
+                    }
+                )
             },
         )
         val target = TestTarget("masque", 24001, events)
@@ -127,6 +233,9 @@ class DesktopPolicyRuntimeTest {
             )
             assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, cleanupAttempts.get())
+            assertEquals(1, target.closeCount.get())
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(2, cleanupAttempts.get())
             assertEquals(1, target.closeCount.get())

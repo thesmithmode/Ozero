@@ -5,19 +5,29 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
+    private val startSession: (Boolean) -> UrnetworkDesktopSdkSession = hostAdapter::start,
 ) {
     enum class State { STOPPED, STARTING, CONNECTED, STOPPING, FAILED }
+    enum class ConnectResult { CONNECTED, CANCELLED }
 
-    data class Snapshot(val state: State, val failure: String?)
+    data class Snapshot(val state: State, val failure: String?, val diagnosticFailure: Throwable? = null)
 
     private val state = AtomicReference(State.STOPPED)
+
     @Volatile private var session: UrnetworkDesktopSdkSession? = null
+
     @Volatile private var egressTarget: UrnetworkDesktopEgressTarget? = null
+
     @Volatile private var failureMessage: String? = null
+
+    @Volatile private var diagnosticFailure: Throwable? = null
+
+    @Volatile private var cancelConnectRequested = false
+
     @Volatile private var pendingStartupCleanup: AutoCloseable? = null
 
     @Synchronized
-    fun connect(termsAccepted: Boolean) {
+    fun connect(termsAccepted: Boolean): ConnectResult {
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork cleanup must complete before another start"
         }
@@ -25,15 +35,46 @@ internal class UrnetworkDesktopConnection(
             "URnetwork is already starting or connected"
         }
         failureMessage = null
+        diagnosticFailure = null
+        cancelConnectRequested = false
         try {
-            session = hostAdapter.start(termsAccepted)
+            val started = startSession(termsAccepted)
+            if (cancelConnectRequested) {
+                try {
+                    started.close()
+                    state.set(State.STOPPED)
+                    return ConnectResult.CANCELLED
+                } catch (cleanupFailure: Throwable) {
+                    session = started
+                    diagnosticFailure = cleanupFailure
+                    failureMessage = cleanupFailure.message ?: "URnetwork cancellation cleanup failed"
+                    state.set(State.FAILED)
+                    throw cleanupFailure
+                }
+            }
+            session = started
             state.set(State.CONNECTED)
+            return ConnectResult.CONNECTED
         } catch (failure: Throwable) {
-            pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+            val retainedCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+            if (cancelConnectRequested && retainedCleanup == null && session == null) {
+                failureMessage = null
+                diagnosticFailure = null
+                state.set(State.STOPPED)
+                return ConnectResult.CANCELLED
+            }
+            diagnosticFailure = failure
+            pendingStartupCleanup = retainedCleanup
             failureMessage = failure.message ?: "URnetwork could not connect"
             state.set(State.FAILED)
             throw failure
         }
+    }
+
+    fun cancelConnect(): Boolean {
+        if (state.get() != State.STARTING) return false
+        cancelConnectRequested = true
+        return true
     }
 
     @Synchronized
@@ -54,6 +95,7 @@ internal class UrnetworkDesktopConnection(
             pendingStartupCleanup = null
             state.set(State.STOPPED)
         } catch (failure: Throwable) {
+            diagnosticFailure = failure
             failureMessage = failure.message ?: "URnetwork cleanup failed"
             state.set(State.FAILED)
             throw failure
@@ -70,7 +112,7 @@ internal class UrnetworkDesktopConnection(
             UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
             UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
         }
-        return Snapshot(targetState, failureMessage)
+        return Snapshot(targetState, failureMessage, diagnosticFailure)
     }
 
     @Synchronized
@@ -85,5 +127,8 @@ internal class UrnetworkDesktopConnection(
 
     fun exitSignal(): CompletableFuture<Throwable>? = egressTarget?.exitSignal() ?: session?.exitSignal()
 
-    fun stopAndClose(): Boolean = runCatching { disconnect(); true }.getOrDefault(false)
+    fun stopAndClose(): Boolean = runCatching {
+        disconnect()
+        true
+    }.getOrDefault(false)
 }

@@ -32,18 +32,30 @@ class WindowsUnderlayFlowFilterTest {
             filter.conditions.map { it.fieldKey.toString() }.toSet(),
         )
         assertEquals(6, filter.conditions.size, "the permit must not degrade to a destination-wide exception")
-        assertEquals(0x1234L, filter.conditions.single {
-            it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
-        }.value.pointer!!.getLong(0L))
-        assertEquals(51_234, filter.conditions.single {
-            it.fieldKey.toString() == "0c1ba1af-5765-453f-af22-a8f791ac775b"
-        }.value.uint16.toInt() and 0xFFFF)
-        assertEquals(443, filter.conditions.single {
-            it.fieldKey.toString() == "c35a604d-d22b-4e1a-91b4-68f674ee674b"
-        }.value.uint16.toInt() and 0xFFFF)
-        assertEquals(6, filter.conditions.single {
-            it.fieldKey.toString() == "3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"
-        }.value.uint8.toInt() and 0xFF)
+        assertEquals(
+            0x1234L,
+            filter.conditions.single {
+                it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
+            }.value.pointer!!.getLong(0L),
+        )
+        assertEquals(
+            51_234,
+            filter.conditions.single {
+                it.fieldKey.toString() == "0c1ba1af-5765-453f-af22-a8f791ac775b"
+            }.value.uint16.toInt() and 0xFFFF,
+        )
+        assertEquals(
+            443,
+            filter.conditions.single {
+                it.fieldKey.toString() == "c35a604d-d22b-4e1a-91b4-68f674ee674b"
+            }.value.uint16.toInt() and 0xFFFF,
+        )
+        assertEquals(
+            6,
+            filter.conditions.single {
+                it.fieldKey.toString() == "3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"
+            }.value.uint8.toInt() and 0xFF,
+        )
     }
 
     @Test
@@ -82,15 +94,22 @@ class WindowsUnderlayFlowFilterTest {
         assertEquals(0x1001, tcpTransportBlock.action)
         assertEquals(1, tcpTransportBlock.weight)
         assertEquals(9, tcpTransportBlock.flags, "persistent full-tunnel block keeps its clear-action-right flag")
-        assertTrue(tcpTransportBlock.conditions.any {
-            it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
-        })
-        assertTrue(tcpTransportBlock.conditions.any {
-            it.fieldKey.toString() == "632ce23b-5167-435c-86d7-e903684aa80c"
-        })
-        assertFalse(tcpTransportBlock.conditions.any {
-            it.fieldKey.toString() == "b235ae9a-1d64-49b8-a44c-5ff3d9095045"
-        }, "the general TCP/UDP block must cover destinations outside endpoint exceptions")
+        assertTrue(
+            tcpTransportBlock.conditions.any {
+                it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
+            },
+        )
+        assertTrue(
+            tcpTransportBlock.conditions.any {
+                it.fieldKey.toString() == "632ce23b-5167-435c-86d7-e903684aa80c"
+            },
+        )
+        assertFalse(
+            tcpTransportBlock.conditions.any {
+                it.fieldKey.toString() == "b235ae9a-1d64-49b8-a44c-5ff3d9095045"
+            },
+            "the general TCP/UDP block must cover destinations outside endpoint exceptions",
+        )
     }
 
     @Test

@@ -30,6 +30,7 @@ class MasterDnsDesktopAdapter(
     private val waitForStartup: (Long) -> Unit = { Thread.sleep(it) },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
+
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
     private var process: Process? = null
     private var runDirectory: Path? = null
@@ -64,7 +65,9 @@ class MasterDnsDesktopAdapter(
         val requested = Path.of(payload.executable).toAbsolutePath().normalize()
         val configured = executable.toAbsolutePath().normalize()
         require(requested == configured) { "MasterDNS executable does not match the configured runtime path" }
-        return when (val result = start(MasterDnsDesktopConfig(payload.configToml, payload.resolvers, payload.socksPort))) {
+        return when (
+            val result = start(MasterDnsDesktopConfig(payload.configToml, payload.resolvers, payload.socksPort))
+        ) {
             is MasterDnsDesktopState.Running -> {
                 val child = process ?: throw IllegalStateException("MasterDNS process was not available after startup")
                 ProxyEngineSession(
@@ -213,7 +216,11 @@ class MasterDnsDesktopAdapter(
         runCatching {
             Files.setPosixFilePermissions(
                 path,
-                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
             )
         }
     }

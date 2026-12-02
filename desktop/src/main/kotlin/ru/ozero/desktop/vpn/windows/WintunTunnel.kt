@@ -204,8 +204,9 @@ private class WintunAdapterMutex private constructor(
             try {
                 val create = kernel32.getFunction("CreateMutexW", Function.ALT_CONVENTION)
                 val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
-                val handle = create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
-                    ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
+                val handle =
+                    create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
+                        ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
                 when (wait.invokeInt(arrayOf(handle, 0))) {
                     WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
                     else -> {
@@ -249,7 +250,9 @@ class WintunTunnelProvider(
                 options.routes.isNotEmpty() ||
                 options.dnsServers.isNotEmpty()
         if (requiresOsConfiguration && configurator == null) {
-            throw WintunException("Wintun packet I/O is available, but MTU/IP/routes/DNS require a WindowsTunnelConfigurator")
+            throw WintunException(
+                "Wintun packet I/O is available, but MTU/IP/routes/DNS require a WindowsTunnelConfigurator",
+            )
         }
 
         val tunnel = WintunTunnel.open(
@@ -283,10 +286,13 @@ class WintunTunnelProvider(
 
     private fun isIpv4(value: String): Boolean {
         val parts = value.split('.')
-        return parts.size == 4 && parts.all { part ->
-            part.isNotEmpty() && part.all { it in '0'..'9' } &&
-                (part == "0" || !part.startsWith('0')) && part.toIntOrNull()?.let { it in 0..255 } == true
-        }
+        return parts.size == 4 &&
+            parts.all { part ->
+                part.isNotEmpty() &&
+                    part.all { it in '0'..'9' } &&
+                    (part == "0" || !part.startsWith('0')) &&
+                    part.toIntOrNull()?.let { it in 0..255 } == true
+            }
     }
 
     private fun isIpv6(value: String): Boolean {
@@ -369,8 +375,10 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
     private val startSessionFn = fn("WintunStartSession")
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
-    private val getLastErrorFn = NativeLibrary.getInstance("kernel32").getFunction("GetLastError", Function.ALT_CONVENTION)
-    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32").getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+    private val getLastErrorFn = NativeLibrary.getInstance("kernel32")
+        .getFunction("GetLastError", Function.ALT_CONVENTION)
+    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32")
+        .getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
 
     fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
 
@@ -449,7 +457,10 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
             val library = try {
                 NativeLibrary.getInstance(path.toAbsolutePath().toString())
             } catch (e: UnsatisfiedLinkError) {
-                throw WintunException("Cannot load Wintun runtime at $path; verify DLL signature and x64 architecture", cause = e)
+                throw WintunException(
+                    "Cannot load Wintun runtime at $path; verify DLL signature and x64 architecture",
+                    cause = e,
+                )
             }
             return try {
                 WintunApi(library)

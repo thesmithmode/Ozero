@@ -33,8 +33,10 @@ class LinuxBridgeRouteTablePlanTest {
             plan(externalTunnel = false)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            plan(bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE) +
-                listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE))
+            plan(
+                bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE) +
+                    listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
+            )
         }
     }
 }

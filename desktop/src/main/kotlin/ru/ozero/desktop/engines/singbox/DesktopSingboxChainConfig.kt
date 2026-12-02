@@ -19,8 +19,11 @@ internal object DesktopSingboxChainConfig {
         wrapperOutbounds.forEachIndexed { index, source ->
             val outbound = JSONObject(source.toString())
                 .put("tag", "ozero-chain-$index")
-            if (index > 0) outbound.put("detour", "ozero-chain-${index - 1}")
-            else outbound.remove("detour")
+            if (index > 0) {
+                outbound.put("detour", "ozero-chain-${index - 1}")
+            } else {
+                outbound.remove("detour")
+            }
             outbounds.put(outbound)
         }
         val finalOutbound = JSONObject(selectedOutbound.toString()).put("tag", "proxy")
@@ -59,8 +62,10 @@ internal object DesktopSingboxChainConfig {
         }
         if (
             tags.count { it == "proxy" } != 1 ||
-            (requireChainOutbounds &&
-                (tags.count { it == "direct" } != 1 || tags.any { it !in setOf("proxy", "direct") }))
+            (
+                requireChainOutbounds &&
+                    (tags.count { it == "direct" } != 1 || tags.any { it !in setOf("proxy", "direct") })
+                )
         ) {
             throw IOException("A sing-box chain profile must contain only proxy and direct outbounds.")
         }

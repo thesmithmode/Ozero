@@ -11,9 +11,12 @@ import java.util.concurrent.CompletableFuture
 class ByeDpiDesktopEngineLifecycleTest {
     @Test
     fun `launcher failure has a stable failed state`() = withExecutable { executable ->
-        val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ ->
-            throw IllegalStateException("private launcher details")
-        })
+        val engine = engine(
+            executable,
+            launcher = ByeDpiProcessLauncher { _, _, _ ->
+                throw IllegalStateException("private launcher details")
+            }
+        )
 
         assertThrows(IllegalStateException::class.java) {
             engine.start("{\"socksPort\":0}")

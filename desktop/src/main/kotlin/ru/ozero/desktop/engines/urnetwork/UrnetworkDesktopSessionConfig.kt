@@ -47,14 +47,18 @@ class UrnetworkDesktopSessionConfig private constructor(
                 return Validation.Rejected(
                     Diagnostic(
                         code = DiagnosticCode.INVALID_JSON,
-                        message = "URnetwork config is not valid JSON. Sign in through the official URnetwork flow and retry.",
+                        message =
+                        "URnetwork config is not valid JSON. " +
+                            "Sign in through the official URnetwork flow and retry.",
                     ),
                 )
             } catch (_: RuntimeException) {
                 return Validation.Rejected(
                     Diagnostic(
                         code = DiagnosticCode.INVALID_JSON,
-                        message = "URnetwork config is not valid JSON. Sign in through the official URnetwork flow and retry.",
+                        message =
+                        "URnetwork config is not valid JSON. " +
+                            "Sign in through the official URnetwork flow and retry.",
                     ),
                 )
             }
@@ -63,13 +67,16 @@ class UrnetworkDesktopSessionConfig private constructor(
                 return Validation.Rejected(
                     Diagnostic(
                         code = DiagnosticCode.UNKNOWN_FIELD,
-                        message = "URnetwork config contains an unsupported field. Recreate it through the official desktop auth/runtime flow.",
+                        message =
+                        "URnetwork config contains an unsupported field. " +
+                            "Recreate it through the official desktop auth/runtime flow.",
                     ),
                 )
             }
 
             val missingFields = REQUIRED_FIELDS.filterTo(linkedSetOf()) { field ->
-                !payload.has(field) || payload.opt(field) == JSONObject.NULL ||
+                !payload.has(field) ||
+                    payload.opt(field) == JSONObject.NULL ||
                     (payload.opt(field) is String && (payload.optString(field).isBlank()))
             }
             if (missingFields.isNotEmpty()) return missing(missingFields)
@@ -107,14 +114,16 @@ class UrnetworkDesktopSessionConfig private constructor(
             val authMissing = "clientJwt" in fields
             val names = fields.sorted().joinToString()
             val message = if (authMissing) {
-                "URnetwork needs an authenticated client JWT (`clientJwt`); obtain it through the official URnetwork auth flow. " +
+                "URnetwork needs an authenticated client JWT (`clientJwt`); obtain it through the official " +
+                    "URnetwork auth flow. " +
                     "The host runtime must also provide its network-space JSON, instance ID, and app version."
             } else {
                 "URnetwork runtime bootstrap is incomplete; the official host runtime must provide: $names."
             }
             return Validation.Rejected(
                 Diagnostic(
-                    code = if (authMissing) DiagnosticCode.MISSING_AUTH_FIELDS else DiagnosticCode.MISSING_RUNTIME_FIELDS,
+                    code =
+                    if (authMissing) DiagnosticCode.MISSING_AUTH_FIELDS else DiagnosticCode.MISSING_RUNTIME_FIELDS,
                     message = message,
                     missingAuthenticationFields = if (authMissing) listOf("clientJwt") else emptyList(),
                     missingRuntimeFields = fields.filter { it != "clientJwt" }.sorted(),
@@ -232,7 +241,9 @@ object UrnetworkDesktopAvailability {
             return Diagnostic(
                 code = Code.UNSUPPORTED_PLATFORM,
                 target = target,
-                message = "URnetwork desktop is unsupported on $target; the supported targets are Linux x86_64 and Windows x86_64.",
+                message =
+                "URnetwork desktop is unsupported on $target; the supported targets are " +
+                    "Linux x86_64 and Windows x86_64.",
                 missingRuntimeFields = listOf("supported Linux/Windows host runtime"),
             )
         }

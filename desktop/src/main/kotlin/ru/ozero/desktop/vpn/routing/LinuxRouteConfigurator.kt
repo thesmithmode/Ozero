@@ -155,7 +155,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
         fun stop(leaseId: String) {
             unfinishedProcess?.let { process ->
                 if (!terminateLinuxHelperProcess(process)) {
-                    throw RouteConfigurationException("Linux network helper did not stop; route cleanup must be retried")
+                    throw RouteConfigurationException(
+                        "Linux network helper did not stop; route cleanup must be retried",
+                    )
                 }
                 unfinishedProcess = null
             }
@@ -201,10 +203,17 @@ class LinuxRouteConfigurator : RouteConfigurator {
             }
 
             val output = runCatching { outputFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("")
-            if (process.exitValue() != 0) {
+            val exitCode = process.exitValue()
+            if (pkexecDidNotRunCommand(exitCode)) {
+                throw RouteConfigurationException(
+                    "Linux privilege authorization was not granted; the network helper did not run",
+                    helperDidNotRun = true,
+                )
+            }
+            if (exitCode != 0) {
                 val detail = output.trim().take(MAX_ERROR_CHARS)
                 throw RouteConfigurationException(
-                    "Linux network helper exited with status ${process.exitValue()}" +
+                    "Linux network helper exited with status $exitCode" +
                         if (detail.isEmpty()) "" else ": $detail",
                 )
             }
@@ -241,7 +250,12 @@ class LinuxHelperLease internal constructor(
     private val delegate: AutoCloseable,
 ) : AutoCloseable {
     init {
-        require(leaseId.length == 36 && runCatching { UUID.fromString(leaseId).toString() == leaseId }.getOrDefault(false)) {
+        require(
+            leaseId.length == 36 &&
+                runCatching {
+                    UUID.fromString(leaseId).toString() == leaseId
+                }.getOrDefault(false)
+        ) {
             "Invalid Linux helper lease identifier"
         }
     }
@@ -279,6 +293,7 @@ internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoC
         start()
         return lease
     } catch (failure: Throwable) {
+        if (failure is RouteConfigurationException && failure.helperDidNotRun) throw failure
         val wasInterrupted = Thread.interrupted()
         var cleanupFailure: Throwable? = null
         try {
@@ -305,3 +320,9 @@ internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoC
         )
     }
 }
+
+internal fun pkexecDidNotRunCommand(exitCode: Int): Boolean = exitCode == PKEXEC_AUTHORIZATION_DENIED ||
+    exitCode == PKEXEC_ERROR
+
+private const val PKEXEC_AUTHORIZATION_DENIED = 126
+private const val PKEXEC_ERROR = 127

@@ -156,8 +156,14 @@ class DesktopWarpAutoConfigTest {
         assertTrue(uris.all { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawQuery == null })
         assertTrue(uris.all { it.rawPath == "/api/warp" || it.rawPath == "/api/generate" })
         assertTrue(uris.any { it.rawPath == "/api/generate" })
-        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate").contains("\"configFormat\":\"wireguard\""))
-        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp").contains("\"deviceType\":\"computer\""))
+        assertTrue(
+            DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate")
+                .contains("\"configFormat\":\"wireguard\""),
+        )
+        assertTrue(
+            DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp")
+                .contains("\"deviceType\":\"computer\""),
+        )
     }
 
     private fun auto(transport: DesktopWarpRegistrationTransport) = DesktopWarpAutoConfig(

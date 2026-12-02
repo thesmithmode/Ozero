@@ -11,13 +11,18 @@ import java.nio.file.attribute.PosixFilePermission
 import java.util.EnumSet
 import java.util.Locale
 
+@Suppress("ktlint:standard:function-naming")
 internal interface UrnetworkNativeApi : Library {
     fun urnet_abi_version(): Int
     fun urnet_version(): Pointer?
     fun urnet_free_string(value: Pointer?)
     fun urnet_set_log_dir(path: String, error: PointerByReference): Byte
     fun urnet_new_network_space_manager(storagePath: String): Long
-    fun urnet_network_space_manager_update_network_space_values(manager: Long, keyJson: String, valuesJson: String): Long
+    fun urnet_network_space_manager_update_network_space_values(
+        manager: Long,
+        keyJson: String,
+        valuesJson: String,
+    ): Long
     fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
     fun urnet_network_space_manager_close(manager: Long)
     fun urnet_network_space_get_api(space: Long): Long
@@ -42,7 +47,11 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
     fun urnet_connect_view_controller_disconnect(controller: Long)
     fun urnet_connect_view_controller_close(controller: Long)
-    fun urnet_device_local_add_receive_packet_batch(device: Long, callback: PacketBatchCallback, userData: Pointer?): Long
+    fun urnet_device_local_add_receive_packet_batch(
+        device: Long,
+        callback: PacketBatchCallback,
+        userData: Pointer?,
+    ): Long
     fun urnet_device_local_send_packet_batch(device: Long, bytes: Pointer, length: Int): Long
     fun urnet_sub_close(subscription: Long)
     fun urnet_device_close(device: Long)
@@ -138,7 +147,10 @@ internal object UrnetworkNativeLibrary {
             PosixFilePermission.OWNER_EXECUTE,
         )
         return try {
-            Files.createTempDirectory("ozero-urnetwork-sdk-", java.nio.file.attribute.PosixFilePermissions.asFileAttribute(permissions))
+            Files.createTempDirectory(
+                "ozero-urnetwork-sdk-",
+                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(permissions),
+            )
         } catch (_: UnsupportedOperationException) {
             Files.createTempDirectory("ozero-urnetwork-sdk-")
         }

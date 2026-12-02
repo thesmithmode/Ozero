@@ -103,7 +103,9 @@ fun DesktopMasterDnsSettingsScreen(
             onValueChange = { resolverText = it },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Upstream resolvers") },
-            supportingText = { Text("Один адрес на строку; используемые resolver endpoints исключаются из VPN-маршрута.") },
+            supportingText = {
+                Text("Один адрес на строку; используемые resolver endpoints исключаются из VPN-маршрута.")
+            },
             minLines = 3,
             enabled = editingEnabled,
         )

@@ -49,6 +49,33 @@ class LinuxRouteCleanupTest {
     }
 
     @Test
+    fun `authorization cancellation does not issue a second privileged stop`() {
+        val startFailure = RouteConfigurationException(
+            "Authorization cancelled",
+            helperDidNotRun = true,
+        )
+        var stopAttempts = 0
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            activateLinuxRouteLease(
+                start = { throw startFailure },
+                stop = { stopAttempts++ },
+            )
+        }
+
+        assertSame(startFailure, failure)
+        assertEquals(0, stopAttempts)
+    }
+
+    @Test
+    fun `pkexec cancellation and execution failure indicate helper did not run`() {
+        assertEquals(true, pkexecDidNotRunCommand(126))
+        assertEquals(true, pkexecDidNotRunCommand(127))
+        assertEquals(false, pkexecDidNotRunCommand(1))
+        assertEquals(false, pkexecDidNotRunCommand(0))
+    }
+
+    @Test
     fun `successful activation closes only once`() {
         var attempts = 0
         val lease = activateLinuxRouteLease(start = {}, stop = { attempts++ })

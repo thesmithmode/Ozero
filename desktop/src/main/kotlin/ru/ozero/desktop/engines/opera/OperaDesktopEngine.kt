@@ -82,12 +82,14 @@ class OperaDesktopEngine internal constructor(
             addAll(listOf("-server-selection-timeout", "15s", "-server-selection-dl-limit", "65536"))
             addAll(listOf("-timeout", "10s", "-init-retries", "1", "-verbosity", "40"))
             if (config.alternateBootstrap) {
-                addAll(listOf(
-                    "-bootstrap-dns",
-                    "https://1.1.1.1/dns-query,https://8.8.8.8/dns-query,https://dns.quad9.net/dns-query",
-                    "-server-selection-test-url",
-                    "https://example.com/",
-                ))
+                addAll(
+                    listOf(
+                        "-bootstrap-dns",
+                        "https://1.1.1.1/dns-query,https://8.8.8.8/dns-query,https://dns.quad9.net/dns-query",
+                        "-server-selection-test-url",
+                        "https://example.com/",
+                    )
+                )
             }
             serverCsv?.let { addAll(listOf("-discover-csv", it.toAbsolutePath().toString())) }
         }

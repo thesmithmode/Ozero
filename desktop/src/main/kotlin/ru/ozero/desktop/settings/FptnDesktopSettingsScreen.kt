@@ -42,8 +42,11 @@ fun FptnDesktopSettingsScreen(
     onDisconnect: () -> Unit,
 ) {
     val connected = state == DesktopVpnController.State.ACTIVE_UNVERIFIED
-    val canConnect = servers.isNotEmpty() && selectedServer != null &&
-        state == DesktopVpnController.State.STOPPED && !operationPending && !anotherSessionActive
+    val canConnect = servers.isNotEmpty() &&
+        selectedServer != null &&
+        state == DesktopVpnController.State.STOPPED &&
+        !operationPending &&
+        !anotherSessionActive
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -105,7 +108,9 @@ fun FptnDesktopSettingsScreen(
                 },
             )
         }
-        StatusCard("FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.")
+        StatusCard(
+            "FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.",
+        )
     }
 }
 

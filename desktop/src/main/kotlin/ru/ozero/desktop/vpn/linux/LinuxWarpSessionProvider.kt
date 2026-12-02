@@ -45,7 +45,10 @@ class LinuxWarpSessionProvider {
         val input = process.outputStream
         val output = java.util.concurrent.CompletableFuture<String>()
         Thread({ readReadyAndDrain(process.inputStream, output) }, "ozero-warp-helper-output-$leaseId")
-            .apply { isDaemon = true; start() }
+            .apply {
+                isDaemon = true
+                start()
+            }
         try {
             input.write(serializeRequest(configIni, routePlan, dnsServers).toByteArray(StandardCharsets.UTF_8))
             input.write('\n'.code)

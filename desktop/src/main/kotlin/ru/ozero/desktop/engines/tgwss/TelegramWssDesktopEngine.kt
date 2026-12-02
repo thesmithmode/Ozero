@@ -36,8 +36,9 @@ class TelegramWssDesktopEngine(
         require(warpPort in 1..MAX_PORT) {
             "TGWSS requires a running WARP SOCKS endpoint in '$KEY_WARP_SOCKS_PORT'"
         }
-        require(warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
-            warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
+        require(
+            warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
+                warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
         ) { "TGWSS requires per-session WARP SOCKS credentials" }
         require(listenPort in 0..MAX_PORT) { "Invalid TGWSS listen port" }
         require(listenPort == 0 || listenPort != warpPort) {

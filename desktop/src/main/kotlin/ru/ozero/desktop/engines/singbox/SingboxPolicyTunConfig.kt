@@ -25,7 +25,8 @@ internal class SingboxPolicyTunConfig private constructor(
     val bypassLan: Boolean,
     internal val sourceJson: String,
 ) {
-    override fun toString(): String = "SingboxPolicyTunConfig(interfaceName=$interfaceName, upstreamHosts=${upstreamHosts.size})"
+    override fun toString(): String =
+        "SingboxPolicyTunConfig(interfaceName=$interfaceName, upstreamHosts=${upstreamHosts.size})"
 
     companion object {
         const val MAX_CONFIG_BYTES = 2 * 1024 * 1024
@@ -41,16 +42,20 @@ internal class SingboxPolicyTunConfig private constructor(
         ): String {
             val targets = normalizeTargets(activeTarget, availableTargets)
             targets.forEach { target ->
-                require(target.upstreamHosts.isNotEmpty()) { "Each live desktop engine must declare upstream bypass endpoints." }
+                require(target.upstreamHosts.isNotEmpty()) {
+                    "Each live desktop engine must declare upstream bypass endpoints."
+                }
             }
             require(!isWindowsHost() || !usesDirect(policy)) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             val tagsByEngineId = targets.associate { target ->
-                target.engineId to if (target.engineId == activeTarget.engineId) "engine" else targetTag(target.engineId)
+                target.engineId to
+                    if (target.engineId == activeTarget.engineId) "engine" else targetTag(target.engineId)
             }
             val engineOutbounds = targets.associate { target ->
-                target.engineId to DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
+                target.engineId to
+                    DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
             }
             val outbounds = JSONArray()
             var bridgeIndex = 0
@@ -77,49 +82,74 @@ internal class SingboxPolicyTunConfig private constructor(
                 .toSet()
             val usedBridge = targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val dns = JSONObject()
-                .put("servers", JSONArray()
-                    .put(JSONObject().put("type", "fakeip").put("tag", "ozero-fakeip")))
-                .put("rules", JSONArray()
-                    .put(JSONObject().put("action", "route").put("server", "ozero-fakeip")))
+                .put(
+                    "servers",
+                    JSONArray()
+                        .put(JSONObject().put("type", "fakeip").put("tag", "ozero-fakeip"))
+                )
+                .put(
+                    "rules",
+                    JSONArray()
+                        .put(JSONObject().put("action", "route").put("server", "ozero-fakeip"))
+                )
                 .put("final", "ozero-fakeip")
             if (usedBridge) {
-                dns.getJSONArray("servers").put(JSONObject()
-                    .put("type", "udp")
-                    .put("tag", RESOLVE_DNS_TAG)
-                    .put("server", RESOLVE_DNS_ADDRESS)
-                    .put("server_port", 53)
-                    .put("detour", tagsByEngineId.getValue(activeTarget.engineId)))
+                dns.getJSONArray("servers").put(
+                    JSONObject()
+                        .put("type", "udp")
+                        .put("tag", RESOLVE_DNS_TAG)
+                        .put("server", RESOLVE_DNS_ADDRESS)
+                        .put("server_port", 53)
+                        .put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                )
             }
             val rules = JSONArray()
             if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
-            rules.put(JSONObject()
-                .put("port", JSONArray().put(53))
-                .put("action", "hijack-dns"))
+            rules.put(
+                JSONObject()
+                    .put("port", JSONArray().put(53))
+                    .put("action", "hijack-dns")
+            )
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             return JSONObject()
                 .put("dns", dns)
-                .put("inbounds", JSONArray().put(JSONObject()
-                    .put("type", "tun")
-                    .put("interface_name", RoutePlan.SINGBOX_LINUX_INTERFACE)
-                    .put("address", JSONArray(RoutePlan.SINGBOX_TUN_ADDRESSES))
-                    .put("mtu", RoutePlan.SINGBOX_TUN_MTU)
-                    .put("auto_route", false)
-                    .put("strict_route", true)
-                    .put("stack", "mixed")
-                    .put("sniff", !usedBridge)
-                    .put("sniff_override_destination", !usedBridge)))
-                .put("outbounds", outbounds
-                    .put(JSONObject().put("type", "direct").put("tag", "direct"))
-                    .put(JSONObject().put("type", "block").put("tag", "block")))
-                .put("route", JSONObject()
-                    .put("find_process", true)
-                    .put("auto_detect_interface", true)
-                    .put("final", when (policy.defaultAction) {
-                        DesktopRoutingAction.ENGINE -> policy.defaultEngineId?.let(tagsByEngineId::get) ?: "engine"
-                        DesktopRoutingAction.DIRECT -> "direct"
-                        DesktopRoutingAction.BLOCK -> "block"
-                    })
-                    .put("rules", rules))
+                .put(
+                    "inbounds",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", "tun")
+                            .put("interface_name", RoutePlan.SINGBOX_LINUX_INTERFACE)
+                            .put("address", JSONArray(RoutePlan.SINGBOX_TUN_ADDRESSES))
+                            .put("mtu", RoutePlan.SINGBOX_TUN_MTU)
+                            .put("auto_route", false)
+                            .put("strict_route", true)
+                            .put("stack", "mixed")
+                            .put("sniff", !usedBridge)
+                            .put("sniff_override_destination", !usedBridge)
+                    )
+                )
+                .put(
+                    "outbounds",
+                    outbounds
+                        .put(JSONObject().put("type", "direct").put("tag", "direct"))
+                        .put(JSONObject().put("type", "block").put("tag", "block"))
+                )
+                .put(
+                    "route",
+                    JSONObject()
+                        .put("find_process", true)
+                        .put("auto_detect_interface", true)
+                        .put(
+                            "final",
+                            when (policy.defaultAction) {
+                                DesktopRoutingAction.ENGINE -> policy.defaultEngineId?.let(tagsByEngineId::get)
+                                    ?: "engine"
+                                DesktopRoutingAction.DIRECT -> "direct"
+                                DesktopRoutingAction.BLOCK -> "block"
+                            }
+                        )
+                        .put("rules", rules)
+                )
                 .toString()
         }
 
@@ -165,7 +195,15 @@ internal class SingboxPolicyTunConfig private constructor(
             require(inbound.opt("strict_route") == true) { "sing-box policy TUN must enable strict_route." }
 
             val targets = normalizeTargets(target, availableTargets)
-            val expectedTargets = targets.associateBy { if (it.engineId == target.engineId) "engine" else targetTag(it.engineId) }
+            val expectedTargets = targets.associateBy {
+                if (it.engineId ==
+                    target.engineId
+                ) {
+                    "engine"
+                } else {
+                    targetTag(it.engineId)
+                }
+            }
             val bridgeTags = expectedTargets.filterValues(DesktopPolicyTunOutboundTarget::isBridge).keys
             require(!isLinuxHost() || bridgeTags.size <= 1) {
                 "Linux supports one helper-owned bridge egress target at a time."
@@ -193,18 +231,23 @@ internal class SingboxPolicyTunConfig private constructor(
                             "The engine bridge outbound does not match the selected target interface."
                         }
                         val expectedIndex = bridgeTags.indexOf(tag)
-                        require(outbound.optInt("iproute2_table_index", -1) == BRIDGE_TABLE_INDEX_BASE + expectedIndex &&
-                            outbound.optInt("iproute2_rule_index", -1) == BRIDGE_RULE_INDEX_BASE + expectedIndex * 2
+                        require(
+                            outbound.optInt("iproute2_table_index", -1) == BRIDGE_TABLE_INDEX_BASE + expectedIndex &&
+                                outbound.optInt("iproute2_rule_index", -1) == BRIDGE_RULE_INDEX_BASE + expectedIndex * 2
                         ) { "The engine bridge route table or rule index is outside the Ozero reserved range." }
                     } else {
                         require(type == "socks") {
                             "The desktop policy engine outbound must target a local SOCKS engine session."
                         }
                         val host = outbound.opt("server") as? String
-                            ?: throw IllegalArgumentException("The engine outbound must have an explicit loopback server.")
+                            ?: throw IllegalArgumentException(
+                                "The engine outbound must have an explicit loopback server.",
+                            )
                         val portValue = outbound.opt("server_port") as? Number
                             ?: throw IllegalArgumentException("The engine outbound port must be explicit.")
-                        require(host == expectedTarget.host && portValue.toDouble() == expectedTarget.port?.toDouble()) {
+                        require(
+                            host == expectedTarget.host && portValue.toDouble() == expectedTarget.port?.toDouble(),
+                        ) {
                             "The engine outbound does not match the selected desktop proxy session."
                         }
                         require(host == "127.0.0.1" || host == "::1") {
@@ -224,7 +267,9 @@ internal class SingboxPolicyTunConfig private constructor(
             require(tags.getValue("block").optString("type") == "block") {
                 "The block policy outbound must use the block type."
             }
-            require(validatedTargets.containsAll(expectedTargets.keys)) { "Every live policy engine must have a bound sing-box outbound." }
+            require(validatedTargets.containsAll(expectedTargets.keys)) {
+                "Every live policy engine must have a bound sing-box outbound."
+            }
 
             val route = root.optJSONObject("route")
                 ?: throw IllegalArgumentException("sing-box policy TUN configuration must contain route settings.")
@@ -262,16 +307,19 @@ internal class SingboxPolicyTunConfig private constructor(
                     .mapNotNull { dnsServers.optJSONObject(it) }
                     .singleOrNull { it.optString("tag") == RESOLVE_DNS_TAG }
                     ?: throw IllegalArgumentException("Bridge routing requires a protected real-DNS resolver.")
-                require(resolveServer.optString("type") == "udp" &&
-                    resolveServer.optString("server") == RESOLVE_DNS_ADDRESS &&
-                    resolveServer.optInt("server_port", -1) == 53
+                require(
+                    resolveServer.optString("type") == "udp" &&
+                        resolveServer.optString("server") == RESOLVE_DNS_ADDRESS &&
+                        resolveServer.optInt("server_port", -1) == 53
                 ) { "The bridge DNS resolver configuration is invalid." }
-                require(resolveServer.optString("detour") == "engine" &&
-                    resolveServer.optString("detour") != "direct"
+                require(
+                    resolveServer.optString("detour") == "engine" &&
+                        resolveServer.optString("detour") != "direct"
                 ) { "Real-DNS resolution must use the active protected engine outbound, never physical direct egress." }
             } else {
-                require((0 until dnsServers.length()).mapNotNull { dnsServers.optJSONObject(it) }
-                    .none { it.optString("tag") == RESOLVE_DNS_TAG }
+                require(
+                    (0 until dnsServers.length()).mapNotNull { dnsServers.optJSONObject(it) }
+                        .none { it.optString("tag") == RESOLVE_DNS_TAG }
                 ) { "An unused real-DNS resolver must not remain in the policy configuration." }
             }
             require(!isWindowsHost() || "direct" !in usedTags) {
@@ -291,17 +339,31 @@ internal class SingboxPolicyTunConfig private constructor(
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.underlayAddresses().map { address ->
                     WarpTelegramRoute(interfaceName, "$address/32")
                 }
-            } else emptyList()
+            } else {
+                emptyList()
+            }
             return SingboxPolicyTunConfig(
                 interfaceName = interfaceName,
                 addresses = addresses,
                 mtu = RoutePlan.SINGBOX_TUN_MTU,
                 upstreamHosts = targets.filter { engineTarget ->
-                    val targetOutboundTag = if (engineTarget.engineId == target.engineId) "engine" else targetTag(engineTarget.engineId)
+                    val targetOutboundTag = if (engineTarget.engineId ==
+                        target.engineId
+                    ) {
+                        "engine"
+                    } else {
+                        targetTag(engineTarget.engineId)
+                    }
                     targetOutboundTag in effectiveTags
                 }.flatMap(DesktopPolicyTunOutboundTarget::upstreamHosts).distinct(),
                 parentHelperLeaseId = targets.filter { engineTarget ->
-                    val targetOutboundTag = if (engineTarget.engineId == target.engineId) "engine" else targetTag(engineTarget.engineId)
+                    val targetOutboundTag = if (engineTarget.engineId ==
+                        target.engineId
+                    ) {
+                        "engine"
+                    } else {
+                        targetTag(engineTarget.engineId)
+                    }
                     targetOutboundTag in effectiveTags
                 }.mapNotNull(DesktopPolicyTunOutboundTarget::parentHelperLeaseId).singleOrNull(),
                 permittedEgressInterfaces = expectedTargets.filter { (tag, engineTarget) ->
@@ -338,7 +400,9 @@ internal class SingboxPolicyTunConfig private constructor(
             require(availableTargets.count { it.engineId == activeTarget.engineId } == 1) {
                 "The active policy engine must be included among live targets."
             }
-            require(availableTargets.map(DesktopPolicyTunOutboundTarget::engineId).distinct().size == availableTargets.size) {
+            require(
+                availableTargets.map(DesktopPolicyTunOutboundTarget::engineId).distinct().size == availableTargets.size
+            ) {
                 "Live policy engine identifiers must be unique."
             }
             require(availableTargets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
@@ -398,7 +462,9 @@ internal data class DesktopPolicyTunBridgeTarget(
         .put("interface", interfaceName)
 }
 
-internal class DesktopPolicyTunProxyTarget(private val proxy: DesktopRoutingProxyTarget) : DesktopPolicyTunOutboundTarget {
+internal class DesktopPolicyTunProxyTarget(
+    private val proxy: DesktopRoutingProxyTarget,
+) : DesktopPolicyTunOutboundTarget {
     override val engineId: String get() = proxy.engineId
     override val upstreamHosts: List<String> get() = proxy.upstreamHosts
     override val isBridge: Boolean = false
