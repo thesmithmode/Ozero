@@ -66,7 +66,68 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Run desktop tests and enforce Kotlin coverage
-        run: ./gradlew -p desktop test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
+        id: desktop-coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew -p desktop test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification --console=plain 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Summarize desktop Kotlin test and coverage results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          def safe_text(value):
+              value = re.sub(r"https?://[^\s]+", "<url>", value)
+              value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+              value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          log_path = Path("${{ runner.temp }}") / "desktop-kotlin-coverage.log"
+          patterns = ("e: ", "FAILURE:", "Execution failed for task", "Could not resolve ", "Could not GET ", "What went wrong:", "Caused by:")
+          if log_path.is_file():
+              selected = [line.strip() for line in log_path.read_text(errors="replace").splitlines() if any(token in line for token in patterns)]
+              for line in selected[-12:]:
+                  print("::error title=Desktop Kotlin coverage diagnostic::" + safe_text(line[:700]))
+
+          test_reports = list(Path("desktop/build/test-results/test").glob("TEST-*.xml"))
+          test_reports += list(Path("shared-routing-ui/build/test-results/jvmTest").glob("TEST-*.xml"))
+          failures = []
+          for report in test_reports:
+              try:
+                  root = ET.parse(report).getroot()
+              except (ET.ParseError, OSError):
+                  continue
+              for case in root.iter("testcase"):
+                  for result in (case.find("failure"), case.find("error")):
+                      if result is not None:
+                          name = case.get("classname", "") + "." + case.get("name", "")
+                          message = (result.get("message", "") or (result.text or "")).splitlines()[0][:400]
+                          failures.append(safe_text(name + ": " + message))
+          for failure in failures[:12]:
+              print("::error title=Desktop Kotlin test failure::" + failure)
+
+          report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
+          if report.is_file():
+              try:
+                  counters = {node.get("type"): node for node in ET.parse(report).getroot().findall("counter")}
+                  def ratio(kind):
+                      counter = counters.get(kind)
+                      if counter is None:
+                          return "missing"
+                      covered = int(counter.get("covered", "0"))
+                      missed = int(counter.get("missed", "0"))
+                      total = covered + missed
+                      return f"{covered / total:.4%}" if total else "no data"
+                  print(f"::notice title=Desktop Kotlin coverage totals::LINE={ratio('LINE')} BRANCH={ratio('BRANCH')}")
+              except (ET.ParseError, OSError, ValueError):
+                  print("::warning title=Desktop Kotlin coverage totals::JaCoCo XML could not be parsed.")
+          elif "${{ steps.desktop-coverage.outcome }}" == "failure":
+              print("::warning title=Desktop Kotlin coverage totals::Gradle failed before creating the JaCoCo XML report.")
+          PY
       - name: Upload desktop Kotlin coverage report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
