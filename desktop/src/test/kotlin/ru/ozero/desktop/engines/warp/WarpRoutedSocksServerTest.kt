@@ -277,7 +277,8 @@ class WarpRoutedSocksServerTest {
                 handshake(input, output, endpoint)
                 output.write(byteArrayOf(5, 2, 0, 1, 127, 0, 0, 1, 0, 80))
                 output.flush()
-                assertEquals(7, input.readUnsignedByte())
+                val bindReply = ByteArray(10).also(input::readFully).map { it.toInt() and 0xff }
+                assertEquals(listOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0), bindReply)
             }
             Socket(endpoint.host, endpoint.port).use { client ->
                 client.soTimeout = 2_000
