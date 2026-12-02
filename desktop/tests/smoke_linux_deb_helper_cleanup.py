@@ -6,6 +6,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import runpy
 import select
 import subprocess
 import sys
@@ -167,6 +168,41 @@ def verify_route_conflict_is_non_destructive(namespace, broker):
             )
         for priority in reversed(priorities):
             run_ip(namespace, "-4", "rule", "del", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
+
+
+def verify_installed_ipv4_only_warp_validation():
+    helper = runpy.run_path(HELPER, run_name="ozero_installed_warp_validation")
+    profile = "\n".join((
+        "[Interface]",
+        "PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "Address = 10.64.0.2/32",
+        "DNS = 1.1.1.1",
+        "MTU = 1280",
+        "",
+        "[Peer]",
+        "PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "AllowedIPs = 0.0.0.0/0",
+        "Endpoint = 198.51.100.8:2408",
+    ))
+    request = {
+        "version": 1,
+        "mode": "warp",
+        "runtimeCommit": helper["AWG_GO_COMMIT"],
+        "interfaceName": "ozero123456789",
+        "addresses": ["10.64.0.2/32"],
+        "mtu": 1280,
+        "fwmark": helper["FWMARK"],
+        "tunnelRoutes": [],
+        "bypassRoutes": ["198.51.100.8/32"],
+        "dnsServers": ["1.1.1.1"],
+        "profile": profile,
+        "egressOnly": True,
+    }
+    validated = helper["validate_warp_request"](request)
+    if not validated["egressOnly"] or validated["plan"]["addresses"] != ["10.64.0.2/32"]:
+        raise RuntimeError("Installed helper did not validate the generated IPv4-only WARP profile")
+    if validated["plan"]["tunnelRoutes"]:
+        raise RuntimeError("Installed helper assigned system routes to an egress-only WARP lease")
 
 
 def assert_state_absent(*lease_ids):
@@ -375,6 +411,7 @@ def main():
     )
     if package_status.stdout != "install ok installed":
         raise RuntimeError("Installed Debian helper package is not in the installed state")
+    verify_installed_ipv4_only_warp_validation()
 
     namespace = "ozero-deb-cleanup-" + uuid.uuid4().hex[:12]
     subprocess.run([IP, "netns", "add", namespace], check=True, timeout=10)

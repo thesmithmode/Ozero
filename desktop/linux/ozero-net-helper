@@ -1170,8 +1170,10 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
         else:
             expected_routes.add(route)
     if plan["egressOnly"]:
-        if not {"0.0.0.0/0", "::/0"}.issubset(set(canonical_allowed)):
-            raise HelperError("Egress-only WARP requires full IPv4 and IPv6 peer routes")
+        ipv4_full = {"0.0.0.0/1", "128.0.0.0/1"}.issubset(expected_routes)
+        ipv6_full = {"::/1", "8000::/1"}.issubset(expected_routes)
+        if not (ipv4_full or ipv6_full):
+            raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes")
     elif set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
 
