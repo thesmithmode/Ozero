@@ -73,7 +73,11 @@ def receive_ipv4_packet(descriptor, expected_destination, timeout=2):
         return False
     packet = os.read(descriptor, 65_535)
     if len(packet) < 20 or packet[0] >> 4 != 4:
-        raise RuntimeError("The selected TUN received an invalid IPv4 packet")
+        raise RuntimeError(
+            "The selected TUN received an invalid IPv4 packet "
+            f"(expected destination {expected_destination}, length {len(packet)}, "
+            f"prefix {packet[:16].hex()})"
+        )
     if socket.inet_ntoa(packet[16:20]) != expected_destination:
         raise RuntimeError("The selected TUN received an unexpected destination")
     return True
