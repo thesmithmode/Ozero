@@ -120,6 +120,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
+import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
@@ -2390,13 +2391,16 @@ private fun OzeroDesktopApp(
                                     CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
                                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
                                     CompletableFuture.completedFuture(
-                                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить WARP."),
+                                        warpStartupFailureOutcome(
+                                            cleanupComplete = true,
+                                            safeError = warpConnection.snapshot().errorMessage,
+                                        ),
                                     )
                                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
                                     CompletableFuture.completedFuture(
-                                        DesktopEngineStartOutcome.Failed(
-                                            false,
-                                            "Не удалось очистить WARP route lease.",
+                                        warpStartupFailureOutcome(
+                                            cleanupComplete = false,
+                                            safeError = warpConnection.snapshot().errorMessage,
                                         ),
                                     )
                                 DesktopWarpConnection.StartupAttemptResult.NotStarted ->
