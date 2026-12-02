@@ -188,6 +188,33 @@ class TgwssUnderlayTest(unittest.TestCase):
             with self.assertRaisesRegex(helper.HelperError, "route table is already in use"):
                 helper.validate_tgwss_route_network_state("ozero-warp0")
 
+    def test_tgwss_preflight_rejects_prior_rules_that_can_route_mark_439_around_the_guard(self):
+        conflicting_rules = (
+            {"priority": 1000, "fwmark": "439", "table": "main"},
+            {"priority": 1000, "fwmark": "0x1b7", "fwmask": "0xffffffff", "table": "main"},
+            {"priority": 1000, "fwmark": "0x1b0", "fwmask": "0x1f0", "table": "main"},
+        )
+        for rule in conflicting_rules:
+            with self.subTest(rule=rule), mock.patch.object(
+                helper, "active_interface", return_value=True
+            ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                with self.assertRaisesRegex(
+                    helper.HelperError,
+                    "existing rule can bypass the Telegram WARP route guard",
+                ):
+                    helper.validate_tgwss_route_network_state("ozero-warp0")
+
+    def test_tgwss_preflight_allows_nonmatching_or_later_mark_rules(self):
+        rules = [
+            {"priority": 1000, "fwmark": "0x1b6", "fwmask": "0xffffffff", "table": "main"},
+            {"priority": 11000, "fwmark": "0x1b7", "fwmask": "0xffffffff", "table": "main"},
+        ]
+        with (
+            mock.patch.object(helper, "active_interface", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]),
+        ):
+            helper.validate_tgwss_route_network_state("ozero-warp0")
+
     def test_request_is_bound_to_pkexec_owner_and_reserved_socket_mark(self):
         request = {
             "version": 1,
