@@ -1,4 +1,5 @@
 import importlib.util
+import ipaddress
 import json
 from io import BytesIO
 from pathlib import Path
@@ -18,6 +19,12 @@ WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_isolated_bridge_peer_subnet_does_not_overlap_singbox_bridge_port_pool(self):
+        peer_network = ipaddress.ip_network(f"{SMOKE.HOST_IPV4}/24", strict=False)
+        self.assertIn(ipaddress.ip_address(SMOKE.PEER_IPV4), peer_network)
+        self.assertNotIn(ipaddress.ip_address(SMOKE.HOST_IPV4), ipaddress.ip_network("192.0.2.0/24"))
+        self.assertNotIn(ipaddress.ip_address(SMOKE.PEER_IPV4), ipaddress.ip_network("192.0.2.0/24"))
+
     def test_tun_link_readiness_requires_the_kernel_up_flag(self):
         down = subprocess.CompletedProcess(
             args=[], returncode=0, stdout='[{"ifname":"ozbt1234","flags":["POINTOPOINT"]}]', stderr=""
