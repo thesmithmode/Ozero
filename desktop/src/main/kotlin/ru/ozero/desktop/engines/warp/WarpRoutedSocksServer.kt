@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 
 private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
 
@@ -55,6 +56,7 @@ internal data class WarpRoutedSocksEndpoint(
 
 internal class WarpRoutedSocksServer(
     private val routeActive: () -> Boolean,
+    private val hostnameResolver: (String) -> Array<InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
@@ -503,12 +505,10 @@ internal class WarpRoutedSocksServer(
             val addresses = if (isIpLiteral(host)) {
                 listOf(InetAddress.getByName(host))
             } else {
-                InetAddress.getAllByName(host).toList()
+                hostnameResolver(host).toList()
             }
             addresses.filter(destinationAllowed).map { InetSocketAddress(it, port) }
-        } catch (_: IOException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
