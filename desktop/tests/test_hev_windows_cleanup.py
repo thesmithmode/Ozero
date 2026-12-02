@@ -63,7 +63,7 @@ class HevWindowsCleanupTest(unittest.TestCase):
         present = subprocess.CompletedProcess(args=[], returncode=0, stdout="SMOKE_ADAPTER_PRESENT\n", stderr="")
 
         with mock.patch.object(SMOKE, "run", side_effect=[removal, present, present]):
-            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 11]):
+            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 21]):
                 with mock.patch.object(SMOKE.time, "sleep"):
                     with self.assertRaises(RuntimeError) as failure:
                         SMOKE.remove_windows_adapter("ROOT\\NET\\0001")
