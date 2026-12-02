@@ -39,8 +39,12 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], standard_rules, [], standard_rules],
-             ):
+             ) as query_ip_json:
             helper.validate_route_network_state("ozero-sbox")
+        query_ip_json.assert_any_call(
+            ["-4", "route", "show", "table", str(helper.ROUTE_TABLE)],
+            allow_missing=True,
+        )
 
     def test_route_preflight_rejects_unknown_or_unsupported_earlier_rules(self):
         earlier_rules = (
