@@ -1,9 +1,27 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
+buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath("org.jlleitschuh.gradle:ktlint-gradle:12.1.1")
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+}
+
+apply(plugin = "org.jlleitschuh.gradle.ktlint")
+
+extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+    version.set("1.3.1")
+    outputToConsole.set(true)
+    ignoreFailures.set(false)
 }
 
 kotlin {
@@ -35,6 +53,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
 dependencies {
     implementation(project(":shared-routing-ui"))
     implementation(compose.desktop.currentOs)
+    implementation(libs.coroutines.swing)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 
