@@ -3464,7 +3464,7 @@ private fun OzeroDesktopApp(
 }
 
 @Composable
-private fun ByeDpiDesktopSettingsScreen(
+internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
     available: Boolean,
     unavailableReason: String,
