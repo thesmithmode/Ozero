@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -184,6 +185,7 @@ internal object DesktopLinuxPackageSmoke {
             }
             verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
             verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
+            verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
         } finally {
             client.close()
         }
@@ -246,6 +248,62 @@ internal object DesktopLinuxPackageSmoke {
             }
         } finally {
             runCatching { client.close() }
+        }
+    }
+
+    internal fun verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid: Long) {
+        val launches = AtomicInteger()
+        val launchStarted = CountDownLatch(1)
+        val process = AtomicReference<Process?>()
+        val startFailure = AtomicReference<Throwable?>()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start().also {
+                    process.set(it)
+                    launchStarted.countDown()
+                }
+            },
+            expectedUid = { uid },
+            startupTimeoutMillis = 10_000,
+            defaultRequestTimeoutMillis = 1_000,
+            shutdownTimeoutMillis = 1_000,
+        )
+        val leaseId = newLeaseId()
+        val start = Thread {
+            runCatching { client.start(leaseId, tgwssRequest(uid), 1_000) }
+                .onFailure(startFailure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            check(launchStarted.await(2, TimeUnit.SECONDS)) { "The pending authorization broker was not launched" }
+            check(client.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
+                "Cancellation did not find the broker waiting for readiness"
+            }
+            start.join(2_000)
+            check(!start.isAlive) { "Cancelling authorization did not finish the connecting operation" }
+            check(startFailure.get() is LinuxHelperBrokerException) {
+                "Cancelling authorization did not return a broker failure to the pending start"
+            }
+            val failure = startFailure.get() as LinuxHelperBrokerException
+            check(failure.helperDidNotRun && failure.discardBroker) {
+                "A cancelled authorization was not classified as an uncreated helper lease"
+            }
+            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
+                "The cancelled authorization broker remained alive"
+            }
+
+            client.stop(leaseId)
+            client.stop(leaseId)
+            check(launches.get() == 1) {
+                "Stopping a cancelled authorization relaunched the privileged helper"
+            }
+        } finally {
+            process.get()?.destroyForcibly()
+            runCatching { client.close() }
+            start.join(1_000)
         }
     }
 
