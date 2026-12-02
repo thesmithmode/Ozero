@@ -10,6 +10,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicySingboxCompiler
 import ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget
+import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
@@ -20,6 +21,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val parentHelperLeaseId: String?,
     val permittedEgressInterfaces: List<String>,
     val bridgeRouteTables: List<Int>,
+    val warpTelegramRoutes: List<WarpTelegramRoute>,
     val bypassLan: Boolean,
     internal val sourceJson: String,
 ) {
@@ -276,6 +278,20 @@ internal class SingboxPolicyTunConfig private constructor(
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             validateOutboundReferences(tags)
+            val telegramOutboundTag = expectedTargets.entries
+                .singleOrNull { it.value.engineId == "tgwss" }
+                ?.key
+            val warpTelegramRoutes = if (
+                isWindowsHost() && telegramOutboundTag != null && telegramOutboundTag in usedTags
+            ) {
+                val interfaceName = expectedTargets.values
+                    .singleOrNull { it.engineId == "warp" && it.isBridge }
+                    ?.interfaceName
+                    ?: throw IllegalArgumentException("Windows TGWSS routing requires a live WARP bridge target.")
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.underlayAddresses().map { address ->
+                    WarpTelegramRoute(interfaceName, "$address/32")
+                }
+            } else emptyList()
             return SingboxPolicyTunConfig(
                 interfaceName = interfaceName,
                 addresses = addresses,
@@ -292,6 +308,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     engineTarget.isBridge && tag in effectiveTags
                 }.values.mapNotNull(DesktopPolicyTunOutboundTarget::interfaceName),
                 bridgeRouteTables = bridgeTags.indices.map { BRIDGE_TABLE_INDEX_BASE + it },
+                warpTelegramRoutes = warpTelegramRoutes,
                 bypassLan = bypassLan,
                 sourceJson = sourceJson,
             )
