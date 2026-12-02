@@ -551,7 +551,10 @@ class TgwssUnderlayTest(unittest.TestCase):
 
         ready = output.getvalue().strip().split(" ")
         self.assertEqual(ready[0], "READY")
-        self.assertTrue(1 <= int(ready[1]) <= 65535)
+        port = int(ready[1])
+        self.assertTrue(1 <= port <= 65535)
+        with socket.socket() as probe:
+            self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
 
 
 if __name__ == "__main__":
