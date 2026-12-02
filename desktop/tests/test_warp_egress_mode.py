@@ -12,6 +12,51 @@ loader.exec_module(helper)
 
 
 class WarpEgressModeTest(unittest.TestCase):
+    def test_warp_egress_accepts_ipv4_only_profile_and_interface_address(self):
+        request = warp_egress_request(
+            addresses=["10.64.0.2/32"],
+            allowed_ips="0.0.0.0/0",
+        )
+
+        validated = helper.validate_warp_request(request)
+
+        self.assertTrue(validated["egressOnly"])
+        self.assertEqual(["10.64.0.2/32"], validated["plan"]["addresses"])
+        self.assertEqual([], validated["plan"]["tunnelRoutes"])
+        self.assertIn("AllowedIPs = 0.0.0.0/0", validated["profile"])
+        self.assertNotIn("::/0", validated["profile"])
+
+    def test_warp_egress_accepts_ipv4_split_default_routes_without_ipv6(self):
+        request = warp_egress_request(
+            addresses=["10.64.0.2/32"],
+            allowed_ips="0.0.0.0/1, 128.0.0.0/1",
+        )
+
+        validated = helper.validate_warp_request(request)
+
+        self.assertTrue(validated["egressOnly"])
+        self.assertEqual([], validated["plan"]["tunnelRoutes"])
+
+    def test_warp_egress_accepts_ipv6_only_profile(self):
+        request = warp_egress_request(
+            addresses=["fd00::2/128"],
+            allowed_ips="::/0",
+        )
+
+        validated = helper.validate_warp_request(request)
+
+        self.assertTrue(validated["egressOnly"])
+        self.assertEqual(["fd00::2/128"], validated["plan"]["addresses"])
+
+    def test_warp_egress_rejects_profile_without_a_complete_address_family_route(self):
+        request = warp_egress_request(
+            addresses=["10.64.0.2/32"],
+            allowed_ips="10.0.0.0/8",
+        )
+
+        with self.assertRaisesRegex(helper.HelperError, "full IPv4 or IPv6 peer routes"):
+            helper.validate_warp_request(request)
+
     def test_egress_plan_does_not_install_policy_routes_or_endpoint_bypasses(self):
         plan = helper.validate_routes_request({
             "version": 1,
@@ -58,6 +103,35 @@ class WarpEgressModeTest(unittest.TestCase):
 
         with self.assertRaisesRegex(helper.HelperError, "Egress-only route plans are not allowed"):
             helper.validate_routes_request(request)
+
+
+def warp_egress_request(addresses, allowed_ips):
+    profile = "\n".join((
+        "[Interface]",
+        "PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "Address = " + ", ".join(addresses),
+        "DNS = 1.1.1.1",
+        "MTU = 1280",
+        "",
+        "[Peer]",
+        "PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "AllowedIPs = " + allowed_ips,
+        "Endpoint = 198.51.100.8:2408",
+    ))
+    return {
+        "version": 1,
+        "mode": "warp",
+        "runtimeCommit": helper.AWG_GO_COMMIT,
+        "interfaceName": "ozero123456789",
+        "addresses": addresses,
+        "mtu": 1280,
+        "fwmark": helper.FWMARK,
+        "tunnelRoutes": [],
+        "bypassRoutes": ["198.51.100.8/32"],
+        "dnsServers": ["1.1.1.1"],
+        "profile": profile,
+        "egressOnly": True,
+    }
 
 if __name__ == "__main__":
     unittest.main()
