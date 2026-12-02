@@ -30,7 +30,10 @@ class DesktopApplicationExceptionUiTest {
         }
 
         waitUntil(timeoutMillis = 5_000) {
-            store.readRecent().any { it.contains("Unhandled coroutine failure") }
+            val entries = store.readRecent()
+            entries.any { it.contains("Unhandled coroutine failure") } &&
+                entries.any { it.contains("failure: java.lang.IllegalStateException") } &&
+                entries.any { it.contains("DesktopApplicationExceptionUiTest") }
         }
 
         val log = store.readRecent().joinToString("\n")
