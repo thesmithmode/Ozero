@@ -179,11 +179,14 @@ object ByeDpiDesktopArguments {
         ValueKind.AUTO_EVENTS -> value.isNotEmpty() && value.all { it in "trs,nc" }
         ValueKind.PROTOCOLS -> value.isNotEmpty() && value.all { it in "thui," }
         ValueKind.HTTP_MODIFIERS -> value.isNotEmpty() && value.all { it in "hdr," }
-        ValueKind.INLINE_FAKE_DATA -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+        ValueKind.INLINE_FAKE_DATA -> value.startsWith(':') &&
+            value.drop(1).isNotEmpty() &&
             value.drop(1).all { it.code in VISIBLE_ASCII }
-        ValueKind.INLINE_HOSTS -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+        ValueKind.INLINE_HOSTS -> value.startsWith(':') &&
+            value.drop(1).isNotEmpty() &&
             value.drop(1).all { it.isLetterOrDigit() || it in ".- " }
-        ValueKind.INLINE_IPSET -> value.startsWith(':') && value.drop(1).isNotEmpty() &&
+        ValueKind.INLINE_IPSET -> value.startsWith(':') &&
+            value.drop(1).isNotEmpty() &&
             value.drop(1).all { it.isLetterOrDigit() || it in ".,:/ " }
         ValueKind.FAKE_TLS_MODIFIER -> value == "r"
         ValueKind.PORT_RANGE -> PORT_RANGE.matches(value)
@@ -193,7 +196,9 @@ object ByeDpiDesktopArguments {
     private fun isDomain(value: String): Boolean {
         if (value.length !in 1..253 || value.startsWith('.') || value.endsWith('.')) return false
         return value.split('.').all { label ->
-            label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+            label.length in 1..63 &&
+                !label.startsWith('-') &&
+                !label.endsWith('-') &&
                 label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
         }
     }

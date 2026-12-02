@@ -14,10 +14,12 @@ class FptnDesktopServerResolverTest {
             UpstreamBypassResolver(lookup = { _ ->
                 arrayOf(
                     InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 44)),
-                    InetAddress.getByAddress(byteArrayOf(
-                        0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                        0, 0, 0, 0, 0, 0, 0, 44,
-                    )),
+                    InetAddress.getByAddress(
+                        byteArrayOf(
+                            0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 44,
+                        )
+                    ),
                 )
             }),
         )
@@ -29,10 +31,14 @@ class FptnDesktopServerResolverTest {
     fun `fails closed when secure DNS has no ipv4 result`() {
         val resolver = FptnDesktopServerResolver(
             UpstreamBypassResolver(lookup = { _ ->
-                arrayOf(InetAddress.getByAddress(byteArrayOf(
-                    0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, 44,
-                )))
+                arrayOf(
+                    InetAddress.getByAddress(
+                        byteArrayOf(
+                            0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 44,
+                        )
+                    )
+                )
             }),
         )
 

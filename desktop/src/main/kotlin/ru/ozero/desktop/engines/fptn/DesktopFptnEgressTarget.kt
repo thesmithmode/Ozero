@@ -31,8 +31,10 @@ class DesktopFptnEgressTarget internal constructor(
         }
     }
 
-    fun isReady(): Boolean = readiness.isDone && !readiness.isCompletedExceptionally &&
-        !exit.isDone && runCatching(processAlive).getOrDefault(false) &&
+    fun isReady(): Boolean = readiness.isDone &&
+        !readiness.isCompletedExceptionally &&
+        !exit.isDone &&
+        runCatching(processAlive).getOrDefault(false) &&
         runCatching(interfaceExists).getOrDefault(false)
 
     companion object {

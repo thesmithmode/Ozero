@@ -83,7 +83,15 @@ class DesktopRoutingProxyTargetTest {
 
     @Test
     fun `rejects invalid remote upstream hosts and canonical duplicates`() {
-        listOf("127.0.0.1", "::1", "localhost", "server.local", "https://proxy.example", "proxy.example:443", "169.254.1.1")
+        listOf(
+            "127.0.0.1",
+            "::1",
+            "localhost",
+            "server.local",
+            "https://proxy.example",
+            "proxy.example:443",
+            "169.254.1.1",
+        )
             .forEach { host ->
                 assertThrows(IllegalArgumentException::class.java) {
                     DesktopRoutingProxyTarget.fromRunningSession(

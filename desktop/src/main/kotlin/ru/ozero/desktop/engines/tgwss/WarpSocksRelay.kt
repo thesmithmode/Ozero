@@ -30,16 +30,22 @@ internal class WarpSocksRelay(
             val upstreamOutput = upstream.getOutputStream()
             val usernameBytes = username.toByteArray(Charsets.US_ASCII)
             val passwordBytes = password.toByteArray(Charsets.US_ASCII)
-            if (usernameBytes.isEmpty() || usernameBytes.size > MAX_CREDENTIAL_BYTES ||
-                passwordBytes.isEmpty() || passwordBytes.size > MAX_CREDENTIAL_BYTES
-            ) throw IOException("Invalid WARP SOCKS credentials")
+            if (usernameBytes.isEmpty() ||
+                usernameBytes.size > MAX_CREDENTIAL_BYTES ||
+                passwordBytes.isEmpty() ||
+                passwordBytes.size > MAX_CREDENTIAL_BYTES
+            ) {
+                throw IOException("Invalid WARP SOCKS credentials")
+            }
             upstreamOutput.write(byteArrayOf(5, 1, 2))
             upstreamOutput.flush()
             if (upstreamInput.readUnsignedByte() != 5 || upstreamInput.readUnsignedByte() != 2) {
                 throw IOException("WARP SOCKS authentication failed")
             }
-            upstreamOutput.write(byteArrayOf(1, usernameBytes.size.toByte()) + usernameBytes +
-                byteArrayOf(passwordBytes.size.toByte()) + passwordBytes)
+            upstreamOutput.write(
+                byteArrayOf(1, usernameBytes.size.toByte()) + usernameBytes +
+                    byteArrayOf(passwordBytes.size.toByte()) + passwordBytes
+            )
             upstreamOutput.flush()
             if (upstreamInput.readUnsignedByte() != 1 || upstreamInput.readUnsignedByte() != 0) {
                 throw IOException("WARP SOCKS authentication failed")

@@ -131,8 +131,14 @@ class WindowsTelegramUnderlayRelay internal constructor(
         private val readerDone = CompletableFuture<Unit>()
         private val readerFailure = AtomicReference<Throwable?>()
         init {
-            Thread(::readOutput, "ozero-tgwss-windows-control").apply { isDaemon = true; start() }
-            Thread(::drainError, "ozero-tgwss-windows-helper-stderr").apply { isDaemon = true; start() }
+            Thread(::readOutput, "ozero-tgwss-windows-control").apply {
+                isDaemon = true
+                start()
+            }
+            Thread(::drainError, "ozero-tgwss-windows-helper-stderr").apply {
+                isDaemon = true
+                start()
+            }
         }
         private var token = ByteArray(0)
         private var port = 0
@@ -160,7 +166,8 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val remote = destination.address
                 ?: throw IOException("Windows TGWSS underlay requires a resolved destination")
             val remoteIp = remote.hostAddress
-            if (remote !is java.net.Inet4Address || destination.port != WSS_PORT ||
+            if (remote !is java.net.Inet4Address ||
+                destination.port != WSS_PORT ||
                 TelegramDestination.resolve(remoteIp, destination.port) == null
             ) {
                 throw IOException("Windows TGWSS underlay destination is not an allowed Telegram IPv4 endpoint")
@@ -169,7 +176,10 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val socket = Socket()
             var flowKey: FlowKey? = null
             try {
-                socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), timeoutMillis.coerceIn(1, CONNECT_TIMEOUT_MILLIS))
+                socket.connect(
+                    InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port),
+                    timeoutMillis.coerceIn(1, CONNECT_TIMEOUT_MILLIS),
+                )
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
                 val input = socket.getInputStream()
                 val output = socket.getOutputStream()
@@ -222,14 +232,17 @@ class WindowsTelegramUnderlayRelay internal constructor(
         private fun readOutput() {
             try {
                 BufferedReader(InputStreamReader(helper.inputStream, StandardCharsets.US_ASCII)).use { reader ->
-                    val firstLine = reader.readLine() ?: throw IOException("Windows TGWSS helper closed before readiness")
+                    val firstLine =
+                        reader.readLine() ?: throw IOException("Windows TGWSS helper closed before readiness")
                     ready.complete(parseReady(firstLine))
                     while (true) {
                         val line = reader.readLine() ?: break
                         handleEvent(line)
                     }
                 }
-                if (!ready.isDone) ready.completeExceptionally(IOException("Windows TGWSS helper closed before readiness"))
+                if (!ready.isDone) {
+                    ready.completeExceptionally(IOException("Windows TGWSS helper closed before readiness"))
+                }
             } catch (failure: Throwable) {
                 ready.completeExceptionally(failure)
                 helper.destroyForcibly()
@@ -254,9 +267,12 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val flowInterface = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return deny(id.toString())
             val localPort = parts[4].toIntOrNull() ?: return deny(id.toString())
             val remotePort = parts[6].toIntOrNull() ?: return deny(id.toString())
-            if (flowInterface != interfaceIndex || remotePort != WSS_PORT ||
+            if (flowInterface != interfaceIndex ||
+                remotePort != WSS_PORT ||
                 TelegramDestination.resolve(parts[5], remotePort) == null
-            ) return deny(id.toString())
+            ) {
+                return deny(id.toString())
+            }
             val flow = try {
                 WindowsEgressGuard.UnderlayFlow(
                     interfaceIndex = flowInterface,
@@ -389,8 +405,13 @@ class WindowsTelegramUnderlayRelay internal constructor(
 
         private fun parseReady(line: String): Ready {
             val fields = line.split(' ')
-            if (fields.size != 3 || fields[0] != "READY") throw IOException("Windows TGWSS helper returned invalid readiness metadata")
-            val readyPort = fields[1].toIntOrNull() ?: throw IOException("Windows TGWSS helper returned an invalid port")
+            if (fields.size != 3 ||
+                fields[0] != "READY"
+            ) {
+                throw IOException("Windows TGWSS helper returned invalid readiness metadata")
+            }
+            val readyPort =
+                fields[1].toIntOrNull() ?: throw IOException("Windows TGWSS helper returned an invalid port")
             if (readyPort !in 1..MAX_PORT) throw IOException("Windows TGWSS helper returned an invalid port")
             val secret = try {
                 Base64.getUrlDecoder().decode(fields[2])

@@ -61,7 +61,10 @@ class WindowsGuardLifecycleTest {
         assertEquals(listOf(releaseFailure), thrown.suppressed.toList())
         assertEquals(listOf("semaphore.close"), events)
         assertFalse(state.get())
-        val retry = lifecycle.acquire { events += "retry.install"; { events += "retry.remove" } }
+        val retry = lifecycle.acquire {
+            events += "retry.install"
+            { events += "retry.remove" }
+        }
         retry.close()
         assertTrue(retrySemaphore.isClosed)
     }
@@ -76,7 +79,10 @@ class WindowsGuardLifecycleTest {
         val recoveryFailure = IllegalArgumentException("marker route recovery failed")
 
         val thrown = assertThrows(IllegalArgumentException::class.java) {
-            lifecycle.recover { events += "recovery.run"; throw recoveryFailure }
+            lifecycle.recover {
+                events += "recovery.run"
+                throw recoveryFailure
+            }
         }
 
         assertSame(recoveryFailure, thrown)

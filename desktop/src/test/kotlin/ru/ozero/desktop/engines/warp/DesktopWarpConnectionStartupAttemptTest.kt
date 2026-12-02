@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.warp
 import java.io.IOException
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -75,7 +76,10 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
+            awaitSnapshot(connection) {
+                !it.operationPending &&
+                    it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+            }
             runtimeExit.complete(1)
             awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.FAILED }
 
@@ -110,7 +114,10 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
+            awaitSnapshot(connection) {
+                !it.operationPending &&
+                    it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+            }
             val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
             port.set(config.getInt("warpSocksPort"))
             assertTrue(connection.stopAndClose())
@@ -135,9 +142,42 @@ class DesktopWarpConnectionStartupAttemptTest {
                 attempt.get(2, TimeUnit.SECONDS),
             )
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            assertEquals("startup failed", connection.snapshot().diagnosticFailure?.message)
             assertTrue(connection.stopAndClose())
         } finally {
             connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `cancel during startup closes the session and finishes stopped`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val session = RecordingSession()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                DesktopWarpConnection.StartupOutcome.Started(session, peerHandshakeConfirmed = false)
+            }
+        }
+
+        try {
+            val attempt = connection.connect(profile(), "Primary")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.STOPPED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertEquals(null, snapshot.errorMessage)
+            assertEquals(null, snapshot.diagnosticFailure)
+            assertEquals(1, session.closeCount.get())
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
         }
     }
 

@@ -6,7 +6,6 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -75,7 +74,11 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 ?: throw IllegalStateException("URnetwork bootstrap returned invalid runtime fields")
             return BootstrapResult(manager, space, config)
         } catch (failure: Throwable) {
-            if (activeSpaceSet) runCatching { nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L) }
+            if (activeSpaceSet) {
+                runCatching {
+                    nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L)
+                }
+            }
             if (space != 0L) closeHandle(nativeApi, space, nativeApi::urnet_network_space_close)
             closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
             runCatching { nativeApi.urnet_free_memory() }
@@ -131,7 +134,9 @@ internal class UrnetworkDesktopAuthBootstrapper(
         val response = UrnetworkNativeLibrary.takeString(nativeApi, responsePointer)
             ?: throw IllegalStateException("URnetwork client authentication returned no response")
         val payload = JSONObject(response)
-        payload.optJSONObject("error")?.let { throw IllegalStateException("URnetwork client authentication was rejected") }
+        payload.optJSONObject("error")?.let {
+            throw IllegalStateException("URnetwork client authentication was rejected")
+        }
         return payload.optString("by_client_jwt")
             .takeIf(String::isNotBlank)
             ?: throw IllegalStateException("URnetwork client authentication returned no credential")

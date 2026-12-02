@@ -258,8 +258,9 @@ class WindowsAmneziaWarpSessionProvider {
         require(values["go_version"] == WINDOWS_GO_VERSION) {
             "The packaged AmneziaWG Windows Go toolchain is not pinned."
         }
-        require(values["wintun_version"] == WINTUN_VERSION &&
-            values["wintun_archive_sha256"] == WINTUN_ARCHIVE_SHA256
+        require(
+            values["wintun_version"] == WINTUN_VERSION &&
+                values["wintun_archive_sha256"] == WINTUN_ARCHIVE_SHA256
         ) {
             "The packaged Wintun source identity is not pinned."
         }
@@ -364,6 +365,7 @@ class WindowsAmneziaWarpSessionProvider {
 
     private class DataBlob : Structure() {
         @JvmField var cbData: Int = 0
+
         @JvmField var pbData: Pointer? = null
         override fun getFieldOrder(): List<String> = listOf("cbData", "pbData")
     }

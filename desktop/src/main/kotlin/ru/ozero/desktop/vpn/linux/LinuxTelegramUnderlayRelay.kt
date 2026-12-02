@@ -47,7 +47,10 @@ class LinuxTelegramUnderlayRelay {
         val control = process.outputStream
         val ready = CompletableFuture<ByteArray>()
         val reader = Thread({ readReadyAndDrain(process.inputStream, ready) }, "ozero-tgwss-helper-$leaseId")
-            .apply { isDaemon = true; start() }
+            .apply {
+                isDaemon = true
+                start()
+            }
         try {
             val ownerUid = Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number
             val request = JSONObject()
@@ -127,8 +130,10 @@ class LinuxTelegramUnderlayRelay {
                 }
                 val destinationBytes = address.address
                 val addressType = if (destinationBytes.size == 4) 1 else 4
-                output.write(byteArrayOf(5, 1, 0, addressType.toByte()) + destinationBytes +
-                    ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(destination.port.toShort()).array())
+                output.write(
+                    byteArrayOf(5, 1, 0, addressType.toByte()) + destinationBytes +
+                        ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(destination.port.toShort()).array()
+                )
                 output.flush()
                 val header = input.readExact(4)
                 if (header[0].toInt() != 5 || header[1].toInt() != 0) {
@@ -172,12 +177,16 @@ class LinuxTelegramUnderlayRelay {
 
     private fun isTrustedExecutable(path: Path): Boolean {
         return try {
-            if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(path)) {
+            if (Files.isSymbolicLink(path) ||
+                !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.isExecutable(path)
+            ) {
                 false
             } else {
                 val uid = Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS) as? Number
                 val permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
-                uid?.toInt() == 0 && java.nio.file.attribute.PosixFilePermission.GROUP_WRITE !in permissions &&
+                uid?.toInt() == 0 &&
+                    java.nio.file.attribute.PosixFilePermission.GROUP_WRITE !in permissions &&
                     java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE !in permissions
             }
         } catch (_: Exception) {
@@ -228,16 +237,23 @@ class LinuxTelegramUnderlayRelay {
 
         internal fun parseReady(line: ByteArray): Pair<Int, ByteArray> {
             try {
-                if (line.size > MAX_READY_LINE_LENGTH || line.size < 6 + 1 + 1 + 43 ||
-                    line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() ||
-                    line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() ||
-                    line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()
+                if (line.size > MAX_READY_LINE_LENGTH ||
+                    line.size < 6 + 1 + 1 + 43 ||
+                    line[0] != 'R'.code.toByte() ||
+                    line[1] != 'E'.code.toByte() ||
+                    line[2] != 'A'.code.toByte() ||
+                    line[3] != 'D'.code.toByte() ||
+                    line[4] != 'Y'.code.toByte() ||
+                    line[5] != ' '.code.toByte()
                 ) {
                     throw IOException("Linux TGWSS helper returned an invalid readiness response")
                 }
                 var separator = 6
                 while (separator < line.size && line[separator] != ' '.code.toByte()) separator++
-                if (separator !in 7..11 || separator + 1 + 43 != line.size || line[6] !in '1'.code.toByte()..'9'.code.toByte()) {
+                if (separator !in 7..11 ||
+                    separator + 1 + 43 != line.size ||
+                    line[6] !in '1'.code.toByte()..'9'.code.toByte()
+                ) {
                     throw IOException("Linux TGWSS helper returned invalid readiness metadata")
                 }
                 var port = 0
@@ -254,7 +270,8 @@ class LinuxTelegramUnderlayRelay {
                             value !in 'A'.code.toByte()..'Z'.code.toByte() &&
                                 value !in 'a'.code.toByte()..'z'.code.toByte() &&
                                 value !in '0'.code.toByte()..'9'.code.toByte() &&
-                                value != '-'.code.toByte() && value != '_'.code.toByte()
+                                value != '-'.code.toByte() &&
+                                value != '_'.code.toByte()
                         }
                     ) {
                         throw IOException("Linux TGWSS helper returned an invalid authentication token")
@@ -274,6 +291,5 @@ class LinuxTelegramUnderlayRelay {
                 line.fill(0)
             }
         }
-
     }
 }

@@ -179,10 +179,12 @@ internal class WarpRoutedSocksServer(
             if (methodCount !in 1..MAX_AUTH_METHODS) return
             val methods = ByteArray(methodCount).also(input::readFully)
             val acceptsPasswordAuth = methods.any { it.toInt() == USERNAME_PASSWORD }
-            output.write(byteArrayOf(
-                SOCKS_VERSION.toByte(),
-                if (acceptsPasswordAuth) USERNAME_PASSWORD.toByte() else NO_ACCEPTABLE.toByte(),
-            ))
+            output.write(
+                byteArrayOf(
+                    SOCKS_VERSION.toByte(),
+                    if (acceptsPasswordAuth) USERNAME_PASSWORD.toByte() else NO_ACCEPTABLE.toByte(),
+                )
+            )
             output.flush()
             if (!acceptsPasswordAuth || !authenticate(input, output)) return
             val request = readRequest(input, output) ?: return
@@ -215,10 +217,12 @@ internal class WarpRoutedSocksServer(
                 return synchronized(credentials) {
                     val valid = !closed.get() && credentials.matches(username, password)
                     val accepted = valid && !closed.get()
-                    output.write(byteArrayOf(
-                        AUTH_VERSION.toByte(),
-                        if (accepted) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte(),
-                    ))
+                    output.write(
+                        byteArrayOf(
+                            AUTH_VERSION.toByte(),
+                            if (accepted) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte(),
+                        )
+                    )
                     output.flush()
                     accepted
                 }
@@ -316,7 +320,9 @@ internal class WarpRoutedSocksServer(
                 reply(output, SOCKS_ADDRESS_UNSUPPORTED)
                 return
             }
-            val requestedAddresses = runCatching { listOf(InetAddress.getByName(request.host)) }.getOrDefault(emptyList())
+            val requestedAddresses = runCatching {
+                listOf(InetAddress.getByName(request.host))
+            }.getOrDefault(emptyList())
             val addressMatches = requestedAddresses.any {
                 it.isAnyLocalAddress || sameWarpSocksAddress(it, client.inetAddress)
             }
@@ -385,7 +391,11 @@ internal class WarpRoutedSocksServer(
             val sourceAddress = normalizeWarpSocksAddress(packet.address)
             val source = InetSocketAddress(sourceAddress, packet.port)
             if (clientEndpoint == null || source == clientEndpoint) {
-                if (!sourceAddress.isLoopbackAddress || !sameWarpSocksAddress(sourceAddress, client.inetAddress)) continue
+                if (!sourceAddress.isLoopbackAddress ||
+                    !sameWarpSocksAddress(sourceAddress, client.inetAddress)
+                ) {
+                    continue
+                }
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                 val decoded = decodeUdpRequest(frame) ?: continue
                 if (clientEndpoint == null) {
@@ -472,9 +482,13 @@ internal class WarpRoutedSocksServer(
 
     private fun decodeUdpRequest(frame: ByteArray): UdpRequest? {
         return try {
-            if (frame.size < UDP_HEADER_MIN_BYTES || frame[0] != 0.toByte() ||
-                frame[1] != 0.toByte() || frame[2] != 0.toByte()
-            ) return null
+            if (frame.size < UDP_HEADER_MIN_BYTES ||
+                frame[0] != 0.toByte() ||
+                frame[1] != 0.toByte() ||
+                frame[2] != 0.toByte()
+            ) {
+                return null
+            }
             val type = frame[3].toInt() and 0xff
             var offset = 4
             val host: String
@@ -611,10 +625,13 @@ internal class WarpRoutedSocksServer(
 
     private fun isIpLiteral(value: String): Boolean = value.all { it.isDigit() || it == '.' } || ':' in value
 
-    private fun isValidHost(value: String): Boolean = value.length in 1..253 && value.split('.').all { label ->
-        label.length in 1..63 && label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
-            label.all { it.isLetterOrDigit() || it == '-' }
-    }
+    private fun isValidHost(value: String): Boolean = value.length in 1..253 &&
+        value.split('.').all { label ->
+            label.length in 1..63 &&
+                label.first().isLetterOrDigit() &&
+                label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
 
     companion object {
         private const val LOOPBACK_HOST = "127.0.0.1"
@@ -668,8 +685,10 @@ internal class WarpRoutedSocksServer(
         private fun isPublicUnicast(address: InetAddress): Boolean = when (address) {
             is Inet4Address -> {
                 val bytes = address.address
-                !address.isAnyLocalAddress && !address.isLoopbackAddress &&
-                    !address.isLinkLocalAddress && !address.isSiteLocalAddress &&
+                !address.isAnyLocalAddress &&
+                    !address.isLoopbackAddress &&
+                    !address.isLinkLocalAddress &&
+                    !address.isSiteLocalAddress &&
                     BLOCKED_IPV4_NETWORKS.none { (network, prefix) -> matches(bytes, network, prefix) }
             }
             is Inet6Address -> {
@@ -678,8 +697,12 @@ internal class WarpRoutedSocksServer(
                     bytes,
                     byteArrayOf(0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
                     3,
-                ) && !address.isAnyLocalAddress && !address.isLoopbackAddress &&
-                    !address.isLinkLocalAddress && !address.isSiteLocalAddress && !address.isMulticastAddress
+                ) &&
+                    !address.isAnyLocalAddress &&
+                    !address.isLoopbackAddress &&
+                    !address.isLinkLocalAddress &&
+                    !address.isSiteLocalAddress &&
+                    !address.isMulticastAddress
             }
             else -> false
         }

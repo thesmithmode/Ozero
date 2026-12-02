@@ -103,17 +103,20 @@ internal fun DesktopSplitTunnelScreen(
             modifier = Modifier.weight(0.68f),
             policy = routingPolicy,
             engineOptions = availableEngineIds.distinct().map { id ->
-                RoutingEngineOption(id, when (id) {
-                    "singbox" -> "Sing-box"
-                    "opera" -> "Opera"
-                    "masque" -> "MASQUE"
-                    "masterdns" -> "MasterDNS"
-                    "warp" -> "WARP"
-                    "fptn" -> "FPTN"
-                    "urnetwork" -> "URnetwork"
-                    "byedpi-singbox" -> "ByeDPI → Sing-box"
-                    else -> id
-                })
+                RoutingEngineOption(
+                    id,
+                    when (id) {
+                        "singbox" -> "Sing-box"
+                        "opera" -> "Opera"
+                        "masque" -> "MASQUE"
+                        "masterdns" -> "MasterDNS"
+                        "warp" -> "WARP"
+                        "fptn" -> "FPTN"
+                        "urnetwork" -> "URnetwork"
+                        "byedpi-singbox" -> "ByeDPI → Sing-box"
+                        else -> id
+                    }
+                )
             },
             labels = RoutingPolicyEditorLabels(
                 title = "Правила маршрутизации",

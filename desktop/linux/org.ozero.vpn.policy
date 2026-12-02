@@ -9,7 +9,7 @@
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_self</allow_active>
+      <allow_active>auth_self_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">start</annotate>
@@ -20,10 +20,54 @@
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_self</allow_active>
+      <allow_active>auth_self_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">start-fptn-tun</annotate>
+  </action>
+  <action id="org.ozero.vpn.bydpi-start">
+    <description>Start the Ozero ByeDPI engine</description>
+    <message>Authenticate to start the Ozero ByeDPI engine</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">start-bydpi</annotate>
+  </action>
+  <action id="org.ozero.vpn.urnetwork-tun-start">
+    <description>Prepare the Ozero URnetwork tunnel device</description>
+    <message>Authenticate to prepare the URnetwork tunnel device</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">start-urnetwork-tun</annotate>
+  </action>
+  <action id="org.ozero.vpn.singbox-tun-start">
+    <description>Prepare the Ozero sing-box policy tunnel device</description>
+    <message>Authenticate to prepare the sing-box tunnel device</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">start-singbox-tun</annotate>
+  </action>
+  <action id="org.ozero.vpn.tgwss-underlay-start">
+    <description>Start the Ozero Telegram WSS underlay</description>
+    <message>Authenticate to start the Telegram WSS underlay</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">start-tgwss-underlay</annotate>
   </action>
   <action id="org.ozero.vpn.stop">
     <description>Stop the Ozero VPN tunnel</description>
@@ -31,7 +75,7 @@
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_self</allow_active>
+      <allow_active>auth_self_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/ozero/ozero-net-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">stop</annotate>

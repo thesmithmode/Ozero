@@ -34,19 +34,27 @@ data class RoutePlan(
         require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
             "Interface name must be a non-empty literal"
         }
-        require(!externalTunnel || interfaceName == "ozero-fptn" || interfaceName == "ozero-urnet" ||
-            interfaceName == SINGBOX_LINUX_INTERFACE
+        require(
+            !externalTunnel ||
+                interfaceName == "ozero-fptn" ||
+                interfaceName == "ozero-urnet" ||
+                interfaceName == SINGBOX_LINUX_INTERFACE
         ) {
             "External tunnel routes require a helper-owned Ozero interface"
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
-        require(bridgeRouteTables.size <= 1 && bridgeRouteTables.distinct().size == bridgeRouteTables.size &&
-            bridgeRouteTables.all { it == SINGBOX_BRIDGE_TABLE_INDEX_BASE }
+        require(
+            bridgeRouteTables.size <= 1 &&
+                bridgeRouteTables.distinct().size == bridgeRouteTables.size &&
+                bridgeRouteTables.all { it == SINGBOX_BRIDGE_TABLE_INDEX_BASE }
         ) { "Bridge route tables must use the reserved sing-box table range." }
-        require(bridgeRouteTables.isEmpty() || (
-            externalTunnel && interfaceName == SINGBOX_LINUX_INTERFACE && !egressOnly
-        )) { "Bridge route tables require a full sing-box TUN route lease." }
+        require(
+            bridgeRouteTables.isEmpty() ||
+                (
+                    externalTunnel && interfaceName == SINGBOX_LINUX_INTERFACE && !egressOnly
+                    )
+        ) { "Bridge route tables require a full sing-box TUN route lease." }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
         require(tunnelRoutes.size in (if (egressOnly) 0..MAX_PLAN_ENTRIES else 1..MAX_PLAN_ENTRIES)) {
             "Tunnel route count is outside the supported limit"
@@ -63,7 +71,10 @@ data class RoutePlan(
             "Bypass route count is outside the supported limit"
         }
         require(dnsServers.size <= MAX_DNS_SERVERS) { "Too many tunnel DNS servers" }
-        require(permittedEgressInterfaces.size <= 16 && permittedEgressInterfaces.distinct().size == permittedEgressInterfaces.size) {
+        require(
+            permittedEgressInterfaces.size <= 16 &&
+                permittedEgressInterfaces.distinct().size == permittedEgressInterfaces.size
+        ) {
             "Permitted egress interface list is invalid"
         }
         permittedEgressInterfaces.forEach { name ->
@@ -71,8 +82,9 @@ data class RoutePlan(
                 "Permitted egress interfaces must use reserved Ozero names"
             }
         }
-        require(warpTelegramRoutes.size <= 64 &&
-            warpTelegramRoutes.map(WarpTelegramRoute::destinationPrefix).distinct().size == warpTelegramRoutes.size
+        require(
+            warpTelegramRoutes.size <= 64 &&
+                warpTelegramRoutes.map(WarpTelegramRoute::destinationPrefix).distinct().size == warpTelegramRoutes.size
         ) {
             "WARP Telegram route list is invalid"
         }
@@ -81,9 +93,11 @@ data class RoutePlan(
                 "WARP Telegram routes require a reserved Ozero adapter"
             }
             val network = RouteInputs.network(route.destinationPrefix)
-            require(network.prefix == route.destinationPrefix && network.address.family == 4 &&
-                network.prefix.substringAfterLast('/').toInt() == 32 &&
-                TelegramDestination.resolve(network.address.literal, 443) != null
+            require(
+                network.prefix == route.destinationPrefix &&
+                    network.address.family == 4 &&
+                    network.prefix.substringAfterLast('/').toInt() == 32 &&
+                    TelegramDestination.resolve(network.address.literal, 443) != null
             ) { "WARP Telegram route must be an allowlisted IPv4 /32" }
         }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
@@ -146,6 +160,7 @@ class RouteConfigurationException(
     message: String,
     cause: Throwable? = null,
     val pendingCleanup: AutoCloseable? = null,
+    val helperDidNotRun: Boolean = false,
 ) : IllegalStateException(message, cause)
 
 internal data class IpAddress(val literal: String, val family: Int, val prefixBits: Int)
@@ -153,7 +168,9 @@ internal data class IpNetwork(val prefix: String, val address: IpAddress)
 
 internal object RouteInputs {
     fun addressPrefix(value: String): IpNetwork {
-        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Interface address must be numeric CIDR" }
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) {
+            "Interface address must be numeric CIDR"
+        }
         val parts = value.split('/')
         require(parts.size == 2) { "Interface address must be in CIDR notation" }
         val address = ip(parts[0])
@@ -163,7 +180,9 @@ internal object RouteInputs {
     }
 
     fun network(value: String): IpNetwork {
-        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Route must be a numeric CIDR prefix" }
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) {
+            "Route must be a numeric CIDR prefix"
+        }
         val parts = value.split('/')
         require(parts.size == 2) { "Route must be in CIDR notation" }
         val address = ip(parts[0])

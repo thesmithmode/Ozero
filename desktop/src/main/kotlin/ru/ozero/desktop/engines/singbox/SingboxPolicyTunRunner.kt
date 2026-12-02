@@ -18,7 +18,6 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
-import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -40,18 +39,26 @@ internal class SingboxPolicyTunRunner(
     private var routeLease: AutoCloseable? = null
     private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
+
     @Volatile private var currentState: State = State.Stopped
 
     fun state(): State = currentState
 
-    fun hasPendingCleanup(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty() ||
+    fun hasPendingCleanup(): Boolean = deviceLease != null ||
+        routeLease != null ||
+        targets.isNotEmpty() ||
         process.state() !is PolicyTunProcess.State.Stopped
 
     /** Call on a worker thread: it waits for the tunnel interface and protected routes. */
     /** Transfers ownership of the already-started SOCKS target session to this runner. */
-    fun start(configJson: String, target: PolicyTunTargetProxy, bypassLan: Boolean = false): State = synchronized(lock) {
+    fun start(
+        configJson: String,
+        target: PolicyTunTargetProxy,
+        bypassLan: Boolean = false,
+    ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting || currentState is State.Active ||
+        if (currentState is State.Starting ||
+            currentState is State.Active ||
             (currentState is State.Failed && (deviceLease != null || routeLease != null || targets.isNotEmpty()))
         ) {
             return@synchronized currentState
@@ -59,11 +66,18 @@ internal class SingboxPolicyTunRunner(
         return@synchronized startLocked(configJson, listOf(target), bypassLan)
     }
 
-    fun start(policy: DesktopRoutingPolicy, targets: List<PolicyTunTarget>, bypassLan: Boolean = false): State = synchronized(lock) {
+    fun start(
+        policy: DesktopRoutingPolicy,
+        targets: List<PolicyTunTarget>,
+        bypassLan: Boolean = false,
+    ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting || currentState is State.Active ||
+        if (currentState is State.Starting ||
+            currentState is State.Active ||
             (currentState is State.Failed && (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))
-        ) return@synchronized currentState
+        ) {
+            return@synchronized currentState
+        }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         val active = targets.first()
         val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets, bypassLan)
@@ -71,11 +85,18 @@ internal class SingboxPolicyTunRunner(
     }
 
     /** Takes target ownership before parsing; every return path closes or retains the targets with leases. */
-    fun start(configJson: String, targets: List<PolicyTunTarget>, bypassLan: Boolean = false): State = synchronized(lock) {
+    fun start(
+        configJson: String,
+        targets: List<PolicyTunTarget>,
+        bypassLan: Boolean = false,
+    ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting || currentState is State.Active ||
+        if (currentState is State.Starting ||
+            currentState is State.Active ||
             (currentState is State.Failed && (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))
-        ) return@synchronized currentState
+        ) {
+            return@synchronized currentState
+        }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         startLocked(configJson, targets, bypassLan)
     }
@@ -141,8 +162,11 @@ internal class SingboxPolicyTunRunner(
             if (pendingCleanup != null) routeLease = pendingCleanup
             val routeFailure = routeLease != null
             currentState = State.Failed(
-                if (routeFailure) "Policy TUN startup failed; a protected route or device lease remains until cleanup."
-                else "Policy TUN startup failed (${failure.javaClass.simpleName}).",
+                if (routeFailure) {
+                    "Policy TUN startup failed; a protected route or device lease remains until cleanup."
+                } else {
+                    "Policy TUN startup failed (${failure.javaClass.simpleName})."
+                },
             )
             if (!routeFailure) cleanupBeforeRoute()
             currentState
@@ -231,7 +255,10 @@ internal class SingboxPolicyTunRunner(
             routeLease?.close()
             routeLease = null
         } catch (_: Exception) {
-            return State.Failed("$reason Protected routes could not be released; retry cleanup.").also { currentState = it }
+            return State.Failed("$reason Protected routes could not be released; retry cleanup.").also {
+                currentState =
+                    it
+            }
         }
         try {
             deviceLease?.close()
@@ -327,9 +354,11 @@ internal class SingboxPolicyTunRunner(
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config ->
                     val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts)
-                    require(hosts.none { route ->
-                        InetAddress.getByName(route.substringBefore('/')).isLoopbackAddress
-                    }) { "Proxy upstream bypass must not point at a loopback interface." }
+                    require(
+                        hosts.none { route ->
+                            InetAddress.getByName(route.substringBefore('/')).isLoopbackAddress
+                        }
+                    ) { "Proxy upstream bypass must not point at a loopback interface." }
                     val plan = RoutePlan(
                         interfaceName = config.interfaceName,
                         addresses = config.addresses,
@@ -337,7 +366,9 @@ internal class SingboxPolicyTunRunner(
                         fwmark = if (linux) RoutePlan.MARKED_PROXY_FWMARK else null,
                         tunnelRoutes = if (config.bypassLan) {
                             ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = true)
-                        } else listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                        } else {
+                            listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
+                        },
                         bypassRoutes = hosts,
                         bypassLan = config.bypassLan,
                         externalTunnel = linux,
@@ -361,8 +392,9 @@ internal class SingboxPolicyTunRunner(
         }
 
         private fun copyWintunRuntime(destination: Path) {
-            val source = SingboxPolicyTunRunner::class.java.getResourceAsStream("/native/warp/windows-x86_64/wintun.dll")
-                ?: throw IOException("A pinned Wintun runtime is missing from the desktop package.")
+            val source =
+                SingboxPolicyTunRunner::class.java.getResourceAsStream("/native/warp/windows-x86_64/wintun.dll")
+                    ?: throw IOException("A pinned Wintun runtime is missing from the desktop package.")
             val manifestStream = SingboxPolicyTunRunner::class.java
                 .getResourceAsStream("/native/warp/windows-x86_64/source-manifest.json")
                 ?: throw IOException("The pinned Wintun runtime manifest is missing from the desktop package.")
@@ -371,10 +403,11 @@ internal class SingboxPolicyTunRunner(
                 "The packaged Wintun source manifest has an invalid size."
             }
             val values = org.json.JSONObject(manifest.toString(Charsets.UTF_8))
-            require(values.optString("runtime") == "AmneziaWG" &&
-                values.optString("target") == "windows-x86_64" &&
-                values.optString("wintun_version") == WINTUN_VERSION &&
-                values.optString("wintun_archive_sha256") == WINTUN_ARCHIVE_SHA256
+            require(
+                values.optString("runtime") == "AmneziaWG" &&
+                    values.optString("target") == "windows-x86_64" &&
+                    values.optString("wintun_version") == WINTUN_VERSION &&
+                    values.optString("wintun_archive_sha256") == WINTUN_ARCHIVE_SHA256
             ) { "The packaged Wintun runtime is not pinned to the expected source release." }
             val expectedHash = values.optString("wintun_dll_sha256")
             require(expectedHash.matches(Regex("[0-9a-f]{64}"))) {
@@ -531,7 +564,8 @@ internal class PolicyTunTargetProxy private constructor(
         ): PolicyTunTargetProxy {
             require(
                 engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
-                    engine.id == "singbox" || engine is DesktopProxyChainEngine,
+                    engine.id == "singbox" ||
+                    engine is DesktopProxyChainEngine,
             ) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."
             }
@@ -600,7 +634,12 @@ internal class PolicyTunTargetBridge(
             target: ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget,
             owner: AutoCloseable,
         ) = PolicyTunTargetBridge(
-            DesktopPolicyTunBridgeTarget(engineId, target.interfaceName, target.upstreamHosts, target.parentHelperLeaseId),
+            DesktopPolicyTunBridgeTarget(
+                engineId,
+                target.interfaceName,
+                target.upstreamHosts,
+                target.parentHelperLeaseId,
+            ),
             owner,
             exited = { target.exit.isDone || !target.isReady() },
             exit = target.exit,
@@ -613,7 +652,12 @@ internal class PolicyTunTargetBridge(
             isAlive: () -> Boolean,
             exitSignal: CompletionStage<*>? = null,
         ) = PolicyTunTargetBridge(
-            DesktopPolicyTunBridgeTarget(engineId, target.interfaceName, target.upstreamHosts, target.parentHelperLeaseId),
+            DesktopPolicyTunBridgeTarget(
+                engineId,
+                target.interfaceName,
+                target.upstreamHosts,
+                target.parentHelperLeaseId,
+            ),
             owner,
             exited = { !target.ready || !isAlive() },
             exit = exitSignal,
@@ -631,10 +675,12 @@ internal class PolicyTunTargetBridge(
                 target.metadata.parentHelperLeaseId,
             ),
             owner,
-            exited = { target.currentState in setOf(
-                ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget.State.FAILED,
-                ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget.State.STOPPED,
-            ) },
+            exited = {
+                target.currentState in setOf(
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget.State.FAILED,
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopEgressTarget.State.STOPPED,
+                )
+            },
             exit = target.exitSignal(),
             startAfterRoutes = { bypassRoutes -> target.start(bypassRoutes) },
         )

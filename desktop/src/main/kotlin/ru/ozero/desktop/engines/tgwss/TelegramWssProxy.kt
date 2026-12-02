@@ -45,8 +45,9 @@ internal fun createTelegramWssTransportClients(
 ): TelegramWssTransportClients {
     if (warpPort != null) {
         require(warpPort in 1..65_535) { "WARP SOCKS port is invalid" }
-        require(warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
-            warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
+        require(
+            warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
+                warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
         ) { "Per-session WARP SOCKS credentials are required" }
     }
     val primary = OkHttpClient.Builder()
@@ -111,7 +112,16 @@ class TelegramWssProxy internal constructor(
         dns: okhttp3.Dns = okhttp3.Dns.SYSTEM,
         protectSocket: (Socket) -> Boolean,
         directSocketFactory: SocketFactory? = null,
-    ) : this(createTelegramWssTransportClients(warpPort, warpUsername, warpPassword, dns, protectSocket, directSocketFactory))
+    ) : this(
+        createTelegramWssTransportClients(
+            warpPort,
+            warpUsername,
+            warpPassword,
+            dns,
+            protectSocket,
+            directSocketFactory,
+        ),
+    )
     private val preferred = AtomicReference(webSockets)
 
     private fun transports(): List<WebSocket.Factory> =

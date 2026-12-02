@@ -4245,10 +4245,10 @@ def close_tgwss_underlay_resources(listener, closing, connections, workers):
 def main(arguments):
     try:
         if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|start-tgwss-warp-egress|stop <lease-uuid>")
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|stop <lease-uuid>")
         operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "start-tgwss-underlay", "start-tgwss-warp-egress", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|start-tgwss-warp-egress|stop <lease-uuid>")
+        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "start-tgwss-underlay", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|stop <lease-uuid>")
         lease_id = validate_uuid(arguments[2])
         uid, gid = validate_caller_identity()
         validate_installation()
@@ -4266,31 +4266,11 @@ def main(arguments):
             return 0
 
         request = read_request()
-        if operation in {"start-tgwss-underlay", "start-tgwss-warp-egress"}:
+        if operation == "start-tgwss-underlay":
             request = validate_tgwss_underlay_request(request, uid)
-            warp_egress = operation == "start-tgwss-warp-egress"
-            if warp_egress != (request["mode"] == "tgwss-warp-egress"):
+            if request["mode"] != "tgwss-underlay":
                 raise HelperError("TGWSS helper operation does not match the requested route mode")
-            if not warp_egress:
-                return supervise_tgwss_underlay(request["socketMark"])
-            with lease_lock():
-                start_tgwss_underlay_routes(
-                    lease_id,
-                    uid,
-                    request["parentLeaseId"],
-                    request["interfaceName"],
-                )
-            try:
-                return supervise_tgwss_underlay(request["socketMark"])
-            finally:
-                with lease_lock():
-                    state = read_state(lease_id)
-                    if (
-                        state is not None
-                        and state["mode"] == "tgwss-warp-egress"
-                        and state["phase"] != "stopping"
-                    ):
-                        rollback_tgwss_underlay_routes(state)
+            return supervise_tgwss_underlay(request["socketMark"])
         if operation == "start-fptn-tun":
             validate_fptn_tun_request(request)
             with lease_lock():

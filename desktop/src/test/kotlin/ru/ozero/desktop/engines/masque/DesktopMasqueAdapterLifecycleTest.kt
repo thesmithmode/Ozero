@@ -79,7 +79,10 @@ class DesktopMasqueAdapterLifecycleTest {
     fun `process exit during startup removes workspace without probing`() {
         val process = FakeProcess().apply { finish() }
         var probes = 0
-        val runtime = runtime(process, ready = true, probe = { probes++; true })
+        val runtime = runtime(process, ready = true, probe = {
+            probes++
+            true
+        })
         val adapter = adapter(runtime)
 
         assertThrows(MasqueException::class.java) { adapter.start(PROFILE_JSON, MasqueTransport.H2, true) }
@@ -105,7 +108,11 @@ class DesktopMasqueAdapterLifecycleTest {
         if (Files.getFileStore(binary).supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(
                 binary,
-                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
             )
         }
         return DesktopMasqueAdapter(binary, privateRoot(), runtime)
@@ -162,6 +169,8 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     private companion object {
-        const val PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"token"}"""
+        const val PROFILE_JSON =
+            """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"account-id","access_token":"token"}"""
     }
 }

@@ -105,8 +105,11 @@ internal object WindowsEgressGuard {
                 "Windows Telegram underlay currently accepts only verified IPv4 endpoints"
             }
             val localInet = java.net.InetAddress.getByName(local.literal)
-            require(!localInet.isAnyLocalAddress && !localInet.isLoopbackAddress &&
-                !localInet.isLinkLocalAddress && !localInet.isMulticastAddress
+            require(
+                !localInet.isAnyLocalAddress &&
+                    !localInet.isLoopbackAddress &&
+                    !localInet.isLinkLocalAddress &&
+                    !localInet.isMulticastAddress
             ) { "Underlay flow local address is not a physical unicast address" }
             require(isGlobalUnicast(remote.literal)) {
                 "Underlay flow remote address must be globally routable"
@@ -117,9 +120,12 @@ internal object WindowsEgressGuard {
             val localInet = java.net.InetAddress.getByName(RouteInputs.ip(localAddress).literal)
             val networkInterface = java.net.NetworkInterface.getByIndex(interfaceIndex)
                 ?: throw IllegalArgumentException("Underlay flow interface does not exist")
-            require(networkInterface.isUp && !networkInterface.isLoopback && !networkInterface.isVirtual &&
-                networkInterface.hardwareAddress != null &&
-                networkInterface.inetAddresses.asSequence().any { it == localInet }
+            require(
+                networkInterface.isUp &&
+                    !networkInterface.isLoopback &&
+                    !networkInterface.isVirtual &&
+                    networkInterface.hardwareAddress != null &&
+                    networkInterface.inetAddresses.asSequence().any { it == localInet }
             ) { "Underlay flow interface is not a verified physical interface for the local address" }
         }
     }
@@ -162,9 +168,10 @@ internal object WindowsEgressGuard {
             "Windows egress guard can only run on Windows"
         }
         validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
-        require(permittedEgressInterfaceIndices.size <= 16 &&
-            permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
-            permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex }
+        require(
+            permittedEgressInterfaceIndices.size <= 16 &&
+                permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
+                permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex }
         ) { "Windows bridge egress interface list is invalid" }
         val lease = try {
             lifecycle.acquire {
@@ -188,7 +195,9 @@ internal object WindowsEgressGuard {
                 val removeFilters = {
                     WfpEngine().use { engine ->
                         val record = engine.readMarker()
-                            ?: throw WindowsEgressGuardException("Windows WFP recovery marker disappeared before guard cleanup")
+                            ?: throw WindowsEgressGuardException(
+                                "Windows WFP recovery marker disappeared before guard cleanup",
+                            )
                         engine.deleteFilters(record.filterKeys.map { Guid.from(it) })
                     }
                 }
@@ -358,7 +367,10 @@ internal object WindowsEgressGuard {
                 provider.providerData = ByteBlob()
                 provider.serviceName = null
                 provider.write()
-                engine.check("FwpmProviderAdd0", engine.api.fwpm("FwpmProviderAdd0", engine.handle, provider.pointer, null))
+                engine.check(
+                    "FwpmProviderAdd0",
+                    engine.api.fwpm("FwpmProviderAdd0", engine.handle, provider.pointer, null),
+                )
                 Reference.reachabilityFence(display.memory)
                 Reference.reachabilityFence(provider)
             }
@@ -372,7 +384,10 @@ internal object WindowsEgressGuard {
                 sublayer.providerData = ByteBlob()
                 sublayer.weight = 0xFFFF.toShort()
                 sublayer.write()
-                engine.check("FwpmSubLayerAdd0", engine.api.fwpm("FwpmSubLayerAdd0", engine.handle, sublayer.pointer, null))
+                engine.check(
+                    "FwpmSubLayerAdd0",
+                    engine.api.fwpm("FwpmSubLayerAdd0", engine.handle, sublayer.pointer, null),
+                )
                 Reference.reachabilityFence(display.memory)
                 Reference.reachabilityFence(sublayer)
             }
@@ -704,8 +719,12 @@ internal object WindowsEgressGuard {
         if (bytes.size == 16) {
             val first = bytes[0].toInt() and 0xFF
             return first and 0xE0 == 0x20 &&
-                !(bytes[0] == 0x20.toByte() && bytes[1] == 0x01.toByte() &&
-                    bytes[2] == 0x0D.toByte() && bytes[3] == 0xB8.toByte())
+                !(
+                    bytes[0] == 0x20.toByte() &&
+                        bytes[1] == 0x01.toByte() &&
+                        bytes[2] == 0x0D.toByte() &&
+                        bytes[3] == 0xB8.toByte()
+                    )
         }
         return listOf(
             "0.0.0.0/8",
@@ -1124,7 +1143,9 @@ internal object WindowsEgressGuard {
                     if (provider.providerKey.toString() != providerKey.toString() ||
                         (provider.flags and FWPM_PROVIDER_FLAG_PERSISTENT) == 0
                     ) {
-                        throw WindowsEgressGuardException("Existing Ozero WFP provider is not persistent or has an invalid key")
+                        throw WindowsEgressGuardException(
+                            "Existing Ozero WFP provider is not persistent or has an invalid key",
+                        )
                     }
                 } finally {
                     free(pointer)
@@ -1151,7 +1172,9 @@ internal object WindowsEgressGuard {
                         (sublayer.flags and FWPM_SUBLAYER_FLAG_PERSISTENT) == 0 ||
                         (sublayer.weight.toInt() and 0xFFFF) != 0xFFFF
                     ) {
-                        throw WindowsEgressGuardException("Existing Ozero WFP sublayer has incompatible ownership or priority")
+                        throw WindowsEgressGuardException(
+                            "Existing Ozero WFP sublayer has incompatible ownership or priority",
+                        )
                     }
                 } finally {
                     free(pointer)
@@ -1297,25 +1320,28 @@ internal object WindowsEgressGuard {
 
         fun transaction(block: () -> Unit) {
             check("FwpmTransactionBegin0", api.fwpm("FwpmTransactionBegin0", handle, 0))
-            var committed = false
-            var originalFailure: Throwable? = null
             try {
                 block()
                 check("FwpmTransactionCommit0", api.fwpm("FwpmTransactionCommit0", handle))
-                committed = true
             } catch (failure: Throwable) {
-                originalFailure = failure
+                abortTransaction(failure)
                 throw failure
-            } finally {
-                if (!committed) {
-                    val status = api.fwpm("FwpmTransactionAbort0", handle)
-                    if (status != 0) {
-                        val abortFailure = WindowsEgressGuardException(
-                            "WFP transaction abort failed with status 0x${Integer.toHexString(status)}",
-                        )
-                        if (originalFailure != null) originalFailure.addSuppressed(abortFailure) else throw abortFailure
-                    }
-                }
+            }
+        }
+
+        private fun abortTransaction(originalFailure: Throwable) {
+            val status = try {
+                api.fwpm("FwpmTransactionAbort0", handle)
+            } catch (abortFailure: Throwable) {
+                originalFailure.addSuppressed(abortFailure)
+                return
+            }
+            if (status != 0) {
+                originalFailure.addSuppressed(
+                    WindowsEgressGuardException(
+                        "WFP transaction abort failed with status 0x${Integer.toHexString(status)}",
+                    ),
+                )
             }
         }
 
@@ -1475,13 +1501,15 @@ internal object WindowsEgressGuard {
     @Structure.FieldOrder("data1", "data2", "data3", "data4")
     internal class Guid : Structure {
         @JvmField var data1: Int = 0
+
         @JvmField var data2: Short = 0
+
         @JvmField var data3: Short = 0
+
         @JvmField var data4: ByteArray = ByteArray(8)
 
         constructor() : super()
         constructor(pointer: Pointer) : super(pointer)
-
 
         fun asUuid(): UUID {
             val most = ((data1.toLong() and 0xFFFFFFFFL) shl 32) or
@@ -1509,7 +1537,6 @@ internal object WindowsEgressGuard {
                 return guid
             }
         }
-
     }
 
     @Structure.FieldOrder(
@@ -1524,24 +1551,33 @@ internal object WindowsEgressGuard {
     )
     internal class WfpSession : Structure() {
         @JvmField var sessionKey: Guid = Guid.NULL
+
         @JvmField var displayData: DisplayData = DisplayData()
+
         @JvmField var flags: Int = 0
+
         @JvmField var txnWaitTimeoutInMSec: Int = 0
+
         @JvmField var processId: Int = 0
+
         @JvmField var sid: Pointer? = null
+
         @JvmField var username: Pointer? = null
+
         @JvmField var kernelMode: Int = 0
     }
 
     @Structure.FieldOrder("name", "description")
     internal class DisplayData : Structure() {
         @JvmField var name: Pointer? = null
+
         @JvmField var description: Pointer? = null
     }
 
     @Structure.FieldOrder("size", "data")
     internal class ByteBlob : Structure {
         @JvmField var size: Int = 0
+
         @JvmField var data: Pointer? = null
 
         constructor() : super()
@@ -1551,84 +1587,129 @@ internal object WindowsEgressGuard {
     @Structure.FieldOrder("type", "value")
     internal class WfpValue : Structure() {
         @JvmField var type: Int = FWP_EMPTY
+
         @JvmField var value: WfpValueUnion = WfpValueUnion()
     }
 
     @Structure.FieldOrder("uint8", "uint16", "uint32", "pointer")
     internal class WfpValueUnion : Union() {
         @JvmField var uint8: Byte = 0
+
         @JvmField var uint16: Short = 0
+
         @JvmField var uint32: Int = 0
+
         @JvmField var pointer: Pointer? = null
     }
 
     @Structure.FieldOrder("type", "value")
     internal class WfpConditionValue : Structure() {
         @JvmField var type: Int = FWP_EMPTY
+
         @JvmField var value: ConditionUnion = ConditionUnion()
     }
 
     @Structure.FieldOrder("uint8", "uint16", "uint32", "pointer")
     internal class ConditionUnion : Union() {
         @JvmField var uint8: Byte = 0
+
         @JvmField var uint16: Short = 0
+
         @JvmField var uint32: Int = 0
+
         @JvmField var pointer: Pointer? = null
     }
 
     @Structure.FieldOrder("fieldKey", "matchType", "conditionValue")
     internal class WfpFilterCondition : Structure() {
         @JvmField var fieldKey: Guid = Guid.NULL
+
         @JvmField var matchType: Int = FWP_MATCH_EQUAL
+
         @JvmField var conditionValue: WfpConditionValue = WfpConditionValue()
     }
 
     @Structure.FieldOrder("address", "mask")
     internal class V4AddressMask : Structure() {
         @JvmField var address: Int = 0
+
         @JvmField var mask: Int = 0
     }
 
     @Structure.FieldOrder("address", "prefixLength")
     internal class V6AddressMask : Structure() {
         @JvmField var address: ByteArray = ByteArray(16)
+
         @JvmField var prefixLength: Byte = 0
     }
 
     @Structure.FieldOrder("type", "value")
     internal class WfpAction : Structure() {
         @JvmField var type: Int = FWP_ACTION_BLOCK
+
         @JvmField var value: WfpActionUnion = WfpActionUnion()
     }
 
     @Structure.FieldOrder("filterType", "calloutKey")
     internal class WfpActionUnion : Union() {
         @JvmField var filterType: Guid = Guid.NULL
+
         @JvmField var calloutKey: Guid = Guid.NULL
     }
 
     @Structure.FieldOrder("rawContext", "providerContextKey")
     internal class WfpFilterContext : Union() {
         @JvmField var rawContext: Long = 0L
+
         @JvmField var providerContextKey: Guid = Guid.NULL
     }
 
-    @Structure.FieldOrder("filterKey", "displayData", "flags", "providerKey", "providerData", "layerKey", "subLayerKey", "weight", "numFilterConditions", "filterCondition", "action", "context", "reserved", "filterId", "effectiveWeight")
+    @Structure.FieldOrder(
+        "filterKey",
+        "displayData",
+        "flags",
+        "providerKey",
+        "providerData",
+        "layerKey",
+        "subLayerKey",
+        "weight",
+        "numFilterConditions",
+        "filterCondition",
+        "action",
+        "context",
+        "reserved",
+        "filterId",
+        "effectiveWeight",
+    )
     internal class WfpFilter : Structure {
         @JvmField var filterKey: Guid = Guid.NULL
+
         @JvmField var displayData: DisplayData = DisplayData()
+
         @JvmField var flags: Int = 0
+
         @JvmField var providerKey: Pointer? = null
+
         @JvmField var providerData: ByteBlob = ByteBlob()
+
         @JvmField var layerKey: Guid = Guid.NULL
+
         @JvmField var subLayerKey: Guid = Guid.NULL
+
         @JvmField var weight: WfpValue = WfpValue()
+
         @JvmField var numFilterConditions: Int = 0
+
         @JvmField var filterCondition: Pointer? = null
+
         @JvmField var action: WfpAction = WfpAction()
+
         @JvmField var context: WfpFilterContext = WfpFilterContext()
+
         @JvmField var reserved: Pointer? = null
+
         @JvmField var filterId: Long = 0L
+
         @JvmField var effectiveWeight: WfpValue = WfpValue()
 
         constructor() : super()
@@ -1638,9 +1719,13 @@ internal object WindowsEgressGuard {
     @Structure.FieldOrder("providerKey", "displayData", "flags", "providerData", "serviceName")
     internal class WfpProvider : Structure {
         @JvmField var providerKey: Guid = Guid.NULL
+
         @JvmField var displayData: DisplayData = DisplayData()
+
         @JvmField var flags: Int = 0
+
         @JvmField var providerData: ByteBlob = ByteBlob()
+
         @JvmField var serviceName: Pointer? = null
 
         constructor() : super()
@@ -1650,26 +1735,49 @@ internal object WindowsEgressGuard {
     @Structure.FieldOrder("subLayerKey", "displayData", "flags", "providerKey", "providerData", "weight")
     internal class WfpSublayer : Structure {
         @JvmField var subLayerKey: Guid = Guid.NULL
+
         @JvmField var displayData: DisplayData = DisplayData()
+
         @JvmField var flags: Int = 0
+
         @JvmField var providerKey: Pointer? = null
+
         @JvmField var providerData: ByteBlob = ByteBlob()
+
         @JvmField var weight: Short = 0
 
         constructor() : super()
         constructor(pointer: Pointer) : super(pointer)
     }
 
-    @Structure.FieldOrder("providerKey", "layerKey", "enumType", "flags", "providerContextTemplate", "numFilterConditions", "filterCondition", "actionMask", "calloutKey")
+    @Structure.FieldOrder(
+        "providerKey",
+        "layerKey",
+        "enumType",
+        "flags",
+        "providerContextTemplate",
+        "numFilterConditions",
+        "filterCondition",
+        "actionMask",
+        "calloutKey",
+    )
     internal class FilterEnumTemplate : Structure() {
         @JvmField var providerKey: Pointer? = null
+
         @JvmField var layerKey: Guid = Guid.NULL
+
         @JvmField var enumType: Int = 0
+
         @JvmField var flags: Int = 0
+
         @JvmField var providerContextTemplate: Pointer? = null
+
         @JvmField var numFilterConditions: Int = 0
+
         @JvmField var filterCondition: Pointer? = null
+
         @JvmField var actionMask: Int = 0
+
         @JvmField var calloutKey: Pointer? = null
     }
 

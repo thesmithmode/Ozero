@@ -15,11 +15,15 @@ data class UrnetworkControlPlaneEndpoint(
 
     init {
         require(hostname == hostname.lowercase(Locale.ROOT) && hostname.length <= MAX_HOSTNAME_LENGTH)
-        require(hostname.split('.').all { label ->
-            label.isNotEmpty() && label.length <= MAX_LABEL_LENGTH &&
-                isAsciiAlphaNumeric(label.first()) && isAsciiAlphaNumeric(label.last()) &&
-                label.all { isAsciiAlphaNumeric(it) || it == '-' }
-        })
+        require(
+            hostname.split('.').all { label ->
+                label.isNotEmpty() &&
+                    label.length <= MAX_LABEL_LENGTH &&
+                    isAsciiAlphaNumeric(label.first()) &&
+                    isAsciiAlphaNumeric(label.last()) &&
+                    label.all { isAsciiAlphaNumeric(it) || it == '-' }
+            }
+        )
         val parsed = RouteInputs.ip(address)
         require(parsed.literal == address) { "Control-plane addresses must be canonical numeric IP literals" }
         bypassRoute = "${parsed.literal}/${parsed.prefixBits}"
@@ -54,7 +58,12 @@ class UrnetworkDesktopEgressMetadata(
         require(addresses == canonicalAddresses) { "Tunnel addresses must be canonical CIDR literals" }
         require(canonicalAddresses.distinct().size == canonicalAddresses.size)
         require(controlPlaneEndpoints.isNotEmpty())
-        require(parentHelperLeaseId == null || runCatching { java.util.UUID.fromString(parentHelperLeaseId).toString() == parentHelperLeaseId }.getOrDefault(false))
+        require(
+            parentHelperLeaseId == null ||
+                runCatching {
+                    java.util.UUID.fromString(parentHelperLeaseId).toString() == parentHelperLeaseId
+                }.getOrDefault(false)
+        )
         require(controlPlaneEndpoints.map { it.hostname }.containsAll(REQUIRED_CONTROL_PLANE_HOSTS))
         require(controlPlaneEndpoints.distinctBy { it.hostname to it.address }.size == controlPlaneEndpoints.size)
         bypassRoutes = controlPlaneEndpoints.map(UrnetworkControlPlaneEndpoint::bypassRoute).distinct().sorted()

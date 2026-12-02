@@ -53,10 +53,12 @@ class DnsOverHttpsUpstreamResolverTest {
                 val address = if (type == A_TYPE) {
                     byteArrayOf(198.toByte(), 51, 100, 8)
                 } else {
-                    InetAddress.getByAddress(byteArrayOf(
-                        0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                        0, 0, 0, 0, 0, 0, 0, 8,
-                    )).address
+                    InetAddress.getByAddress(
+                        byteArrayOf(
+                            0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 8,
+                        ),
+                    ).address
                 }
                 validResponse(query, type, address)
             }
@@ -103,10 +105,12 @@ class DnsOverHttpsUpstreamResolverTest {
                 val address = if (type == A_TYPE) {
                     byteArrayOf(192.toByte(), 0, 2, 20)
                 } else {
-                    InetAddress.getByAddress(byteArrayOf(
-                        0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                        0, 0, 0, 0, 0, 0, 0, 20,
-                    )).address
+                    InetAddress.getByAddress(
+                        byteArrayOf(
+                            0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 20,
+                        ),
+                    ).address
                 }
                 cnameResponse(query, type, address)
             }

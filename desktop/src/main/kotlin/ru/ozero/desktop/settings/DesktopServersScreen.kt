@@ -27,19 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.verticalScroll
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
-import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopServerCatalog
-
-internal data class DesktopGfVpnServerOption(
-    val id: String,
-    val catalogGroup: String,
-) {
-    val label: String get() = "$catalogGroup • $id"
-}
-
-internal fun desktopGfVpnServerOptions(): List<DesktopGfVpnServerOption> =
-    GfVpnDesktopServerCatalog.countries.flatMap { (catalogGroup, serverIds) ->
-        serverIds.map { id -> DesktopGfVpnServerOption(id = id, catalogGroup = catalogGroup) }
-    }
 
 @Composable
 internal fun DesktopServersScreen(
@@ -118,7 +105,8 @@ internal fun DesktopServersScreen(
                 )
                 Text(
                     text = when {
-                        !runtimeAvailable -> "Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно."
+                        !runtimeAvailable ->
+                            "Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно."
                         selected == null -> "Выберите сервер из desktop-каталога."
                         selectionSaved -> "Выбор сохранён в настройках desktop."
                         else -> "Нажмите «Сохранить выбор», чтобы записать этот ID в настройки desktop."
@@ -172,7 +160,8 @@ private fun DesktopServersInfoCard() {
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "${GfVpnDesktopRuntimeSupport.USER_NOTICE} Парный маршрут Entry/Exit на desktop не поддерживается.",
+                text =
+                "${GfVpnDesktopRuntimeSupport.USER_NOTICE} Парный маршрут Entry/Exit на desktop не поддерживается.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )

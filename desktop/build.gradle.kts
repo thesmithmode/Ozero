@@ -3,11 +3,46 @@ import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
+buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:1.23.8")
+        classpath("org.jlleitschuh.gradle:ktlint-gradle:12.1.1")
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     jacoco
+}
+
+apply(plugin = "io.gitlab.arturbosch.detekt")
+apply(plugin = "org.jlleitschuh.gradle.ktlint")
+
+extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
+    config.setFrom(rootProject.files("../detekt.yml"))
+    buildUponDefaultConfig = true
+    allRules = false
+    autoCorrect = false
+    parallel = true
+}
+
+extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+    version.set("1.3.1")
+    outputToConsole.set(true)
+    ignoreFailures.set(false)
+    reporters {
+        reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.PLAIN)
+        reporter(org.jlleitschuh.gradle.ktlint.reporter.ReporterType.CHECKSTYLE)
+    }
+    filter {
+        exclude("**/generated/**", "**/build/**", "**/Placeholder.kt")
+    }
 }
 
 jacoco {
@@ -43,6 +78,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
 dependencies {
     implementation(project(":shared-routing-ui"))
     implementation(compose.desktop.currentOs)
+    implementation(libs.coroutines.swing)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 

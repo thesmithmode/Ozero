@@ -29,7 +29,11 @@ internal class UrnetworkDesktopHostAdapter(
     private val appVersion: String,
     private val routeConfigurator: RouteConfigurator = if (
         System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
-    ) LinuxRouteConfigurator() else PlatformRouteConfigurator(),
+    ) {
+        LinuxRouteConfigurator()
+    } else {
+        PlatformRouteConfigurator()
+    },
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
     private val endpointResolver: (String) -> List<String> = secureEndpointResolver(),
@@ -161,7 +165,10 @@ internal class UrnetworkDesktopHostAdapter(
             return (os.startsWith("linux") || os.startsWith("windows")) && arch in setOf("amd64", "x86_64", "x64")
         }
 
-        fun createRoutePlan(interfaceName: String, linux: Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", true)): RoutePlan {
+        fun createRoutePlan(
+            interfaceName: String,
+            linux: Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", true),
+        ): RoutePlan {
             val resolver = UpstreamBypassResolver()
             val bypassRoutes = resolver.resolve(REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS)
             return RoutePlan(
@@ -329,7 +336,7 @@ internal class WindowsUrnetworkInterfaceConfigurator(
 
     override fun configure(options: TunnelOptions) {
         val commonEnvironment = mapOf("OZERO_TUN_ALIAS" to options.name)
-        for ((index, address) in options.addresses.withIndex()) {
+        for (address in options.addresses) {
             val (ip, prefix) = address.split('/', limit = 2)
             val family = if (ip.contains(':')) "IPv6" else "IPv4"
             val env = commonEnvironment + mapOf(
@@ -337,9 +344,15 @@ internal class WindowsUrnetworkInterfaceConfigurator(
                 "OZERO_TUN_PREFIX" to prefix,
             )
             val result = runCommand(
-                "\u0024ErrorActionPreference='Stop'; \u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
-                    "\u0024index=\u0024adapter.ifIndex; \u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
-                    "if (\u0024existing) { 'EXISTING' } else { New-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS -PrefixLength \u0024env:OZERO_TUN_PREFIX -AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop | Out-Null; 'ADDED' }",
+                "\u0024ErrorActionPreference='Stop'; " +
+                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
+                    "\u0024index=\u0024adapter.ifIndex; " +
+                    "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024index " +
+                    "-IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "if (\u0024existing) { 'EXISTING' } else { " +
+                    "New-NetIPAddress -InterfaceIndex \u0024index -IPAddress \u0024env:OZERO_TUN_ADDRESS " +
+                    "-PrefixLength \u0024env:OZERO_TUN_PREFIX -AddressFamily $family " +
+                    "-PolicyStore ActiveStore -ErrorAction Stop | Out-Null; 'ADDED' }",
                 env,
             )
             if (result.lineSequence().any { it.trim() == "ADDED" }) ownedAddresses += ip
@@ -356,7 +369,8 @@ internal class WindowsUrnetworkInterfaceConfigurator(
         listOf("IPv4", "IPv6").forEach { family ->
             runCommand(
                 "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -ErrorAction Stop; " +
-                    "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
+                    "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null",
                 commonEnvironment + ("OZERO_TUN_MTU" to options.mtu.toString()),
             )
         }
@@ -367,12 +381,17 @@ internal class WindowsUrnetworkInterfaceConfigurator(
         for (ip in ownedAddresses.toList()) {
             runCommand(
                 "\u0024ErrorActionPreference='Stop'; " +
-                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden -ErrorAction SilentlyContinue; " +
+                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
+                    "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
-                    "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
+                    "\u0024existing=Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
+                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue; " +
                     "if (\u0024existing) { " +
-                    "Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
-                    "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress \u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
+                    "Remove-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
+                    "\u0024env:OZERO_TUN_ADDRESS " +
+                    "-Confirm:\u0024false -ErrorAction Stop | Out-Null; " +
+                    "if (Get-NetIPAddress -InterfaceIndex \u0024adapter.ifIndex -IPAddress " +
+                    "\u0024env:OZERO_TUN_ADDRESS -ErrorAction SilentlyContinue) { throw 'Owned tunnel address remains configured' } } }; 'OK'",
                 environment + ("OZERO_TUN_ADDRESS" to ip),
             )
             ownedAddresses.remove(ip)
@@ -380,10 +399,13 @@ internal class WindowsUrnetworkInterfaceConfigurator(
         originalMtu.toMap().forEach { (family, mtu) ->
             runCommand(
                 "\u0024ErrorActionPreference='Stop'; " +
-                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden -ErrorAction SilentlyContinue; " +
+                    "\u0024adapter=Get-NetAdapter -Name \u0024env:OZERO_TUN_ALIAS -IncludeHidden " +
+                    "-ErrorAction SilentlyContinue; " +
                     "if (\u0024adapter) { " +
-                    "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
-                    "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family -ErrorAction Stop).NlMtuBytes; " +
+                    "Set-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-NlMtuBytes \u0024env:OZERO_TUN_MTU -ErrorAction Stop | Out-Null; " +
+                    "\u0024actual=(Get-NetIPInterface -InterfaceIndex \u0024adapter.ifIndex -AddressFamily $family " +
+                    "-ErrorAction Stop).NlMtuBytes; " +
                     "if ([int]\u0024actual -ne [int]\u0024env:OZERO_TUN_MTU) { throw 'Original tunnel MTU was not restored' } }; 'OK'",
                 environment + ("OZERO_TUN_MTU" to mtu.toString()),
             )
@@ -402,14 +424,25 @@ internal class WindowsUrnetworkInterfaceConfigurator(
                 .toByteArray(Charsets.UTF_16LE),
         )
         val process = ProcessBuilder(
-            executable.toString(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
+            executable.toString(),
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded,
         ).redirectErrorStream(true).apply {
             environment().apply {
                 clear()
                 put("SystemRoot", root)
                 put("WINDIR", root)
                 put("PSHOME", executable.parent.toString())
-                put("OZERO_TRUSTED_PS_MODULE_PATH", "${Path.of(root, "System32", "WindowsPowerShell", "v1.0", "Modules")};${Path.of(root, "System32", "WindowsPowerShell", "v1.0", "Modules", "NetTCPIP")}")
+                put(
+                    "OZERO_TRUSTED_PS_MODULE_PATH",
+                    "${Path.of(root, "System32", "WindowsPowerShell", "v1.0", "Modules")};" +
+                        Path.of(root, "System32", "WindowsPowerShell", "v1.0", "Modules", "NetTCPIP"),
+                )
                 putAll(environment)
             }
         }.start()
@@ -422,7 +455,10 @@ internal class WindowsUrnetworkInterfaceConfigurator(
         }
         val output = outputFuture.get(2, java.util.concurrent.TimeUnit.SECONDS)
         if (process.exitValue() != 0) {
-            throw IOException("Windows tunnel interface configuration failed${if (output.isBlank()) "" else ": ${output.trim()}"}")
+            throw IOException(
+                "Windows tunnel interface configuration failed" +
+                    if (output.isBlank()) "" else ": ${output.trim()}",
+            )
         }
         return output
     }
@@ -449,7 +485,6 @@ internal class ManagedUrnetworkTunnel(
         }
     }
 }
-
 
 internal class UrnetworkStartupCleanupException(
     cause: Throwable,

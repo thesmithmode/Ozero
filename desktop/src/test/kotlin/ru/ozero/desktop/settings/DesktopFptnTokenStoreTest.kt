@@ -80,12 +80,15 @@ class DesktopFptnTokenStoreTest {
         val json = JSONObject()
             .put("username", username)
             .put("password", password)
-            .put("servers", org.json.JSONArray().put(
-                JSONObject()
-                    .put("name", "Test server")
-                    .put("host", "198.51.100.7")
-                    .put("port", 443),
-            ))
+            .put(
+                "servers",
+                org.json.JSONArray().put(
+                    JSONObject()
+                        .put("name", "Test server")
+                        .put("host", "198.51.100.7")
+                        .put("port", 443),
+                )
+            )
             .toString()
         return "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
     }

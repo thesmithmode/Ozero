@@ -94,8 +94,11 @@ object DesktopWarpSupport {
                 "WARP desktop runtime is not packaged for this operating system/architecture",
             )
         }
-        val state = if (missing.isEmpty()) DesktopWarpRuntimeState.CONNECT_READY
-        else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        val state = if (missing.isEmpty()) {
+            DesktopWarpRuntimeState.CONNECT_READY
+        } else {
+            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        }
         return DesktopWarpRuntimeSupport(
             state = state,
             platform = platform,
@@ -108,10 +111,14 @@ object DesktopWarpSupport {
         if (!hasResource("/native/warp/linux-x86_64/amneziawg-go") ||
             !hasResource("/native/warp/linux-x86_64/awg") ||
             !hasResource("/native/warp/linux-x86_64/source-manifest.json")
-        ) add("Pinned AmneziaWG Linux x64 runtime resources are missing")
+        ) {
+            add("Pinned AmneziaWG Linux x64 runtime resources are missing")
+        }
         if (!Files.isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
             !Files.isExecutable(Path.of("/usr/bin/pkexec"))
-        ) add("Install the Ozero Debian package with the privileged network helper")
+        ) {
+            add("Install the Ozero Debian package with the privileged network helper")
+        }
         if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
             add("systemd-resolved with /usr/bin/resolvectl is required for WARP DNS")
         }
@@ -122,7 +129,9 @@ object DesktopWarpSupport {
         if (!hasResource("/native/warp/windows-x86_64/amneziawg.exe") ||
             !hasResource("/native/warp/windows-x86_64/wintun.dll") ||
             !hasResource("/native/warp/windows-x86_64/source-manifest.json")
-        ) add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
+        ) {
+            add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
+        }
         if (!isWindowsAdministrator()) add("The privileged Windows VPN service is not installed")
     }
 

@@ -26,7 +26,10 @@ class SingboxPolicyTunRunnerTest {
             SingboxPolicyTunConfig.parse(validConfig(24001), target)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunConfig.parse(validConfig(24000).replace("\"auto_route\":false", "\"auto_route\":true"), target)
+            SingboxPolicyTunConfig.parse(
+                validConfig(24000).replace("\"auto_route\":false", "\"auto_route\":true"),
+                target,
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
             SingboxPolicyTunConfig.parse(validConfig(24000).replace("ozero-sbox", "ozero-other"), target)
@@ -63,14 +66,16 @@ class SingboxPolicyTunRunnerTest {
         )
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.ENGINE,
-            rules = listOf(DesktopRoutingRule(
-                id = "masque-rule",
-                priority = 10,
-                enabled = true,
-                domains = listOf("example.org"),
-                action = DesktopRoutingAction.ENGINE,
-                engineId = "MASQUE",
-            )),
+            rules = listOf(
+                DesktopRoutingRule(
+                    id = "masque-rule",
+                    priority = 10,
+                    enabled = true,
+                    domains = listOf("example.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "MASQUE",
+                )
+            ),
         )
         val json = SingboxPolicyTunConfig.build(policy, active, listOf(active, second))
         val config = SingboxPolicyTunConfig.parse(json, active, listOf(active, second))
@@ -121,21 +126,29 @@ class SingboxPolicyTunRunnerTest {
 
             val telegramPolicy = DesktopRoutingPolicy(
                 defaultAction = DesktopRoutingAction.BLOCK,
-                rules = listOf(DesktopRoutingRule(
-                    id = "telegram-wss",
-                    priority = 10,
-                    enabled = true,
-                    domains = listOf("telegram.org"),
-                    action = DesktopRoutingAction.ENGINE,
-                    engineId = "tgwss",
-                )),
+                rules = listOf(
+                    DesktopRoutingRule(
+                        id = "telegram-wss",
+                        priority = 10,
+                        enabled = true,
+                        domains = listOf("telegram.org"),
+                        action = DesktopRoutingAction.ENGINE,
+                        engineId = "tgwss",
+                    )
+                ),
             )
             val routedJson = SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
             val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
 
             assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
         } finally {
-            if (previousOsName == null) System.clearProperty("os.name") else System.setProperty("os.name", previousOsName)
+            if (previousOsName ==
+                null
+            ) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", previousOsName)
+            }
         }
     }
 
@@ -173,14 +186,16 @@ class SingboxPolicyTunRunnerTest {
         )
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.BLOCK,
-            rules = listOf(DesktopRoutingRule(
-                id = "domain-through-bridge",
-                priority = 10,
-                enabled = true,
-                domains = listOf("example.org"),
-                action = DesktopRoutingAction.ENGINE,
-                engineId = "FPTN",
-            )),
+            rules = listOf(
+                DesktopRoutingRule(
+                    id = "domain-through-bridge",
+                    priority = 10,
+                    enabled = true,
+                    domains = listOf("example.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "FPTN",
+                )
+            ),
         )
 
         val config = org.json.JSONObject(SingboxPolicyTunConfig.build(policy, target))
@@ -209,7 +224,16 @@ class SingboxPolicyTunRunnerTest {
 
         assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
         assertEquals(
-            listOf("device.start", "process.start", "routes.start", "process.stop", "routes.stop", "device.stop", "target.stop", "engine.close"),
+            listOf(
+                "device.start",
+                "process.start",
+                "routes.start",
+                "process.stop",
+                "routes.stop",
+                "device.stop",
+                "target.stop",
+                "engine.close",
+            ),
             events,
         )
     }
@@ -263,7 +287,13 @@ class SingboxPolicyTunRunnerTest {
         val process = FakeProcess(events)
         val runner = SingboxPolicyTunRunner(
             process = process,
-            deviceFactory = PolicyTunDeviceLeaseFactory { events += "device.start"; AutoCloseable { events += "device.stop" } },
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.start"
+                AutoCloseable {
+                    events +=
+                        "device.stop"
+                }
+            },
             routeFactory = PolicyTunRouteLeaseFactory { error("route lease must not start") },
             privateDataDirectory = Path.of("/private"),
             interfaceProbe = PolicyTunInterfaceProbe { false },
@@ -274,7 +304,10 @@ class SingboxPolicyTunRunnerTest {
         val state = runner.start(validConfig(24000), target)
 
         assertTrue(state is SingboxPolicyTunRunner.State.Failed)
-        assertEquals(listOf("device.start", "process.start", "process.stop", "device.stop", "target.stop", "engine.close"), events)
+        assertEquals(
+            listOf("device.start", "process.start", "process.stop", "device.stop", "target.stop", "engine.close"),
+            events,
+        )
     }
 
     @Test
@@ -284,7 +317,13 @@ class SingboxPolicyTunRunnerTest {
         var failClose = true
         val runner = SingboxPolicyTunRunner(
             process = process,
-            deviceFactory = PolicyTunDeviceLeaseFactory { events += "device.start"; AutoCloseable { events += "device.stop" } },
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.start"
+                AutoCloseable {
+                    events +=
+                        "device.stop"
+                }
+            },
             routeFactory = PolicyTunRouteLeaseFactory {
                 events += "routes.start"
                 AutoCloseable {
@@ -340,23 +379,32 @@ class SingboxPolicyTunRunnerTest {
 
     private fun runner(process: FakeProcess, events: MutableList<String>) = SingboxPolicyTunRunner(
         process = process,
-        deviceFactory = PolicyTunDeviceLeaseFactory { events += "device.start"; AutoCloseable { events += "device.stop" } },
-        routeFactory = PolicyTunRouteLeaseFactory { events += "routes.start"; AutoCloseable { events += "routes.stop" } },
+        deviceFactory = PolicyTunDeviceLeaseFactory {
+            events += "device.start"
+            AutoCloseable { events += "device.stop" }
+        },
+        routeFactory = PolicyTunRouteLeaseFactory {
+            events += "routes.start"
+            AutoCloseable { events += "routes.stop" }
+        },
         privateDataDirectory = Path.of("/private"),
         interfaceProbe = PolicyTunInterfaceProbe { true },
     )
 
-    private fun target(events: MutableList<String> = mutableListOf()): PolicyTunTargetProxy = PolicyTunTargetProxy.start(
-        engine = object : DesktopProxyEngine, AutoCloseable {
-            override val id: String = "OPERA"
-            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24000) {
-                events += "target.stop"
-            }
-            override fun close() { events += "engine.close" }
-        },
-        configJson = "{}",
-        upstreamHosts = listOf("proxy.example"),
-    )
+    private fun target(events: MutableList<String> = mutableListOf()): PolicyTunTargetProxy =
+        PolicyTunTargetProxy.start(
+            engine = object : DesktopProxyEngine, AutoCloseable {
+                override val id: String = "OPERA"
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24000) {
+                    events += "target.stop"
+                }
+                override fun close() {
+                    events += "engine.close"
+                }
+            },
+            configJson = "{}",
+            upstreamHosts = listOf("proxy.example"),
+        )
 
     private fun targetWithCloseAction(
         events: MutableList<String>,
@@ -370,7 +418,9 @@ class SingboxPolicyTunRunnerTest {
                 events += "$engineId.session.close"
                 closeAction()
             })
-            override fun close() { events += "$engineId.engine.close" }
+            override fun close() {
+                events += "$engineId.engine.close"
+            }
         },
         configJson = "{}",
         upstreamHosts = listOf("$engineId.example"),

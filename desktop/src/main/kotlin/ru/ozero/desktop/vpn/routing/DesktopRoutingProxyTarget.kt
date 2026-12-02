@@ -113,9 +113,13 @@ class DesktopRoutingProxyTarget private constructor(
                 throw IllegalArgumentException("Desktop routing upstream hostname is invalid")
             }
             val labels = ascii.split('.')
-            require(ascii.length <= MAX_UPSTREAM_HOST_LENGTH && labels.size >= 2 && labels.all { label ->
-                label.length in 1..63 && label.first() != '-' && label.last() != '-'
-            }) { "Desktop routing upstream hostname is invalid" }
+            require(
+                ascii.length <= MAX_UPSTREAM_HOST_LENGTH &&
+                    labels.size >= 2 &&
+                    labels.all { label ->
+                        label.length in 1..63 && label.first() != '-' && label.last() != '-'
+                    }
+            ) { "Desktop routing upstream hostname is invalid" }
             require(ascii != "localhost" && !ascii.endsWith(".localhost") && !ascii.endsWith(".local")) {
                 "Desktop routing upstream hostname must be external"
             }
@@ -125,13 +129,18 @@ class DesktopRoutingProxyTarget private constructor(
         private fun isLocalAddress(value: String, family: Int): Boolean = when (family) {
             4 -> {
                 val octets = value.split('.').map(String::toInt)
-                octets.first() == 0 || octets.first() == 127 ||
-                    (octets[0] == 169 && octets[1] == 254) || octets.first() >= 224
+                octets.first() == 0 ||
+                    octets.first() == 127 ||
+                    (octets[0] == 169 && octets[1] == 254) ||
+                    octets.first() >= 224
             }
             6 -> {
                 val address = InetAddress.getByName(value) as? Inet6Address
-                address == null || address.isAnyLocalAddress || address.isLoopbackAddress ||
-                    address.isLinkLocalAddress || address.isMulticastAddress
+                address == null ||
+                    address.isAnyLocalAddress ||
+                    address.isLoopbackAddress ||
+                    address.isLinkLocalAddress ||
+                    address.isMulticastAddress
             }
             else -> true
         }
@@ -144,9 +153,13 @@ class DesktopRoutingProxyTarget private constructor(
             if (value == "::1") return value
 
             val octets = value.split('.')
-            require(octets.size == 4 && octets.all { octet ->
-                octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
-            } && octets.first() == "127") {
+            require(
+                octets.size == 4 &&
+                    octets.all { octet ->
+                        octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
+                    } &&
+                    octets.first() == "127"
+            ) {
                 "Desktop routing SOCKS host must be in the IPv4 or IPv6 loopback range"
             }
             return octets.joinToString(".")

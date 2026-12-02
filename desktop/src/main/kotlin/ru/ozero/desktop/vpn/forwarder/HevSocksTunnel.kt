@@ -146,7 +146,9 @@ class HevSocksTunnel private constructor(
                 val started = provider.start(request)
                 process = started
                 if (started.awaitExit(config.startupGraceMillis)) {
-                    throw IOException("Privileged HEV provider exited during startup with code " + started.exitCodeOrNull())
+                    throw IOException(
+                        "Privileged HEV provider exited during startup with code " + started.exitCodeOrNull()
+                    )
                 }
                 if (!started.isAlive()) throw IOException("Privileged HEV provider did not keep HEV running")
                 return HevSocksTunnel(config, endpoint, socketMark, started, proxySession)
@@ -161,9 +163,10 @@ class HevSocksTunnel private constructor(
             val host = when {
                 session.host.equals("localhost", ignoreCase = true) -> "127.0.0.1"
                 isIpv4Literal(session.host) && session.host.substringBefore('.') == "127" -> session.host
-                isIpv6Literal(session.host) && runCatching {
-                    (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
-                }.getOrDefault(false) -> "::1"
+                isIpv6Literal(session.host) &&
+                    runCatching {
+                        (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
+                    }.getOrDefault(false) -> "::1"
                 else -> throw IllegalArgumentException("HEV requires a local SOCKS endpoint on 127.0.0.0/8 or ::1")
             }
             return SocksEndpoint(host, session.port)
@@ -173,9 +176,10 @@ class HevSocksTunnel private constructor(
 
 private fun isIpv4Literal(value: String): Boolean {
     val octets = value.split('.')
-    return octets.size == 4 && octets.all { octet ->
-        octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
-    }
+    return octets.size == 4 &&
+        octets.all { octet ->
+            octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
+        }
 }
 
 private fun isIpv6Literal(value: String): Boolean {

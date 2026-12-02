@@ -88,11 +88,14 @@ class WindowsRouteConfigurator internal constructor(
 
     fun verifyWarpTelegramRoute(interfaceName: String, endpointAddress: String) {
         val endpoint = RouteInputs.ip(endpointAddress)
-        require(endpoint.family == 4 &&
-            ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
+        require(
+            endpoint.family == 4 &&
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
         ) { "WARP Telegram route verification requires an allowlisted IPv4 endpoint" }
         val selected = PowerShellRunner().findRoute(interfaceName, endpoint.literal)
-        require(selected.tunnelIfIndex == selected.interfaceIndex && selected.selectedPrefix == "${endpoint.literal}/32") {
+        require(
+            selected.tunnelIfIndex == selected.interfaceIndex && selected.selectedPrefix == "${endpoint.literal}/32",
+        ) {
             "The exact Telegram endpoint route no longer selects the WARP interface"
         }
     }
@@ -122,9 +125,11 @@ class WindowsRouteConfigurator internal constructor(
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
         val bypassRoutes = plan.bypassRoutes.map(RouteInputs::network)
         plan.addresses.forEach(RouteInputs::addressPrefix)
-        require(bypassRoutes.all {
-            it.prefix.substringAfterLast('/').toInt() == it.address.prefixBits
-        }) {
+        require(
+            bypassRoutes.all {
+                it.prefix.substringAfterLast('/').toInt() == it.address.prefixBits
+            }
+        ) {
             "Windows bypass routes must be numeric endpoint host routes (/32 or /128)"
         }
 
@@ -150,7 +155,8 @@ class WindowsRouteConfigurator internal constructor(
             val networkInterface = NetworkInterface.getNetworkInterfaces().toList()
                 .singleOrNull { it.name == route.interfaceName || it.displayName == route.interfaceName }
                 ?: throw RouteConfigurationException("The selected WARP Telegram route interface is unavailable")
-            if (!networkInterface.isUp || networkInterface.index <= 0 ||
+            if (!networkInterface.isUp ||
+                networkInterface.index <= 0 ||
                 networkInterface.name == plan.interfaceName ||
                 networkInterface.inetAddresses.asSequence().none { it is java.net.Inet4Address }
             ) {
@@ -168,11 +174,13 @@ class WindowsRouteConfigurator internal constructor(
                 val upstream = runner.findRoute(plan.interfaceName, network.address.literal)
                 if (upstream.tunnelIfIndex == upstream.interfaceIndex || !upstream.hardwareInterface) {
                     throw RouteConfigurationException(
-                        "Bypass endpoint " + network.address.literal + " does not resolve through a physical upstream interface",
+                        "Bypass endpoint " + network.address.literal +
+                            " does not resolve through a physical upstream interface",
                     )
                 }
                 val existing = runner.existingRoutes(network.prefix)
-                if (existing.isNotEmpty() && existing.any {
+                if (existing.isNotEmpty() &&
+                    existing.any {
                         it.interfaceIndex != upstream.interfaceIndex || it.nextHop != upstream.nextHop
                     }
                 ) {
@@ -227,7 +235,8 @@ class WindowsRouteConfigurator internal constructor(
                     }
                     continue
                 }
-                plannedWarpRoutes += RouteEntry(target.destinationPrefix, target.interfaceIndex, IPV4_ON_LINK, uniqueMetric())
+                plannedWarpRoutes +=
+                    RouteEntry(target.destinationPrefix, target.interfaceIndex, IPV4_ON_LINK, uniqueMetric())
             }
 
             if (needsEgressGuard) {
@@ -249,11 +258,16 @@ class WindowsRouteConfigurator internal constructor(
                         )
                     },
                     protectedNetworks = if (plan.bypassLan && !fullTunnel) {
-                        plan.tunnelRoutes + if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
-                            // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
-                            listOf("2000::/3")
-                        } else emptyList()
-                    } else emptyList(),
+                        plan.tunnelRoutes +
+                            if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
+                                // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
+                                listOf("2000::/3")
+                            } else {
+                                emptyList()
+                            }
+                    } else {
+                        emptyList()
+                    },
                     permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
                     warpTelegramEndpoints = warpTelegramInterfaces.map { target ->
                         WindowsEgressGuard.WarpTelegramEndpoint(
@@ -284,7 +298,9 @@ class WindowsRouteConfigurator internal constructor(
 
             warpTelegramInterfaces.forEach { target ->
                 val selected = runner.findRoute(plan.interfaceName, target.destinationPrefix.substringBeforeLast('/'))
-                if (selected.interfaceIndex != target.interfaceIndex || selected.tunnelIfIndex == target.interfaceIndex) {
+                if (selected.interfaceIndex != target.interfaceIndex ||
+                    selected.tunnelIfIndex == target.interfaceIndex
+                ) {
                     throw RouteConfigurationException(
                         "Could not prove Telegram endpoint ${target.destinationPrefix} uses the WARP interface",
                     )
@@ -332,7 +348,10 @@ class WindowsRouteConfigurator internal constructor(
                 )
             }
             if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
-            throw RouteConfigurationException("Windows route activation failed and added routes were rolled back", failure)
+            throw RouteConfigurationException(
+                "Windows route activation failed and added routes were rolled back",
+                failure,
+            )
         }
     }
 
@@ -342,7 +361,11 @@ class WindowsRouteConfigurator internal constructor(
         runner.addRoute(entry)
     }
 
-    private fun rollback(entries: List<RouteEntry>, runner: WindowsRouteBackend, original: Throwable): List<RouteEntry> {
+    private fun rollback(
+        entries: List<RouteEntry>,
+        runner: WindowsRouteBackend,
+        original: Throwable,
+    ): List<RouteEntry> {
         val remaining = mutableListOf<RouteEntry>()
         entries.asReversed().forEach { entry ->
             runCatching { runner.removeRoute(entry) }.onFailure { failure ->

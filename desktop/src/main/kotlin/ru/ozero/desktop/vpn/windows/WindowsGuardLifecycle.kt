@@ -31,23 +31,32 @@ internal class WindowsGuardLifecycle(
 
     fun recover(recover: () -> Unit) {
         claim("A live Windows WFP guard lease cannot be recovered")
-        var semaphore: WindowsGuardSemaphore? = null
+        try {
+            recoverClaimed(recover)
+        } finally {
+            active.set(false)
+        }
+    }
+
+    private fun recoverClaimed(recover: () -> Unit) {
+        val semaphore = acquireSemaphore()
         var originalFailure: Throwable? = null
         try {
-            semaphore = acquireSemaphore()
             recover()
         } catch (failure: Throwable) {
             originalFailure = failure
-            throw failure
-        } finally {
-            try {
-                semaphore?.close()
-            } catch (releaseFailure: Throwable) {
-                if (originalFailure != null) originalFailure.addSuppressed(releaseFailure) else throw releaseFailure
-            } finally {
-                active.set(false)
+        }
+        try {
+            semaphore.close()
+        } catch (releaseFailure: Throwable) {
+            val currentFailure = originalFailure
+            if (currentFailure == null) {
+                originalFailure = releaseFailure
+            } else {
+                currentFailure.addSuppressed(releaseFailure)
             }
         }
+        originalFailure?.let { throw it }
     }
 
     private fun claim(message: String) {

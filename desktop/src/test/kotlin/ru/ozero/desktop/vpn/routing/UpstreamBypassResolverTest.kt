@@ -18,10 +18,12 @@ class UpstreamBypassResolverTest {
             lookedUp += hostname
             arrayOf(
                 InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 19)),
-                InetAddress.getByAddress(byteArrayOf(
-                    0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, 19,
-                )),
+                InetAddress.getByAddress(
+                    byteArrayOf(
+                        0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 19,
+                    ),
+                ),
             )
         })
 
@@ -40,6 +42,20 @@ class UpstreamBypassResolverTest {
         val routes = resolver.resolve(listOf("192.0.2.19", "2001:db8::13"))
 
         assertEquals(listOf("192.0.2.19/32", "2001:db8::13/128"), routes)
+    }
+
+    @Test
+    fun `malformed optional numeric addresses are skipped without hostname lookup`() {
+        var lookupCount = 0
+        val resolver = UpstreamBypassResolver(lookup = {
+            lookupCount++
+            arrayOf(InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 20)))
+        })
+
+        val routes = resolver.resolve(listOf("192.0.2.19"), listOf("192.0.2.999"))
+
+        assertEquals(listOf("192.0.2.19/32"), routes)
+        assertEquals(0, lookupCount)
     }
 
     @Test

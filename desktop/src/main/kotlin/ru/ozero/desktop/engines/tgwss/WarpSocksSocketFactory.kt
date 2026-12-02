@@ -9,7 +9,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
-import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.channels.SocketChannel
 import javax.net.SocketFactory
@@ -61,6 +60,7 @@ internal class WarpSocksSocketFactory(
         private val password: String,
     ) : Socket() {
         @Volatile private var delegate: Socket? = null
+
         @Volatile private var closed = false
         private var soTimeout = 0
         private var tcpNoDelay = false
@@ -106,7 +106,9 @@ internal class WarpSocksSocketFactory(
             }
             val user = username.toByteArray(Charsets.US_ASCII)
             val pass = password.toByteArray(Charsets.US_ASCII)
-            output.write(byteArrayOf(AUTH_VERSION.toByte(), user.size.toByte()) + user + byteArrayOf(pass.size.toByte()) + pass)
+            output.write(
+                byteArrayOf(AUTH_VERSION.toByte(), user.size.toByte()) + user + byteArrayOf(pass.size.toByte()) + pass
+            )
             output.flush()
             if (input.readUnsignedByte() != AUTH_VERSION || input.readUnsignedByte() != AUTH_SUCCESS) {
                 throw IOException("WARP SOCKS rejected per-session credentials")
@@ -131,7 +133,11 @@ internal class WarpSocksSocketFactory(
                     throw UnknownHostException("Invalid WARP SOCKS destination name")
                 }
                 val bytes = ascii.toByteArray(Charsets.US_ASCII)
-                if (bytes.isEmpty() || bytes.size > MAX_DOMAIN_BYTES) throw UnknownHostException("WARP SOCKS name is too long")
+                if (bytes.isEmpty() ||
+                    bytes.size > MAX_DOMAIN_BYTES
+                ) {
+                    throw UnknownHostException("WARP SOCKS name is too long")
+                }
                 type = DOMAIN
                 hostBytes = byteArrayOf(bytes.size.toByte()) + bytes
             }

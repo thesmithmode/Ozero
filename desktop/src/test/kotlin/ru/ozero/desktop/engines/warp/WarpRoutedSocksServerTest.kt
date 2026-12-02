@@ -94,8 +94,10 @@ class WarpRoutedSocksServerTest {
                 val username = endpoint.username.toByteArray(Charsets.US_ASCII)
                 val password = endpoint.password.toByteArray(Charsets.US_ASCII)
                 try {
-                    output.write(byteArrayOf(1, username.size.toByte()) + username +
-                        byteArrayOf(password.size.toByte()) + password)
+                    output.write(
+                        byteArrayOf(1, username.size.toByte()) + username +
+                            byteArrayOf(password.size.toByte()) + password
+                    )
                     output.flush()
                 } finally {
                     username.fill(0)
@@ -113,7 +115,10 @@ class WarpRoutedSocksServerTest {
                 upstream.accept().use { socket ->
                     socket.getInputStream().copyTo(socket.getOutputStream())
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val routeActive = AtomicBoolean(true)
             val server = WarpRoutedSocksServer(
                 routeActive::get,
@@ -151,7 +156,10 @@ class WarpRoutedSocksServerTest {
                 upstream.accept().use { socket ->
                     socket.getInputStream().copyTo(socket.getOutputStream())
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val server = WarpRoutedSocksServer(
                 { true },
                 hostnameResolver = { hostname ->
@@ -257,7 +265,10 @@ class WarpRoutedSocksServerTest {
                 val incoming = DatagramPacket(ByteArray(64), 64)
                 upstream.receive(incoming)
                 upstream.send(DatagramPacket(incoming.data, incoming.length, incoming.socketAddress))
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { control ->
@@ -361,7 +372,10 @@ class WarpRoutedSocksServerTest {
                 val request = DatagramPacket(ByteArray(64), 64)
                 upstream.receive(request)
                 upstream.send(DatagramPacket(request.data, request.length, request.socketAddress))
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
             val endpoint = server.start()
             try {
@@ -372,10 +386,12 @@ class WarpRoutedSocksServerTest {
                         val output = control.getOutputStream()
                         handshake(input, output, endpoint)
                         val localPort = udpClient.localPort
-                        output.write(byteArrayOf(
-                            5, 3, 0, 1, 127, 0, 0, 1,
-                            (localPort shr 8).toByte(), localPort.toByte(),
-                        ))
+                        output.write(
+                            byteArrayOf(
+                                5, 3, 0, 1, 127, 0, 0, 1,
+                                (localPort shr 8).toByte(), localPort.toByte(),
+                            )
+                        )
                         output.flush()
                         input.readFully(ByteArray(4))
                         input.readFully(ByteArray(4))
@@ -462,8 +478,10 @@ class WarpRoutedSocksServerTest {
                 assertEquals(2, input.readUnsignedByte())
                 val wrongUser = "wrong-user".toByteArray(Charsets.US_ASCII)
                 val wrongPass = "wrong-password".toByteArray(Charsets.US_ASCII)
-                output.write(byteArrayOf(1, wrongUser.size.toByte()) + wrongUser +
-                    byteArrayOf(wrongPass.size.toByte()) + wrongPass)
+                output.write(
+                    byteArrayOf(1, wrongUser.size.toByte()) + wrongUser +
+                        byteArrayOf(wrongPass.size.toByte()) + wrongPass
+                )
                 output.flush()
                 assertEquals(1, input.readUnsignedByte())
                 assertEquals(1, input.readUnsignedByte())
@@ -541,7 +559,10 @@ class WarpRoutedSocksServerTest {
                 upstream.accept().use { socket ->
                     socket.getInputStream().copyTo(socket.getOutputStream())
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
             val endpoint = server.start()
             try {

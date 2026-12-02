@@ -65,14 +65,17 @@ data class DesktopUserPreferences(
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
         }
-        require(singboxChainProfileIds.size <= MAX_SINGBOX_CHAIN_PROFILES &&
-            singboxChainProfileIds.all(::isIdentifier) && singboxChainProfileIds.distinct().size == singboxChainProfileIds.size
+        require(
+            singboxChainProfileIds.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                singboxChainProfileIds.all(::isIdentifier) &&
+                singboxChainProfileIds.distinct().size == singboxChainProfileIds.size
         ) { "singboxChainProfileIds must be a bounded unique list of profile IDs" }
         require(engineAutoPriority.isNotEmpty() && engineAutoPriority.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size) {
             "engineAutoPriority must contain a bounded non-empty engine order"
         }
-        require(engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
-            engineAutoPriority.distinct().size == engineAutoPriority.size
+        require(
+            engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+                engineAutoPriority.distinct().size == engineAutoPriority.size
         ) {
             "engineAutoPriority must contain unique desktop engine identifiers"
         }
@@ -80,9 +83,15 @@ data class DesktopUserPreferences(
         require(operaSelection in setOf("FIRST", "RANDOM", "FASTEST")) {
             "operaSelection must be a supported server selection"
         }
-        require(operaServerAddress == null || (operaServerAddress.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
-            OperaDesktopConfig.parse(JSONObject().put("serverAddress", operaServerAddress).toString())
-        }.isSuccess)) { "operaServerAddress must be a valid pinned server entry" }
+        require(
+            operaServerAddress == null ||
+                (
+                    operaServerAddress.length <= MAX_OPERA_ADDRESS_LENGTH &&
+                        runCatching {
+                            OperaDesktopConfig.parse(JSONObject().put("serverAddress", operaServerAddress).toString())
+                        }.isSuccess
+                    )
+        ) { "operaServerAddress must be a valid pinned server entry" }
     }
 }
 
@@ -140,13 +149,19 @@ class DesktopPreferencesStore(
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
             singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
                 ?.split(',')
-                ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+                ?.takeIf { ids ->
+                    ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                        ids.all(::isIdentifier) &&
+                        ids.distinct().size == ids.size
+                }
                 ?: emptyList(),
             engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
                 ?.split(',')
                 ?.takeIf { order ->
-                    order.isNotEmpty() && order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
-                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } && order.distinct().size == order.size
+                    order.isNotEmpty() &&
+                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+                        order.distinct().size == order.size
                 }
                 ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
@@ -154,9 +169,10 @@ class DesktopPreferencesStore(
             operaSelection = properties.getProperty(KEY_OPERA_SELECTION)
                 ?.takeIf { it in setOf("FIRST", "RANDOM", "FASTEST") } ?: "FASTEST",
             operaServerAddress = properties.getProperty(KEY_OPERA_SERVER_ADDRESS)?.takeIf { address ->
-                address.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
-                    OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
-                }.isSuccess
+                address.length <= MAX_OPERA_ADDRESS_LENGTH &&
+                    runCatching {
+                        OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
+                    }.isSuccess
             },
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
@@ -318,7 +334,11 @@ class DesktopPreferencesStore(
         }
         val chainIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
             ?.split(',')
-            ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+            ?.takeIf { ids ->
+                ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                    ids.all(::isIdentifier) &&
+                    ids.distinct().size == ids.size
+            }
             ?: if (properties.containsKey(KEY_SINGBOX_CHAIN_PROFILE_IDS)) {
                 throw IOException("Desktop preferences backup has an invalid sing-box chain")
             } else {

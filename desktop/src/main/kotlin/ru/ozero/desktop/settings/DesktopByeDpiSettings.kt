@@ -86,9 +86,13 @@ data class DesktopByeDpiSettings(
         }
 
         private fun isHostname(host: String): Boolean =
-            host.length in 1..253 && !host.startsWith('.') && !host.endsWith('.') &&
+            host.length in 1..253 &&
+                !host.startsWith('.') &&
+                !host.endsWith('.') &&
                 host.split('.').all { label ->
-                    label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+                    label.length in 1..63 &&
+                        !label.startsWith('-') &&
+                        !label.endsWith('-') &&
                         label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
                 }
     }
@@ -103,7 +107,11 @@ internal class DesktopByeDpiSettingsStore(
     fun load(): DesktopByeDpiSettings {
         validatePath()
         if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return DesktopByeDpiSettings()
-        if (Files.size(settingsFile) > DesktopByeDpiSettings.MAX_FILE_BYTES) throw IOException("ByeDPI settings exceed size limit")
+        if (Files.size(settingsFile) >
+            DesktopByeDpiSettings.MAX_FILE_BYTES
+        ) {
+            throw IOException("ByeDPI settings exceed size limit")
+        }
         return try {
             val root = JSONObject(Files.readString(settingsFile, Charsets.UTF_8))
             require(root.keys().asSequence().toSet() == setOf("version", "args", "hostsMode", "hosts"))
@@ -133,8 +141,15 @@ internal class DesktopByeDpiSettingsStore(
             setPrivate(directory, DIRECTORY_PERMISSIONS)
             validatePath()
             val temporary = if (supportsPosix()) {
-                Files.createTempFile(directory, ".ozero-bydpi-", ".tmp", PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS))
-            } else Files.createTempFile(directory, ".ozero-bydpi-", ".tmp")
+                Files.createTempFile(
+                    directory,
+                    ".ozero-bydpi-",
+                    ".tmp",
+                    PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
+                )
+            } else {
+                Files.createTempFile(directory, ".ozero-bydpi-", ".tmp")
+            }
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                     val buffer = ByteBuffer.wrap(contents)
@@ -142,7 +157,12 @@ internal class DesktopByeDpiSettingsStore(
                     channel.force(true)
                 }
                 try {
-                    Files.move(temporary, settingsFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    Files.move(
+                        temporary,
+                        settingsFile,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
                 } catch (failure: AtomicMoveNotSupportedException) {
                     throw IOException("Filesystem does not support atomic ByeDPI settings replacement", failure)
                 }
@@ -156,7 +176,9 @@ internal class DesktopByeDpiSettingsStore(
     private fun validatePath() {
         if (Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS) &&
             !Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)
-        ) throw IOException("ByeDPI settings path is not a regular file")
+        ) {
+            throw IOException("ByeDPI settings path is not a regular file")
+        }
     }
 
     private fun setPrivate(path: Path, permissions: Set<PosixFilePermission>) {
@@ -184,19 +206,26 @@ fun DesktopByeDpiSettingsEditor(
     var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
     var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
         Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
-        OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
+        OutlinedTextField(args, {
+            args = it
+        }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
         Text("Фильтр hosts")
         DesktopByeDpiHostsMode.entries.forEach { option ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = mode == option, onClick = { mode = option }, enabled = enabled)
-                Text(when (option) {
-                    DesktopByeDpiHostsMode.DISABLED -> "Выключен"
-                    DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
-                    DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
-                })
+                Text(
+                    when (option) {
+                        DesktopByeDpiHostsMode.DISABLED -> "Выключен"
+                        DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
+                        DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
+                    }
+                )
             }
         }
         OutlinedTextField(
@@ -206,7 +235,12 @@ fun DesktopByeDpiSettingsEditor(
         (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(onClick = {
             runCatching {
-                val candidate = DesktopByeDpiSettings(args.trim(), mode, hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList())
+                val candidate =
+                    DesktopByeDpiSettings(
+                        args.trim(),
+                        mode,
+                        hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
+                    )
                 candidate.runtimeConfig()
                 candidate
             }.onSuccess {

@@ -86,10 +86,14 @@ internal class DesktopWarpProfileStore(
                 val id = item.optString("id")
                 val name = item.optString("name")
                 val config = item.optString("config")
-                if (item.opt("id") !is String || item.opt("name") !is String ||
+                if (item.opt("id") !is String ||
+                    item.opt("name") !is String ||
                     item.opt("config") !is String ||
-                    !isUuid(id) || !seenIds.add(id) || !isProfileName(name) ||
-                    config.isBlank() || config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
+                    !isUuid(id) ||
+                    !seenIds.add(id) ||
+                    !isProfileName(name) ||
+                    config.isBlank() ||
+                    config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
                 ) {
                     throw IOException("Desktop WARP profile entry is invalid")
                 }
@@ -166,7 +170,12 @@ internal class DesktopWarpProfileStore(
     }
 
     private fun createPrivateTempFile(): Path = if (supportsPosixPermissions()) {
-        Files.createTempFile(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS))
+        Files.createTempFile(
+            directory,
+            TEMP_FILE_PREFIX,
+            TEMP_FILE_SUFFIX,
+            PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
+        )
     } else {
         Files.createTempFile(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
     }

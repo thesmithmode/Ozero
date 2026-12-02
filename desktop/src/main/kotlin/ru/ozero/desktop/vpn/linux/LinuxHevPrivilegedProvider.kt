@@ -161,8 +161,11 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
                     null
                 } else {
                     process.destroyForcibly()
-                    if (process.waitFor(FORCED_STOP_WAIT_SECONDS, TimeUnit.SECONDS)) null
-                    else IOException("Linux HEV helper did not stop after forced termination")
+                    if (process.waitFor(FORCED_STOP_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                        null
+                    } else {
+                        IOException("Linux HEV helper did not stop after forced termination")
+                    }
                 }
             }
         } catch (failure: InterruptedException) {
@@ -196,13 +199,19 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
     }
 
     private fun isValidTunnelIpv6(value: String): Boolean {
-        if (value.length > 45 || '%' in value || ':' !in value ||
+        if (value.length > 45 ||
+            '%' in value ||
+            ':' !in value ||
             !value.all { it in "0123456789abcdefABCDEF:." }
-        ) return false
+        ) {
+            return false
+        }
         return runCatching {
             val address = InetAddress.getByName(value)
             address is Inet6Address &&
-                !address.isAnyLocalAddress && !address.isMulticastAddress && !address.isLoopbackAddress
+                !address.isAnyLocalAddress &&
+                !address.isMulticastAddress &&
+                !address.isLoopbackAddress
         }.getOrDefault(false)
     }
 
