@@ -1,0 +1,153 @@
+import importlib.util
+from contextlib import ExitStack
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+
+SMOKE_PATH = Path(__file__).with_name("smoke_linux_deb_helper_cleanup.py")
+SPEC = importlib.util.spec_from_file_location("linux_deb_helper_cleanup_smoke", SMOKE_PATH)
+smoke = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(smoke)
+
+
+class BarrierBroker:
+    def __init__(self, release, response):
+        self.release = release
+        self.response = response
+        self.calls = []
+
+    def send_request(self, operation, lease_id, payload):
+        request_id = str(len(self.calls))
+        self.calls.append(("send", operation, lease_id, payload, request_id))
+        return request_id
+
+    def response_for(self, request_id, timeout):
+        self.calls.append(("response", request_id, timeout))
+        if self.release.exists():
+            raise AssertionError("DNS release was signaled before the cancel barrier response")
+        return self.response
+
+
+class FakeInput:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeProcess:
+    def __init__(self, release, exit_code=0, required_path=None):
+        self.stdin = FakeInput()
+        self.release = release
+        self.returncode = None
+        self.exit_code = exit_code
+        self.wait_timeout = None
+        self.required_path = required_path
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout):
+        if not self.stdin.closed or not self.release.exists():
+            raise AssertionError("Broker cleanup must release DNS and close stdin before waiting")
+        if self.required_path is not None and not self.required_path.exists():
+            raise AssertionError("Broker cleanup ran after its temporary directory was removed")
+        self.wait_timeout = timeout
+        self.returncode = self.exit_code
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+
+class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
+    def test_cancel_barrier_acknowledgement_precedes_dns_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / "release-dns"
+            broker = BarrierBroker(release, {"ok": False})
+
+            stop_request_id = smoke.cancel_pending_start(broker, "lease-id", {"mode": "routes"}, release)
+
+            self.assertEqual("0", stop_request_id)
+            self.assertEqual(
+                [
+                    ("send", "stop", "lease-id", None, "0"),
+                    ("send", "start", "lease-id", {"mode": "routes"}, "1"),
+                    ("response", "1", smoke.IPC_BARRIER_TIMEOUT_SECONDS),
+                ],
+                broker.calls,
+            )
+            self.assertTrue(release.exists())
+
+    def test_cancel_barrier_failure_still_releases_blocked_dns(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / "release-dns"
+            broker = BarrierBroker(release, {"ok": True})
+
+            with self.assertRaisesRegex(RuntimeError, "duplicate pending lease"):
+                smoke.cancel_pending_start(broker, "lease-id", {"mode": "routes"}, release)
+
+            self.assertTrue(release.exists())
+
+    def test_broker_cleanup_releases_dns_before_eof_and_uses_extended_timeout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / "release-dns"
+            process = FakeProcess(release)
+
+            smoke.close_broker(type("Broker", (), {"process": process})(), release)
+
+            self.assertTrue(release.exists())
+            self.assertTrue(process.stdin.closed)
+            self.assertEqual(smoke.BROKER_CLEANUP_TIMEOUT_SECONDS, process.wait_timeout)
+            self.assertGreaterEqual(process.wait_timeout, 60)
+            self.assertEqual(0, process.returncode)
+
+    def test_exit_stack_reaps_broker_before_removing_dns_shim_directory(self):
+        with ExitStack() as cleanup_stack:
+            temporary = Path(cleanup_stack.enter_context(tempfile.TemporaryDirectory()))
+            release = temporary / "release-dns"
+            shim_state = temporary / "simulated-dns-state.json"
+            shim_state.touch()
+            process = FakeProcess(release, required_path=shim_state)
+
+            smoke.register_broker_cleanup(
+                cleanup_stack,
+                type("Broker", (), {"process": process})(),
+                release,
+            )
+
+        self.assertEqual(0, process.returncode)
+        self.assertFalse(temporary.exists())
+
+    def test_broker_cleanup_surfaces_nonzero_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / "release-dns"
+            process = FakeProcess(release, exit_code=1)
+
+            with self.assertRaisesRegex(RuntimeError, "incomplete cleanup"):
+                smoke.close_broker(type("Broker", (), {"process": process})(), release)
+
+            self.assertTrue(release.exists())
+            self.assertTrue(process.stdin.closed)
+
+    @mock.patch.object(smoke.subprocess, "run")
+    def test_interface_absence_accepts_only_stat_enoent(self, run):
+        run.return_value.returncode = 0
+        self.assertIsNone(smoke.assert_interface_absent("test-netns", "ozero-fptn"))
+        command = run.call_args.args[0]
+        self.assertIn("errno.ENOENT", command[6])
+
+        run.return_value.returncode = 2
+        with self.assertRaisesRegex(RuntimeError, "Could not verify"):
+            smoke.assert_interface_absent("test-netns", "ozero-fptn")
+
+        run.return_value.returncode = 1
+        with self.assertRaisesRegex(RuntimeError, "left its test TUN"):
+            smoke.assert_interface_absent("test-netns", "ozero-fptn")
+
+
+if __name__ == "__main__":
+    unittest.main()

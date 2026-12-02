@@ -167,6 +167,7 @@ class LinuxDesktopVpnRuntime(
     fun cancelConnect(): Boolean {
         if (localState != DesktopVpnController.State.STARTING) return false
         cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev", "byedpi", "routes"))
         return true
     }
 

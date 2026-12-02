@@ -68,6 +68,193 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         bridge_rule = config["route"]["rules"][2]
         self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
 
+    def test_linux_smoke_bridge_priority_precedes_helper_tunnel_capture_rule(self):
+        helper = SMOKE.NETWORK_HELPER
+        config = SMOKE.build_config(
+            "tun-test",
+            "bridge-test",
+            "peer0",
+            helper.BRIDGE_TABLE_INDEX_BASE,
+            helper.BRIDGE_RULE_INDEX_BASE,
+        )
+
+        self.assertEqual(helper.BRIDGE_RULE_INDEX_BASE, config["outbounds"][0]["iproute2_rule_index"])
+        self.assertEqual(19_000, helper.TUNNEL_PRIORITY)
+        self.assertLess(helper.BRIDGE_RULE_INDEX_BASE + 1, helper.TUNNEL_PRIORITY)
+
+    def test_linux_fakeip_smoke_installs_tunnel_capture_guard_at_helper_priority(self):
+        helper = SMOKE.NETWORK_HELPER
+        owned = []
+        with mock.patch.object(SMOKE, "run") as run:
+            SMOKE.install_tunnel_capture_guard(owned, "tun-test")
+
+        self.assertEqual(
+            [
+                ["ip", "-4", "route", "add", "unreachable", "default", "table", str(helper.ROUTE_TABLE), "metric", str(helper.ROUTE_GUARD_METRIC)],
+                ["ip", "-4", "rule", "add", "iif", "tun-test", "lookup", str(helper.ROUTE_TABLE), "priority", str(helper.TUNNEL_PRIORITY)],
+                ["ip", "-6", "route", "add", "unreachable", "default", "table", str(helper.ROUTE_TABLE), "metric", str(helper.ROUTE_GUARD_METRIC)],
+                ["ip", "-6", "rule", "add", "iif", "tun-test", "lookup", str(helper.ROUTE_TABLE), "priority", str(helper.TUNNEL_PRIORITY)],
+            ],
+            [entry.args[0] for entry in run.call_args_list],
+        )
+        self.assertEqual([("-4", "route"), ("-4", "rule"), ("-6", "route"), ("-6", "rule")], owned)
+
+    def test_linux_fakeip_smoke_rejects_route_get_captured_before_bridge_rule(self):
+        unreachable = subprocess.CompletedProcess([], 2, "", "RTNETLINK answers: Network is unreachable\n")
+        with mock.patch.object(SMOKE, "run", return_value=unreachable):
+            with self.assertRaisesRegex(RuntimeError, "Bridge egress route.*priority 19000"):
+                SMOKE.verify_bridge_egress_route("10.254.254.2", "tun-test", "ozero-peer", 20300, 4)
+
+    def test_linux_fakeip_smoke_accepts_bridge_route_get_from_tun(self):
+        selected = subprocess.CompletedProcess(
+            [],
+            0,
+            "10.254.254.2 dev ozero-peer table 20300 src 10.254.254.1 cache",
+            "",
+        )
+        with mock.patch.object(SMOKE, "run", return_value=selected):
+            SMOKE.verify_bridge_egress_route("10.254.254.2", "tun-test", "ozero-peer", 20300, 4)
+
+    def test_linux_fakeip_smoke_removes_capture_guard_in_reverse_and_verifies_cleanup(self):
+        owned = [("-4", "route"), ("-4", "rule"), ("-6", "route"), ("-6", "rule")]
+        commands = []
+
+        def fake_run(command, check=True):
+            commands.append(command)
+            stdout = "[]" if "-j" in command else ""
+            return subprocess.CompletedProcess(command, 0, stdout, "")
+
+        with mock.patch.object(SMOKE, "run", side_effect=fake_run):
+            SMOKE.remove_tunnel_capture_guard(owned, "tun-test")
+
+        self.assertEqual([], owned)
+        self.assertEqual(
+            [
+                ["ip", "-6", "rule", "del", "iif", "tun-test", "lookup", "20280", "priority", "19000"],
+                ["ip", "-6", "route", "del", "unreachable", "default", "table", "20280", "metric", "32767"],
+                ["ip", "-4", "rule", "del", "iif", "tun-test", "lookup", "20280", "priority", "19000"],
+                ["ip", "-4", "route", "del", "unreachable", "default", "table", "20280", "metric", "32767"],
+            ],
+            commands[:4],
+        )
+
+    def test_linux_fakeip_smoke_cleanup_rejects_a_leaked_capture_rule(self):
+        leaked_rule = subprocess.CompletedProcess(
+            [],
+            0,
+            json.dumps([{"priority": 19000, "iif": "tun-test", "table": 20280}]),
+            "",
+        )
+        with mock.patch.object(
+            SMOKE,
+            "run",
+            side_effect=[leaked_rule, subprocess.CompletedProcess([], 0, "", "")],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "ipv4 tunnel-guard policy rule remains"):
+                SMOKE.verify_tunnel_capture_guard_clean("tun-test")
+
+    def test_linux_fakeip_smoke_accepts_only_exact_missing_tunnel_table_response(self):
+        missing_v4 = subprocess.CompletedProcess(
+            [],
+            2,
+            "",
+            "Error: ipv4: FIB table does not exist.\nDump terminated\n",
+        )
+        empty_v6 = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(
+            SMOKE,
+            "run",
+            side_effect=[
+                subprocess.CompletedProcess([], 0, "[]", ""),
+                missing_v4,
+                subprocess.CompletedProcess([], 0, "[]", ""),
+                empty_v6,
+            ],
+        ):
+            SMOKE.verify_tunnel_capture_guard_clean("tun-test")
+
+    def test_linux_fakeip_smoke_rejects_unexpected_missing_table_error(self):
+        unexpected = subprocess.CompletedProcess([], 2, "", "iproute2 failed\n")
+        with mock.patch.object(
+            SMOKE,
+            "run",
+            side_effect=[subprocess.CompletedProcess([], 0, "[]", ""), unexpected],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "ipv4 tunnel-guard route table remains"):
+                SMOKE.verify_tunnel_capture_guard_clean("tun-test")
+
+    def test_linux_fakeip_preflight_checks_ipv4_and_ipv6_rule_priorities(self):
+        commands = []
+
+        def fake_run(command, check=True):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, "[]" if "-j" in command else "", "")
+
+        with mock.patch.object(SMOKE, "run", side_effect=fake_run):
+            SMOKE.assert_bridge_slots_unused(20300, 18000)
+
+        self.assertIn(["ip", "-j", "-4", "rule", "show"], commands)
+        self.assertIn(["ip", "-j", "-6", "rule", "show"], commands)
+
+    def test_linux_fakeip_preflight_rejects_conflicting_ipv6_tunnel_priority(self):
+        def fake_run(command, check=True):
+            if command == ["ip", "-j", "-6", "rule", "show"]:
+                return subprocess.CompletedProcess(
+                    command,
+                    0,
+                    json.dumps([{"priority": 19000, "iif": "foreign0", "table": "main"}]),
+                    "",
+                )
+            return subprocess.CompletedProcess(command, 0, "[]" if "-j" in command else "", "")
+
+        with mock.patch.object(SMOKE, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(RuntimeError, "ipv6.*priority is already in use"):
+                SMOKE.assert_bridge_slots_unused(20300, 18000)
+
+    def test_linux_fakeip_route_query_waits_for_both_bridge_rules_and_tables(self):
+        ipv4_rules = json.dumps([
+            {"priority": 18000, "iif": "tun-test", "table": 20300},
+            {"priority": 18001, "dst": "10.254.254.2/32", "table": "main"},
+        ])
+        ipv6_rules = json.dumps([
+            {"priority": 18000, "iif": "tun-test", "table": 20300},
+            {"priority": 18001, "dst": "fd42:4242::2/128", "table": "main"},
+        ])
+        empty = subprocess.CompletedProcess([], 0, "[]", "")
+        routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
+        results = [
+            empty,
+            empty,
+            empty,
+            empty,
+            subprocess.CompletedProcess([], 0, ipv4_rules, ""),
+            routes,
+            subprocess.CompletedProcess([], 0, ipv6_rules, ""),
+            routes,
+        ]
+        process = mock.Mock()
+        process.poll.return_value = None
+        with (
+            mock.patch.object(SMOKE, "run", side_effect=results) as run,
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 0, 1]),
+            mock.patch.object(SMOKE.time, "sleep"),
+        ):
+            SMOKE.wait_for_bridge_rules_and_tables("tun-test", 20300, 18000, process, BytesIO(), timeout=10)
+
+        self.assertEqual(8, run.call_count)
+
+    def test_linux_fakeip_route_query_timeout_includes_singbox_diagnostics(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        log_file = BytesIO(b"Bridge rule install failed\n")
+        with (
+            mock.patch.object(SMOKE, "run", return_value=subprocess.CompletedProcess([], 0, "[]", "")),
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 2]),
+            mock.patch.object(SMOKE.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Bridge rule install failed"):
+                SMOKE.wait_for_bridge_rules_and_tables("tun-test", 20300, 18000, process, log_file, timeout=1)
+
     def test_windows_bridge_smoke_routes_fakeip_domain_in_prematch(self):
         config = WINDOWS_SMOKE.build_config("tun-test", "peer-test")
         rules = config["route"]["rules"]

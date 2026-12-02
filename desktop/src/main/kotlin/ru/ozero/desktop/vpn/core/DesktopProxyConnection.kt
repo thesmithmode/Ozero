@@ -5,7 +5,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -31,6 +33,7 @@ class DesktopProxyConnection internal constructor(
         val errorMessage: String?,
         val liveEngineIds: List<String> = emptyList(),
         val diagnosticFailure: Throwable? = null,
+        val activeProxyEndpoint: SocksEndpoint? = null,
     )
 
     sealed interface StartOutcome {
@@ -211,6 +214,9 @@ class DesktopProxyConnection internal constructor(
     fun cancelConnect(): Boolean = synchronized(lock) {
         if (operation != Operation.CONNECT) return@synchronized false
         cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(
+            setOf("hev", "byedpi", "routes", "tgwss-underlay", "fptn-tun", "urnetwork-tun", "singbox-tun", "warp"),
+        )
         true
     }
 

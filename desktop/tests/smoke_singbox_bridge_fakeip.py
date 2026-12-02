@@ -289,24 +289,216 @@ def assert_routes_unused():
 
 
 def assert_bridge_slots_unused(table_index, rule_index):
+    helper_table = NETWORK_HELPER.ROUTE_TABLE
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
-        result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
-        missing_table = (
-            result.returncode == 2
-            and not result.stdout.strip()
-            and result.stderr.splitlines() == [
-                f"Error: {label}: FIB table does not exist.",
-                "Dump terminated",
-            ]
-        )
-        if not missing_table and (result.returncode != 0 or result.stdout.strip()):
-            raise RuntimeError("The temporary Bridge route table is already in use")
-    priorities = run(["ip", "rule", "show"], check=True).stdout.splitlines()
+        for route_table, purpose in (
+            (table_index, "temporary Bridge"),
+            (helper_table, "temporary tunnel guard"),
+        ):
+            result = run(["ip", family, "route", "show", "table", str(route_table)], check=False)
+            missing_table = (
+                result.returncode == 2
+                and not result.stdout.strip()
+                and result.stderr.splitlines() == [
+                    f"Error: {label}: FIB table does not exist.",
+                    "Dump terminated",
+                ]
+            )
+            if not missing_table and (result.returncode != 0 or result.stdout.strip()):
+                raise RuntimeError(f"The {purpose} route table is already in use")
     allocated = set(range(rule_index, rule_index + 32))
-    for line in priorities:
-        prefix = line.split(":", maxsplit=1)[0].strip()
-        if prefix.isdecimal() and int(prefix) in allocated:
-            raise RuntimeError("The temporary Bridge policy-rule range is already in use")
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
+        result = run(["ip", "-j", family, "rule", "show"], check=False)
+        if result.returncode != 0:
+            details = " ".join((result.stdout + " " + result.stderr).split())
+            raise RuntimeError(f"The {label} policy rules could not be inspected: {details or 'no command output'}")
+        try:
+            rules = json.loads(result.stdout)
+        except (json.JSONDecodeError, RecursionError):
+            raise RuntimeError(f"The {label} policy rules returned invalid JSON") from None
+        if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+            raise RuntimeError(f"The {label} policy rules returned an invalid shape")
+        for rule in rules:
+            priority = rule.get("priority", rule.get("pref"))
+            if isinstance(priority, str) and priority.isdecimal():
+                priority = int(priority)
+            if priority == NETWORK_HELPER.TUNNEL_PRIORITY:
+                raise RuntimeError(f"A temporary {label} tunnel-guard policy-rule priority is already in use")
+            if priority in allocated:
+                raise RuntimeError(f"A temporary {label} Bridge policy-rule priority is already in use")
+
+
+def install_tunnel_capture_guard(owned, tun_name):
+    helper = NETWORK_HELPER
+    for family in ("-4", "-6"):
+        run([
+            "ip", family, "route", "add", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
+            "metric", str(helper.ROUTE_GUARD_METRIC),
+        ])
+        owned.append((family, "route"))
+        run([
+            "ip", family, "rule", "add", "iif", tun_name, "lookup", str(helper.ROUTE_TABLE),
+            "priority", str(helper.TUNNEL_PRIORITY),
+        ])
+        owned.append((family, "rule"))
+
+
+def remove_tunnel_capture_guard(owned, tun_name):
+    helper = NETWORK_HELPER
+    for family, kind in reversed(owned):
+        if kind == "rule":
+            run([
+                "ip", family, "rule", "del", "iif", tun_name, "lookup", str(helper.ROUTE_TABLE),
+                "priority", str(helper.TUNNEL_PRIORITY),
+            ], check=False)
+        else:
+            run([
+                "ip", family, "route", "del", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
+                "metric", str(helper.ROUTE_GUARD_METRIC),
+            ], check=False)
+    verify_tunnel_capture_guard_clean(tun_name)
+    owned.clear()
+
+
+def verify_tunnel_capture_guard_clean(tun_name):
+    helper = NETWORK_HELPER
+    for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
+        rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
+        try:
+            rules = json.loads(rules_result.stdout)
+        except (json.JSONDecodeError, RecursionError):
+            raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified") from None
+        if rules_result.returncode != 0 or not isinstance(rules, list):
+            raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
+            priority = rule.get("priority", rule.get("pref"))
+            if isinstance(priority, str) and priority.isdecimal():
+                priority = int(priority)
+            table = rule.get("table", rule.get("lookup"))
+            if isinstance(table, str) and table.isdecimal():
+                table = int(table)
+            if priority == helper.TUNNEL_PRIORITY and table == helper.ROUTE_TABLE and rule.get("iif") == tun_name:
+                raise RuntimeError(f"The {label} tunnel-guard policy rule remains after cleanup")
+
+        routes_result = run(["ip", family, "route", "show", "table", str(helper.ROUTE_TABLE)], check=False)
+        if is_missing_fib_table(routes_result, label):
+            continue
+        if routes_result.returncode != 0 or routes_result.stdout.strip():
+            raise RuntimeError(f"The {label} tunnel-guard route table remains after cleanup")
+
+
+def is_missing_fib_table(result, label):
+    return (
+        result.returncode == 2
+        and result.stdout.strip() in ("", "[]", "[")
+        and result.stderr.splitlines() == [
+            f"Error: {label}: FIB table does not exist.",
+            "Dump terminated",
+        ]
+    )
+
+
+def wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, process, log_file, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                "sing-box exited before its Bridge policy rules and route tables became ready; "
+                f"sing-box log tail: {recent_process_log(log_file)}"
+            )
+        ready = True
+        for family, label, prefix_bits in (("-4", "ipv4", 32), ("-6", "ipv6", 128)):
+            rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
+            if rules_result.returncode != 0:
+                details = " ".join((rules_result.stdout + " " + rules_result.stderr).split())
+                raise RuntimeError(
+                    f"The {label} Bridge policy rules could not be inspected: "
+                    f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
+                )
+            try:
+                rules = json.loads(rules_result.stdout)
+            except (json.JSONDecodeError, RecursionError):
+                raise RuntimeError(
+                    f"The {label} Bridge policy rules returned invalid JSON; "
+                    f"sing-box log tail: {recent_process_log(log_file)}"
+                ) from None
+            if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+                raise RuntimeError(
+                    f"The {label} Bridge policy rules returned an invalid shape; "
+                    f"sing-box log tail: {recent_process_log(log_file)}"
+                )
+
+            def number(rule, key, fallback):
+                value = rule.get(key, rule.get(fallback))
+                if isinstance(value, str) and value.isdecimal():
+                    return int(value)
+                return value
+
+            route_rule = any(
+                number(rule, "priority", "pref") == rule_index
+                and number(rule, "table", "lookup") == table_index
+                and rule.get("iif") == tun_name
+                for rule in rules
+            )
+            main_rule = any(
+                number(rule, "priority", "pref") == rule_index + 1
+                and number(rule, "table", "lookup") in (254, "main")
+                and isinstance(rule.get("dst"), str)
+                and rule["dst"].endswith(f"/{prefix_bits}")
+                for rule in rules
+            )
+            routes_result = run(["ip", "-j", family, "route", "show", "table", str(table_index)], check=False)
+            if is_missing_fib_table(routes_result, label):
+                table_ready = False
+            elif routes_result.returncode != 0:
+                details = " ".join((routes_result.stdout + " " + routes_result.stderr).split())
+                raise RuntimeError(
+                    f"The {label} Bridge route table could not be inspected: "
+                    f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
+                )
+            else:
+                try:
+                    route_entries = json.loads(routes_result.stdout)
+                except (json.JSONDecodeError, RecursionError):
+                    raise RuntimeError(
+                        f"The {label} Bridge route table returned invalid JSON; "
+                        f"sing-box log tail: {recent_process_log(log_file)}"
+                    ) from None
+                if not isinstance(route_entries, list) or any(not isinstance(entry, dict) for entry in route_entries):
+                    raise RuntimeError(
+                        f"The {label} Bridge route table returned an invalid shape; "
+                        f"sing-box log tail: {recent_process_log(log_file)}"
+                    )
+                table_ready = bool(route_entries)
+            if not route_rule or not main_rule or not table_ready:
+                ready = False
+        if ready:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(
+        "sing-box Bridge policy rules and route tables did not become ready; "
+        f"sing-box log tail: {recent_process_log(log_file)}"
+    )
+
+
+def verify_bridge_egress_route(destination, tun_name, egress_interface, table_index, family):
+    family_arg = "-4" if family == 4 else "-6"
+    result = run(["ip", family_arg, "route", "get", destination, "iif", tun_name], check=False)
+    fields = result.stdout.split()
+    selected_interface = fields[fields.index("dev") + 1] if "dev" in fields and fields.index("dev") + 1 < len(fields) else None
+    raw_table = fields[fields.index("table") + 1] if "table" in fields and fields.index("table") + 1 < len(fields) else None
+    try:
+        selected_table = int(raw_table) if raw_table is not None else None
+    except ValueError:
+        selected_table = None
+    if result.returncode != 0 or selected_interface != egress_interface or selected_table != table_index:
+        detail = " ".join((result.stdout + " " + result.stderr).split())
+        raise RuntimeError(
+            f"Bridge egress route for {destination} did not select table {table_index} and {egress_interface} "
+            f"before tunnel capture priority {NETWORK_HELPER.TUNNEL_PRIORITY}: {detail or 'no route output'}"
+        )
 
 
 def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process_log="", cleanup_status=None):
@@ -533,6 +725,7 @@ def run_linux_bridge_smoke(
     bridge_resources_started = False
     ownership = {"namespace_created": False, "host_interface_created": False}
     owned_routes = []
+    owned_tunnel_guard = []
     try:
         setup_peer(namespace, host_interface, peer_interface, ownership)
         wait_for_ipv6_address(host_interface, HOST_IPV6)
@@ -571,7 +764,12 @@ def run_linux_bridge_smoke(
                 tun_interface_created = True
                 wait_for_interface_up(tun_name, singbox_process, log_file)
                 bridge_interface_created = interface_exists(bridge_name)
+                install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                 install_test_routes(tun_name, owned_routes)
+                wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, singbox_process, log_file)
+
+                verify_bridge_egress_route(PEER_IPV4, tun_name, host_interface, table_index, 4)
+                verify_bridge_egress_route(PEER_IPV6, tun_name, host_interface, table_index, 6)
 
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
@@ -616,21 +814,25 @@ def run_linux_bridge_smoke(
                             cleanup_status = "completed"
                     finally:
                         try:
-                            if bridge_interface_created:
-                                remove_interface_if_present(bridge_name)
-                            if tun_interface_created:
-                                remove_interface_if_present(tun_name)
-                            if bridge_resources_started:
-                                log_file.flush()
-                                log_file.seek(0)
-                                process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
-                                verify_bridge_slots_clean(
-                                    table_index,
-                                    rule_index,
-                                    shutdown=shutdown,
-                                    process_log=process_log,
-                                    cleanup_status=cleanup_status,
-                                )
+                            try:
+                                if owned_tunnel_guard:
+                                    remove_tunnel_capture_guard(owned_tunnel_guard, tun_name)
+                            finally:
+                                if bridge_interface_created:
+                                    remove_interface_if_present(bridge_name)
+                                if tun_interface_created:
+                                    remove_interface_if_present(tun_name)
+                                if bridge_resources_started:
+                                    log_file.flush()
+                                    log_file.seek(0)
+                                    process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
+                                    verify_bridge_slots_clean(
+                                        table_index,
+                                        rule_index,
+                                        shutdown=shutdown,
+                                        process_log=process_log,
+                                        cleanup_status=cleanup_status,
+                                    )
                         finally:
                             log_file.close()
     finally:

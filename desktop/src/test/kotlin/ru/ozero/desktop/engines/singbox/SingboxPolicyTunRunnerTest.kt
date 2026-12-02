@@ -239,6 +239,49 @@ class SingboxPolicyTunRunnerTest {
     }
 
     @Test
+    fun `runner installs Bridge policy routes before starting sing-box`() {
+        val events = mutableListOf<String>()
+        val process = FakeProcess(events)
+        val runner = runner(process, events)
+        val outbound = DesktopPolicyTunBridgeTarget(
+            engineId = "FPTN",
+            interfaceName = "ozero-fptn",
+            upstreamHosts = listOf("203.0.113.4"),
+        )
+        val target = PolicyTunTargetBridge(
+            outboundTarget = outbound,
+            targetOwner = AutoCloseable { events += "target.stop" },
+            exited = { false },
+            exit = null,
+        )
+        val config = SingboxPolicyTunConfig.build(
+            DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            outbound,
+        )
+        assertEquals(
+            listOf(SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE),
+            SingboxPolicyTunConfig.parse(config, outbound).bridgeRouteTables,
+        )
+
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
+        assertEquals(listOf("device.start", "routes.start", "process.start"), events)
+
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+        assertEquals(
+            listOf(
+                "device.start",
+                "routes.start",
+                "process.start",
+                "process.stop",
+                "routes.stop",
+                "device.stop",
+                "target.stop",
+            ),
+            events,
+        )
+    }
+
+    @Test
     fun `process startup failures preserve their detail and clean up before returning`() {
         val cases = listOf(
             PolicyTunProcess.State.Failed("process creation failed") to "process creation failed",

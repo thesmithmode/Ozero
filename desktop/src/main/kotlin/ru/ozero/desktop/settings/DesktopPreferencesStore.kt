@@ -320,6 +320,7 @@ class DesktopPreferencesStore(
             KEY_SELECTED_SERVER_ID,
             KEY_AUTO_CONNECT,
             KEY_SINGBOX_CHAIN_PROFILE_IDS,
+            KEY_URNETWORK_TERMS_ACCEPTED,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
             throw IOException("Desktop preferences backup contains unsupported fields")
@@ -344,6 +345,11 @@ class DesktopPreferencesStore(
             } else {
                 emptyList()
             }
+        val urNetworkTermsAccepted = when (properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED)) {
+            null, "false" -> false
+            "true" -> true
+            else -> throw IOException("Desktop preferences backup has an invalid urNetwork terms value")
+        }
 
         val preferences = try {
             DesktopUserPreferences(
@@ -353,6 +359,7 @@ class DesktopPreferencesStore(
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
                 autoConnect = autoConnect,
                 singboxChainProfileIds = chainIds,
+                urNetworkTermsAccepted = urNetworkTermsAccepted,
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)

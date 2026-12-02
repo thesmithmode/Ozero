@@ -1,0 +1,74 @@
+package ru.ozero.desktop.vpn.windows
+
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.engines.warp.WarpTargetSocketConnection
+import ru.ozero.desktop.engines.warp.WarpTargetSocketConnector
+import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
+
+internal class WindowsWarpTelegramSocketConnector(
+    private val interfaceName: String,
+) : WarpTargetSocketConnector {
+    override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
+        val remote = target.address ?: throw IOException("WARP Telegram target must be resolved")
+        val remoteAddress = remote.hostAddress.substringBefore('%')
+        if (remote !is Inet4Address ||
+            target.port != TELEGRAM_WSS_PORT ||
+            TelegramDestination.resolve(remoteAddress, target.port) == null
+        ) {
+            throw IOException("WARP socket connector only permits allowlisted Telegram IPv4 TCP/443")
+        }
+
+        val networkInterface = NetworkInterface.getByName(interfaceName)
+            ?: throw IOException("The planned WARP adapter is unavailable")
+        val localAddress = networkInterface.inetAddresses.asSequence()
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { address ->
+                !address.isAnyLocalAddress &&
+                    !address.isLoopbackAddress &&
+                    !address.isLinkLocalAddress &&
+                    !address.isMulticastAddress
+            } ?: throw IOException("The planned WARP adapter has no usable IPv4 address")
+
+        val routeConfigurator = WindowsRouteConfigurator()
+        routeConfigurator.verifyWarpTelegramRoute(interfaceName, remoteAddress)
+        val socket = Socket()
+        var flowLease: AutoCloseable? = null
+        try {
+            // On Windows SO_REUSEADDR=false maps to an exclusive local bind; the WFP tuple
+            // permit cannot be claimed by a second local process while this socket is open.
+            bindExclusiveSocket(socket, InetSocketAddress(localAddress, 0))
+            val flow = WindowsEgressGuard.WarpTelegramFlow(
+                interfaceName = networkInterface.name,
+                interfaceIndex = networkInterface.index,
+                localAddress = localAddress.hostAddress.substringBefore('%'),
+                localPort = socket.localPort,
+                remoteAddress = remoteAddress,
+            )
+            val activeFlowLease = WindowsNetworkBrokerClient.shared.permitWarpTelegramFlow(flow)
+            flowLease = activeFlowLease
+            socket.connect(target, timeoutMillis)
+            routeConfigurator.verifyWarpTelegramRoute(interfaceName, remoteAddress)
+            return WarpTargetSocketConnection(target, socket, activeFlowLease).also { flowLease = null }
+        } catch (failure: Throwable) {
+            flowLease?.let { lease -> runCatching(lease::close).onFailure(failure::addSuppressed) }
+            runCatching(socket::close).onFailure(failure::addSuppressed)
+            if (failure is IOException) throw failure
+            throw IOException("The exact WARP Telegram flow could not be connected", failure)
+        }
+    }
+
+    internal fun bindExclusiveSocket(socket: Socket, localAddress: InetSocketAddress) {
+        socket.reuseAddress = false
+        socket.bind(localAddress)
+    }
+
+    private companion object {
+        const val TELEGRAM_WSS_PORT = 443
+    }
+}

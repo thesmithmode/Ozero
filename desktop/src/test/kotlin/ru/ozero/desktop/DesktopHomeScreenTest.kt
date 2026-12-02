@@ -1,0 +1,236 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopHomeScreenTest {
+    @Test
+    fun `available idle home connects and unavailable engine disables the power control`() = runComposeUiTest {
+        val selectedEngineAvailable = mutableStateOf(false)
+        var connectCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = selectedEngineAvailable.value,
+                onConnect = { connectCount++ },
+            )
+        }
+
+        onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+        selectedEngineAvailable.value = true
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+
+        assertEquals(1, connectCount)
+    }
+
+    @Test
+    fun `pending connection shows progress and cancel callback without connect`() = runComposeUiTest {
+        var connectCount = 0
+        var cancelCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.STARTING,
+                operationPending = true,
+                showCancelConnect = true,
+                onConnect = { connectCount++ },
+                onCancelConnect = { cancelCount++ },
+            )
+        }
+
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").assertIsNotEnabled()
+        onNodeWithText("Отменить подключение").assertIsDisplayed().performClick()
+
+        assertEquals(0, connectCount)
+        assertEquals(1, cancelCount)
+    }
+
+    @Test
+    fun `failed connection presents error and routes power action to disconnect`() = runComposeUiTest {
+        var disconnectCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.FAILED,
+                errorMessage = "Connection failed",
+                onDisconnect = { disconnectCount++ },
+            )
+        }
+
+        onNodeWithText("Ошибка").assertIsDisplayed()
+        onNodeWithText("Connection failed").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").performClick()
+
+        assertEquals(1, disconnectCount)
+    }
+
+    @Test
+    fun `connected home shows unverified status and disconnect callback`() = runComposeUiTest {
+        var disconnectCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                onDisconnect = { disconnectCount++ },
+            )
+        }
+
+        onNodeWithText("Подключено").assertIsDisplayed()
+        onNodeWithText("sing-box · трафик не проверен").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
+
+        assertEquals(1, disconnectCount)
+    }
+
+    @Test
+    fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
+        var selectedEngine: String? = "WARP"
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selectedEngine,
+                engineAutoPriority = listOf("BYEDPI", "WARP", "SINGBOX", "URNETWORK"),
+                platformSupportedEngineIds = setOf("BYEDPI", "WARP", "SINGBOX"),
+                onManualEngineSelect = { selectedEngine = it },
+            )
+        }
+
+        onNodeWithText("ByeDPI").assertIsEnabled().performClick()
+        assertEquals("BYEDPI", selectedEngine)
+        onNodeWithText("URnetwork").assertIsNotEnabled()
+        onNodeWithText("Авто").performClick()
+
+        assertEquals(null, selectedEngine)
+    }
+
+    @Test
+    fun `auto connect starts when engine is available`() = runComposeUiTest {
+        var handledCount = 0
+        var connectCount = 0
+        var unavailableCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = true,
+                autoConnectAtLaunch = true,
+                onAutoConnectHandled = { handledCount++ },
+                onAutoConnectUnavailable = { unavailableCount++ },
+                onConnect = { connectCount++ },
+            )
+        }
+        waitForIdle()
+
+        assertEquals(1, handledCount)
+        assertEquals(1, connectCount)
+        assertEquals(0, unavailableCount)
+    }
+
+    @Test
+    fun `auto connect reports unavailable after waiting for an engine`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var handledCount = 0
+        var connectCount = 0
+        var unavailableCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = false,
+                autoConnectAtLaunch = true,
+                onAutoConnectHandled = { handledCount++ },
+                onAutoConnectUnavailable = { unavailableCount++ },
+                onConnect = { connectCount++ },
+            )
+        }
+
+        mainClock.advanceTimeBy(10_001)
+        waitForIdle()
+
+        assertEquals(1, handledCount)
+        assertEquals(0, connectCount)
+        assertEquals(1, unavailableCount)
+    }
+
+    @Composable
+    private fun home(
+        state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        operationPending: Boolean = false,
+        errorMessage: String? = null,
+        appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
+        manualEngineId: String? = null,
+        engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
+        platformSupportedEngineIds: Set<String> = emptySet(),
+        selectedEngineAvailable: Boolean = true,
+        autoConnectAtLaunch: Boolean = false,
+        showCancelConnect: Boolean = false,
+        onAutoConnectHandled: () -> Unit = {},
+        onAutoConnectUnavailable: () -> Unit = {},
+        onManualEngineSelect: (String?) -> Unit = {},
+        onConnect: () -> Unit = {},
+        onDisconnect: () -> Unit = {},
+        onCancelConnect: () -> Unit = {},
+    ) {
+        Box(Modifier.size(460.dp, 800.dp)) {
+            OzeroDesktopTheme {
+                HomePage(
+                    profileLoaded = false,
+                    profileError = null,
+                    connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                        state = state,
+                        operationPending = operationPending,
+                        disconnecting = false,
+                        errorMessage = errorMessage,
+                    ),
+                    activeProxyEndpoint = null,
+                    warpSnapshot = DesktopWarpConnection.Snapshot(
+                        state = DesktopWarpConnection.State.STOPPED,
+                        operationPending = false,
+                        errorMessage = null,
+                        activeProfileName = null,
+                        peerHandshakeConfirmed = false,
+                        receivedBytes = null,
+                        sentBytes = null,
+                    ),
+                    warpProfileName = null,
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    platformSupportedEngineIds = platformSupportedEngineIds,
+                    selectedEngineAvailable = selectedEngineAvailable,
+                    autoConnectAtLaunch = autoConnectAtLaunch,
+                    onAutoConnectHandled = onAutoConnectHandled,
+                    onAutoConnectUnavailable = onAutoConnectUnavailable,
+                    operaConfigured = false,
+                    masqueConfigured = false,
+                    masterDnsConfigured = false,
+                    onManualEngineSelect = onManualEngineSelect,
+                    onConnectWarp = {},
+                    onDisconnectWarp = {},
+                    onOpenWarpSettings = {},
+                    otherSessionActive = false,
+                    otherSessionLabel = null,
+                    otherSessionState = DesktopVpnController.State.STOPPED,
+                    otherSessionOperationPending = false,
+                    showCancelConnect = showCancelConnect,
+                    onCancelConnect = onCancelConnect,
+                    onImport = {},
+                    onConnect = onConnect,
+                    onDisconnect = onDisconnect,
+                    onDisconnectOther = {},
+                )
+            }
+        }
+    }
+}

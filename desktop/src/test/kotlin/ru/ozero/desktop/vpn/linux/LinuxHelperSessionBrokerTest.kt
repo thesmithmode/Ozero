@@ -1,0 +1,341 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
+import ru.ozero.desktop.settings.DesktopLogStore
+
+class LinuxHelperSessionBrokerTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `starts and stops multiple leases through one broker process`() {
+        val launches = AtomicInteger()
+        val process = FakeBrokerProcess()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                process
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+
+        try {
+            val routeLease = client.start(uuid(), JSONObject().put("mode", "routes"))
+            val hevLease = client.start(uuid(), JSONObject().put("mode", "hev"))
+            assertEquals("READY", hevLease.ready.ready)
+            routeLease.stop()
+            hevLease.stop()
+
+            assertEquals(1, launches.get())
+            assertEquals(4, process.requestCount.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `asynchronous exit event completes the matching lease signal`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        try {
+            val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+            process.send(
+                JSONObject()
+                    .put("event", "exit")
+                    .put("leaseId", lease.leaseId)
+                    .put("exitCode", 23),
+            )
+
+            assertEquals(23, lease.exitSignal.get(2, TimeUnit.SECONDS))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `broker EOF completes active lease signals exceptionally`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        try {
+            val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+            process.closeStdout()
+
+            assertThrows(ExecutionException::class.java) {
+                lease.exitSignal.get(2, TimeUnit.SECONDS)
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `broker launch failure records sanitized cause and stack details`() {
+        val store = DesktopLogStore(tempDir.resolve("desktop.log"))
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { throw IOException("launch failed token=secret-value-should-not-be-logged") },
+            expectedUid = { 1000L },
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
+
+        val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+            client.start(uuid(), JSONObject().put("mode", "hev"), 2_000)
+        }
+        assertTrue(failure.helperDidNotRun)
+
+        val log = store.readRecent().joinToString("\n")
+        assertTrue(log.contains("caused by: java.io.IOException: launch failed"))
+        assertTrue(log.contains("LinuxHelperSessionBrokerClient.ensureReady"))
+        assertFalse(log.contains("secret-value-should-not-be-logged"))
+    }
+
+    @Test
+    fun `remote diagnostics retain sanitized message and bounded remote stack`() {
+        val store = DesktopLogStore(tempDir.resolve("remote-diagnostic.log"))
+        val frame = JSONObject()
+            .put("event", "diagnostic")
+            .put("version", 1)
+            .put("operation", "start")
+            .put("type", "ValueError")
+            .put("message", "bad credentials token=remote-secret-value-should-not-leak")
+            .put(
+                "stack",
+                JSONArray().put(
+                    JSONObject()
+                        .put("file", "/private/path/session_helper.py")
+                        .put("line", 42)
+                        .put("function", "start_lease"),
+                ),
+            )
+
+        val remoteFailure = requireNotNull(parseLinuxHelperDiagnosticFrame(frame.toString()))
+        DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", "Remote helper failure", remoteFailure)
+        val log = store.readRecent().joinToString("\n")
+
+        assertTrue(log.contains("Remote helper start failed: ValueError: bad credentials token=<redacted>"))
+        assertTrue(log.contains("ozero.helper.start_lease(session_helper.py:42)"))
+        assertFalse(log.contains("remote-secret-value-should-not-leak"))
+        assertFalse(log.contains("/private/path"))
+    }
+
+    @Test
+    fun `remote diagnostic parser rejects malformed and oversized frames`() {
+        assertEquals(null, parseLinuxHelperDiagnosticFrame("{not-json"))
+        assertEquals(null, parseLinuxHelperDiagnosticFrame("{" + "x".repeat(8_200) + "}"))
+        assertEquals(
+            null,
+            parseLinuxHelperDiagnosticFrame(
+                JSONObject()
+                    .put("event", "diagnostic")
+                    .put("version", 1)
+                    .put("operation", "request")
+                    .put("type", "ValueError")
+                    .put("message", "bad")
+                    .put("stack", JSONArray())
+                    .put("payload", "must be rejected")
+                    .toString(),
+            ),
+        )
+    }
+
+    @Test
+    fun `shutdown timeout leaves helper alive instead of killing before cleanup`() {
+        val process = FakeBrokerProcess(stayAliveOnClose = true)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            shutdownTimeoutMillis = 10,
+        )
+        client.start(uuid(), JSONObject().put("mode", "hev"))
+
+        assertThrows(LinuxHelperBrokerException::class.java) { client.close() }
+        assertEquals(0, process.destroyCalls.get())
+        process.destroy()
+    }
+
+    @Test
+    fun `broker EOF fails a pending start instead of leaving it usable`() {
+        val process = FakeBrokerProcess(ignoreStarts = true)
+        val client = newClient(process)
+        val failure = AtomicReference<Throwable?>()
+        val start = Thread {
+            runCatching { client.start(uuid(), JSONObject().put("mode", "hev"), 10_000) }
+                .onFailure(failure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            assertTrue(process.requestSeen.await(2, TimeUnit.SECONDS))
+            process.closeStdout()
+            start.join(2_000)
+            assertFalse(start.isAlive)
+            assertTrue(failure.get() is LinuxHelperBrokerException)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `stop during pending start sends a concurrent lease cancellation`() {
+        val process = FakeBrokerProcess(ignoreStarts = true)
+        val client = newClient(process)
+        val leaseId = uuid()
+        val failure = AtomicReference<Throwable?>()
+        val startFailure = Thread {
+            runCatching { client.start(leaseId, JSONObject().put("mode", "hev"), 10_000) }
+                .onFailure(failure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            assertTrue(process.requestSeen.await(2, TimeUnit.SECONDS))
+            assertTrue(client.cancelPendingStarts(setOf("hev"), 2_000))
+            startFailure.join(2_000)
+            assertFalse(startFailure.isAlive)
+            assertTrue(failure.get() is LinuxHelperBrokerException)
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    private fun newClient(process: FakeBrokerProcess) = LinuxHelperSessionBrokerClient(
+        launchBroker = { process },
+        expectedUid = { 1000L },
+        startupTimeoutMillis = 2_000,
+        defaultRequestTimeoutMillis = 2_000,
+    )
+
+    private fun uuid(): String = UUID.randomUUID().toString()
+
+    private class FakeBrokerProcess(
+        private val ignoreStarts: Boolean = false,
+        private val stayAliveOnClose: Boolean = false,
+    ) : Process() {
+        private val clientOutput = PipedInputStream()
+        private val serverOutput = PipedOutputStream(clientOutput)
+        private val serverInput = PipedInputStream()
+        private val clientInput = PipedOutputStream(serverInput)
+        private val exited = CountDownLatch(1)
+        private val pendingLine = StringBuilder()
+        private val requestOutput = object : OutputStream() {
+            override fun write(value: Int) {
+                clientInput.write(value)
+                if (value == '\n'.code) {
+                    onRequest(pendingLine.toString().also { pendingLine.setLength(0) })
+                } else {
+                    pendingLine.append(value.toChar())
+                }
+            }
+
+            override fun flush() = clientInput.flush()
+            override fun close() {
+                clientInput.close()
+                closeStdout()
+                if (!stayAliveOnClose) exited.countDown()
+            }
+        }
+        private var pendingStart: JSONObject? = null
+        val requestSeen = CountDownLatch(1)
+        val requestCount = AtomicInteger()
+        val destroyCalls = AtomicInteger()
+
+        init {
+            send(JSONObject().put("event", "ready").put("version", 1).put("uid", 1000))
+        }
+
+        override fun getOutputStream() = requestOutput
+
+        override fun getInputStream() = clientOutput
+        override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
+
+        private fun onRequest(line: String) {
+            requestCount.incrementAndGet()
+            requestSeen.countDown()
+            val request = JSONObject(line)
+            if (request.getString("operation") == "start" && ignoreStarts) {
+                pendingStart = request
+                return
+            }
+            if (request.getString("operation") == "stop" && pendingStart != null) {
+                val start = pendingStart!!
+                send(
+                    JSONObject()
+                        .put("requestId", start.getString("requestId"))
+                        .put("ok", false)
+                        .put("error", "Start cancelled"),
+                )
+                pendingStart = null
+            }
+            val result = when (request.optJSONObject("payload")?.optString("mode")) {
+                "hev", "warp" -> JSONObject().put("ready", "READY")
+                "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
+                "tgwss-underlay" -> JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
+                else -> JSONObject()
+            }
+            send(
+                JSONObject()
+                    .put("requestId", request.getString("requestId"))
+                    .put("ok", true)
+                    .put("result", if (request.getString("operation") == "stop") JSONObject() else result),
+            )
+        }
+
+        fun send(frame: JSONObject) {
+            synchronized(serverOutput) {
+                serverOutput.write((frame.toString() + "\n").toByteArray(Charsets.UTF_8))
+                serverOutput.flush()
+            }
+        }
+
+        fun closeStdout() {
+            runCatching { serverOutput.close() }
+        }
+
+        override fun waitFor(): Int {
+            exited.await()
+            return 0
+        }
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = exited.await(timeout, unit)
+        override fun exitValue(): Int = if (exited.count == 0L) 0 else throw IllegalThreadStateException()
+
+        override fun destroy() {
+            destroyCalls.incrementAndGet()
+            closeStdout()
+            runCatching { clientInput.close() }
+            exited.countDown()
+        }
+
+        override fun destroyForcibly(): Process = apply { destroy() }
+    }
+}

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
+import java.math.BigDecimal
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -56,6 +57,9 @@ internal class DesktopTrafficStatsStore(
         require(ENGINE_ID.matches(engineId)) { "Invalid desktop traffic engine id" }
         require(startedAt >= 0L) { "Invalid desktop traffic session timestamp" }
         val current = ensureLoaded()
+        if (current.size >= MAX_SESSIONS && current.none { it.status != DesktopSessionStatus.RUNNING }) {
+            throw IOException("Desktop traffic history exceeds its entry limit")
+        }
         val before = current.toList()
         val id = UUID.randomUUID().toString()
         current += DesktopTrafficSession(
@@ -234,12 +238,13 @@ internal class DesktopTrafficStatsStore(
         val value = opt(key)
         if (value == null || value == JSONObject.NULL) return null
         if (value !is Number) throw IOException("Desktop traffic history number is invalid")
-        val asDouble = value.toDouble()
-        val asLong = value.toLong()
-        if (!asDouble.isFinite() || asDouble != asLong.toDouble()) {
+        return try {
+            BigDecimal(value.toString()).longValueExact()
+        } catch (_: ArithmeticException) {
+            throw IOException("Desktop traffic history number is invalid")
+        } catch (_: NumberFormatException) {
             throw IOException("Desktop traffic history number is invalid")
         }
-        return asLong
     }
 
     private fun trimSessions(values: MutableList<DesktopTrafficSession>) {

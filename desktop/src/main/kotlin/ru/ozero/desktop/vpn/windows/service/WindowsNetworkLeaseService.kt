@@ -1,0 +1,233 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
+import ru.ozero.desktop.vpn.routing.RouteInputs
+import java.util.UUID
+
+/** Identity is derived by the pipe transport from the connected process token, never from IPC data. */
+internal data class WindowsPipeCaller(
+    val userSid: String,
+    val sessionId: Int,
+    val processId: Int,
+    val local: Boolean,
+) {
+    fun requireInteractiveLocal() {
+        require(
+            local && sessionId > 0 && processId > 0 && userSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+")),
+        ) {
+            "The broker accepts only authenticated local interactive callers"
+        }
+    }
+}
+
+internal interface WindowsNetworkLeaseJournal {
+    /** Must durably record intent before a configurator can mutate routes, DNS, or WFP state. */
+    fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan)
+    fun markActive(leaseId: UUID)
+    fun clear(leaseId: UUID)
+}
+
+internal fun interface WindowsWarpFlowLeaseBackend {
+    fun permit(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable
+}
+
+/** Service-owned route lease registry. A single system-wide lease avoids ambiguous overlapping DNS/WFP ownership. */
+internal class WindowsNetworkLeaseService(
+    private val configurator: RouteConfigurator,
+    private val journal: WindowsNetworkLeaseJournal,
+    private val flowBackend: WindowsWarpFlowLeaseBackend = WindowsWarpFlowLeaseBackend { flow ->
+        WindowsEgressGuard.permitWarpTelegramFlow(flow)
+    },
+) {
+    private data class FlowLease(val id: UUID, val resource: AutoCloseable)
+    private data class Lease(
+        val id: UUID,
+        val owner: WindowsPipeCaller,
+        val plan: RoutePlan,
+        val resource: AutoCloseable,
+        val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
+    )
+
+    private var current: Lease? = null
+    private var mutationInProgress = false
+
+    @Synchronized
+    fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) {
+        caller.requireInteractiveLocal()
+        require(plan.fwmark == null) { "Windows network service rejects Linux route plans" }
+        check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
+        mutationInProgress = true
+        var resource: AutoCloseable? = null
+        try {
+            journal.persistPending(leaseId, caller.userSid, plan)
+            resource = configurator.activate(plan)
+            journal.markActive(leaseId)
+            current = Lease(leaseId, caller, plan, resource)
+            resource = null
+        } catch (failure: Throwable) {
+            val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
+            if (retainedCleanup != null) {
+                current = Lease(leaseId, caller, plan, retainedCleanup)
+                try {
+                    retainedCleanup.close()
+                    journal.clear(leaseId)
+                    current = null
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            } else if (resource == null && failure is RouteConfigurationException) {
+                // The route configurator throws without a pending cleanup only after its own rollback completed.
+                try {
+                    journal.clear(leaseId)
+                } catch (journalFailure: Throwable) {
+                    failure.addSuppressed(journalFailure)
+                }
+            }
+            if (resource != null) {
+                val failedStartLease = Lease(leaseId, caller, plan, resource)
+                current = failedStartLease
+                try {
+                    resource.close()
+                    journal.clear(leaseId)
+                    current = null
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            }
+            throw failure
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
+        caller.requireInteractiveLocal()
+        val lease = current ?: return // Stop is idempotent after a completed cleanup.
+        require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
+        require(lease.id == leaseId) { "Unknown Windows network lease" }
+        check(!mutationInProgress) { "Windows network lease transition is already in progress" }
+        mutationInProgress = true
+        try {
+            closeFlowLeases(lease)
+            lease.resource.close()
+            journal.clear(lease.id)
+            current = null
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
+    @Synchronized
+    fun recoverBeforeAcceptingClients(recover: () -> Unit) {
+        check(current == null && !mutationInProgress)
+        mutationInProgress = true
+        try {
+            recover()
+            journalRecoveryCompleted()
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun stopForServiceShutdown() {
+        val lease = current ?: return
+        check(!mutationInProgress) { "Windows network lease transition is already in progress" }
+        mutationInProgress = true
+        try {
+            closeFlowLeases(lease)
+            lease.resource.close()
+            journal.clear(lease.id)
+            current = null
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller) {
+        val lease = current ?: return
+        if (lease.owner != caller) return
+        stop(caller, lease.id)
+    }
+
+    /** Retries a disconnect cleanup before the pipe accepts a new process identity. */
+    @Synchronized
+    fun retryDisconnectedOwnerCleanup() {
+        if (current == null) return
+        stopForServiceShutdown()
+    }
+
+    @Synchronized
+    fun permitWarpFlow(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        flowId: UUID,
+        interfaceName: String,
+        interfaceIndex: Int,
+        localAddress: String,
+        localPort: Int,
+        remoteAddress: String,
+    ) {
+        caller.requireInteractiveLocal()
+        val lease = requireOwnedLease(caller, leaseId)
+        require(lease.plan.warpTelegramRoutes.any { it.interfaceName == interfaceName }) {
+            "WARP flow interface is outside the active route lease"
+        }
+        require(interfaceIndex > 0 && localPort in 1..65_535) { "Invalid WARP flow socket identity" }
+        val local = RouteInputs.ip(localAddress)
+        val remote = RouteInputs.ip(remoteAddress)
+        require(local.family == 4 && remote.family == 4) { "WARP Telegram flow must use IPv4" }
+        require(lease.plan.warpTelegramRoutes.any { it.destinationPrefix == "${remote.literal}/32" }) {
+            "WARP flow destination is outside the active route lease"
+        }
+        require(flowId !in lease.flows) { "WARP flow lease ID is already active" }
+        val resource = flowBackend.permit(
+            WindowsEgressGuard.WarpTelegramFlow(
+                interfaceName = interfaceName,
+                interfaceIndex = interfaceIndex,
+                localAddress = local.literal,
+                localPort = localPort,
+                remoteAddress = remote.literal,
+            ),
+        )
+        lease.flows[flowId] = FlowLease(flowId, resource)
+    }
+
+    @Synchronized
+    fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID) {
+        caller.requireInteractiveLocal()
+        val lease = current ?: return
+        require(lease.owner == caller && lease.id == leaseId) { "WARP flow belongs to another network lease" }
+        val flow = lease.flows[flowId] ?: return
+        flow.resource.close()
+        lease.flows.remove(flowId)
+    }
+
+    private fun requireOwnedLease(caller: WindowsPipeCaller, leaseId: UUID): Lease {
+        val lease = current ?: throw IllegalStateException("No Windows route lease is active")
+        require(lease.owner == caller && lease.id == leaseId) { "Request does not own the active Windows route lease" }
+        return lease
+    }
+
+    private fun closeFlowLeases(lease: Lease) {
+        lease.flows.values.toList().forEach { flow ->
+            flow.resource.close()
+            lease.flows.remove(flow.id)
+        }
+    }
+
+    private fun journalRecoveryCompleted() {
+        // The journal implementation may clear stale records only after backend recovery succeeds.
+        (journal as? WindowsRecoverableNetworkLeaseJournal)?.clearRecovered()
+    }
+}
+
+internal interface WindowsRecoverableNetworkLeaseJournal : WindowsNetworkLeaseJournal {
+    fun clearRecovered()
+}

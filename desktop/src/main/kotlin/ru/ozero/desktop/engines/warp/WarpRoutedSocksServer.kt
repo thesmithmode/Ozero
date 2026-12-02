@@ -68,13 +68,17 @@ internal data class WarpRoutedSocksEndpoint(
 internal class WarpRoutedSocksServer(
     private val routeActive: () -> Boolean,
     private val hostnameResolver: (String) -> Array<InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
+    private val warpTargetSocketConnector: WarpTargetSocketConnector? = null,
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    private val warpConnections = ConcurrentHashMap<Socket, WarpTargetSocketConnection>()
     private val datagrams = ConcurrentHashMap.newKeySet<DatagramSocket>()
     private val relayThreads = ConcurrentHashMap.newKeySet<Thread>()
     private val credentials = WarpRoutedSocksCredentials.create()
+    private val connectorCloseLock = Any()
+    private var targetConnectorClosed = warpTargetSocketConnector == null
     private val workers = ThreadPoolExecutor(
         0,
         MAX_CLIENTS,
@@ -245,14 +249,19 @@ internal class WarpRoutedSocksServer(
         for (destination in destinations) {
             if (!isRouteActive()) break
             if (!destinationAllowed(destination.address)) continue
-            val candidate = Socket()
-            clients += candidate
+            var candidate: Socket? = null
             try {
-                candidate.connect(destination, CONNECT_TIMEOUT_MS)
-                upstream = candidate
+                val scopedConnection = warpTargetSocketConnector?.connect(destination, CONNECT_TIMEOUT_MS)
+                val connectedSocket = scopedConnection?.socket ?: Socket().apply {
+                    connect(destination, CONNECT_TIMEOUT_MS)
+                }
+                candidate = connectedSocket
+                clients += connectedSocket
+                if (scopedConnection != null) warpConnections[connectedSocket] = scopedConnection
+                upstream = connectedSocket
                 break
-            } catch (_: IOException) {
-                release(candidate)
+            } catch (_: Exception) {
+                candidate?.let(::release)
             }
         }
         val connected = upstream
@@ -550,8 +559,16 @@ internal class WarpRoutedSocksServer(
     }
 
     private fun release(socket: Socket) {
-        clients.remove(socket)
-        runCatching { socket.close() }
+        val scopedConnection = warpConnections[socket]
+        if (scopedConnection == null) {
+            clients.remove(socket)
+            runCatching { socket.close() }
+            return
+        }
+        if (runCatching(scopedConnection::close).isSuccess) {
+            warpConnections.remove(socket, scopedConnection)
+            clients.remove(socket)
+        }
     }
 
     private fun release(socket: DatagramSocket) {
@@ -570,11 +587,21 @@ internal class WarpRoutedSocksServer(
                 true
             }
         }
-        if (!shouldClose) return
-        runCatching { listener?.close() }
+        if (shouldClose) {
+            runCatching { listener?.close() }
+            datagrams.forEach(::release)
+            workers.shutdownNow()
+        }
         clients.forEach(::release)
-        datagrams.forEach(::release)
-        workers.shutdownNow()
+        if (warpTargetSocketConnector != null && warpConnections.isNotEmpty()) {
+            throw IOException("WARP target route cannot stop while its child sockets remain open")
+        }
+        synchronized(connectorCloseLock) {
+            if (!targetConnectorClosed) {
+                warpTargetSocketConnector?.close()
+                targetConnectorClosed = true
+            }
+        }
     }
 
     @Synchronized

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -13,6 +14,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperReady
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
@@ -53,6 +57,61 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(null, connection.egressTarget())
+    }
+
+    @Test
+    fun `Linux egress only WARP uses broker route connector and closes its route first`() {
+        val originalOsName = System.getProperty("os.name")
+        val cleanup = mutableListOf<String>()
+        val parentLeaseId = "12345678-1234-4234-8234-123456789abc"
+        val parentLease = LinuxHelperSessionLease(
+            parentLeaseId,
+            LinuxHelperReady(ready = "READY"),
+            CompletableFuture(),
+        ) { cleanup += "warp-parent" }
+        val linuxSession = LinuxWarpSessionProvider.LinuxWarpSession(parentLease)
+        val connection = DesktopWarpConnection().apply {
+            egressStartupOutcomeProvider = {
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = linuxSession,
+                    interfaceName = "ozero-warp0",
+                    upstreamHosts = listOf("198.51.100.1"),
+                )
+            }
+            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+                assertEquals(parentLeaseId, leaseId)
+                assertEquals("ozero-warp0", interfaceName)
+                object : WarpTargetSocketConnector {
+                    override fun connect(
+                        target: InetSocketAddress,
+                        timeoutMillis: Int,
+                    ): WarpTargetSocketConnection = throw IOException("no client should connect")
+
+                    override fun close() {
+                        cleanup += "telegram-route"
+                    }
+                }
+            }
+        }
+
+        try {
+            System.setProperty("os.name", "Linux")
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            assertTrue(config.getInt("warpSocksPort") in 1..65535)
+            assertTrue(connection.stopAndClose())
+            assertEquals(listOf("telegram-route", "warp-parent"), cleanup)
+        } finally {
+            if (originalOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", originalOsName)
+            }
+            connection.stopAndClose()
+        }
     }
 
     @Test

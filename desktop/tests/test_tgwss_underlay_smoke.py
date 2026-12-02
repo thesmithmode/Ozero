@@ -9,7 +9,7 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         expected = bytes(range(32))
         encoded = base64.urlsafe_b64encode(expected).decode("ascii").rstrip("=")
 
-        port, token = parse_helper_ready(f"READY 4321 {encoded}")
+        port, token = parse_helper_ready({"ready": "READY", "port": 4321, "token": encoded})
 
         self.assertEqual(port, 4321)
         self.assertEqual(bytes(token), expected)
@@ -19,15 +19,18 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         token = "session-token-must-not-be-logged"
 
         with self.assertRaises(RuntimeError) as failure:
-            parse_helper_ready(f"READY 4321 {token} unexpected-field")
+            parse_helper_ready({"ready": "READY", "port": 4321, "token": token, "extra": "field"})
 
         self.assertNotIn(token, str(failure.exception))
 
     def test_invalid_port_or_token_uses_a_bounded_safe_error(self):
-        for line in ("READY invalid token-material", "READY 0 token-material"):
-            with self.subTest(line=line):
+        for result in (
+            {"ready": "READY", "port": "invalid", "token": "token-material"},
+            {"ready": "READY", "port": 0, "token": "token-material"},
+        ):
+            with self.subTest(result=result):
                 with self.assertRaises(RuntimeError) as failure:
-                    parse_helper_ready(line)
+                    parse_helper_ready(result)
                 self.assertNotIn("token-material", str(failure.exception))
 
 

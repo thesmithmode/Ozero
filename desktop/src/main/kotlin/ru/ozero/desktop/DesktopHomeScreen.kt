@@ -1,0 +1,549 @@
+package ru.ozero.desktop
+
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.displayAddress
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.desktopEnabledManualEngineChipIds
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
+
+@Composable
+internal fun HomePage(
+    modifier: Modifier = Modifier,
+    profileLoaded: Boolean,
+    profileError: String?,
+    connectionSnapshot: SingboxDesktopConnection.Snapshot,
+    activeProxyEndpoint: SocksEndpoint?,
+    warpSnapshot: DesktopWarpConnection.Snapshot,
+    warpProfileName: String?,
+    appMode: DesktopAppMode,
+    manualEngineId: String?,
+    engineAutoPriority: List<String>,
+    platformSupportedEngineIds: Set<String>,
+    selectedEngineAvailable: Boolean,
+    autoConnectAtLaunch: Boolean,
+    onAutoConnectHandled: () -> Unit,
+    onAutoConnectUnavailable: () -> Unit,
+    operaConfigured: Boolean,
+    masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
+    onManualEngineSelect: (String?) -> Unit,
+    onConnectWarp: () -> Unit,
+    onDisconnectWarp: () -> Unit,
+    onOpenWarpSettings: () -> Unit,
+    otherSessionActive: Boolean,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
+    showCancelConnect: Boolean,
+    onCancelConnect: () -> Unit,
+    onImport: () -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDisconnectOther: () -> Unit,
+) {
+    val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
+    val latestOnConnect by rememberUpdatedState(onConnect)
+    LaunchedEffect(autoConnectAtLaunch) {
+        if (!autoConnectAtLaunch) return@LaunchedEffect
+        repeat(40) {
+            if (latestEngineAvailability) {
+                onAutoConnectHandled()
+                latestOnConnect()
+                return@LaunchedEffect
+            }
+            delay(250)
+        }
+        onAutoConnectHandled()
+        onAutoConnectUnavailable()
+    }
+    val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
+    val operationPending = connectionSnapshot.operationPending
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        val powerDiscEnabled = !operationPending &&
+            !otherSessionOperationPending &&
+            (otherSessionActive || (selectedEngineAvailable && idle) || !idle)
+        val powerDiscState = if (!otherSessionActive) {
+            connectionSnapshot.powerDiscState()
+        } else {
+            otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
+        }
+        if (compact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HomeDesktopConnectionStatus(
+                    connectionSnapshot,
+                    otherSessionLabel,
+                    otherSessionState,
+                    otherSessionOperationPending,
+                )
+                DesktopPowerDisc(
+                    state = powerDiscState,
+                    enabled = powerDiscEnabled,
+                    willDisconnect = !idle || otherSessionActive,
+                    onClick = {
+                        if (otherSessionActive && idle) {
+                            onDisconnectOther()
+                        } else if (idle) {
+                            onConnect()
+                        } else {
+                            onDisconnect()
+                        }
+                    },
+                    diameter = 204.dp,
+                )
+                if (activeProxyEndpoint != null) {
+                    DesktopProxyEndpointCard(activeProxyEndpoint)
+                }
+                HomeConnectionControls(
+                    profileLoaded = profileLoaded,
+                    profileError = profileError,
+                    connectionError = connectionSnapshot.errorMessage,
+                    importEnabled = idle && !operationPending,
+                    onImport = onImport,
+                    warpProfileName = warpProfileName,
+                    warpSnapshot = warpSnapshot,
+                    onConnectWarp = onConnectWarp,
+                    onDisconnectWarp = onDisconnectWarp,
+                    onOpenWarpSettings = onOpenWarpSettings,
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    platformSupportedEngineIds = platformSupportedEngineIds,
+                    operaConfigured = operaConfigured,
+                    masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
+                    onManualEngineSelect = onManualEngineSelect,
+                    showCancelConnect = showCancelConnect,
+                    onCancelConnect = onCancelConnect,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(OzeroDesktopTokens.MainTopSpacing))
+                HomeDesktopConnectionStatus(
+                    connectionSnapshot,
+                    otherSessionLabel,
+                    otherSessionState,
+                    otherSessionOperationPending,
+                )
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DesktopPowerDisc(
+                        state = powerDiscState,
+                        enabled = powerDiscEnabled,
+                        willDisconnect = !idle || otherSessionActive,
+                        onClick = {
+                            if (otherSessionActive && idle) {
+                                onDisconnectOther()
+                            } else if (idle) {
+                                onConnect()
+                            } else {
+                                onDisconnect()
+                            }
+                        },
+                        diameter = OzeroDesktopTokens.PowerDiscDiameter,
+                    )
+                }
+                if (activeProxyEndpoint != null) {
+                    DesktopProxyEndpointCard(activeProxyEndpoint, Modifier.fillMaxWidth())
+                }
+                HomeConnectionControls(
+                    profileLoaded = profileLoaded,
+                    profileError = profileError,
+                    connectionError = connectionSnapshot.errorMessage,
+                    importEnabled = idle && !operationPending,
+                    onImport = onImport,
+                    warpProfileName = warpProfileName,
+                    warpSnapshot = warpSnapshot,
+                    onConnectWarp = onConnectWarp,
+                    onDisconnectWarp = onDisconnectWarp,
+                    onOpenWarpSettings = onOpenWarpSettings,
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    platformSupportedEngineIds = platformSupportedEngineIds,
+                    operaConfigured = operaConfigured,
+                    masqueConfigured = masqueConfigured,
+                    masterDnsConfigured = masterDnsConfigured,
+                    onManualEngineSelect = onManualEngineSelect,
+                    showCancelConnect = showCancelConnect,
+                    onCancelConnect = onCancelConnect,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier = Modifier) {
+    val clipboardManager = LocalClipboardManager.current
+    val address = endpoint.displayAddress()
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFillStrong),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Прокси-сервер",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = OzeroDesktopPalette.Text,
+                )
+                Text(text = "SOCKS5 · $address", style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = { clipboardManager.setText(AnnotatedString(address)) }) {
+                Text("Копировать")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDesktopConnectionStatus(
+    snapshot: SingboxDesktopConnection.Snapshot,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
+) {
+    if (otherSessionLabel == null) {
+        DesktopConnectionStatus(snapshot)
+        return
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = when {
+                otherSessionOperationPending -> "Подключение…"
+                otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
+                otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка соединения"
+                otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
+                else -> "Подключение…"
+            },
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (otherSessionState == DesktopVpnController.State.FAILED) {
+                OzeroDesktopPalette.StateDanger
+            } else {
+                OzeroDesktopPalette.Text
+            },
+        )
+        Text(
+            text = otherSessionLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text3,
+        )
+    }
+}
+
+@Composable
+private fun DesktopConnectionStatus(snapshot: SingboxDesktopConnection.Snapshot) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = connectionStatusText(snapshot),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (snapshot.state == DesktopVpnController.State.FAILED) {
+                OzeroDesktopPalette.StateDanger
+            } else {
+                OzeroDesktopPalette.Text
+            },
+        )
+        if (snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending) {
+            Text(
+                text = if (snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+                    "sing-box · трафик не проверен"
+                } else {
+                    "sing-box"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopPowerDisc(
+    state: DesktopPowerDiscState,
+    enabled: Boolean,
+    willDisconnect: Boolean,
+    onClick: () -> Unit,
+    diameter: androidx.compose.ui.unit.Dp,
+) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
+    val breathScale by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (state == DesktopPowerDiscState.Off) 1.06f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 3_600,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "desktop-power-breath",
+    )
+    val haloPulse by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (state == DesktopPowerDiscState.Connecting) 1.04f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 2_200,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "desktop-power-halo",
+    )
+    val haloColor = when (state) {
+        DesktopPowerDiscState.Off -> Color.Transparent
+        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.5f)
+        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.55f)
+    }
+    val edgeColor = when (state) {
+        DesktopPowerDiscState.Off -> OzeroDesktopPalette.GlassEdge
+        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.4f)
+        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.45f)
+    }
+
+    Box(
+        modifier = Modifier.size(diameter),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (state != DesktopPowerDiscState.Off) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(haloPulse)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(colors = listOf(haloColor, Color.Transparent))),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(if (state == DesktopPowerDiscState.Off) breathScale else 1f)
+                .padding(OzeroDesktopTokens.PowerDiscInset)
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.04f),
+                            Color.Black.copy(alpha = 0.25f),
+                        ),
+                        radius = diameter.value * 1.2f,
+                    ),
+                )
+                .background(Brush.linearGradient(colors = listOf(edgeColor, Color.Transparent)))
+                .clickable(enabled = enabled, onClick = onClick)
+                .semantics {
+                    contentDescription = if (willDisconnect) "Отключить VPN" else "Подключить VPN"
+                    role = Role.Button
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = OzeroDesktopLogo.bitmap,
+                contentDescription = null,
+                modifier = Modifier.size((diameter.value * 0.46f).toInt().dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeConnectionControls(
+    profileLoaded: Boolean,
+    profileError: String?,
+    connectionError: String?,
+    importEnabled: Boolean,
+    onImport: () -> Unit,
+    warpProfileName: String?,
+    warpSnapshot: DesktopWarpConnection.Snapshot,
+    onConnectWarp: () -> Unit,
+    onDisconnectWarp: () -> Unit,
+    onOpenWarpSettings: () -> Unit,
+    appMode: DesktopAppMode,
+    manualEngineId: String?,
+    engineAutoPriority: List<String>,
+    platformSupportedEngineIds: Set<String>,
+    operaConfigured: Boolean,
+    masqueConfigured: Boolean,
+    masterDnsConfigured: Boolean,
+    onManualEngineSelect: (String?) -> Unit,
+    showCancelConnect: Boolean,
+    onCancelConnect: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (appMode == DesktopAppMode.EXPERT) {
+            DesktopEngineChipsRow(
+                selectedEngineId = manualEngineId,
+                engineOrder = engineAutoPriority + listOf("OPERA", "URNETWORK", "TGWSS"),
+                enabledEngineIds = desktopEnabledManualEngineChipIds(
+                    engineAutoPriority = engineAutoPriority,
+                    configuredEngineIds = setOfNotNull(
+                        DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
+                        DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
+                        DesktopEngineOption.MASTERDNS.name.takeIf { masterDnsConfigured },
+                    ).toSet(),
+                    platformSupportedEngineIds = platformSupportedEngineIds,
+                ),
+                onSelect = onManualEngineSelect,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = DESKTOP_TGWSS_BLOCKER_UI,
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
+        OutlinedButton(
+            onClick = onImport,
+            enabled = importEnabled,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        ) {
+            Text(
+                if (profileLoaded) {
+                    "Выбрать другой JSON-профиль"
+                } else {
+                    "Импортировать JSON-профиль"
+                },
+            )
+        }
+        Text(
+            text = if (profileLoaded) {
+                "Профиль sing-box загружен и хранится только в памяти."
+            } else {
+                "Выберите sing-box JSON с SOCKS-входом на 127.0.0.1."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        profileError?.let { InfoCard(it) }
+        connectionError?.let { InfoCard(it) }
+        if (showCancelConnect) {
+            OutlinedButton(
+                onClick = onCancelConnect,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text("Отменить подключение")
+            }
+        }
+        if (warpProfileName == null) {
+            OutlinedButton(
+                onClick = onOpenWarpSettings,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text("Настроить WARP")
+            }
+        } else {
+            OutlinedButton(
+                onClick = if (warpSnapshot.state == DesktopWarpConnection.State.STOPPED) {
+                    onConnectWarp
+                } else {
+                    onDisconnectWarp
+                },
+                enabled = !warpSnapshot.operationPending,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text(
+                    when {
+                        warpSnapshot.operationPending -> "WARP · обработка…"
+                        warpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
+                            "Отключить WARP · $warpProfileName"
+                        warpSnapshot.state == DesktopWarpConnection.State.FAILED ->
+                            "WARP требует очистки"
+                        else -> "Подключить WARP · $warpProfileName"
+                    },
+                )
+            }
+            warpSnapshot.errorMessage?.let { InfoCard(it) }
+        }
+    }
+}

@@ -1,20 +1,30 @@
 package ru.ozero.desktop
 
 import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
 /** Installed-package smoke for runtime dispatch, failed-start completion, and diagnostic redaction. */
 internal object DesktopLinuxPackageSmoke {
-    fun run() {
+    fun run(
+        installedPackageSmoke: Boolean = false,
+        installedHelperSmoke: (DesktopLogStore) -> Unit = ::runInstalledHelperSessionSmoke,
+    ) {
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux package smoke is available only on Linux"
         }
@@ -60,6 +70,8 @@ internal object DesktopLinuxPackageSmoke {
                 check(entries.any { it.contains("failure: java.lang.IllegalStateException") })
                 check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
                 check(entries.none { it.contains("package-smoke-secret") })
+
+                if (installedPackageSmoke) installedHelperSmoke(store)
             } finally {
                 runtime.close()
                 directory.toFile().deleteRecursively()
@@ -67,4 +79,139 @@ internal object DesktopLinuxPackageSmoke {
         }
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
     }
+
+    private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
+        val helperPath = "/usr/libexec/ozero/ozero-net-helper"
+        check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
+            "Installed Linux network helper is unavailable"
+        }
+        val uid = (Files.getAttribute(java.nio.file.Path.of(System.getProperty("user.home")), "unix:uid") as Number)
+            .toLong()
+        val launches = AtomicInteger()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                ProcessBuilder("sudo", "-n", "env", "PKEXEC_UID=$uid", helperPath, "session").start()
+            },
+            expectedUid = { uid },
+            startupTimeoutMillis = 15_000,
+            defaultRequestTimeoutMillis = 15_000,
+            shutdownTimeoutMillis = 15_000,
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
+        try {
+            val first = client.start(newLeaseId(), tgwssRequest(uid))
+            val second = client.start(newLeaseId(), tgwssRequest(uid))
+            check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
+            check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
+            first.ready.token?.fill(0)
+            second.ready.token?.fill(0)
+            first.stop()
+            client.stop(first.leaseId)
+            second.stop()
+
+            check(cancelPendingSmokeStart(client, uid)) {
+                "Installed helper did not accept cancellation of a pending TGWSS lease"
+            }
+            check(launches.get() == 1) { "Network operations launched more than one helper broker" }
+
+            runCatching {
+                client.start(newLeaseId(), JSONObject().put("version", 1).put("mode", "invalid"), 5_000)
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            var logEntries = store.readRecent()
+            while (System.nanoTime() < deadline &&
+                logEntries.none {
+                    it.contains("Remote helper request failed: HelperError")
+                }
+            ) {
+                Thread.sleep(25)
+                logEntries = store.readRecent()
+            }
+            check(logEntries.any { it.contains("Remote helper request failed: HelperError") }) {
+                "Installed helper diagnostic details were not persisted"
+            }
+            check(logEntries.any { it.contains("validate_session_start_payload") }) {
+                "Installed helper diagnostic stack was not persisted"
+            }
+            check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
+                "Helper diagnostics exposed the smoke caller identity"
+            }
+
+            runCatching {
+                client.start(
+                    newLeaseId(),
+                    JSONObject().put("version", 1).put("mode", "routes"),
+                    5_000,
+                )
+            }
+            val routeValidationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            logEntries = store.readRecent()
+            while (System.nanoTime() < routeValidationDeadline &&
+                logEntries.none {
+                    it.contains("Route plan schema is invalid")
+                }
+            ) {
+                Thread.sleep(25)
+                logEntries = store.readRecent()
+            }
+            check(logEntries.any { it.contains("Route plan schema is invalid") }) {
+                "Installed helper did not dispatch routes requests through production validation"
+            }
+            check(logEntries.any { it.contains("validate_routes_request") }) {
+                "Installed helper route validation stack was not persisted"
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    private fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
+        repeat(3) {
+            if (cancelPendingSmokeStartRound(client, uid)) return true
+        }
+        return false
+    }
+
+    private fun cancelPendingSmokeStartRound(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
+        val count = 12
+        val executor = Executors.newFixedThreadPool(count)
+        val ready = CountDownLatch(count)
+        val gate = CountDownLatch(1)
+        val starts = (0 until count).map {
+            executor.submit<Result<LinuxHelperSessionLease>> {
+                ready.countDown()
+                gate.await()
+                runCatching { client.start(newLeaseId(), tgwssRequest(uid), 15_000) }
+            }
+        }
+        try {
+            check(ready.await(5, TimeUnit.SECONDS)) { "Helper smoke workers did not become ready" }
+            gate.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            var cancelled = false
+            while (!cancelled && starts.any { !it.isDone } && System.nanoTime() < deadline) {
+                cancelled = client.cancelPendingStarts(setOf("tgwss-underlay"), 15_000)
+                if (!cancelled) Thread.sleep(2)
+            }
+            starts.forEach { future ->
+                val outcome = future.get(20, TimeUnit.SECONDS)
+                outcome.getOrNull()?.stop()
+            }
+            return cancelled
+        } finally {
+            gate.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    private fun tgwssRequest(uid: Long): JSONObject = JSONObject()
+        .put("version", 1)
+        .put("mode", "tgwss-underlay")
+        .put("ownerUid", uid)
+        .put("socketMark", 438)
+
+    private fun newLeaseId(): String = UUID.randomUUID().toString()
 }

@@ -505,7 +505,7 @@ class SingboxDesktopConnection internal constructor(
                 ?: "Профиль sing-box не поддерживается."
         else -> when {
             System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
-                "Подключение не удалось. Запустите Ozero от имени администратора и проверьте профиль."
+                "Подключение не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
             System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
                 "Подключение не удалось. Проверьте права доступа к TUN и профиль sing-box."
             else -> "Подключение на этой платформе недоступно."

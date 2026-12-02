@@ -95,16 +95,25 @@ class MasterDnsDesktopAdapter(
     @Synchronized
     fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
         stopLocked()
-        if (config.socksPort !in PORT_RANGE) return fail("SOCKS port out of range")
+        val validationFailure = validateStartup(config)
+        if (validationFailure != null) return fail(validationFailure)
+        return startValidated(config)
+    }
+
+    private fun validateStartup(config: MasterDnsDesktopConfig): String? {
+        if (config.socksPort !in PORT_RANGE) return "SOCKS port out of range"
         if (config.resolvers.any { resolver ->
                 resolver.isBlank() || resolver.any { it.code < 0x20 || it.code == 0x7f }
             }
         ) {
-            return fail("Resolver entries must be non-empty single-line values")
+            return "Resolver entries must be non-empty single-line values"
         }
         val availability = availability()
-        if (availability is MasterDnsDesktopAvailability.Unavailable) return fail(availability.reason)
+        if (availability is MasterDnsDesktopAvailability.Unavailable) return availability.reason
+        return null
+    }
 
+    private fun startValidated(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
         currentState = MasterDnsDesktopState.Starting
         val dir = try {
             Files.createDirectories(privateWorkRoot)
@@ -135,6 +144,14 @@ class MasterDnsDesktopAdapter(
         }
 
         val child = process ?: return fail("MasterDNS process was not created")
+        return awaitReadiness(config, child, logFile)
+    }
+
+    private fun awaitReadiness(
+        config: MasterDnsDesktopConfig,
+        child: Process,
+        logFile: Path,
+    ): MasterDnsDesktopState {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (nanoTime() < deadline) {
             if (!child.isAlive) {
@@ -365,33 +382,34 @@ private class MasterDnsJsonReader(private val input: String) {
         expect('"')
         return buildString {
             while (true) {
-                val char = next() ?: throw IllegalArgumentException("Unterminated JSON string")
+                val char = next() ?: invalidJsonString("Unterminated JSON string")
                 when {
                     char == '"' -> return@buildString
-                    char == '\\' -> {
-                        val escaped = next() ?: throw IllegalArgumentException("Incomplete JSON escape")
-                        append(
-                            when (escaped) {
-                                '"' -> '"'
-                                '\\' -> '\\'
-                                '/' -> '/'
-                                'b' -> '\b'
-                                'f' -> '\u000C'
-                                'n' -> '\n'
-                                'r' -> '\r'
-                                't' -> '\t'
-                                'u' -> unicodeEscape()
-                                else -> throw IllegalArgumentException("Invalid JSON escape")
-                            },
-                        )
-                    }
-                    char.code < 0x20 -> throw IllegalArgumentException("Control character in JSON string")
+                    char == '\\' -> append(escapedCharacter())
+                    char.code < 0x20 -> invalidJsonString("Control character in JSON string")
                     else -> append(char)
                 }
             }
-            throw IllegalArgumentException("Unterminated JSON string")
         }
     }
+
+    private fun escapedCharacter(): Char {
+        val escaped = next() ?: invalidJsonString("Incomplete JSON escape")
+        return when (escaped) {
+            '"' -> '"'
+            '\\' -> '\\'
+            '/' -> '/'
+            'b' -> '\b'
+            'f' -> '\u000C'
+            'n' -> '\n'
+            'r' -> '\r'
+            't' -> '\t'
+            'u' -> unicodeEscape()
+            else -> invalidJsonString("Invalid JSON escape")
+        }
+    }
+
+    private fun invalidJsonString(message: String): Nothing = throw IllegalArgumentException(message)
 
     private fun unicodeEscape(): Char {
         require(index + 4 <= input.length) { "Incomplete JSON unicode escape" }
@@ -402,7 +420,7 @@ private class MasterDnsJsonReader(private val input: String) {
     }
 
     private fun whitespace() {
-        while (peek() == ' ' || peek() == '\t' || peek() == '\n' || peek() == '\r') index++
+        while (peek()?.let { it in JSON_WHITESPACE } == true) index++
     }
 
     private fun expect(char: Char) {
@@ -418,6 +436,10 @@ private class MasterDnsJsonReader(private val input: String) {
     private fun peek(): Char? = input.getOrNull(index)
 
     private fun next(): Char? = input.getOrNull(index++)
+
+    private companion object {
+        val JSON_WHITESPACE = setOf(' ', '\t', '\n', '\r')
+    }
 }
 
 sealed interface MasterDnsDesktopAvailability {

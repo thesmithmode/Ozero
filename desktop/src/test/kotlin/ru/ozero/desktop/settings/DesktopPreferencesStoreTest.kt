@@ -202,6 +202,137 @@ class DesktopPreferencesStoreTest {
         assertFalse(hasTemporaryFile)
     }
 
+    @Test
+    fun exportBackupWritesVersionedNonSecretAllowlistAndImportRestoresIt() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val backupFile = temporaryDirectory.resolve("backup.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+        val preferences = DesktopUserPreferences(
+            languageTag = "en-GB",
+            lastTabId = "home.main",
+            lastEngineId = "engine_warp",
+            selectedServerId = "server-7",
+            autoConnect = true,
+            singboxChainProfileIds = listOf("profile-one", "profile-two"),
+            manualEngineId = DesktopEngineOption.BYEDPI.name,
+            urNetworkTermsAccepted = true,
+        )
+
+        store.exportBackup(backupFile, preferences)
+
+        assertEquals(
+            setOf(
+                "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
+                "autoConnect", "singboxChainProfileIds", "urNetworkTermsAccepted",
+            ),
+            readProperties(backupFile).stringPropertyNames(),
+        )
+        assertEquals("1", readProperties(backupFile).getProperty("schemaVersion"))
+
+        val imported = store.importBackup(backupFile)
+
+        assertEquals(
+            DesktopUserPreferences(
+                languageTag = "en-GB",
+                lastTabId = "home.main",
+                lastEngineId = "engine_warp",
+                selectedServerId = "server-7",
+                autoConnect = true,
+                singboxChainProfileIds = listOf("profile-one", "profile-two"),
+                urNetworkTermsAccepted = true,
+            ),
+            imported,
+        )
+        assertEquals(imported, store.load())
+    }
+
+    @Test
+    fun exportBackupCannotReplaceLivePreferencesFile() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+        store.save(DesktopUserPreferences(languageTag = "fr-FR"))
+        val before = Files.readString(settingsFile)
+
+        val failure = assertThrows(IOException::class.java) {
+            store.exportBackup(settingsFile, DesktopUserPreferences(languageTag = "en-US"))
+        }
+
+        assertEquals("A backup cannot overwrite the live preferences file", failure.message)
+        assertEquals(before, Files.readString(settingsFile))
+    }
+
+    @Test
+    fun importBackupRejectsMissingFilesUnsupportedFieldsAndInvalidVersion() {
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("preferences.properties"))
+        val missing = temporaryDirectory.resolve("missing.properties")
+        assertThrows(IOException::class.java) { store.importBackup(missing) }
+
+        val unsupported = temporaryDirectory.resolve("unsupported.properties")
+        Files.writeString(unsupported, "schemaVersion=1\nautoConnect=false\nunsupportedField=value\n")
+        assertThrows(IOException::class.java) { store.importBackup(unsupported) }
+
+        val version = temporaryDirectory.resolve("version.properties")
+        Files.writeString(version, "schemaVersion=2\nautoConnect=false\n")
+        assertThrows(IOException::class.java) { store.importBackup(version) }
+    }
+
+    @Test
+    fun importBackupRejectsDirectoriesAndOversizedFiles() {
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("preferences.properties"))
+        val directory = temporaryDirectory.resolve("backup-directory")
+        Files.createDirectory(directory)
+        assertThrows(IOException::class.java) { store.importBackup(directory) }
+
+        val oversized = temporaryDirectory.resolve("oversized.properties")
+        Files.write(oversized, ByteArray(MAX_FILE_SIZE_BYTES + 1) { 'x'.code.toByte() })
+        val failure = assertThrows(IOException::class.java) { store.importBackup(oversized) }
+        assertEquals("Desktop preferences backup exceeds the size limit", failure.message)
+    }
+
+    @Test
+    fun importBackupRejectsMalformedValuesAndPreservesCurrentPreferences() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+        val existing = DesktopUserPreferences(languageTag = "de-DE", autoConnect = true)
+        store.save(existing)
+        val invalidBackups = listOf(
+            """schemaVersion=1
+                autoConnect=yes
+            """.trimIndent(),
+            """schemaVersion=1
+                autoConnect=false
+                singboxChainProfileIds=bad id
+            """.trimIndent(),
+            """schemaVersion=1
+                autoConnect=false
+                languageTag=not_a_tag
+            """.trimIndent(),
+            """schemaVersion=1
+                autoConnect=false
+                singboxChainProfileIds=one,one
+            """.trimIndent(),
+        )
+
+        invalidBackups.forEachIndexed { index, contents ->
+            val backup = temporaryDirectory.resolve("invalid-$index.properties")
+            Files.writeString(backup, contents)
+            assertThrows(IOException::class.java) { store.importBackup(backup) }
+            assertEquals(existing, store.load())
+        }
+    }
+
+    @Test
+    fun importBackupRejectsMalformedPropertiesEscapes() {
+        val backup = temporaryDirectory.resolve("malformed.properties")
+        Files.writeString(backup, "schemaVersion=\\uZZZZ\nautoConnect=false\n")
+
+        val failure = assertThrows(IOException::class.java) {
+            DesktopPreferencesStore(temporaryDirectory.resolve("preferences.properties")).importBackup(backup)
+        }
+
+        assertEquals("Desktop preferences backup is malformed", failure.message)
+    }
+
     private fun readProperties(path: Path): Properties = Properties().also { properties ->
         Files.newInputStream(path).use { input -> properties.load(input) }
     }

@@ -354,16 +354,13 @@ class TgwssUnderlayTest(unittest.TestCase):
             events.append("rollback")
 
         with (
-            mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)),
-            mock.patch.object(helper, "validate_installation"),
             mock.patch.object(helper, "lease_lock", side_effect=TrackingLock),
             mock.patch.object(helper, "stop_lease", side_effect=mark_for_stop),
             mock.patch.object(helper, "terminate_owned_process", side_effect=terminate),
             mock.patch.object(helper, "read_state", return_value=state),
             mock.patch.object(helper, "rollback_tgwss_underlay_routes", side_effect=rollback),
-            mock.patch.object(helper.signal, "signal"),
         ):
-            self.assertEqual(helper.main(["ozero-net-helper", "stop", lease_id]), 0)
+            helper.stop_owned_lease(lease_id, 1000)
 
         self.assertEqual(events, ["mark", "terminate", "rollback"])
 
@@ -391,6 +388,26 @@ class TgwssUnderlayTest(unittest.TestCase):
         self.assertEqual(state["phase"], "stopping")
         write_state.assert_called_once_with(state)
         terminate.assert_not_called()
+
+    def test_broker_owned_warp_egress_route_stop_never_terminates_the_shared_helper_pid(self):
+        state = {
+            "uuid": "00000000-0000-4000-8000-000000000001",
+            "uid": 1000,
+            "mode": "tgwss-warp-egress",
+            "phase": "stopping",
+            "pid": helper.os.getpid(),
+        }
+        with (
+            mock.patch.object(helper, "lease_lock"),
+            mock.patch.object(helper, "stop_lease", return_value=state),
+            mock.patch.object(helper, "terminate_owned_process") as terminate,
+            mock.patch.object(helper, "read_state", return_value=state),
+            mock.patch.object(helper, "rollback_tgwss_underlay_routes") as rollback,
+        ):
+            helper.stop_owned_lease(state["uuid"], 1000)
+
+        terminate.assert_not_called()
+        rollback.assert_called_once_with(state)
 
     def test_socks_udp_associate_is_rejected_before_target_socket_creation(self):
         request = b"\x05\x03\x00\x01" + socket.inet_aton("149.154.175.50") + struct.pack("!H", 443)

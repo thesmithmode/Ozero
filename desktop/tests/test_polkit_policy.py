@@ -6,80 +6,89 @@ from pathlib import Path
 POLICY_FILE = Path(__file__).resolve().parents[1] / "linux" / "org.ozero.vpn.policy"
 HELPER_FILE = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 KOTLIN_ROOT = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop"
+BROKER_FILE = KOTLIN_ROOT / "vpn" / "linux" / "LinuxHelperSessionBroker.kt"
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
-HELPER_OPERATIONS = {
-    "org.ozero.vpn.start": "start",
-    "org.ozero.vpn.bydpi-start": "start-bydpi",
-    "org.ozero.vpn.fptn-tun-start": "start-fptn-tun",
-    "org.ozero.vpn.urnetwork-tun-start": "start-urnetwork-tun",
-    "org.ozero.vpn.singbox-tun-start": "start-singbox-tun",
-    "org.ozero.vpn.tgwss-underlay-start": "start-tgwss-underlay",
-    "org.ozero.vpn.stop": "stop",
-}
-LAUNCHER_CALLS = {
-    "start": (
-        ("vpn/linux/LinuxHevPrivilegedProvider.kt", 'ProcessBuilder(PKEXEC, HELPER, "start", leaseId)'),
-        ("vpn/routing/LinuxRouteConfigurator.kt", 'run(listOf("start", leaseId), jsonPlan)'),
-    ),
-    "start-bydpi": (
-        ("engines/byedpi/LinuxByeDpiProcessLauncher.kt", 'ProcessBuilder(PKEXEC, HELPER, "start-bydpi", leaseId)'),
-    ),
-    "start-fptn-tun": (
-        ("vpn/routing/LinuxRouteConfigurator.kt", 'run(listOf("start-fptn-tun", leaseId), request)'),
-    ),
-    "start-urnetwork-tun": (
-        ("vpn/routing/LinuxRouteConfigurator.kt", 'run(listOf("start-urnetwork-tun", leaseId), request)'),
-    ),
-    "start-singbox-tun": (
-        ("vpn/routing/LinuxRouteConfigurator.kt", 'run(listOf("start-singbox-tun", leaseId), request)'),
-    ),
-    "start-tgwss-underlay": (
-        ("vpn/linux/LinuxTelegramUnderlayRelay.kt", 'ProcessBuilder(PKEXEC, HELPER, "start-tgwss-underlay", leaseId)'),
-    ),
-    "stop": (
-        ("vpn/routing/LinuxRouteConfigurator.kt", 'run(listOf("stop", leaseId), null)'),
-        ("engines/byedpi/LinuxByeDpiProcessLauncher.kt", 'ProcessBuilder(PKEXEC, HELPER, "stop", leaseId)'),
-    ),
-}
+ACTION_ID = "org.ozero.vpn.session"
+LAUNCHERS = (
+    "engines/byedpi/LinuxByeDpiProcessLauncher.kt",
+    "vpn/linux/LinuxHevPrivilegedProvider.kt",
+    "vpn/linux/LinuxTelegramUnderlayRelay.kt",
+    "vpn/linux/LinuxWarpSessionProvider.kt",
+    "vpn/routing/LinuxRouteConfigurator.kt",
+)
+LEGACY_OPERATIONS = (
+    "start-bydpi",
+    "start-fptn-tun",
+    "start-urnetwork-tun",
+    "start-singbox-tun",
+    "start-tgwss-underlay",
+    "stop",
+)
 
 
 class PolkitPolicyTest(unittest.TestCase):
-    def test_helper_operations_have_narrow_authenticated_actions(self):
+    def test_one_session_kept_action_covers_the_exact_helper_command(self):
         root = ET.parse(POLICY_FILE).getroot()
         actions = {action.attrib["id"]: action for action in root.findall("action")}
-        helper_source = HELPER_FILE.read_text(encoding="utf-8")
-        helper_operation_set = 'operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "start-tgwss-underlay", "stop"}'
+        self.assertEqual({ACTION_ID}, set(actions))
 
-        self.assertEqual(set(HELPER_OPERATIONS), set(actions))
-        self.assertIn(helper_operation_set, helper_source)
-        self.assertEqual(set(HELPER_OPERATIONS.values()), set(LAUNCHER_CALLS))
-        for action_id, operation in HELPER_OPERATIONS.items():
-            with self.subTest(operation=operation):
-                action = actions[action_id]
-                defaults = action.find("defaults")
-                annotations = {
-                    annotation.attrib["key"]: annotation.text
-                    for annotation in action.findall("annotate")
-                }
-                self.assertEqual("no", defaults.findtext("allow_any"))
-                self.assertEqual("no", defaults.findtext("allow_inactive"))
-                self.assertEqual("auth_self_keep", defaults.findtext("allow_active"))
-                self.assertEqual(HELPER_PATH, annotations["org.freedesktop.policykit.exec.path"])
-                self.assertEqual(operation, annotations["org.freedesktop.policykit.exec.argv1"])
-
-    def test_launched_helper_argv1_values_have_matching_policy_actions(self):
-        actions = {
-            action.findtext("annotate[@key='org.freedesktop.policykit.exec.argv1']"):
-                action.attrib["id"]
-            for action in ET.parse(POLICY_FILE).getroot().findall("action")
+        action = actions[ACTION_ID]
+        defaults = action.find("defaults")
+        annotations = {
+            annotation.attrib["key"]: annotation.text
+            for annotation in action.findall("annotate")
         }
-        for operation, callsites in LAUNCHER_CALLS.items():
-            with self.subTest(operation=operation):
-                self.assertIn(operation, actions)
-                for relative_path, invocation in callsites:
-                    with self.subTest(source=relative_path):
-                        source = (KOTLIN_ROOT / relative_path).read_text(encoding="utf-8")
-                        self.assertIn(invocation, source)
+        self.assertEqual("no", defaults.findtext("allow_any"))
+        self.assertEqual("no", defaults.findtext("allow_inactive"))
+        self.assertEqual("auth_self_keep", defaults.findtext("allow_active"))
+        self.assertEqual(HELPER_PATH, annotations["org.freedesktop.policykit.exec.path"])
+        self.assertEqual("session", annotations["org.freedesktop.policykit.exec.argv1"])
+        broker_source = BROKER_FILE.read_text(encoding="utf-8")
+        self.assertIn('ProcessBuilder(PKEXEC, HELPER, "session").start()', broker_source)
+
+    def test_every_engine_uses_the_same_long_lived_broker(self):
+        for relative_path in LAUNCHERS:
+            with self.subTest(source=relative_path):
+                source = (KOTLIN_ROOT / relative_path).read_text(encoding="utf-8")
+                self.assertTrue(
+                    "LinuxHelperSessionBroker" in source,
+                    f"{relative_path} must use the single session broker",
+                )
+                self.assertFalse(
+                    "/usr/bin/pkexec" in source,
+                    f"{relative_path} must not start another Polkit process",
+                )
+
+        helper_source = HELPER_FILE.read_text(encoding="utf-8")
+        self.assertTrue(
+            'if operation != "session":' in helper_source,
+            "the privileged executable must expose only the session broker action",
+        )
+        for legacy_operation in LEGACY_OPERATIONS:
+            self.assertNotIn(f'ProcessBuilder(PKEXEC, HELPER, "{legacy_operation}"', "\n".join(
+                (KOTLIN_ROOT / path).read_text(encoding="utf-8") for path in LAUNCHERS
+            ))
+
+    def test_root_helper_dispatches_only_validated_request_modes(self):
+        helper_source = HELPER_FILE.read_text(encoding="utf-8")
+        for mode in (
+            "stop",
+            "routes",
+            "warp",
+            "hev",
+            "byedpi",
+            "fptn-tun",
+            "urnetwork-tun",
+            "singbox-tun",
+            "tgwss-underlay",
+            "tgwss-warp-egress",
+        ):
+            with self.subTest(mode=mode):
+                self.assertTrue(f'"{mode}"' in helper_source, f"broker must support validated mode {mode}")
+        self.assertTrue(
+            "def validate_stop_request(value):" in helper_source,
+            "stop requests must use a strict schema before touching leases",
+        )
 
 
 if __name__ == "__main__":

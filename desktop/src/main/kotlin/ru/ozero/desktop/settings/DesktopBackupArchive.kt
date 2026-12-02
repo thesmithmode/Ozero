@@ -119,7 +119,7 @@ internal object DesktopBackupArchive {
         }
         return try {
             if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
-            decode(plaintext)
+            decode(plaintext, version)
         } finally {
             Arrays.fill(plaintext, 0)
         }
@@ -178,6 +178,7 @@ internal object DesktopBackupArchive {
     private fun encode(data: DesktopBackupData): ByteArray {
         require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
+        require(data.warpProfiles.all { isProfileName(it.name) }) { "WARP profile names are invalid" }
         DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
@@ -238,13 +239,13 @@ internal object DesktopBackupArchive {
             .toByteArray(Charsets.UTF_8)
     }
 
-    private fun decode(bytes: ByteArray): DesktopBackupData {
+    private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
         val root = try {
             JSONObject(bytes.toString(Charsets.UTF_8))
         } catch (_: JSONException) {
             throw IOException("Backup data is invalid")
         }
-        val version = root.optInt("version", -1)
+        val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
         val rootFields = root.keys().asSequence().toSet()
         val expectedRootFields = when (version) {
             LEGACY_FORMAT_VERSION -> LEGACY_ROOT_FIELDS
@@ -260,6 +261,7 @@ internal object DesktopBackupArchive {
             else -> emptySet()
         }
         if (rootFields != expectedRootFields ||
+            version != archiveVersion ||
             root.opt("version") !is Number ||
             root.opt("appMode") !is String ||
             root.optString("appMode") !in APP_MODES
@@ -645,7 +647,7 @@ internal object DesktopBackupArchive {
     }.getOrDefault(false)
 
     private fun isProfileName(value: String): Boolean =
-        value.isNotBlank() && value.length <= MAX_NAME_LENGTH && value.none { Character.isISOControl(it) }
+        isSafeDesktopWarpProfileName(value)
 
     private fun supportsPosixPermissions(): Boolean =
         java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
@@ -677,7 +679,6 @@ internal object DesktopBackupArchive {
     private const val MAX_PASSWORD_CHARS = 1024
     private const val MAX_PROFILE_BYTES = 65_536
     private const val MAX_PROFILES = 50
-    private const val MAX_NAME_LENGTH = 64
     private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
     private const val MAX_FPTN_TOKEN_BYTES = 2 * 1024 * 1024
     private const val MAX_BACKUP_SUBSCRIPTION_BYTES = 4 * 1024 * 1024

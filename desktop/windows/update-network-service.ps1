@@ -1,0 +1,57 @@
+param(
+    [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
+    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256
+)
+$ErrorActionPreference = 'Stop'
+function Assert-PinnedSignature([string]$Path) {
+    if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
+        throw "Installer component signature does not match the pinned publisher: $Path"
+    }
+}
+Assert-PinnedSignature $PSCommandPath
+Assert-PinnedSignature (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1')
+Import-Module (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1') -Force
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run service updates from an elevated administrator terminal.'
+}
+if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
+$packageRoot = Join-Path $PSScriptRoot 'package'
+Test-OzeroPackage -Root $packageRoot -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+$target = Join-Path $env:ProgramFiles 'Ozero'
+if (-not (Test-Path -LiteralPath (Join-Path $target 'Ozero.exe') -PathType Leaf)) {
+    throw 'The installed Ozero service runtime is missing.'
+}
+$service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
+if ($service.Status -ne 'Stopped') {
+    Stop-Service -Name 'OzeroNetworkBroker' -Force
+    (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+}
+$staged = Join-Path $env:ProgramFiles 'Ozero.update-staged'
+$backup = Join-Path $env:ProgramFiles 'Ozero.update-backup'
+Remove-Item -LiteralPath $staged, $backup -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $staged | Out-Null
+try {
+    Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $staged -Recurse -Force
+    Set-OzeroInstallAcl -InstallDirectory $staged
+    Test-OzeroPackage -Root $staged -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+    Move-Item -LiteralPath $target -Destination $backup
+    Move-Item -LiteralPath $staged -Destination $target
+    Start-Service -Name 'OzeroNetworkBroker'
+    (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+    Remove-Item -LiteralPath $backup -Recurse -Force
+} catch {
+    if (Test-Path -LiteralPath $backup) {
+        Stop-Service -Name 'OzeroNetworkBroker' -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        Move-Item -LiteralPath $backup -Destination $target
+    }
+    Start-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
+    throw
+} finally {
+    Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+}

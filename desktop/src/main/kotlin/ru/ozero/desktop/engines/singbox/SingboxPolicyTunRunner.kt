@@ -116,6 +116,12 @@ internal class SingboxPolicyTunRunner(
             deviceLease = deviceFactory.create(config)
             val deferredTargets = this.targets.filter(PolicyTunTarget::startsAfterProtectedRoutes)
             if (deferredTargets.isEmpty()) {
+                if (config.bridgeRouteTables.isNotEmpty()) {
+                    if (!interfaceProbe.isReady(config.interfaceName)) {
+                        return failStartup("The helper-owned policy TUN interface did not become ready.")
+                    }
+                    routeLease = routeFactory.activate(config)
+                }
                 val processState = process.start(config.sourceJson, privateDataDirectory)
                 if (processState !is PolicyTunProcess.State.Running) {
                     val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
@@ -128,7 +134,7 @@ internal class SingboxPolicyTunRunner(
                 if (process.state() !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("sing-box or an engine target exited before protected routes were installed.")
                 }
-                routeLease = routeFactory.activate(config)
+                if (routeLease == null) routeLease = routeFactory.activate(config)
             } else {
                 if (!interfaceProbe.isReady(config.interfaceName)) {
                     return failStartup("The helper-owned policy TUN interface did not become ready.")

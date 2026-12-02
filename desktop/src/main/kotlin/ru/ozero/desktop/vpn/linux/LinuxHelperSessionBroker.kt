@@ -1,0 +1,760 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
+import ru.ozero.desktop.settings.DesktopLogStore
+
+internal data class LinuxHelperReady(
+    val ready: String? = null,
+    val pid: Long? = null,
+    val port: Int? = null,
+    val token: ByteArray? = null,
+) {
+    override fun toString(): String {
+        val tokenState = if (token == null) "null" else "[redacted]"
+        return "LinuxHelperReady(ready=$ready, pid=$pid, port=$port, token=$tokenState)"
+    }
+}
+
+internal class LinuxHelperSessionLease internal constructor(
+    val leaseId: String,
+    val ready: LinuxHelperReady,
+    val exitSignal: CompletableFuture<Int>,
+    private val stopAction: (Long) -> Unit,
+) : AutoCloseable {
+    private val stopped = AtomicBoolean(false)
+
+    fun stop(timeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS) {
+        if (stopped.get()) return
+        stopAction(timeoutMillis)
+        stopped.set(true)
+    }
+
+    override fun close() = stop()
+
+    private companion object {
+        const val DEFAULT_STOP_TIMEOUT_MILLIS = 60_000L
+    }
+}
+
+internal class LinuxHelperBrokerException(
+    message: String,
+    cause: Throwable? = null,
+    val helperDidNotRun: Boolean = false,
+) : IOException(message, cause)
+
+internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatching {
+    if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES) return null
+    if (line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES) return null
+    val frame = JSONObject(line)
+    if (frame.keys().asSequence().toSet() != DIAGNOSTIC_FIELDS) return null
+    val version = frame.get("version") as? Number ?: return null
+    val event = frame.get("event") as? String ?: return null
+    if (event != "diagnostic" || (version !is Int && version !is Long) || version.toLong() != 1L) {
+        return null
+    }
+    val operation = frame.get("operation") as? String ?: return null
+    if (operation !in setOf("start", "stop", "request")) return null
+    val type = frame.get("type") as? String ?: return null
+    if (type.length !in 1..MAX_DIAGNOSTIC_TYPE_LENGTH || !DIAGNOSTIC_TYPE.matches(type)) return null
+    val rawMessage = frame.get("message") as? String ?: return null
+    if (rawMessage.length > MAX_DIAGNOSTIC_MESSAGE_LENGTH) return null
+    val message = DesktopLogStore.sanitizeForDisplay(rawMessage).take(MAX_DIAGNOSTIC_MESSAGE_LENGTH)
+    val rawStack = frame.get("stack") as? org.json.JSONArray ?: return null
+    if (rawStack.length() > MAX_DIAGNOSTIC_STACK_FRAMES) return null
+    val remoteStack = ArrayList<StackTraceElement>(rawStack.length())
+    for (index in 0 until rawStack.length()) {
+        val item = rawStack.get(index) as? JSONObject ?: return null
+        if (item.keys().asSequence().toSet() != DIAGNOSTIC_STACK_FIELDS) return null
+        val rawFile = item.get("file") as? String ?: return null
+        val rawFunction = item.get("function") as? String ?: return null
+        val rawLine = item.get("line") as? Number ?: return null
+        if (rawFile.length > MAX_DIAGNOSTIC_FILE_LENGTH ||
+            rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH ||
+            !DIAGNOSTIC_FUNCTION.matches(rawFunction) ||
+            (rawLine !is Int && rawLine !is Long) ||
+            rawLine.toDouble() != rawLine.toLong().toDouble() ||
+            rawLine.toLong() !in 0..MAX_DIAGNOSTIC_LINE_NUMBER
+        ) {
+            return null
+        }
+        val basename = DesktopLogStore.sanitizeForDisplay(rawFile)
+            .replace('\\', '/').substringAfterLast('/')
+            .takeIf { it.isNotBlank() && DIAGNOSTIC_BASENAME.matches(it) }
+            ?: return null
+        remoteStack.add(StackTraceElement("ozero.helper", rawFunction, basename, rawLine.toInt()))
+    }
+    IOException("Remote helper $operation failed: $type: $message").apply { stackTrace = remoteStack.toTypedArray() }
+}.getOrNull()
+
+private const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
+private const val MAX_DIAGNOSTIC_MESSAGE_LENGTH = 512
+private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
+private const val MAX_DIAGNOSTIC_TYPE_LENGTH = 64
+private const val MAX_DIAGNOSTIC_FILE_LENGTH = 160
+private const val MAX_DIAGNOSTIC_FUNCTION_LENGTH = 96
+private const val MAX_DIAGNOSTIC_LINE_NUMBER = 10_000_000L
+private val DIAGNOSTIC_FIELDS = setOf("event", "version", "operation", "type", "message", "stack")
+private val DIAGNOSTIC_STACK_FIELDS = setOf("file", "line", "function")
+private val DIAGNOSTIC_TYPE = Regex("[A-Za-z_][A-Za-z0-9_.]{0,63}")
+private val DIAGNOSTIC_FUNCTION = Regex("[A-Za-z0-9_<>. -]{1,96}")
+private val DIAGNOSTIC_BASENAME = Regex("[A-Za-z0-9_.-]{1,160}")
+
+internal class LinuxHelperSessionBrokerClient(
+    private val launchBroker: () -> Process,
+    private val expectedUid: () -> Long = ::currentLinuxUid,
+    private val startupTimeoutMillis: Long = 15_000,
+    private val defaultRequestTimeoutMillis: Long = 120_000,
+    private val shutdownTimeoutMillis: Long = 60_000,
+    private val diagnosticLogger: (String, Throwable) -> Unit = { _, _ -> },
+) : AutoCloseable {
+    private class LeaseState(val mode: String) {
+        val exitSignal = CompletableFuture<Int>()
+        var stopFuture: CompletableFuture<Unit>? = null
+        var stopped = false
+        var startPending = true
+        var startRequestSent = false
+    }
+
+    private data class Response(val requestId: String, val result: JSONObject)
+
+    private val stateLock = Any()
+    private val writeLock = Any()
+    private val processLock = Any()
+    private val pending = ConcurrentHashMap<String, CompletableFuture<Response>>()
+    private val leases = ConcurrentHashMap<String, LeaseState>()
+    private val ready = CompletableFuture<Unit>()
+    private val closed = AtomicBoolean(false)
+    private val failure = AtomicReference<Throwable?>()
+    private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
+    private var process: Process? = null
+    private var launchAttempted = false
+
+    @Volatile
+    private var readyReceived = false
+
+    init {
+        require(startupTimeoutMillis > 0 && defaultRequestTimeoutMillis > 0 && shutdownTimeoutMillis > 0)
+    }
+
+    fun start(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long = defaultRequestTimeoutMillis,
+    ): LinuxHelperSessionLease {
+        validateLeaseId(leaseId)
+        val leaseState = LeaseState(payload.optString("mode"))
+        synchronized(stateLock) {
+            checkAvailable()
+            require(leases.putIfAbsent(leaseId, leaseState) == null) { "Linux helper lease is already registered" }
+        }
+
+        try {
+            val result = request("start", leaseId, JSONObject(payload.toString()), timeoutMillis) {
+                synchronized(stateLock) { leaseState.startRequestSent = true }
+            }
+            val metadata = parseReady(result)
+            synchronized(stateLock) { leaseState.startPending = false }
+            if (leaseState.exitSignal.isDone) {
+                throw LinuxHelperBrokerException("Linux helper lease exited during startup")
+            }
+            return LinuxHelperSessionLease(
+                leaseId = leaseId,
+                ready = metadata,
+                exitSignal = leaseState.exitSignal,
+                stopAction = { stop(leaseId, it) },
+            )
+        } catch (startFailure: Throwable) {
+            var cleanupFailed = false
+            if (startFailure !is LinuxHelperBrokerException || !startFailure.helperDidNotRun) {
+                runCatching { stop(leaseId, CLEANUP_TIMEOUT_MILLIS) }
+                    .onFailure {
+                        cleanupFailed = true
+                        startFailure.addSuppressed(it)
+                    }
+            }
+            if (!cleanupFailed) leases.remove(leaseId, leaseState)
+            synchronized(stateLock) {
+                if (!leaseState.stopped && !cleanupFailed) leaseState.exitSignal.completeExceptionally(startFailure)
+            }
+            throw startFailure
+        }
+    }
+
+    fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
+        validateLeaseId(leaseId)
+        val leaseState = leases[leaseId]
+        val (stopFuture, owner) = synchronized(stateLock) {
+            if (leaseState?.stopped == true) return
+            val existing = leaseState?.stopFuture
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableFuture<Unit>()
+                if (leaseState != null) leaseState.stopFuture = created
+                created to true
+            }
+        }
+        if (!owner) {
+            await(stopFuture, timeoutMillis, "Linux helper lease stop")
+            return
+        }
+
+        try {
+            request("stop", leaseId, null, timeoutMillis)
+            synchronized(stateLock) {
+                leaseState?.let {
+                    it.stopped = true
+                    it.exitSignal.complete(0)
+                    leases.remove(leaseId, it)
+                }
+            }
+            stopFuture.complete(Unit)
+        } catch (stopFailure: Throwable) {
+            synchronized(stateLock) {
+                if (leaseState?.stopFuture === stopFuture) leaseState.stopFuture = null
+            }
+            stopFuture.completeExceptionally(stopFailure)
+            throw stopFailure
+        }
+    }
+
+    fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
+        require(modes.isNotEmpty())
+        val leaseIds = synchronized(stateLock) {
+            leases.entries.filter { (leaseId, state) ->
+                state.startPending && state.startRequestSent && state.mode in modes && !state.stopped
+            }.map { it.key }
+        }
+        if (leaseIds.isEmpty()) return false
+        leaseIds.forEach { stop(it, timeoutMillis) }
+        return true
+    }
+
+    fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
+        require(modes.isNotEmpty())
+        val leaseIds = synchronized(stateLock) {
+            leases.entries.filter { (_, state) ->
+                state.startPending && state.startRequestSent && state.mode in modes && !state.stopped
+            }
+                .map { it.key }
+        }
+        if (leaseIds.isEmpty()) return false
+        Thread(
+            { leaseIds.forEach { leaseId -> runCatching { stop(leaseId, timeoutMillis) } } },
+            "ozero-linux-helper-broker-cancel",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+        return true
+    }
+
+    private fun request(
+        operation: String,
+        leaseId: String,
+        payload: JSONObject?,
+        timeoutMillis: Long,
+        afterWrite: (() -> Unit)? = null,
+    ): JSONObject {
+        require(operation == "start" || operation == "stop")
+        require(timeoutMillis > 0)
+        ensureReady()
+        checkAvailable()
+        val requestId = UUID.randomUUID().toString()
+        val responseFuture = CompletableFuture<Response>()
+        check(pending.putIfAbsent(requestId, responseFuture) == null)
+        val request = JSONObject()
+            .put("requestId", requestId)
+            .put("operation", operation)
+            .put("leaseId", leaseId)
+            .put("payload", payload ?: JSONObject.NULL)
+        try {
+            synchronized(writeLock) {
+                checkAvailable()
+                val output = requireNotNull(process).outputStream
+                output.write(request.toString().toByteArray(Charsets.UTF_8))
+                output.write('\n'.code)
+                output.flush()
+                afterWrite?.invoke()
+            }
+        } catch (writeFailure: Throwable) {
+            pending.remove(requestId, responseFuture)
+            val brokerFailure =
+                LinuxHelperBrokerException("Could not write to the Linux helper session broker", writeFailure)
+            if (!closed.get()) failBroker(brokerFailure)
+            throw brokerFailure
+        }
+        return try {
+            await(responseFuture, timeoutMillis, "Linux helper $operation").result
+        } catch (requestFailure: Throwable) {
+            recordFailure("Linux helper $operation failed", requestFailure)
+            throw requestFailure
+        } finally {
+            pending.remove(requestId, responseFuture)
+        }
+    }
+
+    private fun ensureReady() {
+        synchronized(processLock) {
+            if (!launchAttempted) {
+                launchAttempted = true
+                if (closed.get()) throw LinuxHelperBrokerException("Linux helper session broker is closed")
+                val launched = try {
+                    launchBroker()
+                } catch (launchFailure: Throwable) {
+                    val brokerFailure = LinuxHelperBrokerException(
+                        "Could not launch the Linux privilege session broker",
+                        launchFailure,
+                        helperDidNotRun = true,
+                    )
+                    failBroker(brokerFailure)
+                    throw brokerFailure
+                }
+                process = launched
+                Thread(::readResponses, "ozero-linux-helper-broker-output").apply {
+                    isDaemon = true
+                    start()
+                }
+                Thread({ drainDiagnostics(launched.errorStream) }, "ozero-linux-helper-broker-error").apply {
+                    isDaemon = true
+                    start()
+                }
+                launched.onExit().thenAccept { exited ->
+                    if (!closed.get()) failBroker(brokerExitFailure(exited.exitValue()))
+                }
+            }
+        }
+        try {
+            await(ready, startupTimeoutMillis, "Linux helper session broker readiness")
+        } catch (timeout: LinuxHelperBrokerException) {
+            if (timeout.cause is TimeoutException) failBroker(timeout)
+            throw timeout
+        }
+        checkAvailable()
+    }
+
+    private fun readResponses() {
+        val launched = process ?: return
+        try {
+            while (true) {
+                val line = readBoundedLine(launched.inputStream, MAX_FRAME_BYTES)
+                val frame = try {
+                    JSONObject(line)
+                } catch (invalid: Throwable) {
+                    throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
+                }
+                if (frame.has("event")) handleEvent(frame) else handleResponse(frame)
+            }
+        } catch (readFailure: Throwable) {
+            val exitCode = if (!readyReceived) {
+                runCatching {
+                    if (launched.waitFor(EXIT_STATUS_WAIT_MILLIS, TimeUnit.MILLISECONDS)) launched.exitValue() else null
+                }.getOrNull()
+            } else {
+                null
+            }
+            val brokerFailure = if (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR) {
+                LinuxHelperBrokerException(
+                    "Linux privilege authorization was not granted; the network helper did not run",
+                    readFailure,
+                    helperDidNotRun = true,
+                )
+            } else {
+                readFailure
+            }
+            if (!closed.get()) failBroker(brokerFailure)
+        }
+    }
+
+    private fun handleEvent(frame: JSONObject) {
+        when (frame.optString("event")) {
+            "ready" -> synchronized(stateLock) {
+                val version = frame.opt("version")
+                val uid = frame.opt("uid")
+                if (readyReceived ||
+                    !hasExactFields(frame, setOf("event", "version", "uid")) ||
+                    version !is Int ||
+                    version != PROTOCOL_VERSION ||
+                    (uid !is Int && uid !is Long)
+                ) {
+                    throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
+                }
+                val reportedUid = uid.toLong()
+                val expected = try {
+                    expectedUid()
+                } catch (uidFailure: Throwable) {
+                    throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
+                }
+                if (reportedUid != expected) {
+                    throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
+                }
+                readyReceived = true
+                ready.complete(Unit)
+            }
+            "exit" -> {
+                if (!ready.isDone) throw LinuxHelperBrokerException("Linux helper sent an exit event before readiness")
+                if (!hasExactFields(frame, setOf("event", "leaseId", "exitCode"))) {
+                    throw LinuxHelperBrokerException("Linux helper returned invalid lease exit metadata")
+                }
+                val leaseId = frame.optString("leaseId")
+                val rawExitCode = frame.opt("exitCode")
+                if (!isLeaseId(leaseId) || rawExitCode !is Int || rawExitCode !in -255..255) {
+                    throw LinuxHelperBrokerException("Linux helper returned invalid lease exit metadata")
+                }
+                leases[leaseId]?.exitSignal?.complete(rawExitCode)
+            }
+            else -> throw LinuxHelperBrokerException("Linux helper returned an unknown protocol event")
+        }
+    }
+
+    private fun handleResponse(frame: JSONObject) {
+        if (!ready.isDone || ready.isCompletedExceptionally) {
+            throw LinuxHelperBrokerException("Linux helper returned a response before readiness")
+        }
+        val requestId = frame.optString("requestId")
+        if (!isLeaseId(requestId)) throw LinuxHelperBrokerException("Linux helper returned an invalid request identity")
+        val responseFuture = pending[requestId] ?: return
+        val ok = frame.opt("ok")
+        if (ok !is Boolean) {
+            throw LinuxHelperBrokerException("Linux helper response has no status")
+        }
+        if (!ok) {
+            if (!hasExactFields(frame, setOf("requestId", "ok", "error"))) {
+                throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+            }
+            val rawError = frame.opt("error") as? String
+                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+            val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
+            responseFuture.completeExceptionally(
+                LinuxHelperBrokerException(error.ifBlank { "Linux helper operation failed" }),
+            )
+            return
+        }
+        if (!hasExactFields(frame, setOf("requestId", "ok", "result"))) {
+            throw LinuxHelperBrokerException("Linux helper returned an invalid operation result")
+        }
+        val result = frame.optJSONObject("result")
+            ?: throw LinuxHelperBrokerException("Linux helper returned an invalid operation result")
+        responseFuture.complete(Response(requestId, result))
+    }
+
+    private fun parseReady(result: JSONObject): LinuxHelperReady {
+        if (result.keys().asSequence().any { it !in READY_METADATA_FIELDS }) {
+            throw LinuxHelperBrokerException("Linux helper returned unexpected readiness metadata")
+        }
+        val readyValue = if (result.has("ready")) {
+            result.opt("ready") as? String
+                ?: throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
+        } else {
+            null
+        }
+        val pid = if (result.has("pid")) {
+            (result.opt("pid") as? Number)?.let { number ->
+                if (number !is Int && number !is Long) null else number.toLong()
+            } ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
+        } else {
+            null
+        }
+        val port = if (result.has("port")) {
+            (result.opt("port") as? Number)?.let { number ->
+                if (number !is Int &&
+                    number !is Long
+                ) {
+                    null
+                } else {
+                    number.toInt().takeIf { it.toLong() == number.toLong() }
+                }
+            } ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
+        } else {
+            null
+        }
+        val encodedToken = if (result.has("token")) {
+            result.opt("token") as? String
+                ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
+        } else {
+            null
+        }
+        if (pid != null &&
+            pid <= 0L
+        ) {
+            throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
+        }
+        if (port != null &&
+            port !in 1..MAX_PORT
+        ) {
+            throw LinuxHelperBrokerException("Linux helper returned an invalid port")
+        }
+        val token = if (encodedToken != null) {
+            if (encodedToken.length != TGWSS_TOKEN_CHARS || !encodedToken.matches(TOKEN_PATTERN)) {
+                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
+            }
+            val decoded = try {
+                java.util.Base64.getUrlDecoder().decode(encodedToken)
+            } catch (failure: IllegalArgumentException) {
+                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials", failure)
+            }
+            if (decoded.size != TGWSS_TOKEN_BYTES ||
+                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) != encodedToken
+            ) {
+                decoded.fill(0)
+                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
+            }
+            decoded
+        } else {
+            null
+        }
+        return LinuxHelperReady(readyValue, pid, port, token)
+    }
+
+    private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
+        if (!failure.compareAndSet(null, failureCause)) return
+        if (recordDiagnostic) recordFailure("Linux helper session broker failed", failureCause)
+        ready.completeExceptionally(failureCause)
+        pending.forEach { (_, future) -> future.completeExceptionally(failureCause) }
+        pending.clear()
+        leases.values.forEach { lease -> lease.exitSignal.completeExceptionally(failureCause) }
+        leases.clear()
+    }
+
+    private fun recordFailure(message: String, failureCause: Throwable) {
+        if (!loggedFailures.add(failureCause)) return
+        runCatching { diagnosticLogger(message, failureCause) }
+    }
+
+    private fun hasExactFields(frame: JSONObject, expected: Set<String>): Boolean =
+        frame.keys().asSequence().toSet() == expected
+
+    private fun checkAvailable() {
+        failure.get()?.let { throw it }
+        if (closed.get()) throw LinuxHelperBrokerException("Linux helper session broker is closed")
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        val launched = process
+        if (launched != null) {
+            runCatching { launched.outputStream.close() }
+            try {
+                if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
+                    val cleanupFailure = LinuxHelperBrokerException(
+                        "Linux helper did not finish lease cleanup before shutdown",
+                    )
+                    failBroker(cleanupFailure)
+                    throw cleanupFailure
+                }
+                if (launched.exitValue() != 0) {
+                    val cleanupFailure = LinuxHelperBrokerException(
+                        "Linux helper reported failed lease cleanup during shutdown",
+                    )
+                    failBroker(cleanupFailure)
+                    throw cleanupFailure
+                }
+            } catch (_: InterruptedException) {
+                failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
+                Thread.currentThread().interrupt()
+                throw LinuxHelperBrokerException(
+                    "Linux helper cleanup was interrupted; helper remains alive to finish cleanup",
+                )
+            }
+        }
+        failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
+    }
+
+    private fun brokerExitFailure(exitCode: Int): LinuxHelperBrokerException =
+        LinuxHelperBrokerException(
+            "Linux helper session broker exited with status $exitCode",
+            helperDidNotRun = !readyReceived && (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR),
+        )
+
+    private fun drainDiagnostics(input: InputStream) {
+        try {
+            while (true) {
+                val line = readDiagnosticLine(input) ?: return
+                val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
+                recordFailure("Linux helper reported a failed operation", remoteFailure)
+            }
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun readDiagnosticLine(input: InputStream): String? {
+        val bytes = ByteArrayOutputStream()
+        var oversized = false
+        while (true) {
+            val value = input.read()
+            if (value < 0) {
+                if (bytes.size() == 0 && !oversized) return null
+                break
+            }
+            if (value == '\n'.code) break
+            if (!oversized) {
+                if (bytes.size() >= MAX_DIAGNOSTIC_FRAME_BYTES) oversized = true else bytes.write(value)
+            }
+        }
+        if (oversized) return ""
+        val data = bytes.toByteArray()
+        val length = if (data.lastOrNull() == '\r'.code.toByte()) data.size - 1 else data.size
+        return String(data, 0, length, Charsets.UTF_8)
+    }
+
+    private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T {
+        return try {
+            future.get(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (timeout: TimeoutException) {
+            throw LinuxHelperBrokerException("$action timed out", timeout)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException("$action was interrupted", interrupted)
+        } catch (failed: ExecutionException) {
+            val cause = failed.cause ?: failed
+            if (cause is LinuxHelperBrokerException) throw cause
+            throw LinuxHelperBrokerException("$action failed", cause)
+        }
+    }
+
+    private companion object {
+        const val PROTOCOL_VERSION = 1
+        const val MAX_FRAME_BYTES = 1_048_576
+        const val MAX_ERROR_CHARS = 512
+        const val TGWSS_TOKEN_CHARS = 43
+        const val TGWSS_TOKEN_BYTES = 32
+        const val MAX_PORT = 65_535
+        const val PKEXEC_AUTHORIZATION_DENIED = 126
+        const val PKEXEC_ERROR = 127
+        const val EXIT_STATUS_WAIT_MILLIS = 250L
+        const val CLEANUP_TIMEOUT_MILLIS = 120_000L
+        const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
+        val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
+        val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
+
+        fun currentLinuxUid(): Long =
+            (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        fun validateLeaseId(leaseId: String) {
+            require(isLeaseId(leaseId)) { "Invalid Linux helper lease identifier" }
+        }
+
+        fun isLeaseId(value: String): Boolean =
+            runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+
+        fun readBoundedLine(input: InputStream, maxBytes: Int): String {
+            val bytes = ByteArrayOutputStream()
+            while (true) {
+                val value = input.read()
+                if (value < 0) throw EOFException("Linux helper session broker closed its output")
+                if (value == '\n'.code) {
+                    val line = bytes.toByteArray()
+                    val length = if (line.lastOrNull() == '\r'.code.toByte()) line.size - 1 else line.size
+                    return String(line, 0, length, Charsets.UTF_8)
+                }
+                if (bytes.size() >= maxBytes) {
+                    throw LinuxHelperBrokerException("Linux helper frame exceeded its size limit")
+                }
+                bytes.write(value)
+            }
+        }
+    }
+}
+
+internal object LinuxHelperSessionBroker {
+    private const val PKEXEC = "/usr/bin/pkexec"
+    private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
+
+    private val lock = Any()
+    private val shutdownHookInstalled = AtomicBoolean(false)
+
+    @Volatile
+    private var client: LinuxHelperSessionBrokerClient? = null
+
+    fun isAvailable(): Boolean = runCatching {
+        requireTrustedExecutable(Path.of(PKEXEC))
+        requireTrustedExecutable(Path.of(HELPER))
+        true
+    }.getOrDefault(false)
+
+    fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long = 120_000): LinuxHelperSessionLease {
+        val active = getClient()
+        return try {
+            active.start(leaseId, payload, timeoutMillis)
+        } catch (failure: Throwable) {
+            if (failure is LinuxHelperBrokerException && failure.helperDidNotRun) discardClient(active)
+            throw failure
+        }
+    }
+
+    fun stop(leaseId: String, timeoutMillis: Long = 120_000) {
+        val active = client ?: throw LinuxHelperBrokerException("No Linux helper session is available to stop")
+        active.stop(leaseId, timeoutMillis)
+    }
+
+    fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
+        client?.cancelPendingStarts(modes, timeoutMillis) ?: false
+
+    fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
+        client?.cancelPendingStartsAsync(modes, timeoutMillis) ?: false
+
+    private fun getClient(): LinuxHelperSessionBrokerClient = synchronized(lock) {
+        client ?: LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                requireTrustedExecutable(Path.of(PKEXEC))
+                requireTrustedExecutable(Path.of(HELPER))
+                ProcessBuilder(PKEXEC, HELPER, "session").start()
+            },
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(
+                    DesktopLogStore(),
+                    "Linux helper broker",
+                    message,
+                    failure,
+                )
+            },
+        ).also { broker ->
+            client = broker
+            if (shutdownHookInstalled.compareAndSet(false, true)) {
+                Runtime.getRuntime().addShutdownHook(
+                    Thread({
+                        runCatching { client?.close() }.onFailure {
+                            System.err.println("Ozero Linux helper lease cleanup failed during shutdown")
+                        }
+                    }, "ozero-linux-helper-broker-shutdown"),
+                )
+            }
+        }
+    }
+
+    private fun discardClient(expected: LinuxHelperSessionBrokerClient) {
+        synchronized(lock) {
+            if (client === expected) client = null
+        }
+    }
+
+    private fun requireTrustedExecutable(path: Path) {
+        require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            "Installed Linux helper executable is unavailable or unsafe"
+        }
+        val uid = Files.getAttribute(path, "unix:uid", java.nio.file.LinkOption.NOFOLLOW_LINKS) as? Number
+            ?: throw IOException("Could not verify Linux helper executable ownership")
+        val permissions = Files.getPosixFilePermissions(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        require(
+            uid.toInt() == 0 &&
+                java.nio.file.attribute.PosixFilePermission.GROUP_WRITE !in permissions &&
+                java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE !in permissions &&
+                Files.isExecutable(path)
+        ) { "Installed Linux helper executable is unavailable or unsafe" }
+    }
+}

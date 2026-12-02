@@ -196,12 +196,11 @@ internal class DesktopWarpProfileStore(
     }.getOrDefault(false)
 
     private fun isProfileName(value: String): Boolean =
-        value.isNotBlank() && value.length <= MAX_NAME_LENGTH && value.none { Character.isISOControl(it) }
+        isSafeDesktopWarpProfileName(value)
 
     private companion object {
         private const val FORMAT_VERSION = 1
         private const val MAX_PROFILES = 50
-        private const val MAX_NAME_LENGTH = 64
         private const val MAX_PROFILE_BYTES = 65_536
         private const val MAX_FILE_SIZE_BYTES = 4_194_304L
         private const val TEMP_FILE_PREFIX = ".ozero-warp-profiles-"

@@ -7,7 +7,9 @@ import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
 /** Owns the policy classifier, all selected engine targets, and their shared route lease. */
 internal class DesktopPolicyRuntime(
@@ -22,6 +24,7 @@ internal class DesktopPolicyRuntime(
     private var pendingTargets: List<PolicyTunTarget> = emptyList()
     private var engineId: String? = null
     private var liveEngineIds: List<String> = emptyList()
+    private var activeProxyEndpoint: SocksEndpoint? = null
     private var operationPending = false
     private var disconnecting = false
     private var closed = false
@@ -54,6 +57,9 @@ internal class DesktopPolicyRuntime(
             },
             liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
             diagnosticFailure = diagnosticFailure,
+            activeProxyEndpoint = activeProxyEndpoint.takeIf {
+                vpnState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+            },
         )
     }
 
@@ -75,6 +81,7 @@ internal class DesktopPolicyRuntime(
             disconnecting = false
             engineId = routingEngineId
             liveEngineIds = emptyList()
+            activeProxyEndpoint = null
             errorMessage = null
             diagnosticFailure = null
             cancelStartRequested = false
@@ -105,6 +112,11 @@ internal class DesktopPolicyRuntime(
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
+                        activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
+                            localProxyEndpointFor(liveTargets.firstOrNull())
+                        } else {
+                            null
+                        }
                         activeRunner = null
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
@@ -171,6 +183,7 @@ internal class DesktopPolicyRuntime(
             disconnecting = false
             engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
             liveEngineIds = emptyList()
+            activeProxyEndpoint = null
             errorMessage = null
             diagnosticFailure = null
             cancelStartRequested = false
@@ -201,6 +214,11 @@ internal class DesktopPolicyRuntime(
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
+                        activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
+                            localProxyEndpointFor(liveTargets.firstOrNull())
+                        } else {
+                            null
+                        }
                         activeRunner = null
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
@@ -261,6 +279,7 @@ internal class DesktopPolicyRuntime(
                 pendingTargets = emptyList()
                 engineId = null
                 liveEngineIds = emptyList()
+                activeProxyEndpoint = null
                 errorMessage = null
                 diagnosticFailure = null
                 DesktopProxyConnection.StartOutcome.Cancelled
@@ -272,6 +291,7 @@ internal class DesktopPolicyRuntime(
         )
         return synchronized(lock) {
             if (retainedRunner != null) runner = retainedRunner
+            activeProxyEndpoint = null
             pendingTargets = retainedTargets
             errorMessage = message
             diagnosticFailure = failure
@@ -286,6 +306,7 @@ internal class DesktopPolicyRuntime(
     fun cancelConnect(): Boolean = synchronized(lock) {
         if (!operationPending || disconnecting) return@synchronized false
         cancelStartRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("singbox-tun", "routes"))
         true
     }
 
@@ -302,6 +323,7 @@ internal class DesktopPolicyRuntime(
             if (runner == null && pendingTargets.isEmpty()) {
                 engineId = null
                 liveEngineIds = emptyList()
+                activeProxyEndpoint = null
                 errorMessage = null
                 result.complete(true)
                 return result
@@ -324,6 +346,7 @@ internal class DesktopPolicyRuntime(
                         if (stopped) {
                             engineId = null
                             liveEngineIds = emptyList()
+                            activeProxyEndpoint = null
                         }
                         errorMessage = if (stopped) null else "Policy target cleanup failed; retry disconnect."
                     }

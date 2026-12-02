@@ -36,6 +36,11 @@ object ByeDpiDesktopArguments {
         val linuxOnly: Boolean = false,
     )
 
+    private data class ParsedToken(
+        val arguments: List<String>,
+        val consumedValue: Boolean = false,
+    )
+
     private val shortOptions = mapOf(
         'N' to OptionSpec(),
         'X' to OptionSpec(),
@@ -112,85 +117,119 @@ object ByeDpiDesktopArguments {
      * performed. Quotes are accepted only as literal bytes in an inline `-l:` fake packet.
      */
     fun parse(command: String): List<String>? {
+        val tokens = tokenize(command) ?: return null
+        return parseTokens(tokens, isLinux())
+    }
+
+    private fun tokenize(command: String): List<String>? {
         if (command.length > MAX_COMMAND_LENGTH || command.any(Char::isISOControl)) return null
         val tokens = command.trim().split(Regex("\\s+")).filter(String::isNotBlank)
-        if (tokens.isEmpty() || tokens.size > MAX_TOKEN_COUNT) return null
+        return tokens.takeIf { it.isNotEmpty() && it.size <= MAX_TOKEN_COUNT }
+    }
 
-        val linux = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("linux")
+    private fun isLinux(): Boolean = System.getProperty("os.name")
+        .orEmpty()
+        .lowercase(Locale.ROOT)
+        .contains("linux")
+
+    private fun parseTokens(tokens: List<String>, linux: Boolean): List<String>? {
         val parsed = ArrayList<String>(tokens.size)
         var index = 0
         while (index < tokens.size) {
-            val token = tokens[index]
-            when {
-                token.startsWith("--") -> {
-                    val equals = token.indexOf('=')
-                    val name = if (equals >= 0) token.substring(2, equals) else token.substring(2)
-                    val spec = longOptions[name] ?: return null
-                    if (spec.linuxOnly && !linux) return null
-                    val attachedValue = if (equals >= 0) token.substring(equals + 1) else null
-                    if (attachedValue != null) {
-                        if (spec.valueKind == null || !isValueValid(spec.valueKind, attachedValue)) return null
-                        parsed += token
-                    } else if (spec.valueKind != null) {
-                        val value = tokens.getOrNull(index + 1) ?: return null
-                        if (!isValueValid(spec.valueKind, value)) return null
-                        parsed += token
-                        parsed += value
-                        index++
-                    } else {
-                        parsed += token
-                    }
-                }
-
-                token.startsWith('-') -> {
-                    if (token.length < 2 || token == "--") return null
-                    val option = token[1]
-                    val spec = shortOptions[option] ?: return null
-                    if (spec.linuxOnly && !linux) return null
-                    val attachedValue = token.substring(2).takeIf(String::isNotEmpty)
-                    if (attachedValue != null) {
-                        if (spec.valueKind == null || !isValueValid(spec.valueKind, attachedValue)) return null
-                        parsed += token
-                    } else if (spec.valueKind != null) {
-                        val value = tokens.getOrNull(index + 1) ?: return null
-                        if (!isValueValid(spec.valueKind, value)) return null
-                        parsed += token
-                        parsed += value
-                        index++
-                    } else {
-                        parsed += token
-                    }
-                }
-
-                else -> return null
-            }
+            val parsedToken = parseToken(tokens, index, linux) ?: return null
+            parsed += parsedToken.arguments
+            if (parsedToken.consumedValue) index++
             index++
         }
         return parsed
     }
 
+    private fun parseToken(tokens: List<String>, index: Int, linux: Boolean): ParsedToken? {
+        val token = tokens[index]
+        return when {
+            token.startsWith("--") -> parseLongOption(token, tokens, index, linux)
+            token.startsWith('-') -> parseShortOption(token, tokens, index, linux)
+            else -> null
+        }
+    }
+
+    private fun parseLongOption(
+        token: String,
+        tokens: List<String>,
+        index: Int,
+        linux: Boolean,
+    ): ParsedToken? {
+        val equals = token.indexOf('=')
+        val name = if (equals >= 0) token.substring(2, equals) else token.substring(2)
+        val spec = longOptions[name] ?: return null
+        val attachedValue = if (equals >= 0) token.substring(equals + 1) else null
+        return parseOption(token, spec, attachedValue, tokens, index, linux)
+    }
+
+    private fun parseShortOption(
+        token: String,
+        tokens: List<String>,
+        index: Int,
+        linux: Boolean,
+    ): ParsedToken? {
+        if (token.length < 2) return null
+        val spec = shortOptions[token[1]] ?: return null
+        val attachedValue = token.substring(2).takeIf(String::isNotEmpty)
+        return parseOption(token, spec, attachedValue, tokens, index, linux)
+    }
+
+    private fun parseOption(
+        token: String,
+        spec: OptionSpec,
+        attachedValue: String?,
+        tokens: List<String>,
+        index: Int,
+        linux: Boolean,
+    ): ParsedToken? {
+        if (spec.linuxOnly && !linux) return null
+        if (attachedValue != null) {
+            return if (hasValidValue(spec, attachedValue)) ParsedToken(listOf(token)) else null
+        }
+        val kind = spec.valueKind ?: return ParsedToken(listOf(token))
+        val value = tokens.getOrNull(index + 1) ?: return null
+        return if (isValueValid(kind, value)) {
+            ParsedToken(listOf(token, value), consumedValue = true)
+        } else {
+            null
+        }
+    }
+
+    private fun hasValidValue(spec: OptionSpec, value: String): Boolean =
+        spec.valueKind?.let { isValueValid(it, value) } == true
+
     private fun isValueValid(kind: ValueKind, value: String): Boolean = when (kind) {
-        ValueKind.SIGNED_INTEGER -> value.toIntOrNull()?.let { it in -128..255 } == true
-        ValueKind.NON_NEGATIVE_INTEGER -> value.toIntOrNull()?.let { it >= 0 } == true
-        ValueKind.POSITIVE_INTEGER -> value.toIntOrNull()?.let { it > 0 } == true
+        ValueKind.SIGNED_INTEGER -> integerInRange(value, -128..255)
+        ValueKind.NON_NEGATIVE_INTEGER -> integerInRange(value, 0..Int.MAX_VALUE)
+        ValueKind.POSITIVE_INTEGER -> integerInRange(value, 1..Int.MAX_VALUE)
         ValueKind.POSITION -> POSITION.matches(value)
         ValueKind.ROUND -> ROUND.matches(value)
         ValueKind.DOMAIN -> isDomain(value)
-        ValueKind.AUTO_EVENTS -> value.isNotEmpty() && value.all { it in "trs,nc" }
-        ValueKind.PROTOCOLS -> value.isNotEmpty() && value.all { it in "thui," }
-        ValueKind.HTTP_MODIFIERS -> value.isNotEmpty() && value.all { it in "hdr," }
-        ValueKind.INLINE_FAKE_DATA -> value.startsWith(':') &&
-            value.drop(1).isNotEmpty() &&
-            value.drop(1).all { it.code in VISIBLE_ASCII }
-        ValueKind.INLINE_HOSTS -> value.startsWith(':') &&
-            value.drop(1).isNotEmpty() &&
-            value.drop(1).all { it.isLetterOrDigit() || it in ".- " }
-        ValueKind.INLINE_IPSET -> value.startsWith(':') &&
-            value.drop(1).isNotEmpty() &&
-            value.drop(1).all { it.isLetterOrDigit() || it in ".,:/ " }
+        ValueKind.AUTO_EVENTS -> hasOnlyCharacters(value, "trs,nc")
+        ValueKind.PROTOCOLS -> hasOnlyCharacters(value, "thui,")
+        ValueKind.HTTP_MODIFIERS -> hasOnlyCharacters(value, "hdr,")
+        ValueKind.INLINE_FAKE_DATA -> isInlineValue(value) { it.code in VISIBLE_ASCII }
+        ValueKind.INLINE_HOSTS -> isInlineValue(value) { it.isLetterOrDigit() || it in ".- " }
+        ValueKind.INLINE_IPSET -> isInlineValue(value) { it.isLetterOrDigit() || it in ".,:/ " }
         ValueKind.FAKE_TLS_MODIFIER -> value == "r"
         ValueKind.PORT_RANGE -> PORT_RANGE.matches(value)
         ValueKind.AUTO_MODE -> value.length == 1 && value[0] in '0'..'3'
+    }
+
+    private fun integerInRange(value: String, range: IntRange): Boolean =
+        value.toIntOrNull()?.let(range::contains) == true
+
+    private fun hasOnlyCharacters(value: String, allowed: String): Boolean =
+        value.isNotEmpty() && value.all { it in allowed }
+
+    private fun isInlineValue(value: String, isAllowed: (Char) -> Boolean): Boolean {
+        if (!value.startsWith(':')) return false
+        val content = value.drop(1)
+        return content.isNotEmpty() && content.all(isAllowed)
     }
 
     private fun isDomain(value: String): Boolean {

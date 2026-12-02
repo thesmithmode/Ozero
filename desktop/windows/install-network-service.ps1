@@ -1,0 +1,60 @@
+param(
+    [Parameter(Mandatory = $true)][string]$ExpectedThumbprint,
+    [Parameter(Mandatory = $true)][string]$ExpectedPackageManifestSha256
+)
+$ErrorActionPreference = 'Stop'
+
+function Assert-PinnedSignature([string]$Path) {
+    if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
+        throw "Installer component signature does not match the pinned publisher: $Path"
+    }
+}
+
+Assert-PinnedSignature $PSCommandPath
+Assert-PinnedSignature (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1')
+Import-Module (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1') -Force
+
+function Assert-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run this installer from an elevated administrator terminal.'
+    }
+}
+
+Assert-Administrator
+$packageRoot = Join-Path $PSScriptRoot 'package'
+Test-OzeroPackage -Root $packageRoot -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+
+$installDir = Join-Path $env:ProgramFiles 'Ozero'
+$serviceExe = Join-Path $installDir 'Ozero.exe'
+$dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
+if (Test-Path -LiteralPath $installDir) { throw 'Ozero is already installed. Use update-network-service.ps1.' }
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $installDir -Recurse -Force
+Set-OzeroInstallAcl -InstallDirectory $installDir
+Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+Set-OzeroServiceDataAcl -DataDirectory $dataDir
+
+$existing = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
+if ($existing) {
+    if ($existing.Status -ne 'Stopped') {
+        Stop-Service -Name 'OzeroNetworkBroker' -Force
+        (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    }
+    & sc.exe config OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem | Out-Null
+} else {
+    & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
+}
+if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
+& sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
+& sc.exe description OzeroNetworkBroker 'Owns Ozero network routes, DNS leases, and WFP recovery.' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not set the Ozero service description.' }
+& sc.exe failure OzeroNetworkBroker reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
+& sc.exe start OzeroNetworkBroker | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not start Ozero network service.' }
+(Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Running', [TimeSpan]::FromSeconds(60))

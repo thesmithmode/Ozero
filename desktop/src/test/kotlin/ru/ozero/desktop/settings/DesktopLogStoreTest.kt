@@ -77,6 +77,36 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `append failure redacts compound credential names used by SDK errors`() {
+        val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
+        val values = listOf(
+            "access-token-secret",
+            "refresh-token-secret",
+            "client-secret-value",
+            "api-key-value",
+            "id-token-secret",
+        )
+
+        DesktopConnectionDiagnostics.recordFailure(
+            store,
+            "URnetwork",
+            "Native SDK failed",
+            IllegalStateException(
+                "access_token=${values[0]} refreshToken=${values[1]} client_secret=${values[2]} " +
+                    "apiKey=${values[3]} id_token=${values[4]}",
+            ),
+        )
+
+        val entries = store.readRecent()
+        values.forEach { secret -> assertFalse(entries.joinToString("\n").contains(secret)) }
+        assertTrue(entries.any { it.contains("access_token=<redacted>") })
+        assertTrue(entries.any { it.contains("refreshToken=<redacted>") })
+        assertTrue(entries.any { it.contains("client_secret=<redacted>") })
+        assertTrue(entries.any { it.contains("apiKey=<redacted>") })
+        assertTrue(entries.any { it.contains("id_token=<redacted>") })
+    }
+
+    @Test
     fun `append failure includes sanitized causes and stack frames`() {
         val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
         val root = IllegalArgumentException("token=private-token")

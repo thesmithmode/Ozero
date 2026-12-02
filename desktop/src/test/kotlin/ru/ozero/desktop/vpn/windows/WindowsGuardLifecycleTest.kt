@@ -92,19 +92,34 @@ class WindowsGuardLifecycleTest {
     }
 
     @Test
-    fun `successful orphan recovery releases the process claim and global semaphore`() {
+    fun `repeated successful orphan recovery is idempotent after the marker is removed`() {
         val state = AtomicBoolean()
         val events = mutableListOf<String>()
-        val semaphore = FakeSemaphore(events)
+        val semaphores = mutableListOf<FakeSemaphore>()
         val lifecycle = WindowsGuardLifecycle(state) {
             events += "semaphore.acquire"
-            semaphore
+            FakeSemaphore(events).also(semaphores::add)
+        }
+        var markerPresent = true
+        val recoverMarker = {
+            events += "recovery.run"
+            if (markerPresent) {
+                events += "filters.remove"
+                markerPresent = false
+            }
         }
 
-        lifecycle.recover { events += "recovery.run" }
+        lifecycle.recover(recoverMarker)
+        lifecycle.recover(recoverMarker)
 
-        assertEquals(listOf("semaphore.acquire", "recovery.run", "semaphore.close"), events)
-        assertTrue(semaphore.isClosed)
+        assertEquals(
+            listOf(
+                "semaphore.acquire", "recovery.run", "filters.remove", "semaphore.close",
+                "semaphore.acquire", "recovery.run", "semaphore.close",
+            ),
+            events,
+        )
+        assertTrue(semaphores.all { it.isClosed })
         assertFalse(state.get())
     }
 

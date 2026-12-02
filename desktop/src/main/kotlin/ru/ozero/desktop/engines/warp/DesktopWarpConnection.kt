@@ -1,8 +1,10 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
+import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
@@ -114,6 +116,10 @@ class DesktopWarpConnection : AutoCloseable {
         { profile -> startPlatformSession(profile, bypassLan = false, egressOnly = true) }
 
     @Volatile
+    internal var linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
+        ::LinuxWarpTelegramSocketConnector
+
+    @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
 
     fun snapshot(): Snapshot = Snapshot(
@@ -143,19 +149,48 @@ class DesktopWarpConnection : AutoCloseable {
 
     /** Opens the WARP-only loopback SOCKS endpoint for an explicitly opted-in desktop engine. */
     fun createTelegramWssEngineConfig(baseJson: String): String = synchronized(lock) {
-        check(isRoutedSocksLeaseActive()) { "A full WARP route lease is required for Telegram WSS." }
-        val server = routedSocksServer?.takeUnless(WarpRoutedSocksServer::isClosed)
-            ?: WarpRoutedSocksServer(::isRoutedSocksLeaseActive).also { routedSocksServer = it }
+        check(isTelegramWssLeaseActive()) { "An active WARP route lease is required for Telegram WSS." }
+        val existingServer = routedSocksServer
+        if (existingServer?.isClosed() == true) {
+            existingServer.close()
+            routedSocksServer = null
+        }
+        val server = routedSocksServer ?: run {
+            val targetConnector = when {
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
+                    val target = activeEgressTarget
+                        ?: error("A verified WARP adapter is required for Telegram WSS on Windows.")
+                    WindowsWarpTelegramSocketConnector(target.interfaceName)
+                }
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+                    activeEgressTarget != null -> {
+                    val target = activeEgressTarget
+                        ?: error("A verified Linux WARP adapter is required for Telegram egress routing.")
+                    check(session is LinuxWarpSessionProvider.LinuxWarpSession) {
+                        "A live Linux WARP session is required for Telegram egress routing."
+                    }
+                    val parentLeaseId = target.parentHelperLeaseId
+                        ?: error("The Linux WARP route lease is unavailable for Telegram egress.")
+                    linuxTelegramConnectorFactory(parentLeaseId, target.interfaceName)
+                }
+                else -> null
+            }
+            WarpRoutedSocksServer(
+                ::isTelegramWssLeaseActive,
+                warpTargetSocketConnector = targetConnector,
+            ).also { routedSocksServer = it }
+        }
         server.start().applyToTelegramEngineConfig(baseJson)
     }
 
-    private fun isRoutedSocksLeaseActive(): Boolean {
+    private fun isTelegramWssLeaseActive(): Boolean {
         val current = session
+        val egressTarget = activeEgressTarget
         return state == State.ACTIVE_UNVERIFIED &&
             operation == null &&
-            routedSocksAllowed &&
             current != null &&
             !closed &&
+            (routedSocksAllowed || egressTarget?.ready == true) &&
             ((current as? LinuxWarpSessionProvider.LinuxWarpSession)?.isAlive() ?: true)
     }
 
@@ -309,6 +344,7 @@ class DesktopWarpConnection : AutoCloseable {
     fun cancelConnect(): Boolean = synchronized(lock) {
         if (operation != Operation.CONNECT) return@synchronized false
         cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp", "routes"))
         true
     }
 
@@ -488,7 +524,7 @@ class DesktopWarpConnection : AutoCloseable {
         HostPlatform.LINUX ->
             "Подключение WARP не удалось. Проверьте установку helper/runtime, права pkexec и поддержку systemd-resolved."
         HostPlatform.WINDOWS ->
-            "Подключение WARP не удалось. Запустите Ozero от имени администратора и проверьте профиль."
+            "Подключение WARP не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
         HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
     }
 
@@ -501,7 +537,8 @@ class DesktopWarpConnection : AutoCloseable {
 
     private fun safeStopError(): String = when (currentPlatform()) {
         HostPlatform.LINUX -> "Не удалось полностью очистить WARP tunnel/route lease. Нажмите «Отключить» повторно."
-        HostPlatform.WINDOWS -> "Не удалось удалить WARP Windows service/runtime. Нажмите «Отключить» повторно."
+        HostPlatform.WINDOWS ->
+            "Не удалось полностью очистить WARP runtime и сетевые правила Windows. Повторите отключение."
         HostPlatform.UNSUPPORTED -> "Не удалось завершить очистку WARP runtime. Повторите отключение."
     }
 
