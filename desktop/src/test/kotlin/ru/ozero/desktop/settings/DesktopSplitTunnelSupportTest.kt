@@ -8,7 +8,7 @@ class DesktopSplitTunnelSupportTest {
     fun `desktop exposes full tunnel and functional LAN bypass`() {
         assertEquals(
             listOf("Все приложения", "Обход локальной сети"),
-            DesktopSplitTunnelSupport.modes.map { it.option.title },
+            DesktopSplitTunnelSupport.modes.map { it.option.label },
         )
         assertEquals(
             listOf(DesktopSplitTunnelMode.ALL, DesktopSplitTunnelMode.BYPASS_LAN),
