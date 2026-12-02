@@ -137,7 +137,9 @@ class WindowsNetworkLeaseServiceTest {
         val journal = object : WindowsNetworkLeaseJournal {
             override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
             override fun markActive(leaseId: UUID) = Unit
-            override fun clear(leaseId: UUID) { journalClears++ }
+            override fun clear(leaseId: UUID) {
+                journalClears++
+            }
         }
         val service = WindowsNetworkLeaseService(configurator, journal)
         val originalId = UUID.randomUUID()
