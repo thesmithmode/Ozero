@@ -502,7 +502,7 @@ jobs:
   linux-deb:
     name: linux-deb
     runs-on: ubuntu-22.04
-    needs: [native-linux, desktop-kotlin-coverage]
+    needs: [native-linux]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -675,7 +675,7 @@ jobs:
   windows-exe:
     name: windows-exe
     runs-on: windows-2022
-    needs: [native-windows, desktop-kotlin-coverage]
+    needs: [native-windows]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
