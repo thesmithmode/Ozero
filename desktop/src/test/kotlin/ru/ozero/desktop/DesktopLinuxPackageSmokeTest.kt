@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import java.nio.file.Files
+import java.nio.file.Path
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -46,5 +48,13 @@ class DesktopLinuxPackageSmokeTest {
 
         assertEquals(1, invocationCount)
         assertTrue(diagnosticsPersistedBeforeHelper)
+    }
+
+    @Test
+    fun `authorization denied start and repeated stop never relaunch helper`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
     }
 }
