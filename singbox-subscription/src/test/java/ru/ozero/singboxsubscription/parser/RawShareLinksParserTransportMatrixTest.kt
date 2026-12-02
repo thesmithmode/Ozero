@@ -11,10 +11,18 @@ class RawShareLinksParserTransportMatrixTest {
     fun `sing-box transport host variants preserve array values and header precedence`() {
         val cases = listOf(
             TransportCase("string host", "edge.example.com", null, "edge.example.com"),
-            TransportCase("array host", JSONArray().put("first.example.com").put("second.example.com"), null,
-                "first.example.com,second.example.com"),
-            TransportCase("array host filters blanks", JSONArray().put("").put("edge.example.com"), null,
-                "edge.example.com"),
+            TransportCase(
+                "array host",
+                JSONArray().put("first.example.com").put("second.example.com"),
+                null,
+                "first.example.com,second.example.com",
+            ),
+            TransportCase(
+                "array host filters blanks",
+                JSONArray().put("").put("edge.example.com"),
+                null,
+                "edge.example.com",
+            ),
             TransportCase(
                 "upper-case host header overrides host",
                 "transport.example.com",
@@ -27,7 +35,12 @@ class RawShareLinksParserTransportMatrixTest {
                 JSONObject().put("host", "header.example.com"),
                 "header.example.com",
             ),
-            TransportCase("empty host array", JSONArray(), null, ""),
+            TransportCase(
+                "empty host array",
+                JSONArray(),
+                null,
+                "",
+            ),
         )
 
         cases.forEach { case ->
