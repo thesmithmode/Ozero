@@ -183,6 +183,7 @@ internal object DesktopLinuxPackageSmoke {
                 "Installed helper route validation stack was not persisted"
             }
             verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
+            verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
         } finally {
             client.close()
         }
@@ -215,6 +216,36 @@ internal object DesktopLinuxPackageSmoke {
             }
         } finally {
             client.close()
+        }
+    }
+
+    internal fun verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid: Long) {
+        val launches = AtomicInteger()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
+            },
+            expectedUid = { uid },
+            startupTimeoutMillis = 100,
+            defaultRequestTimeoutMillis = 1_000,
+            shutdownTimeoutMillis = 1_000,
+        )
+        try {
+            val leaseId = newLeaseId()
+            val failure = runCatching {
+                client.start(leaseId, tgwssRequest(uid), 1_000)
+            }.exceptionOrNull()
+            check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
+                "A broker readiness timeout was not recognized as a lease that never started"
+            }
+
+            client.stop(leaseId)
+            check(launches.get() == 1) {
+                "Stopping a broker readiness timeout relaunched the privileged helper"
+            }
+        } finally {
+            runCatching { client.close() }
         }
     }
 

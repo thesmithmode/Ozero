@@ -57,4 +57,12 @@ class DesktopLinuxPackageSmokeTest {
 
         DesktopLinuxPackageSmoke.verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
     }
+
+    @Test
+    fun `authorization timeout and repeated stop never relaunch helper`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
+    }
 }

@@ -110,6 +110,43 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `authorization readiness timeout terminates broker before stopping an uncreated lease`() {
+        val launches = AtomicInteger()
+        val process = PendingReadinessProcess()
+        val store = DesktopLogStore(tempDir.resolve("authorization-timeout.log"))
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                process
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 25,
+            defaultRequestTimeoutMillis = 100,
+            shutdownTimeoutMillis = 100,
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
+        val leaseId = uuid()
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(leaseId, JSONObject().put("mode", "warp"), timeoutMillis = 100)
+            }
+
+            assertTrue(failure.helperDidNotRun)
+            client.stop(leaseId)
+            assertEquals(1, launches.get())
+            assertEquals(1, process.destroyCalls.get())
+            val logEntries = store.readRecent()
+            assertTrue(logEntries.any { it.contains("TimeoutException") })
+            assertTrue(logEntries.any { it.contains("LinuxHelperSessionBrokerClient.ensureReady") })
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    @Test
     fun `safe route conflict response is preserved for the connection error mapper`() {
         val process = FakeBrokerProcess(
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
@@ -345,6 +382,34 @@ class LinuxHelperSessionBrokerTest {
         override fun exitValue(): Int = exitCode
         override fun destroy() = Unit
         override fun destroyForcibly(): Process = this
+    }
+
+    private class PendingReadinessProcess : Process() {
+        private val serverOutput = PipedOutputStream()
+        private val clientInput = PipedInputStream(serverOutput)
+        private val exited = CountDownLatch(1)
+        val destroyCalls = AtomicInteger()
+        private var resultCode = 0
+
+        override fun getOutputStream() = java.io.ByteArrayOutputStream()
+        override fun getInputStream() = clientInput
+        override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int {
+            exited.await()
+            return resultCode
+        }
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = exited.await(timeout, unit)
+        override fun exitValue(): Int = if (exited.count == 0L) resultCode else throw IllegalThreadStateException()
+
+        override fun destroy() {
+            destroyCalls.incrementAndGet()
+            resultCode = 0
+            runCatching { serverOutput.close() }
+            exited.countDown()
+        }
+
+        override fun destroyForcibly(): Process = apply { destroy() }
     }
 
     private class FakeBrokerProcess(

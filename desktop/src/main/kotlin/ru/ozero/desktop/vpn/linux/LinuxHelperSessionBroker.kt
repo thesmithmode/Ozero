@@ -341,11 +341,39 @@ internal class LinuxHelperSessionBrokerClient(
         }
         try {
             await(ready, startupTimeoutMillis, "Linux helper session broker readiness")
-        } catch (timeout: LinuxHelperBrokerException) {
-            if (timeout.cause is TimeoutException) failBroker(timeout)
-            throw timeout
+        } catch (startupFailure: LinuxHelperBrokerException) {
+            if (!readyReceived) {
+                val noLeaseFailure = if (startupFailure.helperDidNotRun) {
+                    startupFailure
+                } else {
+                    LinuxHelperBrokerException(
+                        "${startupFailure.message ?: "Linux helper session broker failed before readiness"}; " +
+                            "no lease was created",
+                        startupFailure,
+                        helperDidNotRun = true,
+                    )
+                }
+                failBroker(noLeaseFailure)
+                terminateUnreadyBroker()
+                throw noLeaseFailure
+            }
+            throw startupFailure
         }
         checkAvailable()
+    }
+
+    private fun terminateUnreadyBroker() {
+        val launched = process ?: return
+        runCatching { launched.outputStream.close() }
+        runCatching { launched.destroy() }
+        try {
+            if (!launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
+                launched.destroyForcibly()
+            }
+        } catch (interrupted: InterruptedException) {
+            launched.destroyForcibly()
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun readResponses() {
@@ -637,6 +665,7 @@ internal class LinuxHelperSessionBrokerClient(
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
+        const val STARTUP_TERMINATION_GRACE_MILLIS = 250L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
         val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
