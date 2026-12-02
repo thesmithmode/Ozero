@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.windows.WintunStartupCleanupException
 import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
 import ru.ozero.desktop.vpn.windows.WindowsTunnelConfigurator
 import ru.ozero.desktop.vpn.linux.LinuxTunDevice
@@ -53,14 +54,15 @@ internal class UrnetworkDesktopHostAdapter(
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
             val routeAndTunCleanup = pendingRoutes?.let { CompositeRouteLease(it, tunLease) } ?: tunLease
-            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, routeAndTunCleanup))
+            val priorCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, priorCleanup, routeAndTunCleanup))
             try {
                 cleanup.close()
             } catch (cleanupFailure: Throwable) {
                 failure.addSuppressed(cleanupFailure)
                 throw UrnetworkStartupCleanupException(failure, cleanup)
             }
-            throw failure
+            throw ((failure as? UrnetworkStartupCleanupException)?.cause ?: failure)
         }
     }
 
@@ -135,7 +137,21 @@ internal class UrnetworkDesktopHostAdapter(
                     cleanup = { deleteTree(directory) },
                 )
             } catch (failure: Throwable) {
-                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+                val pendingTunnelCleanup = (failure as? WintunStartupCleanupException)?.pendingCleanup
+                if (pendingTunnelCleanup != null) {
+                    val cleanup = RetryableUrnetworkStartupCleanup(
+                        listOf(pendingTunnelCleanup, AutoCloseable { deleteTree(directory) }),
+                    )
+                    try {
+                        cleanup.close()
+                    } catch (cleanupFailure: Throwable) {
+                        failure.addSuppressed(cleanupFailure)
+                        throw UrnetworkStartupCleanupException(failure, cleanup)
+                    }
+                    throw (failure.cause ?: failure)
+                } else {
+                    runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+                }
                 throw failure
             }
         }
