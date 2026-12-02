@@ -19,7 +19,12 @@ IP = "/usr/sbin/ip"
 HELPER = "/usr/libexec/ozero/ozero-net-helper"
 STATE_DIRECTORY = Path("/run/ozero-vpn")
 ROUTE_TABLE = 20280
+FOREIGN_ROUTE_TABLE = 2022
 ROUTE_PREFIX = "198.18.0.0/15"
+ROUTE_CONFLICT_MESSAGE = (
+    "A conflicting VPN route policy is active; disconnect the other VPN and retry. "
+    "Ozero left existing routes unchanged."
+)
 BROKER_CLEANUP_TIMEOUT_SECONDS = 120
 BROKER_REQUEST_TIMEOUT_SECONDS = 60
 IPC_BARRIER_TIMEOUT_SECONDS = 15
@@ -105,6 +110,63 @@ def assert_network_state(namespace, *, clean):
         raise RuntimeError("Installed helper left route entries after lease cleanup")
     if not clean and not routes:
         raise RuntimeError("Installed helper did not install tunnel route entries")
+
+
+def network_policy_state(namespace):
+    return {
+        family: {
+            "rules": json.loads(run_ip(namespace, "-j", family, "rule", "show")),
+            "foreignRoutes": json.loads(
+                run_ip(namespace, "-j", family, "route", "show", "table", str(FOREIGN_ROUTE_TABLE))
+            ),
+            "ozeroRoutes": json.loads(run_ip(namespace, "-j", family, "route", "show", "table", str(ROUTE_TABLE))),
+        }
+        for family in ("-4", "-6")
+    }
+
+
+def verify_route_conflict_is_non_destructive(namespace, broker):
+    priorities = []
+    route_added = False
+    try:
+        for priority in range(9000, 9011):
+            run_ip(namespace, "-4", "rule", "add", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
+            priorities.append(priority)
+        run_ip(
+            namespace,
+            "-4",
+            "route",
+            "add",
+            "198.51.100.0/24",
+            "dev",
+            "lo",
+            "table",
+            str(FOREIGN_ROUTE_TABLE),
+        )
+        route_added = True
+        before = network_policy_state(namespace)
+        conflict_id = str(uuid.uuid4())
+        result = start_lease(broker, conflict_id, route_plan())
+        if result.get("ok") is not False or result.get("error") != ROUTE_CONFLICT_MESSAGE:
+            raise RuntimeError("Installed helper did not report the Karing route conflict safely")
+        if network_policy_state(namespace) != before:
+            raise RuntimeError("Installed helper changed a Karing-like route or rule during conflict handling")
+        assert_state_absent(conflict_id)
+    finally:
+        if route_added:
+            run_ip(
+                namespace,
+                "-4",
+                "route",
+                "del",
+                "198.51.100.0/24",
+                "dev",
+                "lo",
+                "table",
+                str(FOREIGN_ROUTE_TABLE),
+            )
+        for priority in reversed(priorities):
+            run_ip(namespace, "-4", "rule", "del", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
 
 
 def assert_state_absent(*lease_ids):
@@ -334,6 +396,7 @@ def main():
             if tunnel.get("ok") is not True:
                 raise RuntimeError("Installed helper did not create its isolated test TUN")
             run_ip(namespace, "link", "set", "dev", "ozero-fptn", "mtu", "1500", "up")
+            verify_route_conflict_is_non_destructive(namespace, broker)
 
             cancelled_route_id = str(uuid.uuid4())
             block.touch()

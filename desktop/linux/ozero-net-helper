@@ -142,6 +142,10 @@ class HelperError(Exception):
     pass
 
 
+class RouteConflictError(HelperError):
+    pass
+
+
 class SessionCapacityError(HelperError):
     pass
 
@@ -2186,7 +2190,10 @@ def validate_route_network_state(interface_name):
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
-                raise HelperError("An earlier routing policy rule can bypass the Ozero tunnel")
+                raise RouteConflictError(
+                    "An earlier routing policy rule can bypass the Ozero tunnel. "
+                    "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
+                )
 
 
 def bridge_route_table_routes(table_index, family):
@@ -4431,6 +4438,10 @@ class _PendingBrokerStart:
 class SessionBroker:
     ERROR_MESSAGE = "The network helper could not complete the request"
     START_CANCELLED_MESSAGE = "Start cancelled"
+    ROUTE_CONFLICT_MESSAGE = (
+        "A conflicting VPN route policy is active; disconnect the other VPN and retry. "
+        "Ozero left existing routes unchanged."
+    )
     MAX_ERROR_CHARS = 256
 
     def __init__(
@@ -4458,6 +4469,7 @@ class SessionBroker:
         self._leases = {}
         self._pending = {}
         self._stopping = set()
+        self._stop_waiters = {}
         self._workers = set()
         self._closing = False
         self._cleanup_failed = False
@@ -4475,6 +4487,12 @@ class SessionBroker:
         safe_message = message or self.ERROR_MESSAGE
         safe_message = re.sub(r"[\x00-\x1f\x7f]", " ", str(safe_message))[:self.MAX_ERROR_CHARS]
         self._write_frame({"requestId": request_id, "ok": False, "error": safe_message})
+
+    @classmethod
+    def _safe_failure_message(cls, failure):
+        if isinstance(cls._root_cause(failure), RouteConflictError):
+            return cls.ROUTE_CONFLICT_MESSAGE
+        return cls.ERROR_MESSAGE
 
     def _log_cleanup_failure(self):
         with contextlib.suppress(Exception):
@@ -4588,6 +4606,7 @@ class SessionBroker:
         current_thread = threading.current_thread()
         lease = None
         failed = False
+        start_failure = None
         try:
             lease = self.start_handler(
                 lease_id,
@@ -4601,6 +4620,7 @@ class SessionBroker:
                 lease = None
                 raise HelperError("The network helper returned an invalid session lease")
         except Exception as failure:
+            start_failure = failure
             self._emit_diagnostic("start", failure)
             failed = True
 
@@ -4647,7 +4667,10 @@ class SessionBroker:
                     if cancelled and not cleanup_failed:
                         self._respond_failure(request_id, self.START_CANCELLED_MESSAGE)
                     else:
-                        self._respond_failure(request_id)
+                        self._respond_failure(
+                            request_id,
+                            self._safe_failure_message(start_failure) if not cleanup_failed else None,
+                        )
                     for stop_request_id in stop_request_ids:
                         if cleanup_failed:
                             self._respond_failure(stop_request_id)
@@ -4662,14 +4685,18 @@ class SessionBroker:
             with self._lock:
                 self._leases.pop(lease_id, None)
                 self._stopping.discard(lease_id)
+                request_ids = self._stop_waiters.pop(lease_id, [request_id])
             if not self._closing:
-                self._respond_success(request_id, {})
+                for stop_request_id in request_ids:
+                    self._respond_success(stop_request_id, {})
         except Exception as failure:
             self._emit_diagnostic("stop", failure)
             with self._lock:
                 self._stopping.discard(lease_id)
+                request_ids = self._stop_waiters.pop(lease_id, [request_id])
             if not self._closing:
-                self._respond_failure(request_id)
+                for stop_request_id in request_ids:
+                    self._respond_failure(stop_request_id)
         finally:
             self._worker_finished(current_thread)
 
@@ -4700,7 +4727,7 @@ class SessionBroker:
             return True
         except Exception as failure:
             self._emit_diagnostic("request", failure)
-            self._respond_failure(request_id)
+            self._respond_failure(request_id, self._safe_failure_message(failure))
             return True
 
     def _handle_start(self, request_id, lease_id, payload):
@@ -4740,9 +4767,14 @@ class SessionBroker:
                 pending.stop_request_ids.append(request_id)
                 return
             if lease_id in self._stopping:
-                self._respond_failure(request_id)
+                waiters = self._stop_waiters.get(lease_id)
+                if waiters is None or len(waiters) >= MAX_STOP_WAITERS_PER_START:
+                    self._respond_failure(request_id)
+                    return
+                waiters.append(request_id)
                 return
             self._stopping.add(lease_id)
+            self._stop_waiters[lease_id] = [request_id]
             lease = self._leases.get(lease_id)
             try:
                 self._track_worker(
@@ -4751,10 +4783,12 @@ class SessionBroker:
                 )
             except SessionCapacityError:
                 self._stopping.discard(lease_id)
+                self._stop_waiters.pop(lease_id, None)
                 self._respond_failure(request_id)
             except Exception as failure:
                 self._emit_diagnostic("stop", failure)
                 self._stopping.discard(lease_id)
+                self._stop_waiters.pop(lease_id, None)
                 self._respond_failure(request_id)
 
     def _read_and_dispatch(self):

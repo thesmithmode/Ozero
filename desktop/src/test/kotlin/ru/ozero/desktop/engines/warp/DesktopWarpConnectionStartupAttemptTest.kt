@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
@@ -205,6 +206,32 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertTrue(connection.stopAndClose())
         } finally {
             connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `foreign routing rule failure gives safe instructions without exposing helper details`() {
+        val helperFailure = RouteConfigurationException(
+            "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
+                "Ozero left existing routes unchanged.",
+        )
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Failed(helperFailure)
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+
+            val snapshot = connection.snapshot()
+            assertTrue(snapshot.errorMessage.orEmpty().contains("Отключите другой VPN и повторите подключение"))
+            assertEquals(helperFailure.message, snapshot.diagnosticFailure?.message)
+        } finally {
+            assertTrue(connection.stopAndClose())
         }
     }
 

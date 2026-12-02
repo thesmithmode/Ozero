@@ -81,6 +81,24 @@ class SplitTunnelRouteTest(unittest.TestCase):
             ):
                 helper.validate_route_network_state("ozero-sbox")
 
+    def test_route_preflight_explains_foreign_vpn_rule_conflict_without_editing_routes(self):
+        karing_rules = [
+            {"priority": priority, "lookup": 2022}
+            for priority in range(9000, 9011)
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], karing_rules]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged",
+            ):
+                helper.validate_route_network_state("ozero-sbox")
+
+        run_ip.assert_not_called()
+
     def test_route_preflight_preserves_standard_local_main_and_default_rules(self):
         standard_rules = [
             {"priority": 0, "src": "all", "table": "local"},

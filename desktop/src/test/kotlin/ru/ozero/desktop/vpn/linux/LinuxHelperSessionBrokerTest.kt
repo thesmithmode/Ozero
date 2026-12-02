@@ -56,6 +56,75 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `stopping an unknown or already stopped lease does not launch or message the broker`() {
+        val launches = AtomicInteger()
+        val process = FakeBrokerProcess()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                process
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+
+        try {
+            client.stop(uuid())
+            assertEquals(0, launches.get())
+
+            val leaseId = uuid()
+            client.start(leaseId, JSONObject().put("mode", "hev"))
+            client.stop(leaseId)
+            client.stop(leaseId)
+
+            assertEquals(1, launches.get())
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `safe route conflict response is preserved for the connection error mapper`() {
+        val process = FakeBrokerProcess(
+            startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
+                "Ozero left existing routes unchanged.",
+        )
+        val client = newClient(process)
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), JSONObject().put("mode", "routes"))
+            }
+
+            assertTrue(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
+            assertTrue(failure.message.orEmpty().contains("Ozero left existing routes unchanged"))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `failed start cleanup makes a later stop a no-op`() {
+        val process = FakeBrokerProcess(ignoreStarts = true)
+        val client = newClient(process)
+        val leaseId = uuid()
+
+        try {
+            assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(leaseId, JSONObject().put("mode", "hev"), timeoutMillis = 50)
+            }
+
+            client.stop(leaseId)
+
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun `asynchronous exit event completes the matching lease signal`() {
         val process = FakeBrokerProcess()
         val client = newClient(process)
@@ -218,7 +287,13 @@ class LinuxHelperSessionBrokerTest {
 
         try {
             assertTrue(process.requestSeen.await(2, TimeUnit.SECONDS))
-            assertTrue(client.cancelPendingStarts(setOf("hev"), 2_000))
+            val cancellationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            var cancelled = false
+            while (!cancelled && System.nanoTime() < cancellationDeadline) {
+                cancelled = client.cancelPendingStarts(setOf("hev"), 2_000)
+                if (!cancelled) Thread.yield()
+            }
+            assertTrue(cancelled)
             startFailure.join(2_000)
             assertFalse(startFailure.isAlive)
             assertTrue(failure.get() is LinuxHelperBrokerException)
@@ -240,6 +315,7 @@ class LinuxHelperSessionBrokerTest {
     private class FakeBrokerProcess(
         private val ignoreStarts: Boolean = false,
         private val stayAliveOnClose: Boolean = false,
+        private val startError: String? = null,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -282,6 +358,15 @@ class LinuxHelperSessionBrokerTest {
             requestCount.incrementAndGet()
             requestSeen.countDown()
             val request = JSONObject(line)
+            if (request.optString("operation") == "start" && startError != null) {
+                send(
+                    JSONObject()
+                        .put("requestId", request.getString("requestId"))
+                        .put("ok", false)
+                        .put("error", startError),
+                )
+                return
+            }
             if (request.getString("operation") == "start" && ignoreStarts) {
                 pendingStart = request
                 return

@@ -179,9 +179,9 @@ internal class DesktopWarpAutoConfig(
 
     private fun validateFullTunnelRoutes(config: WarpConfig) {
         val hasFullTunnelV4 = config.allowedIps.any { it.trim() == "0.0.0.0/0" }
-        val hasFullTunnelV6 = config.interfaceAddressV6.isBlank() || config.allowedIps.any { it.trim() == "::/0" }
-        if (!hasFullTunnelV4 || !hasFullTunnelV6) {
-            throw IOException("WARP mirror must keep full-tunnel IPv4 and IPv6 routes")
+        val hasFullTunnelV6 = config.allowedIps.any { it.trim() == "::/0" }
+        if (!hasFullTunnelV4 && !hasFullTunnelV6) {
+            throw IOException("WARP mirror must include full-tunnel IPv4 or IPv6 routes")
         }
     }
 

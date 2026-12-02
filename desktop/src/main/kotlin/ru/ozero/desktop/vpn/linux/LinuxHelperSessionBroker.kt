@@ -197,16 +197,16 @@ internal class LinuxHelperSessionBrokerClient(
 
     fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
         validateLeaseId(leaseId)
-        val leaseState = leases[leaseId]
-        val (stopFuture, owner) = synchronized(stateLock) {
-            if (leaseState?.stopped == true) return
-            val existing = leaseState?.stopFuture
+        val (leaseState, stopFuture, owner) = synchronized(stateLock) {
+            val leaseState = leases[leaseId] ?: return
+            if (leaseState.stopped) return
+            val existing = leaseState.stopFuture
             if (existing != null) {
-                existing to false
+                Triple(leaseState, existing, false)
             } else {
                 val created = CompletableFuture<Unit>()
-                if (leaseState != null) leaseState.stopFuture = created
-                created to true
+                leaseState.stopFuture = created
+                Triple(leaseState, created, true)
             }
         }
         if (!owner) {

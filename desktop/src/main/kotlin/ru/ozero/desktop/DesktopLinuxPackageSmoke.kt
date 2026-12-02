@@ -12,12 +12,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 /** Installed-package smoke for runtime dispatch, failed-start completion, and diagnostic redaction. */
 internal object DesktopLinuxPackageSmoke {
@@ -30,6 +33,7 @@ internal object DesktopLinuxPackageSmoke {
         }
         runBlocking {
             withContext(Dispatchers.Main) { Unit }
+            verifyIpv4OnlyWarpRoutePlan()
             val directory = Files.createTempDirectory("ozero-package-smoke-")
             val failure = IllegalStateException("token=package-smoke-secret")
             val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
@@ -80,6 +84,31 @@ internal object DesktopLinuxPackageSmoke {
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
     }
 
+    private fun verifyIpv4OnlyWarpRoutePlan() {
+        val profile = when (
+            val parsed = DesktopWarpProfile.parse(
+                """
+                [Interface]
+                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                Address = 10.64.0.2/32
+                DNS = 1.1.1.1
+
+                [Peer]
+                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                AllowedIPs = 0.0.0.0/0
+                Endpoint = 198.51.100.1:2408
+                """.trimIndent(),
+            )
+        ) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile
+            else -> error("The packaged WARP profile parser rejected a valid IPv4-only profile")
+        }
+        val routePlan = DesktopWarpRoutePlanFactory.create(profile.config, linux = true, egressOnly = true).routePlan
+        check(routePlan.egressOnly)
+        check(routePlan.tunnelRoutes.isEmpty())
+        check(routePlan.bypassRoutes == listOf("198.51.100.1/32"))
+    }
+
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
         val helperPath = "/usr/libexec/ozero/ozero-net-helper"
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
@@ -102,6 +131,11 @@ internal object DesktopLinuxPackageSmoke {
             },
         )
         try {
+            client.stop(newLeaseId())
+            check(launches.get() == 0) {
+                "Stopping an unknown lease launched the privileged helper"
+            }
+
             val first = client.start(newLeaseId(), tgwssRequest(uid))
             val second = client.start(newLeaseId(), tgwssRequest(uid))
             check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
