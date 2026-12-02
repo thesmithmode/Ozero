@@ -343,6 +343,7 @@ internal class SingboxPolicyTunRunner(
                         externalTunnel = linux,
                         permittedEgressInterfaces = config.permittedEgressInterfaces,
                         bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
+                        warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
                     )
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
