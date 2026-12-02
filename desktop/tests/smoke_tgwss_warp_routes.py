@@ -59,6 +59,11 @@ def run(arguments):
     subprocess.run([IP_PATH, *arguments], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+def disable_interface_ipv6(name):
+    setting = Path("/proc/sys/net/ipv6/conf") / name / "disable_ipv6"
+    setting.write_text("1\n", encoding="ascii")
+
+
 def attach_tun(name):
     descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_CLOEXEC)
     request = struct.pack("16sH22x", name.encode("ascii"), IFF_TUN | IFF_NO_PI)
@@ -100,9 +105,11 @@ def inside_namespace():
         raise RuntimeError("This route smoke must run as root in its temporary namespace")
     run(["link", "set", "lo", "up"])
     run(["tuntap", "add", "dev", WARP_INTERFACE, "mode", "tun"])
+    disable_interface_ipv6(WARP_INTERFACE)
     run(["link", "set", "dev", WARP_INTERFACE, "up"])
     run(["address", "add", "198.18.0.1/32", "dev", WARP_INTERFACE])
     run(["tuntap", "add", "dev", POLICY_INTERFACE, "mode", "tun"])
+    disable_interface_ipv6(POLICY_INTERFACE)
     run(["link", "set", "dev", POLICY_INTERFACE, "up"])
     run(["address", "add", "198.19.0.1/32", "dev", POLICY_INTERFACE])
     run(["route", "add", "default", "dev", POLICY_INTERFACE, "table", str(helper.ROUTE_TABLE)])
