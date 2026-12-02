@@ -157,6 +157,29 @@ class SingboxPolicyTunRunnerTest {
     }
 
     @Test
+    fun `process startup failures preserve their detail and clean up before returning`() {
+        val cases = listOf(
+            PolicyTunProcess.State.Failed("process creation failed") to "process creation failed",
+            PolicyTunProcess.State.Stopped to "sing-box did not start.",
+        )
+
+        cases.forEach { (startState, expectedMessage) ->
+            val events = mutableListOf<String>()
+            val process = FakeProcess(events, startState)
+            val runner = runner(process, events)
+
+            assertEquals(
+                SingboxPolicyTunRunner.State.Failed(expectedMessage),
+                runner.start(validConfig(24000), target(events)),
+            )
+            assertEquals(
+                listOf("device.start", "process.start", "process.stop", "device.stop", "target.stop", "engine.close"),
+                events,
+            )
+        }
+    }
+
+    @Test
     fun `unexpected process exit keeps route and device leases until explicit stop`() {
         val events = mutableListOf<String>()
         val process = FakeProcess(events)
@@ -298,13 +321,16 @@ class SingboxPolicyTunRunnerTest {
     private fun validConfig(port: Int) =
         """{"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.2/32","fd89::2/128"],"mtu":1420,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
 
-    private class FakeProcess(private val events: MutableList<String>) : PolicyTunProcess {
+    private class FakeProcess(
+        private val events: MutableList<String>,
+        private val startState: PolicyTunProcess.State = PolicyTunProcess.State.Running(12),
+    ) : PolicyTunProcess {
         val exit = CompletableFuture<Int>()
         private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
 
         override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
             events += "process.start"
-            current = PolicyTunProcess.State.Running(12)
+            current = startState
             return current
         }
 

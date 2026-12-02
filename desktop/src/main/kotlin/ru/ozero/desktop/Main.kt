@@ -111,6 +111,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
@@ -1917,21 +1918,6 @@ private fun OzeroDesktopApp(
     fun failedBeforeStart(message: String): CompletableFuture<DesktopEngineStartOutcome> = CompletableFuture.completedFuture(
         DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = message),
     )
-    fun connectProxyEngine(
-        engineId: String,
-        config: String,
-        upstreamHosts: List<String>,
-        bypassLan: Boolean,
-    ): CompletableFuture<DesktopEngineStartOutcome> {
-        val engine = try {
-            DesktopProxyEngineFactory.create(engineId)
-        } catch (failure: Throwable) {
-            return CompletableFuture.completedFuture(
-                DesktopEngineStartOutcome.Failed(true, failure.message ?: "Движок недоступен в этом desktop-пакете."),
-            )
-        }
-        return connectPolicyProxyEngine(engine, config, upstreamHosts, bypassLan, engineId.lowercase())
-    }
     fun connectPolicyProxyEngine(
         engine: ru.ozero.desktop.vpn.core.DesktopProxyEngine,
         config: String,
@@ -1975,6 +1961,21 @@ private fun OzeroDesktopApp(
                     DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
             }
         }
+    }
+    fun connectProxyEngine(
+        engineId: String,
+        config: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        val engine = try {
+            DesktopProxyEngineFactory.create(engineId)
+        } catch (failure: Throwable) {
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(true, failure.message ?: "Движок недоступен в этом desktop-пакете."),
+            )
+        }
+        return connectPolicyProxyEngine(engine, config, upstreamHosts, bypassLan, engineId.lowercase())
     }
     fun startPolicyTargets(
         targets: List<ru.ozero.desktop.engines.singbox.PolicyTunTarget>,
