@@ -217,11 +217,11 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
     def test_linux_fakeip_route_query_waits_for_rules_on_the_bridge_tun(self):
         ipv4_rules = json.dumps([
             {"priority": 18000, "iif": "bridge-test", "table": 20300},
-            {"priority": 18001, "dst": "10.254.254.2/32", "table": "main"},
+            {"priority": 18001, "dst": "10.254.254.2", "table": "main"},
         ])
         ipv6_rules = json.dumps([
             {"priority": 18000, "iif": "bridge-test", "table": 20300},
-            {"priority": 18001, "dst": "fd42:4242::2/128", "table": "main"},
+            {"priority": 18001, "dst": "fd42:4242::2", "table": "main"},
         ])
         empty = subprocess.CompletedProcess([], 0, "[]", "")
         routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
@@ -246,10 +246,26 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
 
         self.assertEqual(8, run.call_count)
 
+    def test_linux_fakeip_host_rule_matches_exact_ipv4_and_ipv6_peer_addresses(self):
+        self.assertTrue(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV4}, SMOKE.PEER_IPV4, 4))
+        self.assertTrue(SMOKE.is_host_rule_destination({"dst": f"{SMOKE.PEER_IPV4}/32"}, SMOKE.PEER_IPV4, 4))
+        self.assertTrue(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV6}, SMOKE.PEER_IPV6, 6))
+        self.assertTrue(SMOKE.is_host_rule_destination({"dst": f"{SMOKE.PEER_IPV6}/128"}, SMOKE.PEER_IPV6, 6))
+
+    def test_linux_fakeip_host_rule_rejects_wrong_address_family_or_prefix(self):
+        self.assertFalse(SMOKE.is_host_rule_destination({"dst": "10.254.254.3"}, SMOKE.PEER_IPV4, 4))
+        self.assertFalse(SMOKE.is_host_rule_destination({"dst": "10.254.254.0/24"}, SMOKE.PEER_IPV4, 4))
+        self.assertFalse(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV6}, SMOKE.PEER_IPV4, 4))
+        self.assertFalse(
+            SMOKE.is_host_rule_destination(
+                {"dst": SMOKE.PEER_IPV4, "dstlen": 24}, SMOKE.PEER_IPV4, 4
+            )
+        )
+
     def test_linux_fakeip_route_query_rejects_rules_attached_to_inbound_tun(self):
         inbound_rules = json.dumps([
             {"priority": 18000, "iif": "tun-test", "table": 20300},
-            {"priority": 18001, "dst": "10.254.254.2/32", "table": "main"},
+            {"priority": 18001, "dst": "10.254.254.2", "table": "main"},
         ])
         empty = subprocess.CompletedProcess([], 0, "[]", "")
         routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
@@ -270,10 +286,35 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
                     routes,
                 ],
             ),
-            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 2]),
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 2]),
             mock.patch.object(SMOKE.time, "sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+                SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=1)
+
+    def test_linux_fakeip_route_query_rejects_a_main_rule_for_the_wrong_peer(self):
+        wrong_peer_rules = json.dumps([
+            {"priority": 18000, "iif": "bridge-test", "table": 20300},
+            {"priority": 18001, "dst": "10.254.254.3", "table": "main"},
+        ])
+        routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
+        process = mock.Mock()
+        process.poll.return_value = None
+        with (
+            mock.patch.object(
+                SMOKE,
+                "run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0, wrong_peer_rules, ""),
+                    routes,
+                    subprocess.CompletedProcess([], 0, wrong_peer_rules, ""),
+                    routes,
+                ],
+            ),
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 2]),
+            mock.patch.object(SMOKE.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, '"hostRule": false'):
                 SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=1)
 
     def test_linux_fakeip_route_query_timeout_includes_singbox_diagnostics(self):
@@ -282,11 +323,14 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         log_file = BytesIO(b"Bridge rule install failed\n")
         with (
             mock.patch.object(SMOKE, "run", return_value=subprocess.CompletedProcess([], 0, "[]", "")),
-            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 2]),
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 2]),
             mock.patch.object(SMOKE.time, "sleep"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "Bridge rule install failed"):
+            with self.assertRaisesRegex(RuntimeError, "Bridge rule install failed") as failure:
                 SMOKE.wait_for_bridge_rules_and_tables("tun-test", 20300, 18000, process, log_file, timeout=1)
+
+        self.assertIn('"routeTable": []', str(failure.exception))
+        self.assertIn('"hostRule": false', str(failure.exception))
 
     def test_windows_bridge_smoke_routes_fakeip_domain_in_prematch(self):
         config = WINDOWS_SMOKE.build_config("tun-test", "peer-test")

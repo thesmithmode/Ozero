@@ -401,8 +401,31 @@ def is_missing_fib_table(result, label):
     )
 
 
+def is_host_rule_destination(rule, destination, family):
+    raw_destination = rule.get("dst")
+    if not isinstance(raw_destination, str):
+        return False
+    try:
+        expected = ipaddress.ip_address(destination)
+        network = ipaddress.ip_network(raw_destination, strict=False)
+    except ValueError:
+        return False
+    if expected.version != family or network.version != family:
+        return False
+    if network.network_address != expected or network.prefixlen != expected.max_prefixlen:
+        return False
+    explicit_prefix = rule.get("dstlen", rule.get("dst_len"))
+    if explicit_prefix is not None:
+        if isinstance(explicit_prefix, str) and explicit_prefix.isdecimal():
+            explicit_prefix = int(explicit_prefix)
+        if type(explicit_prefix) is not int or explicit_prefix != expected.max_prefixlen:
+            return False
+    return True
+
+
 def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, process, log_file, timeout=15):
     deadline = time.monotonic() + timeout
+    observations = {}
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(
@@ -410,7 +433,10 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                 f"sing-box log tail: {recent_process_log(log_file)}"
             )
         ready = True
-        for family, label, prefix_bits in (("-4", "ipv4", 32), ("-6", "ipv6", 128)):
+        for family, label, address_family, destination in (
+            ("-4", "ipv4", 4, PEER_IPV4),
+            ("-6", "ipv6", 6, PEER_IPV6),
+        ):
             rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
             if rules_result.returncode != 0:
                 details = " ".join((rules_result.stdout + " " + rules_result.stderr).split())
@@ -446,13 +472,13 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
             main_rule = any(
                 number(rule, "priority", "pref") == rule_index + 1
                 and number(rule, "table", "lookup") in (254, "main")
-                and isinstance(rule.get("dst"), str)
-                and rule["dst"].endswith(f"/{prefix_bits}")
+                and is_host_rule_destination(rule, destination, address_family)
                 for rule in rules
             )
             routes_result = run(["ip", "-j", family, "route", "show", "table", str(table_index)], check=False)
             if is_missing_fib_table(routes_result, label):
                 table_ready = False
+                route_entries = []
             elif routes_result.returncode != 0:
                 details = " ".join((routes_result.stdout + " " + routes_result.stderr).split())
                 raise RuntimeError(
@@ -473,6 +499,22 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                         f"sing-box log tail: {recent_process_log(log_file)}"
                     )
                 table_ready = bool(route_entries)
+            observed_priorities = {rule_index, rule_index + 1}
+            observations[label] = {
+                "rules": [
+                    rule
+                    for rule in rules
+                    if number(rule, "priority", "pref") == rule_index
+                    or number(rule, "priority", "pref") == rule_index + 1
+                    or rule.get("iif") == bridge_tun_name
+                ],
+                "routeTable": route_entries[:32],
+                "expected": {
+                    "routeRule": route_rule,
+                    "hostRule": main_rule,
+                    "routeTableReady": table_ready,
+                },
+            }
             if not route_rule or not main_rule or not table_ready:
                 ready = False
         if ready:
@@ -480,6 +522,7 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
         time.sleep(0.1)
     raise RuntimeError(
         "sing-box Bridge policy rules and route tables did not become ready; "
+        f"observed ip rules and route tables: {json.dumps(observations, sort_keys=True)}; "
         f"sing-box log tail: {recent_process_log(log_file)}"
     )
 
