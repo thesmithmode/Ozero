@@ -2306,11 +2306,11 @@ def cleanup_bridge_route_table(table_index):
         try:
             routes = bridge_route_table_routes(table_index, family)
             if routes:
-                run_ip(["-" + str(family), "route", "flush", "table", str(table_index)])
-                if bridge_route_table_routes(table_index, family):
-                    failures.append(f"{label} routes remain")
+                failures.append(
+                    f"{label} Bridge routes remain without provable sing-box ownership"
+                )
         except HelperError:
-            failures.append(f"{label} routes could not be inspected or flushed")
+            failures.append(f"{label} Bridge routes could not be inspected")
     for family in FAMILIES:
         label = "ipv4" if family == 4 else "ipv6"
         try:
