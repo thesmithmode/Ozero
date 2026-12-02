@@ -64,8 +64,11 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertEqual(config["log"]["level"], "debug")
         self.assertEqual(config["route"]["final"], "block")
         self.assertEqual(config["route"]["rules"][0]["action"], "hijack-dns")
-        self.assertEqual(config["route"]["rules"][1]["action"], "resolve")
-        bridge_rule = config["route"]["rules"][2]
+        self.assertEqual(config["route"]["rules"][0]["protocol"], ["dns"])
+        self.assertEqual(config["route"]["rules"][1]["port"], [53])
+        self.assertEqual(config["route"]["rules"][1]["action"], "hijack-dns")
+        self.assertEqual(config["route"]["rules"][2]["action"], "resolve")
+        bridge_rule = config["route"]["rules"][3]
         self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
 
     def test_linux_smoke_bridge_priority_precedes_helper_tunnel_capture_rule(self):
@@ -105,7 +108,7 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Bridge egress route.*priority 19000"):
                 SMOKE.verify_bridge_egress_route("10.254.254.2", "tun-test", "ozero-peer", 20300, 4)
 
-    def test_linux_fakeip_smoke_accepts_bridge_route_get_from_tun(self):
+    def test_linux_fakeip_smoke_accepts_bridge_route_get_from_bridge_tun(self):
         selected = subprocess.CompletedProcess(
             [],
             0,
@@ -113,7 +116,7 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             "",
         )
         with mock.patch.object(SMOKE, "run", return_value=selected):
-            SMOKE.verify_bridge_egress_route("10.254.254.2", "tun-test", "ozero-peer", 20300, 4)
+            SMOKE.verify_bridge_egress_route("10.254.254.2", "bridge-test", "ozero-peer", 20300, 4)
 
     def test_linux_fakeip_smoke_removes_capture_guard_in_reverse_and_verifies_cleanup(self):
         owned = [("-4", "route"), ("-4", "rule"), ("-6", "route"), ("-6", "rule")]
@@ -211,13 +214,13 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ipv6.*priority is already in use"):
                 SMOKE.assert_bridge_slots_unused(20300, 18000)
 
-    def test_linux_fakeip_route_query_waits_for_both_bridge_rules_and_tables(self):
+    def test_linux_fakeip_route_query_waits_for_rules_on_the_bridge_tun(self):
         ipv4_rules = json.dumps([
-            {"priority": 18000, "iif": "tun-test", "table": 20300},
+            {"priority": 18000, "iif": "bridge-test", "table": 20300},
             {"priority": 18001, "dst": "10.254.254.2/32", "table": "main"},
         ])
         ipv6_rules = json.dumps([
-            {"priority": 18000, "iif": "tun-test", "table": 20300},
+            {"priority": 18000, "iif": "bridge-test", "table": 20300},
             {"priority": 18001, "dst": "fd42:4242::2/128", "table": "main"},
         ])
         empty = subprocess.CompletedProcess([], 0, "[]", "")
@@ -239,9 +242,39 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 0, 1]),
             mock.patch.object(SMOKE.time, "sleep"),
         ):
-            SMOKE.wait_for_bridge_rules_and_tables("tun-test", 20300, 18000, process, BytesIO(), timeout=10)
+            SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=10)
 
         self.assertEqual(8, run.call_count)
+
+    def test_linux_fakeip_route_query_rejects_rules_attached_to_inbound_tun(self):
+        inbound_rules = json.dumps([
+            {"priority": 18000, "iif": "tun-test", "table": 20300},
+            {"priority": 18001, "dst": "10.254.254.2/32", "table": "main"},
+        ])
+        empty = subprocess.CompletedProcess([], 0, "[]", "")
+        routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
+        process = mock.Mock()
+        process.poll.return_value = None
+        with (
+            mock.patch.object(
+                SMOKE,
+                "run",
+                side_effect=[
+                    empty,
+                    empty,
+                    empty,
+                    empty,
+                    subprocess.CompletedProcess([], 0, inbound_rules, ""),
+                    routes,
+                    subprocess.CompletedProcess([], 0, inbound_rules, ""),
+                    routes,
+                ],
+            ),
+            mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 2]),
+            mock.patch.object(SMOKE.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+                SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=1)
 
     def test_linux_fakeip_route_query_timeout_includes_singbox_diagnostics(self):
         process = mock.Mock()

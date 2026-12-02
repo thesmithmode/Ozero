@@ -107,6 +107,11 @@ internal class SingboxPolicyTunConfig private constructor(
             if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
             rules.put(
                 JSONObject()
+                    .put("protocol", JSONArray().put("dns"))
+                    .put("action", "hijack-dns"),
+            )
+            rules.put(
+                JSONObject()
                     .put("port", JSONArray().put(53))
                     .put("action", "hijack-dns")
             )

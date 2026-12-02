@@ -49,6 +49,16 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         )
         self.assertIn("remove_route(owned_routes)", main)
 
+    def test_fakeip_probe_hijacks_sniffed_dns_and_port_53(self):
+        main = FUNCTIONS["main"]
+
+        self.assertIn('{"protocol": ["dns"], "action": "hijack-dns"}', SMOKE_SOURCE)
+        self.assertIn('{"port": [53], "action": "hijack-dns"}', SMOKE_SOURCE)
+        self.assertLess(
+            main.index('{"action": "sniff", "sniffer": ["http", "quic", "dns"]}'),
+            main.index('{"protocol": ["dns"], "action": "hijack-dns"}'),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
