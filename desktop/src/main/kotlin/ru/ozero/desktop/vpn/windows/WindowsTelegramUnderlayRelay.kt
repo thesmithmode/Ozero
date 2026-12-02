@@ -474,7 +474,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
         const val MANIFEST_RESOURCE = "/native/tgwss-underlay/windows-x86_64/source-manifest.json"
         const val HELPER_FILE = "ozero-tgwss-underlay.exe"
         const val EXPECTED_SOURCE_SHA256 = "8fb97633c021141abfef6672abbceac2128f919f04aecf536a621ed612298b4a"
-        const val SHA256_PATTERN = "[0-9a-f]{64}"
+        val SHA256_PATTERN = Regex("[0-9a-f]{64}")
         const val MAX_EXECUTABLE_BYTES = 64 * 1024 * 1024
         const val MAX_MANIFEST_BYTES = 16 * 1024
         const val READY_TIMEOUT_SECONDS = 10L

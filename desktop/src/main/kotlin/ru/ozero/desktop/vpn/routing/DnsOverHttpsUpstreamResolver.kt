@@ -41,6 +41,7 @@ internal class DnsOverHttpsUpstreamResolver(
         override fun lookup(hostname: String): List<InetAddress> {
             try {
                 return this@DnsOverHttpsUpstreamResolver.lookup(hostname)
+                    .toList()
                     .takeIf { it.isNotEmpty() }
                     ?: throw UnknownHostException("Secure upstream DNS returned no addresses")
             } catch (failure: UnknownHostException) {

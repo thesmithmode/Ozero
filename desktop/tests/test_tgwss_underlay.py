@@ -544,16 +544,17 @@ class TgwssUnderlayTest(unittest.TestCase):
 
     def test_control_pipe_eof_stops_the_listener(self):
         output = StringIO()
-        with mock.patch.object(helper.sys, "stdout", output), \
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, \
+             mock.patch.object(helper.socket, "socket", return_value=listener), \
+             mock.patch.object(helper.sys, "stdout", output), \
              mock.patch.object(helper.select, "select", return_value=([91], [], [])), \
              mock.patch.object(helper.os, "read", return_value=b""):
             self.assertEqual(helper.supervise_tgwss_underlay(438, control_fd=91), 0)
+            self.assertLess(listener.fileno(), 0)
 
         ready = output.getvalue().strip().split(" ")
         self.assertEqual(ready[0], "READY")
-        port = int(ready[1])
-        with socket.socket() as probe:
-            self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+        self.assertTrue(1 <= int(ready[1]) <= 65535)
 
 
 if __name__ == "__main__":
