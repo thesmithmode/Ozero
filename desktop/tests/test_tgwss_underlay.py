@@ -215,6 +215,40 @@ class TgwssUnderlayTest(unittest.TestCase):
         ):
             helper.validate_tgwss_route_network_state("ozero-warp0")
 
+    def test_tgwss_preflight_rejects_earlier_unmarked_policy_rules(self):
+        conflicting_rules = (
+            {"priority": 1000, "src": "all", "table": "main"},
+            {"priority": 1000, "uidrange": "0-4294967295", "table": "main"},
+            {"priority": 1000, "iif": "lo", "table": "main"},
+        )
+        for rule in conflicting_rules:
+            with self.subTest(rule=rule), mock.patch.object(
+                helper, "active_interface", return_value=True
+            ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                with self.assertRaisesRegex(
+                    helper.HelperError,
+                    "An earlier unmarked rule can bypass the Telegram WARP route guard",
+                ):
+                    helper.validate_tgwss_route_network_state("ozero-warp0")
+
+    def test_tgwss_preflight_allows_only_harmless_default_local_rule(self):
+        local_rule = {"priority": 0, "src": "all", "table": "local"}
+        with (
+            mock.patch.object(helper, "active_interface", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [local_rule], []]),
+        ):
+            helper.validate_tgwss_route_network_state("ozero-warp0")
+
+        with (
+            mock.patch.object(helper, "active_interface", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], [local_rule], [{"dst": "149.154.175.0/24", "type": "local"}]],
+            ),
+        ), self.assertRaisesRegex(helper.HelperError, "local route table overlaps a Telegram WARP target"):
+            helper.validate_tgwss_route_network_state("ozero-warp0")
+
     def test_tgwss_preflight_rejects_negative_mark_values(self):
         invalid_rules = (
             {"priority": 1000, "fwmark": "-4294966857", "table": "main"},
