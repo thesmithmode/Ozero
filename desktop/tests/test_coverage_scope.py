@@ -20,6 +20,10 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             "buildSrc/build.gradle.kts",
             "buildSrc/settings.gradle.kts",
             "buildSrc/src/main/kotlin/CoveragePlugin.kt",
+            ".github/workflows/desktop.yml",
+            "desktop/scripts/coverage_scope.py",
+            "desktop/tests/test_coverage_scope.py",
+            "gradle/wrapper/gradle-wrapper.properties",
         )
 
         for path in changes:
@@ -29,7 +33,6 @@ class DesktopCoverageScopeTest(unittest.TestCase):
     def test_non_production_changes_do_not_require_coverage(self):
         changes = (
             "AGENTS.md",
-            ".github/workflows/desktop.yml",
             "desktop/src/test/kotlin/ru/ozero/MainTest.kt",
             "shared-routing-ui/src/jvmTest/kotlin/ru/ozero/EditorTest.kt",
             "docs/architecture.md",
