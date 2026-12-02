@@ -1868,11 +1868,38 @@ def remove_persistent_tun(interface_name):
         raise HelperError("The TUN interface is still open; cleanup must be retried")
 
 
+def route_rule_priority(rule):
+    raw_priority = rule.get("priority", rule.get("pref"))
+    if type(raw_priority) is int and 0 <= raw_priority <= 0xFFFFFFFF:
+        return raw_priority
+    if isinstance(raw_priority, str) and raw_priority.isascii() and raw_priority.isdecimal():
+        priority = int(raw_priority)
+        if priority <= 0xFFFFFFFF:
+            return priority
+    return None
+
+
+def is_standard_local_rule(rule, priority):
+    if priority != 0:
+        return False
+    priority_key = "priority" if "priority" in rule else "pref" if "pref" in rule else None
+    table_key = "table" if "table" in rule else "lookup" if "lookup" in rule else None
+    if priority_key is None or table_key is None or set(rule) != {priority_key, table_key, "src"}:
+        return False
+    table = rule[table_key]
+    return rule["src"] == "all" and (
+        table == "local" or (type(table) is int and table == 255) or table == "255"
+    )
+
+
 def validate_route_network_state(interface_name):
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
     for family in FAMILIES:
-        routes = query_ip_json(["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)])
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
+            allow_missing=True,
+        )
         if not isinstance(routes, list) or routes:
             raise HelperError("The Ozero route table is already in use")
         rules = query_ip_json(["-" + str(family), "rule", "show"])
@@ -1882,11 +1909,13 @@ def validate_route_network_state(interface_name):
         for rule in rules:
             if not isinstance(rule, dict):
                 raise HelperError("Network rules could not be inspected")
-            priority = rule.get("priority", rule.get("pref"))
-            if isinstance(priority, int) and priority in reserved:
+            priority = route_rule_priority(rule)
+            if priority is None:
+                raise HelperError("Network rules could not be inspected")
+            if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
-            if isinstance(priority, str) and priority.isdigit() and int(priority) in reserved:
-                raise HelperError("An Ozero route rule priority is already in use")
+            if priority < BYPASS_PRIORITY and not is_standard_local_rule(rule, priority):
+                raise HelperError("An earlier routing policy rule can bypass the Ozero tunnel")
 
 
 def bridge_route_table_routes(table_index, family):
