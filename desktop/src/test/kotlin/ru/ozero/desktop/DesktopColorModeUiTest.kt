@@ -43,9 +43,18 @@ class DesktopColorModeUiTest {
                     ratios = listOf(
                         contrastRatio(colorScheme.onSurface, colorScheme.surface),
                         contrastRatio(colorScheme.onSurfaceVariant, colorScheme.surfaceVariant),
-                        contrastRatio(palette.Text, shellPalette.ShellPanel),
+                        // Default Button, OutlinedButton and TextButton foreground/background pairs.
                         contrastRatio(colorScheme.onPrimary, colorScheme.primary),
+                        contrastRatio(colorScheme.primary, colorScheme.surface),
+                        contrastRatio(colorScheme.secondary, colorScheme.surface),
+                        contrastRatio(colorScheme.error, colorScheme.surface),
+                        // Settings navigation uses an explicit ShellPanel container and Text foreground.
+                        contrastRatio(palette.Text, shellPalette.ShellPanel),
+                        contrastRatio(shellPalette.ShellMuted, shellPalette.ShellPanel),
+                        // Profile save and active filter buttons use StateConnected with Ink text.
+                        contrastRatio(palette.Ink, palette.StateConnected),
                         contrastRatio(palette.Text2, palette.Bg0),
+                        contrastRatio(palette.Text2, palette.Bg1),
                         contrastRatio(palette.Text3, palette.Bg0),
                         contrastRatio(palette.Aqua, palette.Bg0),
                         contrastRatio(palette.StateDanger, palette.Bg0),
@@ -72,9 +81,18 @@ class DesktopColorModeUiTest {
                     ratios = listOf(
                         contrastRatio(colorScheme.onSurface, colorScheme.surface),
                         contrastRatio(colorScheme.onSurfaceVariant, colorScheme.surfaceVariant),
-                        contrastRatio(palette.Text, shellPalette.ShellPanel),
+                        // Default Button, OutlinedButton and TextButton foreground/background pairs.
                         contrastRatio(colorScheme.onPrimary, colorScheme.primary),
+                        contrastRatio(colorScheme.primary, colorScheme.surface),
+                        contrastRatio(colorScheme.secondary, colorScheme.surface),
+                        contrastRatio(colorScheme.error, colorScheme.surface),
+                        // Settings navigation uses an explicit ShellPanel container and Text foreground.
+                        contrastRatio(palette.Text, shellPalette.ShellPanel),
+                        contrastRatio(shellPalette.ShellMuted, shellPalette.ShellPanel),
+                        // Profile save and active filter buttons use StateConnected with Ink text.
+                        contrastRatio(palette.Ink, palette.StateConnected),
                         contrastRatio(palette.Text2, palette.Bg0),
+                        contrastRatio(palette.Text2, palette.Bg1),
                         contrastRatio(palette.Text3, palette.Bg0),
                         contrastRatio(palette.Aqua, palette.Bg0),
                         contrastRatio(palette.StateDanger, palette.Bg0),
