@@ -11,6 +11,7 @@ internal fun warpStartupFailureOutcome(
         message = safeError?.takeIf(String::isNotBlank) ?: if (cleanupComplete) {
             "Не удалось запустить WARP."
         } else {
-            "Не удалось полностью очистить WARP-сеанс. Нажмите «Отключить» повторно."
+            "Не удалось полностью очистить WARP-сеанс. " +
+                "Нажмите «Отключить» повторно."
         },
     )
