@@ -35,11 +35,13 @@ class DesktopLinuxPackageSmokeTest {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) { store ->
             invocationCount += 1
             val entries = store.readRecent()
-            diagnosticsPersistedBeforeHelper = entries.any {
+            val failureLogged = entries.any {
                 it.contains("failure: java.lang.IllegalStateException")
-            } && entries.any {
+            }
+            val stackTraceLogged = entries.any {
                 it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke")
             }
+            diagnosticsPersistedBeforeHelper = failureLogged && stackTraceLogged
         }
 
         assertEquals(1, invocationCount)
