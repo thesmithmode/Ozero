@@ -269,10 +269,11 @@ internal object DnsMessage {
         require(offset == packet.size) { "Secure upstream DNS response has trailing data" }
 
         val reachableNames = linkedSetOf(normalizeName(expectedHostname))
+        var namesToExpand = setOf(normalizeName(expectedHostname))
         var cnameDepth = 0
-        while (true) {
+        while (namesToExpand.isNotEmpty()) {
             val nextNames = records.asSequence()
-                .filter { it.recordClass == CLASS_IN && it.type == CNAME_TYPE && it.owner in reachableNames }
+                .filter { it.recordClass == CLASS_IN && it.type == CNAME_TYPE && it.owner in namesToExpand }
                 .mapNotNull { it.data as? String }
                 .distinct()
                 .toList()
@@ -283,6 +284,7 @@ internal object DnsMessage {
                 "Secure upstream DNS returned a cyclic or excessive alias chain"
             }
             reachableNames += target
+            namesToExpand = setOf(target)
         }
 
         val expectedBytes = if (expectedType == A_TYPE) 4 else 16
