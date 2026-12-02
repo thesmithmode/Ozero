@@ -55,7 +55,7 @@ class SingboxPolicyTunRunnerTest {
         val second = PolicyTunTargetProxy.start(
             engine = object : DesktopProxyEngine, AutoCloseable {
                 override val id: String = "MASQUE"
-                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24001)
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24001, closeAction = {})
                 override fun close() = Unit
             },
             configJson = "{}",
