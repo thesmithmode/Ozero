@@ -91,13 +91,15 @@ internal class SingboxPolicyTunRunner(
             return currentState
         }
         currentState = State.Starting
-        try {
+        return try {
             deviceLease = deviceFactory.create(config)
             val deferredTargets = this.targets.filter(PolicyTunTarget::startsAfterProtectedRoutes)
             if (deferredTargets.isEmpty()) {
                 val processState = process.start(config.sourceJson, privateDataDirectory)
                 if (processState !is PolicyTunProcess.State.Running) {
-                    return failStartup(processState.failure ?: "sing-box did not start.")
+                    val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
+                        ?: "sing-box did not start."
+                    return failStartup(reason)
                 }
                 if (!awaitInterface(config.interfaceName)) {
                     return failStartup("The owned sing-box TUN interface did not become ready.")
@@ -118,7 +120,9 @@ internal class SingboxPolicyTunRunner(
                 }
                 val processState = process.start(config.sourceJson, privateDataDirectory)
                 if (processState !is PolicyTunProcess.State.Running) {
-                    return failStartup(processState.failure ?: "sing-box did not start.")
+                    val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
+                        ?: "sing-box did not start."
+                    return failStartup(reason)
                 }
                 if (!awaitInterface(config.interfaceName)) {
                     return failStartup("The owned sing-box TUN interface did not become ready.")
@@ -473,10 +477,10 @@ internal data class PolicyTunTargetFactory(
 )
 
 internal class PolicyTunTargetProxy private constructor(
-    val engineId: String,
-    val host: String,
-    val port: Int,
-    val upstreamHosts: List<String>,
+    override val engineId: String,
+    override val host: String,
+    override val port: Int,
+    override val upstreamHosts: List<String>,
     private val session: ProxyEngineSession,
     private val engineOwner: AutoCloseable?,
     private val routingTarget: ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget,

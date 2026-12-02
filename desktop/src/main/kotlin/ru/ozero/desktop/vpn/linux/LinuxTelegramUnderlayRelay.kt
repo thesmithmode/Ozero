@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
 
 private fun InputStream.readExact(size: Int): ByteArray {
