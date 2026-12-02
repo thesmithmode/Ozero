@@ -17,6 +17,7 @@ class WindowsEgressRecoveryRecordTest {
             routes = listOf(
                 WindowsEgressGuard.OwnedRoute("0.0.0.0/0", 12, "192.0.2.1", 25),
                 WindowsEgressGuard.OwnedRoute("::/0", 13, "2001:db8::1", 35),
+                WindowsEgressGuard.OwnedRoute("149.154.175.50/32", 14, "0.0.0.0", 45),
             ),
         )
 
@@ -27,6 +28,7 @@ class WindowsEgressRecoveryRecordTest {
         assertEquals(record.owner, decoded.owner)
         assertEquals(record.filterKeys, decoded.filterKeys)
         assertEquals(record.routes, decoded.routes)
+        assertEquals("149.154.175.50/32", decoded.routes.last().destinationPrefix)
     }
 
     @Test
