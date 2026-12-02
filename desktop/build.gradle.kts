@@ -1,9 +1,17 @@
+import java.math.BigDecimal
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
+import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    jacoco
+}
+
+jacoco {
+    toolVersion = "0.8.12"
 }
 
 kotlin {
@@ -33,6 +41,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
 }
 
 dependencies {
+    implementation(project(":shared-routing-ui"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
@@ -53,6 +62,68 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+evaluationDependsOn(":shared-routing-ui")
+val sharedRoutingUi = project(":shared-routing-ui")
+val desktopCoverageSources = files(
+    layout.projectDirectory.dir("src/main/kotlin"),
+    layout.projectDirectory.dir("src/main/java"),
+    layout.projectDirectory.dir("../shared-warp-settings/src/main/kotlin"),
+    layout.projectDirectory.dir("../singbox-fmt/src/main/java"),
+    layout.projectDirectory.dir("../singbox-config/src/main/java"),
+    layout.projectDirectory.dir("../singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser"),
+    layout.projectDirectory.dir("../engines-core/src/main/java"),
+    sharedRoutingUi.layout.projectDirectory.dir("src/commonMain/kotlin"),
+    sharedRoutingUi.layout.projectDirectory.dir("src/jvmMain/kotlin"),
+)
+val desktopCoverageClasses = files(
+    layout.buildDirectory.dir("classes/kotlin/main"),
+    layout.buildDirectory.dir("classes/java/main"),
+    sharedRoutingUi.layout.buildDirectory.dir("classes/kotlin/jvm/main"),
+    sharedRoutingUi.layout.buildDirectory.dir("classes/java/jvm/main"),
+)
+val desktopCoverageData = files(
+    layout.buildDirectory.file("jacoco/test.exec"),
+    sharedRoutingUi.layout.buildDirectory.file("jacoco/jvmTest.exec"),
+)
+val sharedRoutingUiTests = sharedRoutingUi.tasks.named("jvmTest")
+
+tasks.named<JacocoReport>("jacocoTestReport") {
+    dependsOn(tasks.test, sharedRoutingUiTests)
+    sourceDirectories.setFrom(desktopCoverageSources)
+    classDirectories.setFrom(desktopCoverageClasses)
+    executionData.setFrom(desktopCoverageData)
+    reports {
+        html.required.set(true)
+        xml.required.set(true)
+        csv.required.set(false)
+    }
+}
+
+tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
+    dependsOn(tasks.test, sharedRoutingUiTests, tasks.named("jacocoTestReport"))
+    sourceDirectories.setFrom(desktopCoverageSources)
+    classDirectories.setFrom(desktopCoverageClasses)
+    executionData.setFrom(desktopCoverageData)
+    violationRules {
+        rule {
+            element = "BUNDLE"
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = BigDecimal("0.95")
+            }
+        }
+        rule {
+            element = "BUNDLE"
+            limit {
+                counter = "BRANCH"
+                value = "COVEREDRATIO"
+                minimum = BigDecimal("0.95")
+            }
+        }
+    }
 }
 
 val desktopRuntimeFiles = when {

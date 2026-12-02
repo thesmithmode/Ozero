@@ -8,10 +8,17 @@ data class DesktopWarpRoutePlan(
     val interfaceName: String,
     val config: WarpConfig,
     val routePlan: RoutePlan,
+    val upstreamHosts: List<String>,
 )
 
 object DesktopWarpRoutePlanFactory {
-    fun create(config: WarpConfig, linux: Boolean, bypassLan: Boolean = false): DesktopWarpRoutePlan {
+    fun create(
+        config: WarpConfig,
+        linux: Boolean,
+        bypassLan: Boolean = false,
+        egressOnly: Boolean = false,
+    ): DesktopWarpRoutePlan {
+        require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
         val bypassRoutes = UpstreamBypassResolver().resolve(listOf(peerHost))
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
@@ -32,7 +39,14 @@ object DesktopWarpRoutePlanFactory {
         )
         require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
         val configuredRoutes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
-        val routes = if (bypassLan) {
+        if (egressOnly) {
+            require(configuredRoutes.containsAll(FULL_TUNNEL_ROUTES)) {
+                "WARP egress targets require full IPv4 and IPv6 peer routes"
+            }
+        }
+        val routes = if (egressOnly) {
+            emptyList()
+        } else if (bypassLan) {
             val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
             val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))
             require(ipv4Full) { "LAN bypass requires a WARP profile with a full IPv4 route." }
@@ -40,7 +54,7 @@ object DesktopWarpRoutePlanFactory {
         } else {
             configuredRoutes
         }
-        require(routes.isNotEmpty()) { "The WARP profile has no allowed routes." }
+        require(routes.isNotEmpty() || egressOnly) { "The WARP profile has no allowed routes." }
 
         // Match the 14-character Wintun alias limit enforced by the Windows route backend.
         val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
@@ -55,7 +69,9 @@ object DesktopWarpRoutePlanFactory {
                 tunnelRoutes = routes,
                 bypassRoutes = bypassRoutes,
                 bypassLan = bypassLan,
+                egressOnly = egressOnly,
             ),
+            upstreamHosts = (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct(),
         )
     }
 
@@ -100,4 +116,5 @@ object DesktopWarpRoutePlanFactory {
 
     private const val REQUIRED_FWMARK = 438
     private const val MAX_DNS_SERVERS = 8
+    private val FULL_TUNNEL_ROUTES = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
 }

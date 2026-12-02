@@ -23,8 +23,10 @@ class DesktopWarpConnection : AutoCloseable {
         data class Started(
             val session: AutoCloseable,
             val interfaceName: String? = null,
+            val upstreamHosts: List<String> = emptyList(),
             val peerHandshakeConfirmed: Boolean = false,
             val onExit: CompletionStage<Int>? = null,
+            val routedSocksAllowed: Boolean = false,
         ) : StartupOutcome
 
         data class Failed(
@@ -71,7 +73,12 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     private var errorMessage: String? = null
 
+    @Volatile
     private var session: AutoCloseable? = null
+    @Volatile
+    private var routedSocksAllowed = false
+    @Volatile
+    private var routedSocksServer: WarpRoutedSocksServer? = null
     private var trafficTask: ScheduledFuture<*>? = null
     @Volatile
     private var trafficSample: DesktopWarpTrafficSample? = null
@@ -79,12 +86,21 @@ class DesktopWarpConnection : AutoCloseable {
     private var peerHandshakeConfirmed = false
     @Volatile
     private var activeProfileName: String? = null
+    @Volatile
     private var closed = false
     private var generation = 0L
 
     /** Test seam for exercising async startup outcomes without platform VPN privileges. */
     @Volatile
-    internal var startupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome = ::startPlatformSession
+    internal var startupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome =
+        { profile, bypassLan -> startPlatformSession(profile, bypassLan) }
+
+    @Volatile
+    internal var egressStartupOutcomeProvider: (DesktopWarpProfile) -> StartupOutcome =
+        { profile -> startPlatformSession(profile, bypassLan = false, egressOnly = true) }
+
+    @Volatile
+    private var activeEgressTarget: DesktopWarpEgressTarget? = null
 
     fun snapshot(): Snapshot = Snapshot(
         state = state,
@@ -100,6 +116,35 @@ class DesktopWarpConnection : AutoCloseable {
         profile: DesktopWarpProfile,
         profileName: String,
         bypassLan: Boolean = false,
+    ): CompletableFuture<StartupAttemptResult> = connectInternal(profile, profileName, bypassLan, egressOnly = false)
+
+    internal fun connectEgressOnly(
+        profile: DesktopWarpProfile,
+        profileName: String,
+    ): CompletableFuture<StartupAttemptResult> = connectInternal(profile, profileName, bypassLan = false, egressOnly = true)
+
+    fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
+
+    /** Opens the WARP-only loopback SOCKS endpoint for an explicitly opted-in desktop engine. */
+    fun createTelegramWssEngineConfig(baseJson: String): String = synchronized(lock) {
+        check(isRoutedSocksLeaseActive()) { "A full WARP route lease is required for Telegram WSS." }
+        val server = routedSocksServer?.takeUnless(WarpRoutedSocksServer::isClosed)
+            ?: WarpRoutedSocksServer(::isRoutedSocksLeaseActive).also { routedSocksServer = it }
+        server.start().applyToTelegramEngineConfig(baseJson)
+    }
+
+    private fun isRoutedSocksLeaseActive(): Boolean {
+        val current = session
+        return state == State.ACTIVE_UNVERIFIED && operation == null && routedSocksAllowed &&
+            current != null && !closed &&
+            ((current as? LinuxWarpSessionProvider.LinuxWarpSession)?.isAlive() ?: true)
+    }
+
+    private fun connectInternal(
+        profile: DesktopWarpProfile,
+        profileName: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             if (closed || operation != null || state != State.STOPPED || session != null) {
@@ -110,16 +155,39 @@ class DesktopWarpConnection : AutoCloseable {
             state = State.STARTING
             errorMessage = null
             peerHandshakeConfirmed = false
+            activeEgressTarget = null
             activeProfileName = profileName
             val sessionGeneration = ++generation
             executor.execute {
                 try {
-                    when (val outcome = startupOutcomeProvider(profile, bypassLan)) {
+                    val startupOutcome = if (egressOnly) {
+                        egressStartupOutcomeProvider(profile)
+                    } else {
+                        startupOutcomeProvider(profile, bypassLan)
+                    }
+                    when (val outcome = startupOutcome) {
                         is StartupOutcome.Started -> {
                             synchronized(lock) {
                                 session = outcome.session
+                                routedSocksAllowed = outcome.routedSocksAllowed
                                 state = State.ACTIVE_UNVERIFIED
                                 peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
+                                if (egressOnly) {
+                                    val interfaceName = outcome.interfaceName
+                                        ?: throw IllegalStateException("WARP egress interface identity was not reported")
+                                    activeEgressTarget = DesktopWarpEgressTarget(
+                                        interfaceName = interfaceName,
+                                        mtu = profile.config.mtu,
+                                        addresses = listOfNotNull(
+                                            profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
+                                            profile.config.interfaceAddressV6.takeIf(String::isNotBlank),
+                                        ),
+                                        upstreamHosts = outcome.upstreamHosts,
+                                        parentHelperLeaseId = (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.helperLeaseId,
+                                        ready = true,
+                                        peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
+                                    )
+                                }
                                 outcome.onExit?.whenComplete { exitCode, failure ->
                                     onLinuxSessionExit(sessionGeneration, exitCode, failure)
                                 }
@@ -129,7 +197,9 @@ class DesktopWarpConnection : AutoCloseable {
                         }
                         is StartupOutcome.Failed -> {
                             synchronized(lock) {
+                                routedSocksAllowed = false
                                 peerHandshakeConfirmed = false
+                                activeEgressTarget = null
                                 if (outcome.pendingCleanup != null) {
                                     session = outcome.pendingCleanup
                                     errorMessage = safeStopError()
@@ -154,7 +224,9 @@ class DesktopWarpConnection : AutoCloseable {
                     }
                     val cleaned = uncommittedSession != null && runCatching { uncommittedSession.close() }.isSuccess
                     synchronized(lock) {
+                        routedSocksAllowed = false
                         peerHandshakeConfirmed = false
+                        activeEgressTarget = null
                         clearTrafficSample()
                         if (cleaned) {
                             activeProfileName = null
@@ -176,12 +248,16 @@ class DesktopWarpConnection : AutoCloseable {
         }
     }
 
-    private fun startPlatformSession(profile: DesktopWarpProfile, bypassLan: Boolean): StartupOutcome {
+    private fun startPlatformSession(
+        profile: DesktopWarpProfile,
+        bypassLan: Boolean,
+        egressOnly: Boolean = false,
+    ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionProvider? = null
         var windowsProvider: WindowsAmneziaWarpSessionProvider? = null
         return try {
             val linux = currentPlatform() == HostPlatform.LINUX
-            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan)
+            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan, egressOnly)
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             val active = when (currentPlatform()) {
                 HostPlatform.LINUX -> LinuxWarpSessionProvider().also {
@@ -200,9 +276,13 @@ class DesktopWarpConnection : AutoCloseable {
             }
             StartupOutcome.Started(
                 session = active,
-                interfaceName = resolved.interfaceName.takeIf { active is LinuxWarpSessionProvider.LinuxWarpSession },
+                interfaceName = resolved.interfaceName,
+                upstreamHosts = resolved.upstreamHosts,
                 peerHandshakeConfirmed = active is LinuxWarpSessionProvider.LinuxWarpSession,
                 onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
+                routedSocksAllowed = !egressOnly && !bypassLan &&
+                    resolved.routePlan.tunnelRoutes.containsAll(FULL_TUNNEL_ROUTE_SET) &&
+                    resolved.routePlan.addresses.any { it.contains(':') },
             )
         } catch (failure: Throwable) {
             StartupOutcome.Failed(
@@ -231,11 +311,17 @@ class DesktopWarpConnection : AutoCloseable {
                 operation = Operation.DISCONNECT
                 state = State.STOPPING
                 try {
+                    routedSocksServer?.close()
                     val current = session
                     if (current != null) current.close()
-                    synchronized(lock) { session = null }
+                    synchronized(lock) {
+                        session = null
+                        routedSocksServer = null
+                        routedSocksAllowed = false
+                    }
                     clearTrafficSample()
                     peerHandshakeConfirmed = false
+                    activeEgressTarget = null
                     activeProfileName = null
                     state = State.STOPPED
                     errorMessage = null
@@ -270,11 +356,17 @@ class DesktopWarpConnection : AutoCloseable {
 
     private fun stopSession() {
         try {
+            routedSocksServer?.close()
             val current = session
             if (current != null) current.close()
-            synchronized(lock) { session = null }
+            synchronized(lock) {
+                session = null
+                routedSocksServer = null
+                routedSocksAllowed = false
+            }
             clearTrafficSample()
             peerHandshakeConfirmed = false
+            activeEgressTarget = null
             activeProfileName = null
             state = State.STOPPED
             errorMessage = null
@@ -287,16 +379,26 @@ class DesktopWarpConnection : AutoCloseable {
     }
 
     private fun onLinuxSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
-        synchronized(lock) {
+        val server = synchronized(lock) {
             if (generation != generationAtStart || state != State.ACTIVE_UNVERIFIED) return
+            state = State.FAILED
+            routedSocksAllowed = false
+            routedSocksServer
+        }
+        val cleanupFailed = server != null && runCatching { server.close() }.isFailure
+        synchronized(lock) {
+            if (generation != generationAtStart || state == State.STOPPING || state == State.STOPPED) return
             clearTrafficSample()
             peerHandshakeConfirmed = false
+            activeEgressTarget = null
+            routedSocksServer = if (cleanupFailed) server else null
             state = State.FAILED
             errorMessage = if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             } else {
                 "The Linux WARP runtime exited unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             }
+            if (cleanupFailed) errorMessage = "The WARP SOCKS relay could not be stopped. Routes remain fail-closed until cleanup succeeds."
         }
     }
 
@@ -360,5 +462,6 @@ class DesktopWarpConnection : AutoCloseable {
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
         const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
+        val FULL_TUNNEL_ROUTE_SET = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
     }
 }

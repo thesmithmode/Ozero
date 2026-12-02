@@ -1,14 +1,59 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.IOException
+import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
+    @Test
+    fun `egress route plan preserves endpoint bypass without owning system routes`() {
+        val plan = DesktopWarpRoutePlanFactory.create(profile().config, linux = true, egressOnly = true).routePlan
+
+        assertTrue(plan.egressOnly)
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertTrue(plan.bypassRoutes.isNotEmpty())
+        assertTrue(plan.dnsServers.isEmpty())
+    }
+
+    @Test
+    fun `egress target is published only after adapter readiness`() {
+        val connection = DesktopWarpConnection().apply {
+            egressStartupOutcomeProvider = {
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = RecordingSession(),
+                    interfaceName = "ozero123456789",
+                    upstreamHosts = listOf("warp.example", "198.51.100.1"),
+                    peerHandshakeConfirmed = true,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            val target = connection.egressTarget() ?: error("Expected a ready WARP egress target")
+            assertEquals("ozero123456789", target.interfaceName)
+            assertEquals(listOf("warp.example", "198.51.100.1"), target.upstreamHosts)
+            assertTrue(target.ready)
+            assertTrue(target.peerHandshakeConfirmed)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(null, connection.egressTarget())
+    }
+
     @Test
     fun `startup future remains active after later runtime failure`() {
         val runtimeExit = CompletableFuture<Int>()
@@ -40,6 +85,38 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(1, session.closeCount.get())
+    }
+
+    @Test
+    fun `WARP SOCKS endpoint is stopped before its route lease`() {
+        val port = AtomicReference<Int?>()
+        val session = AutoCloseable {
+            val activePort = port.get() ?: error("SOCKS endpoint was not configured")
+            assertThrows(IOException::class.java) {
+                Socket("127.0.0.1", activePort).use { }
+            }
+        }
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = session,
+                    routedSocksAllowed = true,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED }
+            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            port.set(config.getInt("warpSocksPort"))
+            assertTrue(connection.stopAndClose())
+        } finally {
+            connection.stopAndClose()
+        }
     }
 
     @Test
@@ -114,13 +191,13 @@ class DesktopWarpConnectionStartupAttemptTest {
             """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            Address = 10.64.0.2/32
+            Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280
 
             [Peer]
             PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            AllowedIPs = 0.0.0.0/0
+            AllowedIPs = 0.0.0.0/0, ::/0
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
             """.trimIndent(),

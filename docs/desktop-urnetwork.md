@@ -10,6 +10,8 @@ The first connection opens a visible terms dialog. Acceptance is stored as a non
 
 Windows opens the packaged Wintun runtime, activates the full-tunnel route and egress guard, and keeps SDK control-plane endpoints on the physical uplink. Linux asks `ozero-net-helper` to create an owner-bound persistent TUN, configure its addresses and MTU, and establish the protected route lease before opening the packet device. The route lease is removed before the TUN lease. Startup failure, disconnect, unexpected SDK exit, and application exit all flow through the session cleanup path; incomplete cleanup leaves the connection failed and blocks another engine start.
 
+The host adapter also exposes an egress-only target for the shared sing-box Bridge classifier. Preparing this target creates and validates the URnetwork interface, addresses, MTU, and resolved control-plane host routes without claiming the system default route. The classifier owns the single route/WFP lease and must include the target's exact `bypassRoutes` before starting the SDK session. The target reports ready only after the SDK is authenticated and its bidirectional packet bridge is alive; its exit signal and close path cover SDK, packet bridge, interface, and private runtime cleanup. Close the classifier lease before closing this target so no route points to a removed interface. Full-tunnel mode continues to own its existing route lease.
+
 The Linux helper uses its existing journaled route lease to roll back route rules. Its persistent TUN lease belongs to the calling UID and rejects setup while another Ozero tunnel is active. The SDK packet-batch framing follows the pinned ABI's unsigned 16-bit big-endian packet lengths.
 
 ## Limits
