@@ -45,9 +45,13 @@ class SingboxPolicyTunRunnerTest {
         val root = org.json.JSONObject(json)
         assertTrue(root.getJSONObject("route").getBoolean("find_process"))
         assertEquals("sniff", root.getJSONObject("route").getJSONArray("rules").getJSONObject(0).getString("action"))
-        val dnsRule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(1)
-        assertEquals("hijack-dns", dnsRule.getString("action"))
-        assertEquals(53, dnsRule.getJSONArray("port").getInt(0))
+        val dnsRules = root.getJSONObject("route").getJSONArray("rules")
+        val sniffedDnsRule = dnsRules.getJSONObject(1)
+        assertEquals("hijack-dns", sniffedDnsRule.getString("action"))
+        assertEquals("dns", sniffedDnsRule.getJSONArray("protocol").getString(0))
+        val portFallbackRule = dnsRules.getJSONObject(2)
+        assertEquals("hijack-dns", portFallbackRule.getString("action"))
+        assertEquals(53, portFallbackRule.getJSONArray("port").getInt(0))
         assertEquals("fakeip", root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("type"))
         target.close()
     }
@@ -206,8 +210,13 @@ class SingboxPolicyTunRunnerTest {
             .single { it.optJSONArray("domain")?.getString(0) == "example.org" }
 
         assertFalse(inbound.getBoolean("sniff"))
-        assertEquals("hijack-dns", rules.getJSONObject(0).getString("action"))
-        assertEquals("resolve", rules.getJSONObject(1).getString("action"))
+        val sniffedDnsRule = rules.getJSONObject(0)
+        assertEquals("hijack-dns", sniffedDnsRule.getString("action"))
+        assertEquals("dns", sniffedDnsRule.getJSONArray("protocol").getString(0))
+        val portFallbackRule = rules.getJSONObject(1)
+        assertEquals("hijack-dns", portFallbackRule.getString("action"))
+        assertEquals(53, portFallbackRule.getJSONArray("port").getInt(0))
+        assertEquals("resolve", rules.getJSONObject(2).getString("action"))
         assertEquals("bridge", domainRule.getJSONArray("preferred_by").getString(0))
         assertTrue((0 until rules.length()).none { rules.getJSONObject(it).optString("action") == "sniff" })
     }

@@ -81,6 +81,7 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
         ],
         "route": {
             "rules": [
+                {"protocol": ["dns"], "action": "hijack-dns"},
                 {"port": [53], "action": "hijack-dns"},
                 {"action": "resolve", "server": "hosts"},
                 {
@@ -400,7 +401,7 @@ def is_missing_fib_table(result, label):
     )
 
 
-def wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, process, log_file, timeout=15):
+def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, process, log_file, timeout=15):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -439,7 +440,7 @@ def wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, process,
             route_rule = any(
                 number(rule, "priority", "pref") == rule_index
                 and number(rule, "table", "lookup") == table_index
-                and rule.get("iif") == tun_name
+                and rule.get("iif") == bridge_tun_name
                 for rule in rules
             )
             main_rule = any(
@@ -483,9 +484,9 @@ def wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, process,
     )
 
 
-def verify_bridge_egress_route(destination, tun_name, egress_interface, table_index, family):
+def verify_bridge_egress_route(destination, bridge_tun_name, egress_interface, table_index, family):
     family_arg = "-4" if family == 4 else "-6"
-    result = run(["ip", family_arg, "route", "get", destination, "iif", tun_name], check=False)
+    result = run(["ip", family_arg, "route", "get", destination, "iif", bridge_tun_name], check=False)
     fields = result.stdout.split()
     selected_interface = fields[fields.index("dev") + 1] if "dev" in fields and fields.index("dev") + 1 < len(fields) else None
     raw_table = fields[fields.index("table") + 1] if "table" in fields and fields.index("table") + 1 < len(fields) else None
@@ -766,10 +767,10 @@ def run_linux_bridge_smoke(
                 bridge_interface_created = interface_exists(bridge_name)
                 install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                 install_test_routes(tun_name, owned_routes)
-                wait_for_bridge_rules_and_tables(tun_name, table_index, rule_index, singbox_process, log_file)
+                wait_for_bridge_rules_and_tables(bridge_name, table_index, rule_index, singbox_process, log_file)
 
-                verify_bridge_egress_route(PEER_IPV4, tun_name, host_interface, table_index, 4)
-                verify_bridge_egress_route(PEER_IPV6, tun_name, host_interface, table_index, 6)
+                verify_bridge_egress_route(PEER_IPV4, bridge_name, host_interface, table_index, 4)
+                verify_bridge_egress_route(PEER_IPV6, bridge_name, host_interface, table_index, 6)
 
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):

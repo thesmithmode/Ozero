@@ -3,26 +3,14 @@ import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
-buildscript {
-    repositories {
-        mavenCentral()
-        gradlePluginPortal()
-    }
-    dependencies {
-        classpath("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:1.23.8")
-        classpath("org.jlleitschuh.gradle:ktlint-gradle:12.1.1")
-    }
-}
-
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.detekt)
+    alias(libs.plugins.ktlint)
     jacoco
 }
-
-apply(plugin = "io.gitlab.arturbosch.detekt")
-apply(plugin = "org.jlleitschuh.gradle.ktlint")
 
 extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
     config.setFrom(rootProject.files("../detekt.yml"))
