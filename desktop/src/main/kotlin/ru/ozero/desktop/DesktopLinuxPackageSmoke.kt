@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -186,6 +187,7 @@ internal object DesktopLinuxPackageSmoke {
             verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
             verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
             verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
+            verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(Path.of(helperPath), uid)
         } finally {
             client.close()
         }
@@ -305,6 +307,114 @@ internal object DesktopLinuxPackageSmoke {
             runCatching { client.close() }
             start.join(1_000)
         }
+    }
+
+    internal fun verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(helperPath: Path, uid: Long) {
+        val sourceDirectory = Files.createTempDirectory("ozero-pkexec-smoke-")
+        val sourceExecutable = sourceDirectory.resolve("pkexec")
+        val commands = mutableListOf<List<String>>()
+        val process = AtomicReference<Process?>()
+        val brokerLaunched = CountDownLatch(1)
+        val startFailure = AtomicReference<Throwable?>()
+        var helperDirectory: Path? = null
+        var client: LinuxHelperSessionBrokerClient? = null
+        var start: Thread? = null
+        try {
+            val createdHelperDirectory = Path.of(
+                runPrivilegedSmokeCommand(
+                    listOf("sudo", "-n", "mktemp", "-d", "--", "/tmp/ozero-pkexec-smoke.XXXXXX"),
+                ).trim(),
+            )
+            check(createdHelperDirectory.toString().startsWith("/tmp/ozero-pkexec-smoke.")) {
+                "The privileged pkexec smoke directory was outside its temporary location"
+            }
+            helperDirectory = createdHelperDirectory
+            val trustedFakePkexec = createdHelperDirectory.resolve("pkexec")
+            Files.writeString(sourceExecutable, "#!/bin/sh\nexec /bin/sleep 30\n")
+            runPrivilegedSmokeCommand(
+                listOf(
+                    "sudo",
+                    "-n",
+                    "install",
+                    "-o",
+                    "root",
+                    "-g",
+                    "root",
+                    "-m",
+                    "0755",
+                    sourceExecutable.toString(),
+                    trustedFakePkexec.toString(),
+                ),
+            )
+            runPrivilegedSmokeCommand(listOf("sudo", "-n", "chmod", "0755", createdHelperDirectory.toString()))
+
+            val installedClient = LinuxHelperSessionBroker.createClient(
+                pkexecPath = trustedFakePkexec,
+                helperPath = helperPath,
+                startupTimeoutMillis = 10_000,
+                defaultRequestTimeoutMillis = 1_000,
+                shutdownTimeoutMillis = 1_000,
+                processLauncher = { command ->
+                    commands += command
+                    ProcessBuilder(command).start().also {
+                        process.set(it)
+                        brokerLaunched.countDown()
+                    }
+                },
+            )
+            client = installedClient
+            val leaseId = newLeaseId()
+            val startThread = Thread {
+                runCatching { installedClient.start(leaseId, tgwssRequest(uid), 1_000) }
+                    .onFailure(startFailure::set)
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            start = startThread
+            check(brokerLaunched.await(2, TimeUnit.SECONDS)) { "The installed pkexec command was not launched" }
+            check(commands.singleOrNull() == listOf(trustedFakePkexec.toString(), helperPath.toString(), "session")) {
+                "The installed broker did not launch pkexec with the installed helper session command"
+            }
+            check(installedClient.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
+                "Cancellation did not find the production pkexec command waiting for readiness"
+            }
+            startThread.join(2_000)
+            check(!startThread.isAlive) {
+                "Cancelling the installed pkexec command did not finish the connecting operation"
+            }
+            val failure = startFailure.get() as? LinuxHelperBrokerException
+            check(failure?.helperDidNotRun == true && failure.discardBroker) {
+                "The cancelled installed pkexec command was not classified as an uncreated helper lease"
+            }
+            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
+                "The fake pkexec process remained alive after cancellation"
+            }
+            installedClient.stop(leaseId)
+            installedClient.stop(leaseId)
+            check(commands.size == 1) { "Repeated Stop relaunched the installed pkexec command" }
+        } finally {
+            process.get()?.destroyForcibly()
+            client?.let { runCatching { it.close() } }
+            start?.join(1_000)
+            helperDirectory?.let { directory ->
+                runPrivilegedSmokeCommand(listOf("sudo", "-n", "rm", "-rf", "--", directory.toString()))
+            }
+            sourceDirectory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun runPrivilegedSmokeCommand(command: List<String>): String {
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+        check(process.waitFor(10, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            "Privileged package smoke command timed out: ${command.firstOrNull()}"
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        check(process.exitValue() == 0) {
+            "Privileged package smoke command failed: ${command.firstOrNull()}: ${output.take(500)}"
+        }
+        return output
     }
 
     private fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
