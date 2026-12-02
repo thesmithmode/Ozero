@@ -1856,6 +1856,38 @@ def find_active_warp_egress_lease(uid):
     return matches[0]
 
 
+def parse_rule_integer(value):
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value, 0)
+        except ValueError:
+            try:
+                return int(value, 10)
+            except ValueError:
+                return None
+    return None
+
+
+def rule_matches_tgwss_mark(rule):
+    if "fwmark" not in rule:
+        return False
+    raw_mark = rule.get("fwmark")
+    if raw_mark is None:
+        raise HelperError("Network rules could not be inspected")
+    inline_mask = None
+    if isinstance(raw_mark, str) and "/" in raw_mark:
+        raw_mark, inline_mask = raw_mark.split("/", 1)
+    mark = parse_rule_integer(raw_mark)
+    mask = parse_rule_integer(
+        rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+    )
+    if mark is None or mask is None or mark > 0xffffffff or mask > 0xffffffff:
+        raise HelperError("Network rules could not be inspected")
+    return (mark & mask) == (TGWSS_FWMARK & mask)
+
+
 def validate_tgwss_route_network_state(interface_name):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
@@ -1868,9 +1900,13 @@ def validate_tgwss_route_network_state(interface_name):
     for rule in rules:
         if not isinstance(rule, dict):
             raise HelperError("Network rules could not be inspected")
-        priority = rule.get("priority", rule.get("pref"))
-        if str(priority).isdigit() and int(priority) == TGWSS_MARK_PRIORITY:
+        priority = parse_rule_integer(rule.get("priority", rule.get("pref")))
+        if priority == TGWSS_MARK_PRIORITY:
             raise HelperError("The Telegram WARP route rule priority is already in use")
+        if priority is None and "fwmark" in rule:
+            raise HelperError("Network rules could not be inspected")
+        if priority is not None and priority < TGWSS_MARK_PRIORITY and rule_matches_tgwss_mark(rule):
+            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
 
 
 def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
