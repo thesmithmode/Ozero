@@ -7,8 +7,10 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 class DesktopWarpStartupFailurePresentationTest {
     @Test
     fun `startup failure presents the safe route conflict reason`() {
-        val error = "Обнаружено правило маршрутизации другого VPN. " +
-            "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
+        val error =
+            "Обнаружено правило маршрутизации другого VPN. " +
+                "Отключите другой VPN и повторите подключение; " +
+                "Ozero не менял чужие маршруты."
 
         assertEquals(
             DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = error),
@@ -18,7 +20,9 @@ class DesktopWarpStartupFailurePresentationTest {
 
     @Test
     fun `pending cleanup preserves its safe reason and incomplete status`() {
-        val error = "Не удалось полностью очистить WARP tunnel/route lease. Нажмите «Отключить» повторно."
+        val error =
+            "Не удалось полностью очистить WARP tunnel/route lease. " +
+                "Нажмите «Отключить» повторно."
 
         assertEquals(
             DesktopEngineStartOutcome.Failed(cleanupComplete = false, message = error),
