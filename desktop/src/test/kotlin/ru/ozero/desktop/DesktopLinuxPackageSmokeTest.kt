@@ -65,4 +65,12 @@ class DesktopLinuxPackageSmokeTest {
 
         DesktopLinuxPackageSmoke.verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
     }
+
+    @Test
+    fun `authorization cancellation before readiness terminates the installed broker without relaunch`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
+    }
 }

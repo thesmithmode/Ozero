@@ -364,6 +364,71 @@ class LinuxHelperSessionBrokerTest {
         }
     }
 
+    @Test
+    fun `synchronous cancellation terminates a broker still waiting for readiness`() {
+        assertPendingReadinessStartCanBeCancelled { client, mode ->
+            client.cancelPendingStarts(setOf(mode), 2_000)
+        }
+    }
+
+    @Test
+    fun `asynchronous cancellation terminates a broker still waiting for readiness`() {
+        assertPendingReadinessStartCanBeCancelled { client, mode ->
+            client.cancelPendingStartsAsync(setOf(mode), 2_000)
+        }
+    }
+
+    private fun assertPendingReadinessStartCanBeCancelled(cancel: (LinuxHelperSessionBrokerClient, String) -> Boolean) {
+        val launches = AtomicInteger()
+        val process = PendingReadinessProcess()
+        val launched = CountDownLatch(1)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                launched.countDown()
+                process
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 5_000,
+            defaultRequestTimeoutMillis = 5_000,
+            shutdownTimeoutMillis = 100,
+        )
+        val leaseId = uuid()
+        val mode = "warp"
+        val failure = AtomicReference<Throwable?>()
+        val start = Thread {
+            runCatching { client.start(leaseId, JSONObject().put("mode", mode), 5_000) }
+                .onFailure(failure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            assertTrue(launched.await(2, TimeUnit.SECONDS))
+            assertTrue(cancel(client, mode))
+            start.join(1_000)
+
+            assertFalse(start.isAlive)
+            assertTrue(failure.get() is LinuxHelperBrokerException)
+            val brokerFailure = failure.get() as LinuxHelperBrokerException
+            assertTrue(brokerFailure.helperDidNotRun)
+            assertTrue(brokerFailure.discardBroker)
+            assertEquals(1, process.destroyCalls.get())
+            assertEquals(0, process.exitValue())
+            assertTrue(process.requestBytes.toByteArray().isEmpty())
+
+            client.stop(leaseId)
+            client.stop(leaseId)
+            assertEquals(1, launches.get())
+            assertTrue(process.requestBytes.toByteArray().isEmpty())
+        } finally {
+            process.destroy()
+            start.join(1_000)
+            runCatching { client.close() }
+        }
+    }
+
     private fun newClient(process: FakeBrokerProcess) = LinuxHelperSessionBrokerClient(
         launchBroker = { process },
         expectedUid = { 1000L },
@@ -389,9 +454,10 @@ class LinuxHelperSessionBrokerTest {
         private val clientInput = PipedInputStream(serverOutput)
         private val exited = CountDownLatch(1)
         val destroyCalls = AtomicInteger()
+        val requestBytes = java.io.ByteArrayOutputStream()
         private var resultCode = 0
 
-        override fun getOutputStream() = java.io.ByteArrayOutputStream()
+        override fun getOutputStream() = requestBytes
         override fun getInputStream() = clientInput
         override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int {
