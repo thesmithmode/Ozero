@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import subprocess
 import unittest
 from unittest import mock
 
@@ -13,6 +14,56 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def test_missing_json_route_table_is_treated_as_empty_only_for_exact_kernel_error(self):
+        for family, diagnostic, stdout in (
+            ("-4", b"Error: ipv4: FIB table does not exist.\nDump terminated\n", b""),
+            ("-4", b"Error: ipv4: FIB table does not exist.\nDump terminated\n", b"["),
+            ("-4", b"Error: ipv4: FIB table does not exist.\nDump terminated\n", b"[]\n"),
+            ("-6", b"Error: ipv6: FIB table does not exist.\nDump terminated\n", b""),
+        ):
+            with self.subTest(family=family, stdout=stdout), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 2, stdout, diagnostic),
+            ):
+                routes = helper.query_ip_json(
+                    [family, "route", "show", "table", str(helper.ROUTE_TABLE)],
+                    allow_missing=True,
+                )
+                self.assertEqual(routes, [])
+
+        rejected_responses = (
+            (2, b"invalid output", b"Error: ipv4: FIB table does not exist.\nDump terminated\n"),
+            (2, b"", b"Error: ipv4: FIB table does not exist.\nUnexpected\n"),
+            (1, b"", b"Error: ipv4: FIB table does not exist.\nDump terminated\n"),
+        )
+        for response in rejected_responses:
+            with self.subTest(response=response), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], *response),
+            ):
+                with self.assertRaises(helper.HelperError):
+                    helper.query_ip_json(
+                        ["-4", "route", "show", "table", str(helper.ROUTE_TABLE)],
+                        allow_missing=True,
+                    )
+
+    def test_missing_json_route_table_is_not_ignored_for_other_ip_queries(self):
+        diagnostic = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess([], 2, b"", diagnostic),
+        ):
+            with self.assertRaises(helper.HelperError):
+                helper.query_ip_json(["-4", "rule", "show"], allow_missing=True)
+            with self.assertRaises(helper.HelperError):
+                helper.query_ip_json(
+                    ["-4", "route", "show", "table", str(helper.ROUTE_TABLE)],
+                    allow_missing=False,
+                )
+
     def test_route_preflight_rejects_earlier_rule_that_can_route_around_tunnel(self):
         rules = [
             {"priority": 0, "src": "all", "table": "local"},
