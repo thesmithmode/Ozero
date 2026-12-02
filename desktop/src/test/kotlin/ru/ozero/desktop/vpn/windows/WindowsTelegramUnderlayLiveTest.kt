@@ -65,7 +65,11 @@ class WindowsTelegramUnderlayLiveTest {
             client = OkHttpClient.Builder()
                 .socketFactory(session.socketFactory())
                 .proxy(Proxy.NO_PROXY)
-                .dns { requestedHost -> if (requestedHost == host) listOf(remote) else Dns.SYSTEM.lookup(requestedHost) }
+                .dns(
+                    Dns { requestedHost ->
+                        if (requestedHost == host) listOf(remote) else Dns.SYSTEM.lookup(requestedHost)
+                    },
+                )
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .build()
