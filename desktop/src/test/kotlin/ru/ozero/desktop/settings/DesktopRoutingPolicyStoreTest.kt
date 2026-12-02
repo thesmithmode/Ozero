@@ -59,7 +59,7 @@ class DesktopRoutingPolicyStoreTest {
         } else {
             val owner = Files.getOwner(file)
             assertTrue(Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView::class.java)
-                .acl.all { it.principal == owner && it.permissions.containsAll(ALL_ACL_PERMISSIONS) })
+                .acl.all { it.principal() == owner && it.permissions().containsAll(ALL_ACL_PERMISSIONS) })
         }
     }
 
