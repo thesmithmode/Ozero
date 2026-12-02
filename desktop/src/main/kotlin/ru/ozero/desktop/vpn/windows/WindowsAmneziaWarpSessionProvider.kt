@@ -176,7 +176,7 @@ class WindowsAmneziaWarpSessionProvider {
             shell32.dispose()
         }
         if (!isAdministrator) {
-            throw IllegalStateException("Run Ozero as Administrator to start the WARP tunnel service.")
+            throw IllegalStateException("The privileged Windows VPN service required to start WARP is not installed.")
         }
     }
 

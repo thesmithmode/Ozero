@@ -308,7 +308,24 @@ private fun startByeDpiSingboxChainWithOutcome(
     }
 }
 
-fun main() = application {
+fun main() {
+    val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    launchDesktopUi(
+        isWindows = isWindows,
+        status = WindowsElevationGate.currentStatus(),
+        showBlockedMessage = {
+            JOptionPane.showMessageDialog(
+                null,
+                "Ozero cannot run elevated. Close this instance and launch normally, without Run as administrator. Windows VPN system changes are not yet isolated in a privileged service.",
+                "Ozero",
+                JOptionPane.WARNING_MESSAGE,
+            )
+        },
+        launch = ::runDesktopApplication,
+    )
+}
+
+private fun runDesktopApplication() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
     val proxyConnection = remember { DesktopProxyConnection() }
