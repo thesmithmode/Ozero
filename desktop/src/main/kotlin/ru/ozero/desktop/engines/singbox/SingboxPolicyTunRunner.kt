@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine

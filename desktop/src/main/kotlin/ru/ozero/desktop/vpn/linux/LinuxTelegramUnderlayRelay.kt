@@ -4,7 +4,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.SocketFactory
+import javax.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
 
 private fun InputStream.readExact(size: Int): ByteArray {
     val result = ByteArray(size)

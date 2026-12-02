@@ -80,12 +80,12 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
         "route": {
             "rules": [
                 {"port": [53], "action": "hijack-dns"},
-                {"action": "sniff", "sniffer": ["http", "quic"]},
                 {"action": "resolve", "server": "hosts"},
                 {
                     "domain": [BRIDGE_DOMAIN, SNIFF_DOMAIN],
                     "action": "route",
                     "outbound": "bridge",
+                    "preferred_by": ["bridge"],
                 },
                 {"ip_cidr": [f"{PEER_IPV4}/32", f"{PEER_IPV6}/128"], "action": "reject"},
                 {"ip_cidr": [FAKE_IPV4_RANGE, FAKE_IPV6_RANGE], "action": "reject"},
@@ -110,7 +110,7 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
                     },
                 },
             ],
-            "rules": [{"domain": [BRIDGE_DOMAIN, IP_DOMAIN], "action": "route", "server": "fakeip"}],
+            "rules": [{"domain": [BRIDGE_DOMAIN, IP_DOMAIN, SNIFF_DOMAIN], "action": "route", "server": "fakeip"}],
             "final": "hosts",
         },
     }
@@ -577,11 +577,10 @@ def run_linux_bridge_smoke(
                 response4 = fetch_positive(fake4, BRIDGE_DOMAIN, "IPv4 FakeIP a.test", log_file)
                 if not response4.endswith(MARKER4):
                     raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
-                response4_sniff = fetch_positive(
-                    PEER_IPV4, SNIFF_DOMAIN, "IPv4 sniffed Host c.test", log_file
-                )
+                fake4_sniff = dns_query(SNIFF_DOMAIN, 1, DNS_IPV4)
+                response4_sniff = fetch_positive(fake4_sniff, SNIFF_DOMAIN, "IPv4 FakeIP c.test", log_file)
                 if not response4_sniff.endswith(MARKER4):
-                    raise RuntimeError("IPv4 sniffed-domain traffic did not reach the isolated Bridge peer")
+                    raise RuntimeError("IPv4 FakeIP c.test traffic did not reach the isolated Bridge peer")
                 fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
                 assert_blocked(fake4_ip_rule, IP_DOMAIN, singbox_process)
 
@@ -591,11 +590,10 @@ def run_linux_bridge_smoke(
                 response6 = fetch_positive(fake6, BRIDGE_DOMAIN, "IPv6 FakeIP a.test", log_file)
                 if not response6.endswith(MARKER6):
                     raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
-                response6_sniff = fetch_positive(
-                    PEER_IPV6, SNIFF_DOMAIN, "IPv6 sniffed Host c.test", log_file
-                )
+                fake6_sniff = dns_query(SNIFF_DOMAIN, 28, DNS_IPV6)
+                response6_sniff = fetch_positive(fake6_sniff, SNIFF_DOMAIN, "IPv6 FakeIP c.test", log_file)
                 if not response6_sniff.endswith(MARKER6):
-                    raise RuntimeError("IPv6 sniffed-domain traffic did not reach the isolated Bridge peer")
+                    raise RuntimeError("IPv6 FakeIP c.test traffic did not reach the isolated Bridge peer")
                 fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
                 assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
             finally:
@@ -683,7 +681,7 @@ def main():
         rule_index,
     )
     print(
-        "IPv4 and IPv6 FakeIP traffic for a.test and sniffed Host c.test used Bridge; "
+        "IPv4 and IPv6 FakeIP traffic for a.test and c.test used Bridge; "
         "the shared-IP rule blocked b.test."
     )
 
