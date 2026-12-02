@@ -17,7 +17,8 @@ class ClashYamlParserAliasMatrixTest {
         )
 
         aliases.forEach { alias ->
-            val parsed = parseProxy("""
+            val parsed = parseProxy(
+                """
                 proxies:
                   - name: $alias
                     type: vless
@@ -25,14 +26,16 @@ class ClashYamlParserAliasMatrixTest {
                     port: 443
                     uuid: profile-id
                     $alias: public-key-value
-            """.trimIndent())
+                """.trimIndent(),
+            )
 
             assertEquals("public-key-value", parsed.realityPublicKey, "Root alias: $alias")
             assertEquals("reality", parsed.security, "Root alias should imply Reality: $alias")
         }
 
         aliases.forEach { alias ->
-            val parsed = parseProxy("""
+            val parsed = parseProxy(
+                """
                 proxies:
                   - name: nested-$alias
                     type: vless
@@ -41,7 +44,8 @@ class ClashYamlParserAliasMatrixTest {
                     uuid: profile-id
                     reality-opts:
                       $alias: nested-public-key
-            """.trimIndent())
+                """.trimIndent(),
+            )
 
             assertEquals("nested-public-key", parsed.realityPublicKey, "Nested alias: $alias")
             assertEquals("reality", parsed.security, "Nested alias should imply Reality: $alias")
@@ -53,7 +57,8 @@ class ClashYamlParserAliasMatrixTest {
         val aliases = listOf("sid", "shortId", "short-id", "short_id", "realityShortId", "reality_short_id")
 
         aliases.forEach { alias ->
-            val rootField = parseProxy("""
+            val rootField = parseProxy(
+                """
                 proxies:
                   - name: $alias
                     type: vless
@@ -61,8 +66,10 @@ class ClashYamlParserAliasMatrixTest {
                     port: 443
                     uuid: profile-id
                     $alias: a1b2
-            """.trimIndent())
-            val nestedField = parseProxy("""
+                """.trimIndent(),
+            )
+            val nestedField = parseProxy(
+                """
                 proxies:
                   - name: nested-$alias
                     type: vless
@@ -71,7 +78,8 @@ class ClashYamlParserAliasMatrixTest {
                     uuid: profile-id
                     reality_opts:
                       $alias: c3d4
-            """.trimIndent())
+                """.trimIndent(),
+            )
 
             assertEquals("a1b2", rootField.realityShortId, "Root alias: $alias")
             assertEquals("c3d4", nestedField.realityShortId, "Nested alias: $alias")
