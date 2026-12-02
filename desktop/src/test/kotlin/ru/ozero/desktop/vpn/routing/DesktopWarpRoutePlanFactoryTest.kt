@@ -1,0 +1,61 @@
+package ru.ozero.desktop.vpn.routing
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+
+class DesktopWarpRoutePlanFactoryTest {
+    @Test
+    fun `egress plan accepts a generated IPv4 only default profile`() {
+        val config = parseProfile().copy(allowedIps = listOf("0.0.0.0/0"))
+
+        val plan = DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true).routePlan
+
+        assertTrue(plan.egressOnly)
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertEquals(listOf("198.51.100.1/32"), plan.bypassRoutes)
+    }
+
+    @Test
+    fun `egress plan accepts IPv6 only when the peer routes cover that family`() {
+        val config = parseProfile().copy(allowedIps = listOf("::/0"))
+
+        val plan = DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true).routePlan
+
+        assertTrue(plan.egressOnly)
+        assertTrue(plan.tunnelRoutes.isEmpty())
+    }
+
+    @Test
+    fun `egress plan rejects profiles without a complete address family route`() {
+        val config = parseProfile().copy(allowedIps = listOf("10.0.0.0/8"))
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("IPv4 or IPv6"))
+    }
+
+    private fun parseProfile() = when (
+        val parsed = DesktopWarpProfile.parse(
+            """
+            [Interface]
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            Address = 10.64.0.2/32
+            DNS = 1.1.1.1
+
+            [Peer]
+            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            AllowedIPs = 0.0.0.0/0
+            Endpoint = 198.51.100.1:2408
+            """.trimIndent(),
+        )
+    ) {
+        is DesktopWarpProfileResult.Parsed -> parsed.profile.config
+        else -> error("Test WARP profile must parse")
+    }
+}

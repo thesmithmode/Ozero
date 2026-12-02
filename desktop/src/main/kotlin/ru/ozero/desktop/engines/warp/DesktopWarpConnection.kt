@@ -529,10 +529,24 @@ class DesktopWarpConnection : AutoCloseable {
     }
 
     private fun safeError(failure: Throwable): String = when {
+        failure.causesContain("A conflicting VPN route policy is active") ||
+            failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->
+            "Обнаружено правило маршрутизации другого VPN. " +
+                "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
         currentPlatform() == HostPlatform.LINUX &&
             failure.message?.contains("peer did not complete a handshake", ignoreCase = true) == true ->
             "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
         else -> safeError()
+    }
+
+    private fun Throwable.causesContain(message: String): Boolean {
+        val visited = mutableSetOf<Throwable>()
+        var current: Throwable? = this
+        while (current != null && visited.add(current)) {
+            if (current.message?.contains(message, ignoreCase = true) == true) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun safeStopError(): String = when (currentPlatform()) {

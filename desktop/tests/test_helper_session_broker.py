@@ -206,6 +206,72 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertFalse(by_id[REQUEST_A]["ok"])
         self.assertTrue(by_id[REQUEST_B]["ok"])
 
+    def test_repeated_stop_requests_share_one_cleanup_and_succeed(self):
+        output = ResponseOutput()
+        entered = threading.Event()
+        finish = threading.Event()
+        calls = []
+
+        def stop(lease_id, _uid, _lease):
+            calls.append(lease_id)
+            entered.set()
+            finish.wait(2)
+
+        broker = helper.SessionBroker(1000, 1000, 0, output, stop_handler=stop)
+        broker._leases[LEASE_A] = helper.SessionBrokerLease({}, lambda: None)
+
+        broker._handle_stop(REQUEST_A, LEASE_A)
+        self.assertTrue(entered.wait(1))
+        broker._handle_stop(REQUEST_B, LEASE_A)
+        finish.set()
+        for worker in list(broker._workers):
+            worker.join(2)
+
+        responses = {item.get("requestId"): item for item in read_frames(output) if "requestId" in item}
+        self.assertEqual([LEASE_A], calls)
+        self.assertEqual({"requestId": REQUEST_A, "ok": True, "result": {}}, responses[REQUEST_A])
+        self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, responses[REQUEST_B])
+        self.assertEqual(set(), broker._stopping)
+        self.assertEqual({}, broker._stop_waiters)
+
+    def test_repeated_stop_requests_all_finish_when_shared_cleanup_fails(self):
+        output = ResponseOutput()
+        error_output = io.StringIO()
+        entered = threading.Event()
+        finish = threading.Event()
+        calls = []
+
+        def stop(lease_id, _uid, _lease):
+            calls.append(lease_id)
+            entered.set()
+            finish.wait(2)
+            raise helper.HelperError("route rollback failed")
+
+        broker = helper.SessionBroker(
+            1000,
+            1000,
+            0,
+            output,
+            error_output=error_output,
+            stop_handler=stop,
+        )
+        broker._leases[LEASE_A] = helper.SessionBrokerLease({}, lambda: None)
+
+        broker._handle_stop(REQUEST_A, LEASE_A)
+        self.assertTrue(entered.wait(1))
+        broker._handle_stop(REQUEST_B, LEASE_A)
+        finish.set()
+        for worker in list(broker._workers):
+            worker.join(2)
+
+        responses = {item.get("requestId"): item for item in read_frames(output) if "requestId" in item}
+        self.assertEqual([LEASE_A], calls)
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, responses[REQUEST_A]["error"])
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, responses[REQUEST_B]["error"])
+        self.assertEqual(set(), broker._stopping)
+        self.assertEqual({}, broker._stop_waiters)
+        self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
+
     def test_stop_during_start_finalization_cannot_commit_an_uncleaned_lease(self):
         read_fd, write_fd = os.pipe()
         output = io.StringIO()
@@ -633,6 +699,29 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertNotIn(secret, error_output.getvalue())
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])
+
+    def test_route_conflict_returns_safe_actionable_error_to_the_client(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
+
+        def reject_route_start(*_args):
+            raise helper.RouteConflictError(
+                "An earlier routing policy rule can bypass the Ozero tunnel. "
+                "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
+            )
+
+        try:
+            self.run_broker(fd, output, reject_route_start, lambda *_args: None, error_output=error_output)
+        finally:
+            os.close(fd)
+
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertEqual(
+            helper.SessionBroker.ROUTE_CONFLICT_MESSAGE,
+            response["error"],
+        )
+        self.assertIn("An earlier routing policy rule can bypass the Ozero tunnel", error_output.getvalue())
 
 
 if __name__ == "__main__":

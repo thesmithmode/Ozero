@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpAutoConfigTest {
     private val validConf = """
@@ -69,13 +70,21 @@ class DesktopWarpAutoConfigTest {
     }
 
     @Test
-    fun `registration rejects missing IPv6 full tunnel route when profile has IPv6`() = runTest {
+    fun `registration accepts an automatically generated IPv4-only full tunnel profile`() = runTest {
         val v4OnlyRoute = validConf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
 
         val result = auto(FakeTransport(Result.success(v4OnlyRoute))).register()
 
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("full-tunnel"))
+        assertTrue(result.isSuccess)
+        val config = result.getOrThrow().profile.config.copy(peerEndpoint = "198.51.100.1:4500")
+        val routePlan = DesktopWarpRoutePlanFactory.create(
+            config,
+            linux = true,
+            egressOnly = true,
+        ).routePlan
+        assertTrue(routePlan.egressOnly)
+        assertTrue(routePlan.tunnelRoutes.isEmpty())
+        assertEquals(listOf("198.51.100.1/32"), routePlan.bypassRoutes)
     }
 
     @Test

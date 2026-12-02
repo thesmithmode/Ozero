@@ -40,8 +40,8 @@ object DesktopWarpRoutePlanFactory {
         require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
         val configuredRoutes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
         if (egressOnly) {
-            require(configuredRoutes.containsAll(FULL_TUNNEL_ROUTES)) {
-                "WARP egress targets require full IPv4 and IPv6 peer routes"
+            require(FULL_TUNNEL_ROUTE_FAMILIES.any(configuredRoutes::containsAll)) {
+                "WARP egress targets require complete peer routes for IPv4 or IPv6"
             }
         }
         val routes = if (egressOnly) {
@@ -116,5 +116,8 @@ object DesktopWarpRoutePlanFactory {
 
     private const val REQUIRED_FWMARK = 438
     private const val MAX_DNS_SERVERS = 8
-    private val FULL_TUNNEL_ROUTES = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
+    private val FULL_TUNNEL_ROUTE_FAMILIES = listOf(
+        setOf("0.0.0.0/1", "128.0.0.0/1"),
+        setOf("::/1", "8000::/1"),
+    )
 }
