@@ -122,7 +122,7 @@ class DesktopMasqueAdapter internal constructor(
             socks.host,
             socks.port,
             onExit = child.onExit().thenApply { it.exitValue() },
-        ) { stopIfPort(socks.port) }
+        ) { stopIfProcess(child) }
     }
 
     @Synchronized
@@ -294,8 +294,8 @@ class DesktopMasqueAdapter internal constructor(
     }
 
     @Synchronized
-    private fun stopIfPort(port: Int) {
-        if (active?.port == port) stopLocked()
+    private fun stopIfProcess(process: Process) {
+        if (active?.process === process) stopLocked()
     }
 
     private fun stopLocked() {

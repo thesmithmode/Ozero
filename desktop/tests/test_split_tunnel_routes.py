@@ -117,6 +117,53 @@ class SplitTunnelRouteTest(unittest.TestCase):
                     with self.assertRaises(helper.HelperError):
                         helper.validate_route_network_state("ozero-sbox")
 
+    def test_route_preflight_rejects_rules_between_bypass_and_tunnel_priorities(self):
+        for priority in (
+            helper.BYPASS_PRIORITY + 3,
+            helper.BRIDGE_RULE_INDEX_BASE + 2,
+            helper.TUNNEL_PRIORITY - 1,
+        ):
+            rule = {"priority": priority, "src": "all", "table": "main"}
+            with self.subTest(priority=priority), mock.patch.object(
+                helper.os.path, "exists", return_value=True
+            ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                with self.assertRaisesRegex(
+                    helper.HelperError,
+                    "An earlier routing policy rule can bypass the Ozero tunnel",
+                ):
+                    helper.validate_route_network_state("ozero-sbox")
+
+    def test_bridge_policy_rule_slots_precede_the_policy_tunnel_rule(self):
+        self.assertEqual(19_000, helper.TUNNEL_PRIORITY)
+        self.assertLess(helper.BRIDGE_RULE_INDEX_BASE + 1, helper.TUNNEL_PRIORITY)
+        self.assertNotIn(
+            helper.TUNNEL_PRIORITY,
+            {
+                helper.BYPASS_PRIORITY,
+                helper.MARK_PRIORITY,
+                helper.BRIDGE_RULE_INDEX_BASE,
+                helper.BRIDGE_RULE_INDEX_BASE + 1,
+            },
+        )
+
+    def test_existing_bridge_policy_rules_block_late_tunnel_lease_creation(self):
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": helper.BRIDGE_RULE_INDEX_BASE, "lookup": helper.BRIDGE_TABLE_INDEX_BASE},
+            {"priority": helper.BRIDGE_RULE_INDEX_BASE + 1, "lookup": helper.BRIDGE_TABLE_INDEX_BASE},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]),
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "An earlier routing policy rule can bypass the Ozero tunnel",
+            ):
+                helper.validate_route_network_state(helper.POLICY_TUN_INTERFACE)
+
     def bridge_route_plan(self, **overrides):
         plan = {
             "version": helper.PLAN_VERSION,
@@ -414,6 +461,142 @@ class SplitTunnelRouteTest(unittest.TestCase):
             with self.assertRaisesRegex(helper.HelperError, "foreign table"):
                 helper.start_routes(lease_id, 1000, request)
         write_state.assert_not_called()
+
+    def test_preexisting_bridge_priority_failure_does_not_journal_a_tunnel_route_lease(self):
+        request = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/routes.json"),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(
+                helper,
+                "validate_route_network_state",
+                side_effect=helper.HelperError("An earlier routing policy rule can bypass the Ozero tunnel"),
+            ),
+            mock.patch.object(helper, "validate_bridge_route_tables_available") as validate_bridge,
+            mock.patch.object(helper, "write_state") as write_state,
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "An earlier routing policy rule can bypass the Ozero tunnel",
+            ):
+                helper.start_routes(lease_id, 1000, request)
+        validate_bridge.assert_not_called()
+        write_state.assert_not_called()
+
+    def test_mid_start_routing_failure_rolls_back_bridge_and_tunnel_operations_in_reverse(self):
+        request = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        plan_operations = helper.planned_route_operations(request)
+        failed_index = next(
+            index for index, operation in enumerate(plan_operations)
+            if operation["kind"] == "tunnel_rule"
+        )
+        attempted = []
+        removed = []
+        saved_state = []
+
+        def add_operation(operation, _plan):
+            attempted.append(operation)
+            if operation["kind"] == "tunnel_rule":
+                raise helper.HelperError("simulated tunnel rule setup failure")
+
+        def write_state(state, create=False):
+            if not saved_state:
+                saved_state.append(state)
+
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/routes.json"),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_route_network_state"),
+            mock.patch.object(helper, "validate_bridge_route_tables_available"),
+            mock.patch.object(helper, "write_state", side_effect=write_state),
+            mock.patch.object(helper, "remove_state") as remove_state,
+            mock.patch.object(helper, "add_route_operation", side_effect=add_operation),
+            mock.patch.object(
+                helper,
+                "remove_route_operation",
+                side_effect=lambda operation, _plan: removed.append(operation),
+            ),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "simulated tunnel rule setup failure"):
+                helper.start_routes(lease_id, 1000, request)
+
+        expected_attempted = plan_operations[:failed_index + 1]
+        self.assertEqual(expected_attempted, attempted)
+        self.assertEqual(list(reversed(expected_attempted)), removed)
+        self.assertEqual([], saved_state[0]["applied"])
+        remove_state.assert_called_once_with(lease_id)
+
+    def test_failed_start_rollback_keeps_the_route_journal_for_retry(self):
+        request = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        saved_state = []
+        cleanup_calls = []
+
+        def write_state(state, create=False):
+            if not saved_state:
+                saved_state.append(state)
+
+        def add_operation(operation, _plan):
+            if operation["kind"] == "tunnel_rule":
+                raise helper.HelperError("simulated tunnel rule setup failure")
+
+        def failed_cleanup(operation, _plan):
+            cleanup_calls.append(operation)
+            raise helper.HelperError("simulated route rollback failure")
+
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/routes.json"),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_route_network_state"),
+            mock.patch.object(helper, "validate_bridge_route_tables_available"),
+            mock.patch.object(helper, "write_state", side_effect=write_state),
+            mock.patch.object(helper, "remove_state") as remove_state,
+            mock.patch.object(helper, "add_route_operation", side_effect=add_operation),
+            mock.patch.object(helper, "remove_route_operation", side_effect=failed_cleanup),
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "Route setup failed; rollback is incomplete and stop must be retried",
+            ):
+                helper.start_routes(lease_id, 1000, request)
+
+        retained = saved_state[0]
+        expected_plan = helper.planned_route_operations(request)
+        failed_tunnel_rule = expected_plan.index(
+            next(operation for operation in expected_plan if operation["kind"] == "tunnel_rule")
+        )
+        self.assertEqual(expected_plan[:failed_tunnel_rule + 1], retained["applied"])
+        self.assertEqual([expected_plan[failed_tunnel_rule]], cleanup_calls)
+        remove_state.assert_not_called()
+
+        with (
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "remove_route_operation") as remove_route,
+            mock.patch.object(helper, "remove_state") as remove_state_retry,
+        ):
+            helper.rollback_routes(retained)
+
+        self.assertEqual(list(reversed(expected_plan[:failed_tunnel_rule + 1])), [
+            call.args[0] for call in remove_route.call_args_list
+        ])
+        remove_state_retry.assert_called_once_with(lease_id)
 
     def test_unowned_bridge_route_keeps_lease_for_retry_and_blocks_parent_stop(self):
         plan = helper.validate_routes_request(self.bridge_route_plan())

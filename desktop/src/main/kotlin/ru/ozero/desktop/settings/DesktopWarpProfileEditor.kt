@@ -14,9 +14,7 @@ internal fun editDesktopWarpProfile(
     if (draft.slotId != slot.id ||
         !hasRequiredFields(draft) ||
         !validNumericFields(draft) ||
-        name.isBlank() ||
-        name.length > 64 ||
-        name.any { Character.isISOControl(it) }
+        !isSafeDesktopWarpProfileName(name)
     ) {
         return null
     }

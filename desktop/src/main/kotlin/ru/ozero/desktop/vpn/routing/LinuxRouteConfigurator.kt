@@ -1,17 +1,23 @@
 package ru.ozero.desktop.vpn.routing
 
-import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
 /**
  * Delegates privileged TUN and route ownership to the versioned, lease-based root helper.
  * The desktop process never edits routes directly and never invokes a shell.
  */
 class LinuxRouteConfigurator : RouteConfigurator {
+    fun cancelPendingStart(): Boolean = runCatching {
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(
+            setOf("routes", "singbox-tun", "fptn-tun", "urnetwork-tun"),
+        )
+    }.getOrDefault(false)
+
     fun createSingboxPolicyTunLease(addresses: List<String>, mtu: Int, parentLeaseId: String? = null): AutoCloseable {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux sing-box TUN provisioning can only run on Linux"
@@ -133,108 +139,46 @@ class LinuxRouteConfigurator : RouteConfigurator {
     }
 
     private class NetHelperRunner {
-        @Volatile
-        private var unfinishedProcess: Process? = null
-
         fun start(leaseId: String, jsonPlan: String) {
-            run(listOf("start", leaseId), jsonPlan)
+            runStart(leaseId, jsonPlan)
         }
 
         fun startFptnTun(leaseId: String, request: String) {
-            run(listOf("start-fptn-tun", leaseId), request)
+            runStart(leaseId, request)
         }
 
         fun startUrnetworkTun(leaseId: String, request: String) {
-            run(listOf("start-urnetwork-tun", leaseId), request)
+            runStart(leaseId, request)
         }
 
         fun startSingboxTun(leaseId: String, request: String) {
-            run(listOf("start-singbox-tun", leaseId), request)
+            runStart(leaseId, request)
         }
 
         fun stop(leaseId: String) {
-            unfinishedProcess?.let { process ->
-                if (!terminateLinuxHelperProcess(process)) {
-                    throw RouteConfigurationException(
-                        "Linux network helper did not stop; route cleanup must be retried",
-                    )
-                }
-                unfinishedProcess = null
-            }
-            run(listOf("stop", leaseId), null)
-        }
-
-        private fun run(arguments: List<String>, stdin: String?) {
-            val process = try {
-                ProcessBuilder(PKEXEC, HELPER, *arguments.toTypedArray())
-                    .redirectErrorStream(true)
-                    .start()
-            } catch (failure: IOException) {
+            try {
+                LinuxHelperSessionBroker.stop(leaseId, COMMAND_TIMEOUT.toMillis())
+            } catch (failure: LinuxHelperBrokerException) {
                 throw RouteConfigurationException(
-                    "Could not start pkexec Linux network helper; install the ozero-net-helper package",
+                    "Linux network helper could not clean up the lease",
                     failure,
                 )
             }
-
-            val outputFuture = CompletableFuture.supplyAsync {
-                process.inputStream.reader(StandardCharsets.UTF_8).use(::readBoundedOutput)
-            }
-
-            try {
-                if (stdin != null) {
-                    process.outputStream.writer(StandardCharsets.UTF_8).use { writer ->
-                        writer.write(stdin)
-                        writer.write('\n'.code)
-                    }
-                } else {
-                    process.outputStream.close()
-                }
-                if (!process.waitFor(COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS)) {
-                    if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
-                    throw RouteConfigurationException("Linux network helper timed out")
-                }
-            } catch (failure: InterruptedException) {
-                if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
-                Thread.currentThread().interrupt()
-                throw RouteConfigurationException("Linux network helper was interrupted", failure)
-            } catch (failure: IOException) {
-                if (!terminateLinuxHelperProcess(process)) unfinishedProcess = process
-                throw RouteConfigurationException("Could not send the route plan to the Linux network helper", failure)
-            }
-
-            val output = runCatching { outputFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("")
-            val exitCode = process.exitValue()
-            if (pkexecDidNotRunCommand(exitCode)) {
-                throw RouteConfigurationException(
-                    "Linux privilege authorization was not granted; the network helper did not run",
-                    helperDidNotRun = true,
-                )
-            }
-            if (exitCode != 0) {
-                val detail = output.trim().take(MAX_ERROR_CHARS)
-                throw RouteConfigurationException(
-                    "Linux network helper exited with status $exitCode" +
-                        if (detail.isEmpty()) "" else ": $detail",
-                )
-            }
         }
 
-        private fun readBoundedOutput(reader: java.io.Reader): String {
-            val retained = StringBuilder()
-            val buffer = CharArray(1024)
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                val remaining = MAX_ERROR_CHARS - retained.length
-                if (remaining > 0) retained.append(buffer, 0, minOf(count, remaining))
+        private fun runStart(leaseId: String, request: String) {
+            try {
+                LinuxHelperSessionBroker.start(leaseId, JSONObject(request), COMMAND_TIMEOUT.toMillis())
+            } catch (failure: LinuxHelperBrokerException) {
+                throw RouteConfigurationException(
+                    failure.message ?: "Linux network helper failed",
+                    failure,
+                    helperDidNotRun = failure.helperDidNotRun,
+                )
             }
-            return retained.toString()
         }
 
         companion object {
-            private const val PKEXEC = "/usr/bin/pkexec"
-            private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
-            private const val MAX_ERROR_CHARS = 4096
             private val COMMAND_TIMEOUT = Duration.ofSeconds(60)
         }
     }

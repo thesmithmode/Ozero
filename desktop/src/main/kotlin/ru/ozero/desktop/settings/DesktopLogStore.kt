@@ -153,7 +153,7 @@ class DesktopLogStore(
         private val PROXY_URI =
             Regex("(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+")
         private val SENSITIVE_ASSIGNMENT = Regex(
-            "(?i)\\b(token|password|secret|private[_-]?key|authorization|credential|cookie|client[_-]?jwt|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
+            "(?i)\\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|client[_-]?jwt|private[_-]?key|token|password|secret|authorization|credential|cookie|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)",
         )
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")

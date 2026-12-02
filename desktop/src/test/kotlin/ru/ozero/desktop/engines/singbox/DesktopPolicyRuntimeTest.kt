@@ -10,11 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class DesktopPolicyRuntimeTest {
     @Test
@@ -35,7 +37,9 @@ class DesktopPolicyRuntimeTest {
 
         assertEquals(DesktopProxyConnection.StartOutcome.Started, result)
         assertEquals(listOf("masque", "opera"), runtime.snapshot().liveEngineIds)
+        assertEquals(SocksEndpoint("127.0.0.1", 24001), runtime.snapshot().activeProxyEndpoint)
         assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+        assertNull(runtime.snapshot().activeProxyEndpoint)
         assertEquals(1, first.closeCount.get())
         assertEquals(1, events.count { it == "target:opera" })
         assertTrue(events.indexOf("process:stop") < events.indexOf("routes:close"))
@@ -95,6 +99,7 @@ class DesktopPolicyRuntimeTest {
             assertEquals(startFailure, failed?.failure)
             assertFalse(runtime.snapshot().operationPending)
             assertEquals(startFailure, runtime.snapshot().diagnosticFailure)
+            assertNull(runtime.snapshot().activeProxyEndpoint)
         } finally {
             runtime.close()
             deleteTree(directory)
@@ -162,6 +167,7 @@ class DesktopPolicyRuntimeTest {
             assertFalse(snapshot.operationPending)
             assertEquals(null, snapshot.errorMessage)
             assertEquals(null, snapshot.diagnosticFailure)
+            assertNull(snapshot.activeProxyEndpoint)
             assertEquals(1, target.closeCount.get())
             assertTrue(events.indexOf("routes:close") > events.indexOf("routes:activate"))
             assertTrue(events.indexOf("device:close") > events.indexOf("routes:close"))

@@ -1,0 +1,89 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+
+class WindowsNetworkBrokerProtocolTest {
+    @Test
+    fun `start round trips typed validated route plan`() {
+        val request = WindowsNetworkBrokerProtocol.Request.Start(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            RoutePlan(
+                interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+                fwmark = null,
+                tunnelRoutes = listOf("0.0.0.0/0", "::/0"),
+                bypassRoutes = listOf("198.51.100.8/32"),
+                dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111"),
+            ),
+        )
+
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+    }
+
+    @Test
+    fun `decoder rejects trailing bytes unsupported operation and oversized frame`() {
+        val stop = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), UUID.randomUUID()),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.decodeRequest(stop + byteArrayOf(0))
+        }
+        val badOperation = stop.clone().also { it[6] = 99 }
+        assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeRequest(badOperation) }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.decodeRequest(ByteArray(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1))
+        }
+    }
+
+    @Test
+    fun `framing bounds length before allocating payload`() {
+        val bytes = ByteArrayOutputStream().also { output ->
+            DataOutputStream(output).writeInt(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1)
+        }.toByteArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.readFrame(DataInputStream(ByteArrayInputStream(bytes)))
+        }
+    }
+
+    @Test
+    fun `response schema rejects contradictory flags`() {
+        val response = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Response(UUID.randomUUID(), ok = false, errorCode = 7),
+        )
+        assertFalse(WindowsNetworkBrokerProtocol.decodeResponse(response).ok)
+        val invalid = response.clone().also { it[it.lastIndex] = 0 }
+        assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeResponse(invalid) }
+        assertTrue(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES <= 64 * 1024)
+    }
+
+    @Test
+    fun `WARP flow protocol carries only the typed exact socket tuple`() {
+        val request = WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
+            requestId = UUID.randomUUID(),
+            leaseId = UUID.randomUUID(),
+            flowId = UUID.randomUUID(),
+            interfaceName = "ozero-warp",
+            interfaceIndex = 17,
+            localAddress = "10.20.30.40",
+            localPort = 50_123,
+            remoteAddress = "149.154.175.50",
+        )
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+    }
+
+    @Test
+    fun `health RPC is an empty typed read only request`() {
+        val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID())
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+    }
+}

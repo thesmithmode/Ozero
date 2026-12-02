@@ -1,0 +1,286 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Function
+import com.sun.jna.Memory
+import com.sun.jna.NativeLibrary
+import com.sun.jna.Pointer
+import com.sun.jna.WString
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
+class WindowsNetworkBrokerClient : RouteConfigurator {
+    @Volatile private var activeLease: BrokerLease? = null
+
+    override fun activate(plan: RoutePlan): AutoCloseable {
+        require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
+        val connection = PipeConnection.open()
+        val leaseId = UUID.randomUUID()
+        try {
+            connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.Start(UUID.randomUUID(), leaseId, plan),
+            )
+            return BrokerLease(this, connection, leaseId).also { active ->
+                synchronized(this) {
+                    check(activeLease == null) { "A Windows network service lease is already connected" }
+                    activeLease = active
+                }
+            }
+        } catch (failure: Throwable) {
+            connection.close()
+            throw RouteConfigurationException("Windows network service could not activate the route lease", failure)
+        }
+    }
+
+    internal fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
+        val lease = activeLease ?: throw IllegalStateException("No Windows route lease is connected to the service")
+        return lease.permitWarpTelegramFlow(flow)
+    }
+
+    /** Authenticated, read-only transport check used by the installed-service CI smoke. */
+    fun healthCheck() {
+        val active = activeLease
+        if (active != null) {
+            active.healthCheck()
+            return
+        }
+        val connection = PipeConnection.open()
+        try {
+            connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID()))
+        } finally {
+            connection.close()
+        }
+    }
+
+    private class BrokerLease(
+        private val client: WindowsNetworkBrokerClient,
+        private val connection: PipeConnection,
+        private val leaseId: UUID,
+    ) : AutoCloseable {
+        private val closed = AtomicBoolean(false)
+        private val flows = linkedMapOf<UUID, FlowLease>()
+
+        @Synchronized
+        fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
+            check(!closed.get()) { "Windows network service lease is closing" }
+            val id = UUID.randomUUID()
+            connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
+                    requestId = UUID.randomUUID(),
+                    leaseId = leaseId,
+                    flowId = id,
+                    interfaceName = flow.interfaceName,
+                    interfaceIndex = flow.interfaceIndex,
+                    localAddress = flow.localAddress,
+                    localPort = flow.localPort,
+                    remoteAddress = flow.remoteAddress,
+                ),
+            )
+            return FlowLease(id).also { flows[id] = it }
+        }
+
+        @Synchronized
+        fun healthCheck() {
+            check(!closed.get()) { "Windows network service lease is closed" }
+            connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+        }
+
+        override fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            try {
+                synchronized(this) { flows.values.toList().forEach { it.close() } }
+                connection.exchange(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
+            } finally {
+                client.clearLease(this)
+                connection.close()
+            }
+        }
+
+        @Synchronized
+        private fun releaseFlow(id: UUID) {
+            val flow = flows[id] ?: return
+            connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow(UUID.randomUUID(), leaseId, id),
+            )
+            flows.remove(id)
+            flow.markClosed()
+        }
+
+        private inner class FlowLease(private val id: UUID) : AutoCloseable {
+            private val flowClosed = AtomicBoolean(false)
+            override fun close() {
+                if (!flowClosed.get()) releaseFlow(id)
+            }
+            fun markClosed() {
+                flowClosed.set(true)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun clearLease(lease: BrokerLease) {
+        if (activeLease === lease) activeLease = null
+    }
+
+    companion object {
+        val shared = WindowsNetworkBrokerClient()
+    }
+
+    private class PipeConnection private constructor(
+        private val handle: Pointer,
+        private val api: Api,
+    ) : AutoCloseable {
+        private val input = DataInputStream(HandleInputStream(handle, api))
+        private val output = DataOutputStream(HandleOutputStream(handle, api))
+
+        @Synchronized
+        fun exchange(request: WindowsNetworkBrokerProtocol.Request) {
+            WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
+            val response = WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.readFrame(input))
+            require(response.requestId == request.requestId) {
+                "Windows network service response did not match request"
+            }
+            if (!response.ok) {
+                throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
+            }
+        }
+
+        override fun close() {
+            api.close(handle)
+        }
+
+        companion object {
+            private const val PIPE = "\\\\.\\pipe\\OzeroNetworkBroker"
+            private const val WAIT_TIMEOUT = 10_000
+            private const val GENERIC_READ = 0x80000000.toInt()
+            private const val GENERIC_WRITE = 0x40000000
+            private const val OPEN_EXISTING = 3
+            private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+            fun open(): PipeConnection {
+                check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                    "Windows network service is available only on Windows"
+                }
+                val api = Api()
+                check(api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0) {
+                    "Installed Ozero network service is unavailable"
+                }
+                val handle = api.createFile(
+                    WString(PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
+                    OPEN_EXISTING, 0, Pointer.NULL,
+                )
+                check(handle != null && Pointer.nativeValue(handle) != -1L) {
+                    "Could not connect to installed Ozero network service"
+                }
+                try {
+                    api.verifyServiceServer(handle)
+                    return PipeConnection(handle, api)
+                } catch (failure: Throwable) {
+                    api.close(handle)
+                    throw failure
+                }
+            }
+        }
+    }
+
+    private class Api {
+        private val kernel = NativeLibrary.getInstance("kernel32")
+        private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
+
+        fun waitNamedPipe(name: WString, timeout: Int): Int = k("WaitNamedPipeW").invokeInt(arrayOf(name, timeout))
+        fun createFile(
+            name: WString,
+            access: Int,
+            share: Int,
+            security: Pointer?,
+            creation: Int,
+            flags: Int,
+            template: Pointer?,
+        ): Pointer? = k("CreateFileW").invokePointer(arrayOf(name, access, share, security, creation, flags, template))
+
+        fun read(handle: Pointer, memory: Memory, length: Int): Int {
+            val count = Memory(4)
+            check(k("ReadFile").invokeInt(arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
+                "Windows network service pipe read failed"
+            }
+            return count.getInt(0)
+        }
+
+        fun write(handle: Pointer, memory: Memory, length: Int): Int {
+            val count = Memory(4)
+            check(k("WriteFile").invokeInt(arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
+                "Windows network service pipe write failed"
+            }
+            return count.getInt(0)
+        }
+
+        fun close(handle: Pointer) {
+            k("CloseHandle").invokeInt(arrayOf(handle))
+        }
+
+        fun verifyServiceServer(pipe: Pointer) {
+            val pidOut = Memory(4)
+            check(k("GetNamedPipeServerProcessId").invokeInt(arrayOf(pipe, pidOut)) != 0) {
+                "Could not authenticate network service process"
+            }
+            val process = k("OpenProcess").invokePointer(
+                arrayOf(0x1000, 0, pidOut.getInt(0)),
+            )
+            check(process != null && Pointer.nativeValue(process) != 0L) {
+                "Could not authenticate network service process"
+            }
+            try {
+                val path = Memory(32 * 1024L)
+                val chars = Memory(4).also { it.setInt(0, 16 * 1024) }
+                check(k("QueryFullProcessImageNameW").invokeInt(arrayOf(process, 0, path, chars)) != 0) {
+                    "Could not authenticate network service executable"
+                }
+                val actual = path.getWideString(0).replace('/', '\\')
+                val programFiles = System.getenv("ProgramFiles")
+                    ?: throw IllegalStateException("ProgramFiles is required for the Windows network service")
+                val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
+                require(actual.equals(expected, ignoreCase = true)) {
+                    "Named-pipe server is not the installed Ozero network service"
+                }
+            } finally {
+                k("CloseHandle").invokeInt(arrayOf(process))
+            }
+        }
+    }
+
+    private class HandleInputStream(private val handle: Pointer, private val api: Api) : java.io.InputStream() {
+        override fun read(): Int {
+            val byte = ByteArray(1)
+            return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 0xff
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val memory = Memory(length.toLong())
+            val count = api.read(handle, memory, length)
+            if (count == 0) return -1
+            memory.read(0, buffer, offset, count)
+            return count
+        }
+    }
+
+    private class HandleOutputStream(private val handle: Pointer, private val api: Api) : java.io.OutputStream() {
+        override fun write(value: Int) = write(byteArrayOf(value.toByte()))
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            var written = 0
+            while (written < length) {
+                val size = minOf(length - written, 16 * 1024)
+                val memory = Memory(size.toLong())
+                memory.write(0, buffer, offset + written, size)
+                val count = api.write(handle, memory, size)
+                check(count > 0) { "Windows network service pipe write made no progress" }
+                written += count
+            }
+        }
+    }
+}

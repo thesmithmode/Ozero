@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet6Address
@@ -8,13 +9,17 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
@@ -104,7 +109,12 @@ class WarpRoutedSocksServerTest {
                     password.fill(0)
                 }
             }
-            assertEquals(-1, input.read())
+            val firstPostCloseByte = try {
+                input.read()
+            } catch (_: SocketException) {
+                -1
+            }
+            assertEquals(-1, firstPostCloseByte)
         }
     }
 
@@ -147,6 +157,284 @@ class WarpRoutedSocksServerTest {
             }
             assertFalse(upstreamThread.isAlive)
         }
+    }
+
+    @Test
+    fun `Telegram CONNECT uses the scoped WARP socket connector and closes its flow lease`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            val upstreamThread = Thread {
+                upstream.accept().use { socket ->
+                    socket.getInputStream().copyTo(socket.getOutputStream())
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val remote = InetAddress.getByName(TELEGRAM_ENDPOINT)
+            val connectedTarget = AtomicReference<InetSocketAddress?>()
+            val leaseCloses = AtomicInteger()
+            val server = WarpRoutedSocksServer(
+                { true },
+                hostnameResolver = { arrayOf(remote) },
+                destinationAllowed = { it == remote },
+                warpTargetSocketConnector = WarpTargetSocketConnector { target, timeoutMillis ->
+                    connectedTarget.set(target)
+                    val socket = Socket().apply {
+                        connect(InetSocketAddress(LOOPBACK, upstream.localPort), timeoutMillis)
+                    }
+                    WarpTargetSocketConnection(
+                        target = target,
+                        socket = socket,
+                        perSocketClose = AutoCloseable { leaseCloses.incrementAndGet() },
+                    )
+                },
+            )
+            val endpoint = server.start()
+            try {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(connectRequest(remote, TELEGRAM_WSS_PORT))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(0, input.readUnsignedByte())
+                    input.readFully(ByteArray(8))
+                    output.write(byteArrayOf(51, 52))
+                    output.flush()
+                    assertEquals(51, input.read())
+                    assertEquals(52, input.read())
+                }
+            } finally {
+                server.close()
+            }
+
+            assertEquals(InetSocketAddress(remote, TELEGRAM_WSS_PORT), connectedTarget.get())
+            assertEquals(1, leaseCloses.get())
+            assertTrue(upstreamThread.joinResult())
+        }
+    }
+
+    @Test
+    fun `closing WARP SOCKS server closes its shared target route connector`() {
+        val closeCalls = AtomicInteger()
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(
+                target: InetSocketAddress,
+                timeoutMillis: Int,
+            ): WarpTargetSocketConnection = throw IOException("no client should connect")
+
+            override fun close() {
+                closeCalls.incrementAndGet()
+            }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { emptyArray() },
+            warpTargetSocketConnector = connector,
+        )
+        server.start()
+
+        server.close()
+        server.close()
+
+        assertEquals(1, closeCalls.get())
+    }
+
+    @Test
+    fun `failed shared target route cleanup is retried when server close is repeated`() {
+        val closeCalls = AtomicInteger()
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(
+                target: InetSocketAddress,
+                timeoutMillis: Int,
+            ): WarpTargetSocketConnection = throw IOException("no client should connect")
+
+            override fun close() {
+                if (closeCalls.incrementAndGet() == 1) throw IOException("route cleanup failed")
+            }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { emptyArray() },
+            warpTargetSocketConnector = connector,
+        )
+        server.start()
+
+        assertThrows(IOException::class.java) { server.close() }
+        assertEquals(1, closeCalls.get())
+        server.close()
+        server.close()
+
+        assertEquals(2, closeCalls.get())
+    }
+
+    @Test
+    fun `server closes child sockets before releasing its shared target route`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            val upstreamThread = Thread {
+                upstream.accept().use { socket ->
+                    socket.getInputStream().copyTo(socket.getOutputStream())
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val remote = InetAddress.getByName(TELEGRAM_ENDPOINT)
+            val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val childClosed = CountDownLatch(1)
+            val connector = object : WarpTargetSocketConnector {
+                override fun connect(
+                    target: InetSocketAddress,
+                    timeoutMillis: Int,
+                ): WarpTargetSocketConnection {
+                    val socket = Socket().apply {
+                        connect(InetSocketAddress(LOOPBACK, upstream.localPort), timeoutMillis)
+                    }
+                    return WarpTargetSocketConnection(
+                        target, socket,
+                        AutoCloseable {
+                            events += "child-socket"
+                            childClosed.countDown()
+                        }
+                    )
+                }
+
+                override fun close() {
+                    events += "shared-route"
+                }
+            }
+            val server = WarpRoutedSocksServer(
+                routeActive = { true },
+                hostnameResolver = { arrayOf(remote) },
+                destinationAllowed = { it == remote },
+                warpTargetSocketConnector = connector,
+            )
+            val endpoint = server.start()
+            try {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(connectRequest(remote, TELEGRAM_WSS_PORT))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(0, input.readUnsignedByte())
+                    input.readFully(ByteArray(8))
+                    output.write(byteArrayOf(71))
+                    output.flush()
+                    assertEquals(71, input.read())
+                }
+                assertTrue(childClosed.await(2, TimeUnit.SECONDS))
+                assertEquals(listOf("child-socket"), events.toList())
+            } finally {
+                server.close()
+            }
+
+            assertEquals(listOf("child-socket", "shared-route"), events.toList())
+            assertTrue(upstreamThread.joinResult())
+        }
+    }
+
+    @Test
+    fun `failed child flow cleanup keeps the shared route until retry succeeds`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            val upstreamThread = Thread {
+                upstream.accept().use { socket ->
+                    runCatching { socket.getInputStream().copyTo(socket.getOutputStream()) }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val remote = InetAddress.getByName(TELEGRAM_ENDPOINT)
+            val failFlowCleanup = AtomicBoolean(true)
+            val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val connector = object : WarpTargetSocketConnector {
+                override fun connect(
+                    target: InetSocketAddress,
+                    timeoutMillis: Int,
+                ): WarpTargetSocketConnection {
+                    val socket = Socket().apply {
+                        connect(InetSocketAddress(LOOPBACK, upstream.localPort), timeoutMillis)
+                    }
+                    return WarpTargetSocketConnection(
+                        target, socket,
+                        AutoCloseable {
+                            if (failFlowCleanup.get()) throw IOException("flow permit cleanup failed")
+                            events += "flow-permit"
+                        }
+                    )
+                }
+
+                override fun close() {
+                    events += "shared-route"
+                }
+            }
+            val server = WarpRoutedSocksServer(
+                routeActive = { true },
+                hostnameResolver = { arrayOf(remote) },
+                destinationAllowed = { it == remote },
+                warpTargetSocketConnector = connector,
+            )
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(remote, TELEGRAM_WSS_PORT))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(0, input.readUnsignedByte())
+                input.readFully(ByteArray(8))
+
+                assertThrows(IOException::class.java) { server.close() }
+                assertTrue("shared-route" !in events)
+
+                failFlowCleanup.set(false)
+                server.close()
+                assertEquals(listOf("flow-permit", "shared-route"), events.toList())
+            }
+
+            assertTrue(upstreamThread.joinResult())
+        }
+    }
+
+    @Test
+    fun `WARP socket connector rejects arbitrary TCP destinations without opening a flow lease`() {
+        val arbitrary = InetAddress.getByName("1.1.1.1")
+        val flowOpens = AtomicInteger()
+        val server = WarpRoutedSocksServer(
+            { true },
+            destinationAllowed = { true },
+            warpTargetSocketConnector = WarpTargetSocketConnector { target, _ ->
+                if (target.address != InetAddress.getByName(TELEGRAM_ENDPOINT) || target.port != TELEGRAM_WSS_PORT) {
+                    throw IOException("Only exact Telegram TCP/443 targets can receive a WARP flow lease")
+                }
+                flowOpens.incrementAndGet()
+                error("The arbitrary target must be rejected before socket creation")
+            },
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(arbitrary, TELEGRAM_WSS_PORT))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(4, input.readUnsignedByte())
+                input.readFully(ByteArray(8))
+            }
+        } finally {
+            server.close()
+        }
+        assertEquals(0, flowOpens.get())
     }
 
     @Test
@@ -599,6 +887,12 @@ class WarpRoutedSocksServerTest {
         5, 1, 0, 1, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte(),
     )
 
+    private fun connectRequest(address: InetAddress, port: Int): ByteArray = byteArrayOf(
+        5, 1, 0, 1,
+        *address.address,
+        (port shr 8).toByte(), port.toByte(),
+    )
+
     private fun connectDomainRequest(host: String, port: Int): ByteArray {
         val hostname = host.toByteArray(Charsets.US_ASCII)
         require(hostname.size in 1..255)
@@ -613,5 +907,7 @@ class WarpRoutedSocksServerTest {
 
     private companion object {
         val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        const val TELEGRAM_ENDPOINT = "149.154.175.50"
+        const val TELEGRAM_WSS_PORT = 443
     }
 }

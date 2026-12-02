@@ -434,7 +434,13 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
 
     fun failure(message: String): WintunException {
         val error = lastError()
-        val hint = if (error == ERROR_ACCESS_DENIED) "; adapter creation may require Administrator privileges" else ""
+        val hint = if (error ==
+            ERROR_ACCESS_DENIED
+        ) {
+            "; adapter creation requires the installed Windows VPN service"
+        } else {
+            ""
+        }
         return WintunException("$message (Windows error $error)$hint", error)
     }
 

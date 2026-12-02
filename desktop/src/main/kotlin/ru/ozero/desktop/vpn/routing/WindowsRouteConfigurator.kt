@@ -73,6 +73,8 @@ class WindowsRouteConfigurator internal constructor(
     private val isWindows: () -> Boolean,
     private val backendFactory: () -> WindowsRouteBackend,
     private val recoverOrphanedGuard: (WindowsRouteBackend) -> Unit,
+    private val dnsRecoveryJournal: WindowsDnsRecoveryJournal? = null,
+    private val routeDelegate: RouteConfigurator? = null,
 ) : RouteConfigurator {
     constructor() : this(
         isWindows = { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) },
@@ -84,6 +86,21 @@ class WindowsRouteConfigurator internal constructor(
                 )
             }
         },
+        routeDelegate = ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared,
+    )
+
+    internal constructor(dnsRecoveryJournal: WindowsDnsRecoveryJournal) : this(
+        isWindows = { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) },
+        backendFactory = { PowerShellRunner() },
+        recoverOrphanedGuard = { runner ->
+            WindowsEgressGuard.recoverOrphanedLease { route ->
+                runner.removeRoute(
+                    RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+                )
+            }
+        },
+        dnsRecoveryJournal = dnsRecoveryJournal,
+        routeDelegate = null,
     )
 
     fun verifyWarpTelegramRoute(interfaceName: String, endpointAddress: String) {
@@ -98,6 +115,14 @@ class WindowsRouteConfigurator internal constructor(
         ) {
             "The exact Telegram endpoint route no longer selects the WARP interface"
         }
+    }
+
+    /** Service startup calls this before accepting clients; an error keeps the broker unavailable. */
+    internal fun recoverServiceNetworkState() {
+        require(isWindows()) { "Windows network recovery can only run on Windows" }
+        val runner = backendFactory()
+        recoverOrphanedGuard(runner)
+        dnsRecoveryJournal?.recover(runner)
     }
 
     fun verifyEgressTarget(plan: RoutePlan) {
@@ -121,6 +146,7 @@ class WindowsRouteConfigurator internal constructor(
         require(plan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
             "Invalid Windows Wintun interface alias"
         }
+        routeDelegate?.let { return it.activate(plan) }
 
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
         val bypassRoutes = plan.bypassRoutes.map(RouteInputs::network)
@@ -285,7 +311,7 @@ class WindowsRouteConfigurator internal constructor(
 
             if (plan.dnsServers.isNotEmpty()) {
                 dnsLease = try {
-                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner)
+                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal)
                 } catch (failure: RouteConfigurationException) {
                     dnsLease = failure.pendingCleanup
                     throw failure

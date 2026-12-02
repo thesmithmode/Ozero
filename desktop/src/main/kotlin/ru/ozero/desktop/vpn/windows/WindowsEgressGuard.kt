@@ -38,14 +38,14 @@ internal object WindowsEgressGuard {
     private const val FWP_MATCH_FLAGS_NONE_SET = 8
     private const val FWP_MATCH_NOT_EQUAL = 10
 
-    private const val FWP_ACTION_BLOCK = 0x1001
-    private const val FWP_ACTION_PERMIT = 0x1002
+    internal const val FWP_ACTION_BLOCK = 0x1001
+    internal const val FWP_ACTION_PERMIT = 0x1002
     private const val FWP_CONDITION_FLAG_IS_LOOPBACK = 1
 
     private const val FWPM_PROVIDER_FLAG_PERSISTENT = 1
     private const val FWPM_SUBLAYER_FLAG_PERSISTENT = 1
     private const val FWPM_FILTER_FLAG_PERSISTENT = 1
-    private const val FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT = 8
+    internal const val FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT = 8
     private const val FWPM_FILTER_FLAG_DISABLED = 0x20
     private const val FWPM_SESSION_FLAG_DYNAMIC = 1
 
@@ -130,6 +130,16 @@ internal object WindowsEgressGuard {
         }
     }
 
+    internal data class WarpTelegramFlow(
+        val interfaceName: String,
+        val interfaceIndex: Int,
+        val localAddress: String,
+        val localPort: Int,
+        val remoteAddress: String,
+        val remotePort: Int = 443,
+        val protocol: Int = IPPROTO_TCP,
+    )
+
     private const val IPPROTO_TCP = 6
     private const val IPPROTO_UDP = 17
 
@@ -208,7 +218,12 @@ internal object WindowsEgressGuard {
             throw WindowsEgressGuardException("Could not install the persistent Windows WFP egress guard", failure)
         }
         val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
-        return GuardLease(lease, tunnelInterfaceIndex, ipv4Underlay).also { activeGuardLease = it }
+        return GuardLease(
+            lease,
+            tunnelInterfaceIndex,
+            ipv4Underlay,
+            warpTelegramEndpoints.associate { it.address to it.interfaceIndex },
+        ).also { activeGuardLease = it }
     }
 
     /** Recover an orphaned persistent lease only while no live app instance owns it. */
@@ -226,6 +241,12 @@ internal object WindowsEgressGuard {
         val lease = activeGuardLease
             ?: throw WindowsEgressGuardException("A Windows underlay flow requires an active egress guard")
         return lease.permitUnderlayFlow(flow)
+    }
+
+    fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
+        val lease = activeGuardLease
+            ?: throw WindowsEgressGuardException("A WARP Telegram flow requires an active egress guard")
+        return lease.permitWarpTelegramFlow(flow)
     }
 
     fun underlayInterfaceIndex(): Int {
@@ -790,6 +811,73 @@ internal object WindowsEgressGuard {
         )
     }
 
+    internal fun buildWarpTelegramFlowPermit(
+        flow: WarpTelegramFlow,
+        resolvedInterfaceLuid: Long? = null,
+    ): FilterSpec {
+        require(flow.localPort in 1..65_535)
+        val remote = RouteInputs.ip(flow.remoteAddress)
+        require(remote.family == 4 && TelegramDestination.resolve(remote.literal, 443) != null)
+        require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
+        return FilterSpec(
+            UUID.randomUUID(),
+            layerTransportOutboundV4,
+            "permit one scoped WARP Telegram TCP flow",
+            FWP_ACTION_PERMIT,
+            FWP_UINT8,
+            0xFF,
+            FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+            listOf(
+                interfaceCondition(resolvedInterfaceLuid ?: interfaceLuid(flow.interfaceIndex), FWP_MATCH_EQUAL),
+                localAddressCondition(flow.localAddress),
+                portCondition(conditionLocalPort, flow.localPort),
+                remoteAddressCondition(remote.literal),
+                portCondition(conditionRemotePort, flow.remotePort),
+                protocolCondition(flow.protocol, FWP_MATCH_EQUAL),
+            ),
+        )
+    }
+
+    internal fun validateWarpTelegramFlowForTest(
+        flow: WarpTelegramFlow,
+        plannedInterfaces: Map<String, Int>,
+        interfaceName: String,
+        localAddresses: Set<String>,
+    ) = validateWarpTelegramFlow(flow, plannedInterfaces, interfaceName, localAddresses)
+
+    internal fun buildWarpTelegramFlowPermitForTest(flow: WarpTelegramFlow, interfaceLuid: Long): FilterSpec =
+        buildWarpTelegramFlowPermit(flow, interfaceLuid)
+
+    private fun validateWarpTelegramFlow(
+        flow: WarpTelegramFlow,
+        plannedInterfaces: Map<String, Int>,
+        interfaceName: String,
+        localAddresses: Set<String>,
+    ) {
+        require(flow.interfaceName == interfaceName)
+        require(flow.interfaceIndex > 0 && plannedInterfaces[flow.remoteAddress] == flow.interfaceIndex)
+        require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
+        require(flow.localPort in 1..65_535)
+        val local = RouteInputs.ip(flow.localAddress)
+        val remote = RouteInputs.ip(flow.remoteAddress)
+        require(local.family == 4 && local.literal == flow.localAddress)
+        require(remote.family == 4 && remote.literal == flow.remoteAddress)
+        require(TelegramDestination.resolve(remote.literal, 443) != null)
+        require(localAddresses.any { it == local.literal })
+    }
+
+    private fun validateWarpTelegramFlow(flow: WarpTelegramFlow, plannedInterfaces: Map<String, Int>) {
+        val networkInterface = java.net.NetworkInterface.getByName(flow.interfaceName)
+            ?: throw IllegalArgumentException("WARP Telegram interface does not exist")
+        require(networkInterface.index == flow.interfaceIndex && networkInterface.isUp) {
+            "WARP Telegram flow interface identity changed"
+        }
+        val localAddresses = networkInterface.inetAddresses.asSequence().map {
+            it.hostAddress.substringBefore('%')
+        }.toSet()
+        validateWarpTelegramFlow(flow, plannedInterfaces, networkInterface.name, localAddresses)
+    }
+
     private fun remoteNetworkCondition(value: String): ConditionSpec {
         val network = RouteInputs.network(value)
         val address = java.net.InetAddress.getByName(network.prefix.substringBeforeLast('/')).address
@@ -972,70 +1060,56 @@ internal object WindowsEgressGuard {
         private val lifecycleLease: WindowsGuardLifecycle.Lease,
         private val tunnelInterfaceIndex: Int,
         val underlayInterfaceIndex: Int,
+        private val warpTelegramInterfaces: Map<String, Int>,
     ) : AutoCloseable {
         private var closed = false
         private var filtersRemoved = false
-        private val underlayLeases = mutableSetOf<UnderlayFlowLease>()
-        private val activeUnderlayFlows = mutableSetOf<UnderlayFlow>()
-        private val pendingUnderlayEngines = mutableSetOf<WfpEngine>()
+        private val underlayFlowLeases = WindowsScopedFlowLeaseRegistry<UnderlayFlow, WfpEngine>(
+            resourceFactory = { WfpEngine(dynamicSession = true) },
+            installResource = { engine, flow ->
+                ensureProviderAndSublayer(engine)
+                engine.addFilters(listOf(buildUnderlayFlowPermit(tunnelInterfaceIndex, flow)))
+            },
+            pendingCleanupFailureMessage =
+            "Could not close a failed Windows WFP underlay session; refusing another socket lease",
+        )
+        private val warpTelegramFlowLeases = WindowsScopedFlowLeaseRegistry<WarpTelegramFlow, WfpEngine>(
+            resourceFactory = { WfpEngine(dynamicSession = true) },
+            installResource = { engine, flow ->
+                engine.addFilters(listOf(buildWarpTelegramFlowPermit(flow)))
+            },
+            pendingCleanupFailureMessage =
+            "Could not close a failed WARP Telegram WFP session; refusing another socket lease",
+        )
 
         @Synchronized
         fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
             check(!closed) { "The Windows egress guard is closing" }
-            closePendingUnderlayEngines()
-            flow.validate(tunnelInterfaceIndex)
-            flow.validatePhysicalInterface()
-            check(flow !in activeUnderlayFlows) { "This Windows underlay tuple already has a live WFP lease" }
-            val engine = WfpEngine(dynamicSession = true)
-            try {
-                ensureProviderAndSublayer(engine)
-                engine.addFilters(listOf(buildUnderlayFlowPermit(tunnelInterfaceIndex, flow)))
-                val lease = UnderlayFlowLease(engine) {
-                    synchronized(this) {
-                        underlayLeases.remove(it)
-                        activeUnderlayFlows.remove(flow)
-                    }
-                }
-                underlayLeases += lease
-                activeUnderlayFlows += flow
-                return lease
-            } catch (failure: Throwable) {
-                try {
-                    engine.close()
-                } catch (cleanupFailure: Throwable) {
-                    pendingUnderlayEngines += engine
-                    failure.addSuppressed(cleanupFailure)
-                }
-                throw failure
-            }
+            return underlayFlowLeases.acquire(
+                flow,
+                validate = {
+                    it.validate(tunnelInterfaceIndex)
+                    it.validatePhysicalInterface()
+                },
+            )
         }
 
-        private fun closePendingUnderlayEngines() {
-            val failures = mutableListOf<Throwable>()
-            pendingUnderlayEngines.toList().forEach { engine ->
-                try {
-                    engine.close()
-                    pendingUnderlayEngines.remove(engine)
-                } catch (failure: Throwable) {
-                    failures += failure
-                }
-            }
-            if (failures.isNotEmpty()) {
-                throw WindowsEgressGuardException(
-                    "Could not close a failed Windows WFP underlay session; refusing another socket lease",
-                    failures.first().also { first -> failures.drop(1).forEach(first::addSuppressed) },
-                )
+        @Synchronized
+        fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
+            check(!closed) { "The Windows egress guard is closing" }
+            return warpTelegramFlowLeases.acquire(flow) {
+                validateWarpTelegramFlow(it, warpTelegramInterfaces)
             }
         }
 
         @Synchronized
         override fun close() {
             if (closed) return
-            check(underlayLeases.isEmpty()) {
-                "Windows WFP guard cannot close while socket underlay flows are active"
-            }
+            underlayFlowLeases.requireNoLiveLeases()
+            warpTelegramFlowLeases.requireNoLiveLeases()
             try {
-                closePendingUnderlayEngines()
+                underlayFlowLeases.closePendingResources()
+                warpTelegramFlowLeases.closePendingResources()
                 if (!filtersRemoved) {
                     lifecycleLease.close()
                     filtersRemoved = true
@@ -1049,21 +1123,6 @@ internal object WindowsEgressGuard {
                 filtersRemoved = lifecycleLease.isFiltersRemoved
                 if (filtersRemoved) activeGuardLease = null
             }
-        }
-    }
-
-    private class UnderlayFlowLease(
-        private val engine: WfpEngine,
-        private val onClose: (UnderlayFlowLease) -> Unit,
-    ) : AutoCloseable {
-        private var closed = false
-
-        @Synchronized
-        override fun close() {
-            if (closed) return
-            engine.close()
-            closed = true
-            onClose(this)
         }
     }
 
@@ -1789,3 +1848,73 @@ internal class WindowsEgressGuardException(
     message: String,
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
+
+internal class WindowsScopedFlowLeaseRegistry<Flow, Resource : AutoCloseable>(
+    private val resourceFactory: () -> Resource,
+    private val installResource: (Resource, Flow) -> Unit,
+    private val pendingCleanupFailureMessage: String,
+) {
+    private val activeLeases = mutableMapOf<Flow, ResourceLease>()
+    private val pendingResourceCleanup = mutableSetOf<Resource>()
+
+    @Synchronized
+    fun acquire(flow: Flow, validate: (Flow) -> Unit = {}): AutoCloseable {
+        closePendingResources()
+        validate(flow)
+        check(flow !in activeLeases) { "This scoped socket tuple already has a live WFP lease" }
+        val resource = resourceFactory()
+        try {
+            installResource(resource, flow)
+        } catch (failure: Throwable) {
+            try {
+                resource.close()
+            } catch (cleanupFailure: Throwable) {
+                pendingResourceCleanup += resource
+                failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
+        }
+        return ResourceLease(resource) {
+            synchronized(this) { activeLeases.remove(flow) }
+        }.also { activeLeases[flow] = it }
+    }
+
+    @Synchronized
+    fun closePendingResources() {
+        val failures = mutableListOf<Throwable>()
+        pendingResourceCleanup.toList().forEach { resource ->
+            try {
+                resource.close()
+                pendingResourceCleanup.remove(resource)
+            } catch (failure: Throwable) {
+                failures += failure
+            }
+        }
+        if (failures.isNotEmpty()) {
+            throw WindowsEgressGuardException(
+                pendingCleanupFailureMessage,
+                failures.first().also { first -> failures.drop(1).forEach(first::addSuppressed) },
+            )
+        }
+    }
+
+    @Synchronized
+    fun requireNoLiveLeases() {
+        check(activeLeases.isEmpty()) { "Windows WFP guard cannot close while scoped socket flows are active" }
+    }
+
+    private inner class ResourceLease(
+        private val resource: Resource,
+        private val onClose: () -> Unit,
+    ) : AutoCloseable {
+        private var closed = false
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            resource.close()
+            closed = true
+            onClose()
+        }
+    }
+}

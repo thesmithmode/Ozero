@@ -242,9 +242,29 @@ def validate_websocket_response(response, key):
     return status
 
 
+def parse_helper_ready(result):
+    if not isinstance(result, dict) or set(result) != {"ready", "port", "token"}:
+        raise RuntimeError("TGWSS helper readiness metadata is invalid")
+    ready = result.get("ready")
+    port = result.get("port")
+    encoded_token = result.get("token")
+    if ready != "READY" or type(port) is not int or not 1 <= port <= 65535:
+        raise RuntimeError("TGWSS helper readiness metadata is invalid")
+    if not isinstance(encoded_token, str) or len(encoded_token) != 43:
+        raise RuntimeError("TGWSS helper readiness metadata is invalid")
+    try:
+        token = bytearray(base64.b64decode(encoded_token + "=", altchars=b"-_", validate=True))
+    except (binascii.Error, ValueError) as failure:
+        raise RuntimeError("TGWSS helper readiness metadata is invalid") from failure
+    if len(token) != 32:
+        token[:] = b"\x00" * len(token)
+        raise RuntimeError("TGWSS helper readiness metadata is invalid")
+    return port, token
+
+
 def start_helper(owner_uid):
     process = subprocess.Popen(
-        [str(HELPER), "start-tgwss-underlay", str(uuid.uuid4())],
+        [str(HELPER), "session"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -252,42 +272,74 @@ def start_helper(owner_uid):
         encoding="ascii",
         env=dict(os.environ, PKEXEC_UID=str(owner_uid)),
     )
+    ready = read_frame(process)
+    if ready != {"event": "ready", "version": 1, "uid": owner_uid}:
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper session failed to become ready")
+    lease_id = str(uuid.uuid4())
+    request_id = str(uuid.uuid4())
     request = {
-        "version": 1,
-        "mode": "tgwss-underlay",
-        "ownerUid": owner_uid,
-        "socketMark": 438,
+        "requestId": request_id,
+        "operation": "start",
+        "leaseId": lease_id,
+        "payload": {
+            "version": 1,
+            "mode": "tgwss-underlay",
+            "ownerUid": owner_uid,
+            "socketMark": 438,
+        },
     }
     process.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
     process.stdin.flush()
-    ready = process.stdout.readline().strip()
+    response = read_response(process, request_id)
+    if response.get("ok") is not True:
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper rejected its session start request")
     try:
-        port, token = parse_helper_ready(ready)
+        port, token = parse_helper_ready(response.get("result"))
     except RuntimeError:
         process.stdin.close()
         process.wait(timeout=5)
         raise
-    return process, port, token
+    return process, port, token, lease_id
 
 
-def parse_helper_ready(ready):
-    fields = ready.split(" ")
-    if len(fields) != 3 or fields[0] != "READY":
-        raise RuntimeError("TGWSS helper failed before readiness (invalid response)")
+def read_frame(process):
+    line = process.stdout.readline()
+    if not line:
+        raise RuntimeError("TGWSS helper session closed before readiness")
     try:
-        port = int(fields[1])
-        token = bytearray(base64.urlsafe_b64decode(fields[2] + "="))
-    except (ValueError, binascii.Error) as failure:
-        raise RuntimeError("TGWSS helper readiness metadata is invalid") from failure
-    if not 1 <= port <= 65535 or len(token) != 32:
-        token[:] = b"\x00" * len(token)
-        raise RuntimeError("TGWSS helper readiness metadata is invalid")
-    return port, token
+        return json.loads(line)
+    except json.JSONDecodeError as failure:
+        raise RuntimeError("TGWSS helper session returned an invalid response") from failure
 
 
-def stop_helper(process):
-    if process.stdin and not process.stdin.closed:
+def read_response(process, request_id):
+    while True:
+        frame = read_frame(process)
+        if frame.get("event") == "exit":
+            continue
+        if frame.get("requestId") == request_id:
+            return frame
+
+
+def stop_helper(process, lease_id):
+    request_id = str(uuid.uuid4())
+    process.stdin.write(json.dumps({
+        "requestId": request_id,
+        "operation": "stop",
+        "leaseId": lease_id,
+        "payload": None,
+    }, separators=(",", ":")) + "\n")
+    process.stdin.flush()
+    response = read_response(process, request_id)
+    if response.get("ok") is not True:
         process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper failed to stop its session lease")
+    process.stdin.close()
     try:
         exit_code = process.wait(timeout=5)
     except subprocess.TimeoutExpired:
@@ -312,7 +364,7 @@ def main():
     if not HELPER.is_file():
         raise RuntimeError("The installed Ozero network helper is missing")
 
-    process, port, token = start_helper(arguments.owner_uid)
+    process, port, token, lease_id = start_helper(arguments.owner_uid)
     try:
         addresses = sorted(
             {
@@ -342,7 +394,7 @@ def main():
                 raise RuntimeError("No marked Telegram endpoint completed a verified WSS upgrade: " + str(failure))
     finally:
         token[:] = b"\x00" * len(token)
-        stop_helper(process)
+        stop_helper(process, lease_id)
 
 
 if __name__ == "__main__":

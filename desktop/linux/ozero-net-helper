@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
@@ -67,7 +68,7 @@ TGWSS_ROUTE_TABLE = 20281
 ROUTE_GUARD_METRIC = 32767
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
-TUNNEL_PRIORITY = 10002
+TUNNEL_PRIORITY = 19000
 TGWSS_MARK_PRIORITY = 9999
 BRIDGE_TABLE_INDEX_BASE = 20300
 BRIDGE_TABLE_INDEX_COUNT = 1
@@ -75,6 +76,15 @@ BRIDGE_RULE_INDEX_BASE = 18000
 MIN_MTU = 576
 MAX_MTU = 9000
 MAX_PLAN_BYTES = 262144
+MAX_SESSION_WORKERS = 32
+MAX_SESSION_LEASES = 32
+MAX_STOP_WAITERS_PER_START = 16
+MAX_DIAGNOSTIC_FRAME_BYTES = 8192
+MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
+MAX_DIAGNOSTIC_STACK_FRAMES = 12
+MAX_DIAGNOSTIC_FILE_CHARS = 160
+MAX_DIAGNOSTIC_FUNCTION_CHARS = 96
+MAX_DIAGNOSTIC_TYPE_CHARS = 64
 MAX_EXECUTABLE_SIZE = 16 * 1024 * 1024
 MAX_STATE_BYTES = 131072
 MAX_IP_OUTPUT_BYTES = 1048576
@@ -129,6 +139,10 @@ STOP_REQUESTED = False
 
 
 class HelperError(Exception):
+    pass
+
+
+class SessionCapacityError(HelperError):
     pass
 
 
@@ -2171,7 +2185,7 @@ def validate_route_network_state(interface_name):
                 raise HelperError("Network rules could not be inspected")
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
-            if priority < BYPASS_PRIORITY and not is_standard_local_rule(rule, priority):
+            if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
                 raise HelperError("An earlier routing policy rule can bypass the Ozero tunnel")
 
 
@@ -3103,10 +3117,10 @@ def has_warp_peer_handshake(interface_name):
     return False
 
 
-def verify_warp_handshake(interface_name, process):
+def verify_warp_handshake(interface_name, process, cancel_event=None):
     deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        if STOP_REQUESTED:
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP handshake verification was interrupted")
         if process.poll() is not None:
             raise HelperError("The AmneziaWG process exited before peer handshake")
@@ -3116,7 +3130,7 @@ def verify_warp_handshake(interface_name, process):
     raise HelperError("The WARP peer did not complete a handshake")
 
 
-def start_warp_lease(lease_id, uid, gid, request):
+def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
     for active_id in lease_files():
@@ -3152,6 +3166,8 @@ def start_warp_lease(lease_id, uid, gid, request):
     tun_descriptor = None
     listener = None
     try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise HelperError("WARP startup was cancelled")
         tun_descriptor = create_warp_tun(interface_name)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(socket_path)
@@ -3159,6 +3175,8 @@ def start_warp_lease(lease_id, uid, gid, request):
         listener.listen(8)
         os.set_inheritable(tun_descriptor, True)
         process, start_ticks = start_warp_process(uid, gid, interface_name, tun_descriptor, listener)
+        if cancel_event is not None and cancel_event.is_set():
+            raise HelperError("WARP startup was cancelled")
         state["pid"] = process.pid
         state["startTicks"] = start_ticks
         write_state(state)
@@ -3174,6 +3192,8 @@ def start_warp_lease(lease_id, uid, gid, request):
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])
         run_ip(["link", "set", "dev", interface_name, "up"])
+        if cancel_event is not None and cancel_event.is_set():
+            raise HelperError("WARP startup was cancelled")
         if not active_interface(interface_name):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
         validate_route_network_state(interface_name)
@@ -3184,7 +3204,7 @@ def start_warp_lease(lease_id, uid, gid, request):
             state["dnsApplied"] = True
             write_state(state)
             apply_warp_dns(interface_name, state["dnsServers"])
-        verify_warp_handshake(interface_name, process)
+        verify_warp_handshake(interface_name, process, cancel_event)
         state["phase"] = "active"
         write_state(state)
         return process, start_ticks
@@ -4242,85 +4262,783 @@ def close_tgwss_underlay_resources(listener, closing, connections, workers):
         worker.join(timeout=1)
 
 
-def main(arguments):
-    try:
-        if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|stop <lease-uuid>")
-        operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "start-tgwss-underlay", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|stop <lease-uuid>")
-        lease_id = validate_uuid(arguments[2])
-        uid, gid = validate_caller_identity()
-        validate_installation()
-        signal.signal(signal.SIGTERM, signal_stop_requested)
-        signal.signal(signal.SIGINT, signal_stop_requested)
-        if operation == "stop":
+class TgwssRelaySession:
+    def __init__(self, socket_mark):
+        self.socket_mark = socket_mark
+        self.token_bytes = bytearray(secrets.token_bytes(32))
+        self.token = base64.urlsafe_b64encode(self.token_bytes).decode("ascii").rstrip("=")
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.closing = threading.Event()
+        self.connections = set()
+        self.workers = set()
+        self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._thread = None
+        try:
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+            self.listener.bind(("127.0.0.1", 0))
+            self.listener.listen(32)
+            self.listener.settimeout(0.2)
+            self.port = self.listener.getsockname()[1]
+        except Exception:
+            self.listener.close()
+            self.token_bytes[:] = b"\x00" * len(self.token_bytes)
+            self.token = ""
+            raise
+
+    def monitor(self, on_exit, stop_requested):
+        self._thread = threading.Thread(
+            target=self._serve,
+            args=(on_exit, stop_requested),
+            name="ozero-tgwss-underlay-session",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _serve(self, on_exit, stop_requested):
+        exit_code = 0
+        try:
+            while not stop_requested.is_set() and not self.closing.is_set():
+                try:
+                    client, _ = self.listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if not stop_requested.is_set() and not self.closing.is_set():
+                        exit_code = 1
+                    break
+                with upstream_lock:
+                    if len(self.workers) >= 32:
+                        client.close()
+                        continue
+                    self.connections.add(client)
+
+                def serve_client(connection):
+                    try:
+                        relay_tgwss_socks_connection(
+                            connection,
+                            self.token_bytes,
+                            self.socket_mark,
+                            self.closing,
+                            self.connections,
+                        )
+                    except Exception:
+                        pass
+                    finally:
+                        with upstream_lock:
+                            self.workers.discard(threading.current_thread())
+
+                worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
+                with upstream_lock:
+                    self.workers.add(worker)
+                worker.start()
+        except Exception:
+            exit_code = 1
+        finally:
+            unexpected = not stop_requested.is_set() and not self.closing.is_set()
+            self.close()
+            if unexpected:
+                on_exit(exit_code)
+
+    def close(self):
+        with self._close_lock:
+            if self.closing.is_set():
+                return
+            self.closing.set()
+            close_tgwss_underlay_resources(self.listener, self.closing, self.connections, self.workers)
+            self.token_bytes[:] = b"\x00" * len(self.token_bytes)
+            self.token = ""
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=3)
+
+
+def validate_session_start_payload(value, uid):
+    if not isinstance(value, dict):
+        raise HelperError("Start payload must be an object")
+    mode = value.get("mode")
+    if mode == "routes":
+        return validate_routes_request(value)
+    if mode == "warp":
+        return validate_warp_request(value)
+    if mode == "hev":
+        return parse_hev_request(value)
+    if mode == "byedpi":
+        return parse_bydpi_request(value)
+    if mode == "fptn-tun":
+        return validate_fptn_tun_request(value)
+    if mode == "urnetwork-tun":
+        return validate_urnetwork_tun_request(value)
+    if mode == "singbox-tun":
+        return validate_singbox_tun_request(value)
+    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
+        request = validate_tgwss_underlay_request(value, uid)
+        if request["mode"] != mode:
+            raise HelperError("TGWSS helper operation does not match the requested route mode")
+        return request
+    raise HelperError("Request mode is unsupported")
+
+
+def validate_stop_request(value):
+    if value is not None:
+        raise HelperError("Stop payload must be null")
+    return None
+
+
+class SessionBrokerLease:
+    def __init__(self, result, cleanup, monitor=None):
+        self.result = result
+        self._cleanup = cleanup
+        self._monitor = monitor
+        self._lock = threading.Lock()
+        self._stop_requested = threading.Event()
+        self._stopped = False
+        self.monitor_thread = None
+
+    @property
+    def stop_requested(self):
+        return self._stop_requested.is_set()
+
+    def start_monitor(self, on_exit):
+        if self._monitor is None:
+            return
+        self.monitor_thread = threading.Thread(
+            target=self._monitor,
+            args=(on_exit, self._stop_requested),
+            name="ozero-helper-session-monitor",
+            daemon=True,
+        )
+        self.monitor_thread.start()
+
+    def stop(self):
+        with self._lock:
+            if self._stopped:
+                return
+            self._stop_requested.set()
+            self._cleanup()
+            self._stopped = True
+
+
+class _PendingBrokerStart:
+    def __init__(self, request_id, lease_id):
+        self.request_id = request_id
+        self.lease_id = lease_id
+        self.cancel_event = threading.Event()
+        self.stop_request_ids = []
+        self.thread = None
+
+
+class SessionBroker:
+    ERROR_MESSAGE = "The network helper could not complete the request"
+    START_CANCELLED_MESSAGE = "Start cancelled"
+    MAX_ERROR_CHARS = 256
+
+    def __init__(
+        self,
+        uid,
+        gid,
+        input_fd,
+        output,
+        error_output=None,
+        start_handler=None,
+        stop_handler=None,
+        start_validator=None,
+    ):
+        self.uid = uid
+        self.gid = gid
+        self.input_fd = input_fd
+        self.output = output
+        self.error_output = error_output if error_output is not None else sys.stderr
+        self.start_handler = start_handler or start_session_lease
+        self.stop_handler = stop_handler or stop_session_lease
+        self.start_validator = start_validator or validate_session_start_payload
+        self._output_lock = threading.Lock()
+        self._error_lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._leases = {}
+        self._pending = {}
+        self._stopping = set()
+        self._workers = set()
+        self._closing = False
+        self._cleanup_failed = False
+
+    def _write_frame(self, value):
+        encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=True) + "\n"
+        with self._output_lock:
+            self.output.write(encoded)
+            self.output.flush()
+
+    def _respond_success(self, request_id, result):
+        self._write_frame({"requestId": request_id, "ok": True, "result": result})
+
+    def _respond_failure(self, request_id, message=None):
+        safe_message = message or self.ERROR_MESSAGE
+        safe_message = re.sub(r"[\x00-\x1f\x7f]", " ", str(safe_message))[:self.MAX_ERROR_CHARS]
+        self._write_frame({"requestId": request_id, "ok": False, "error": safe_message})
+
+    def _log_cleanup_failure(self):
+        with contextlib.suppress(Exception):
+            with self._error_lock:
+                self.error_output.write("Ozero network helper session cleanup is incomplete\n")
+                self.error_output.flush()
+
+    @staticmethod
+    def _root_cause(failure):
+        seen = set()
+        current = failure
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            nested = current.__cause__
+            if nested is None and not current.__suppress_context__:
+                nested = current.__context__
+            if nested is None:
+                return current
+            current = nested
+        return failure
+
+    @staticmethod
+    def _diagnostic_text(value, limit):
+        try:
+            text = str(value)
+        except Exception:
+            text = "The network helper operation failed"
+        text = re.sub(r"[\x00-\x1f\x7f]", " ", text)
+        text = re.sub(
+            r"(?i)([\"']?(?:payload|profile|config)[\"']?\s*[:=]\s*).*$",
+            lambda match: match.group(1) + "[redacted]",
+            text,
+        )
+        text = re.sub(
+            r"(?i)([\"']?(?:password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
+            lambda match: match.group(1) + "[redacted]",
+            text,
+        )
+        text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", "[redacted-uri]", text)
+        text = re.sub(r"[^\x20-\x7e]", "?", text)
+        return text[:limit]
+
+    def _emit_diagnostic(self, operation, failure):
+        if operation not in {"start", "stop", "request"}:
+            operation = "request"
+        root = self._root_cause(failure)
+        type_name = self._diagnostic_text(type(root).__name__, MAX_DIAGNOSTIC_TYPE_CHARS)
+        message = self._diagnostic_text(str(root), MAX_DIAGNOSTIC_MESSAGE_CHARS)
+        frames = []
+        with contextlib.suppress(Exception):
+            extracted = traceback.extract_tb(root.__traceback__)
+            for frame in extracted[-MAX_DIAGNOSTIC_STACK_FRAMES:]:
+                frames.append({
+                    "file": self._diagnostic_text(os.path.basename(frame.filename), MAX_DIAGNOSTIC_FILE_CHARS),
+                    "line": max(0, int(frame.lineno)),
+                    "function": self._diagnostic_text(frame.name, MAX_DIAGNOSTIC_FUNCTION_CHARS),
+                })
+        diagnostic = {
+            "event": "diagnostic",
+            "version": 1,
+            "operation": operation,
+            "type": type_name or "Exception",
+            "message": message,
+            "stack": frames,
+        }
+        try:
+            encoded = json.dumps(diagnostic, separators=(",", ":"), ensure_ascii=True) + "\n"
+            while len(encoded.encode("utf-8")) > MAX_DIAGNOSTIC_FRAME_BYTES and frames:
+                frames.pop(0)
+                diagnostic["stack"] = frames
+                encoded = json.dumps(diagnostic, separators=(",", ":"), ensure_ascii=True) + "\n"
+            if len(encoded.encode("utf-8")) > MAX_DIAGNOSTIC_FRAME_BYTES:
+                diagnostic["message"] = "The network helper operation failed"
+                diagnostic["stack"] = []
+                encoded = json.dumps(diagnostic, separators=(",", ":"), ensure_ascii=True) + "\n"
+            with self._error_lock:
+                self.error_output.write(encoded)
+                self.error_output.flush()
+        except Exception:
+            pass
+
+    def _on_exit(self, lease_id, exit_code, lease):
+        if type(exit_code) is not int:
+            exit_code = 1
+        with self._lock:
+            if self._closing or lease.stop_requested or self._leases.get(lease_id) is not lease:
+                return
+        self._write_frame({"event": "exit", "leaseId": lease_id, "exitCode": exit_code})
+
+    def _track_worker(self, target, name):
+        thread = threading.Thread(target=target, name=name, daemon=False)
+        with self._lock:
+            if len(self._workers) >= MAX_SESSION_WORKERS:
+                raise SessionCapacityError("The network helper session is at capacity")
+            self._workers.add(thread)
+            try:
+                thread.start()
+            except BaseException:
+                self._workers.discard(thread)
+                raise
+        return thread
+
+    def _worker_finished(self, thread):
+        with self._lock:
+            self._workers.discard(thread)
+
+    def _before_start_finalize(self):
+        return None
+
+    def _start_worker(self, request_id, lease_id, payload, pending):
+        current_thread = threading.current_thread()
+        lease = None
+        failed = False
+        try:
+            lease = self.start_handler(
+                lease_id,
+                self.uid,
+                self.gid,
+                payload,
+                pending.cancel_event,
+                lambda code: self._on_exit(lease_id, code, lease),
+            )
+            if not isinstance(lease, SessionBrokerLease):
+                lease = None
+                raise HelperError("The network helper returned an invalid session lease")
+        except Exception as failure:
+            self._emit_diagnostic("start", failure)
+            failed = True
+
+        self._before_start_finalize()
+        committed = False
+        cancelled = False
+        stop_request_ids = None
+        if not failed and lease is not None:
+            with self._lock:
+                cancelled = pending.cancel_event.is_set() or self._closing or STOP_REQUESTED
+                if not cancelled:
+                    # Publish the lease while holding the broker lock so an immediate
+                    # monitor exit cannot race ahead of ownership registration.
+                    self._leases[lease_id] = lease
+                    try:
+                        lease.start_monitor(lambda code: self._on_exit(lease_id, code, lease))
+                    except Exception as failure:
+                        self._leases.pop(lease_id, None)
+                        self._emit_diagnostic("start", failure)
+                        failed = True
+                    else:
+                        self._pending.pop(lease_id, None)
+                        self._respond_success(request_id, lease.result)
+                        committed = True
+                        stop_request_ids = []
+
+        cleanup_failed = False
+        if not committed:
+            try:
+                self.stop_handler(lease_id, self.uid, lease)
+                lease = None
+            except Exception as failure:
+                self._emit_diagnostic("start", failure)
+                cleanup_failed = True
+                if lease is None:
+                    lease = SessionBrokerLease({}, lambda: self.stop_handler(lease_id, self.uid, None))
+
+            with self._lock:
+                self._pending.pop(lease_id, None)
+                if lease is not None:
+                    self._leases[lease_id] = lease
+                stop_request_ids = list(pending.stop_request_ids)
+                if not self._closing:
+                    if cancelled and not cleanup_failed:
+                        self._respond_failure(request_id, self.START_CANCELLED_MESSAGE)
+                    else:
+                        self._respond_failure(request_id)
+                    for stop_request_id in stop_request_ids:
+                        if cleanup_failed:
+                            self._respond_failure(stop_request_id)
+                        else:
+                            self._respond_success(stop_request_id, {})
+        self._worker_finished(current_thread)
+
+    def _stop_worker(self, request_id, lease_id, lease):
+        current_thread = threading.current_thread()
+        try:
+            self.stop_handler(lease_id, self.uid, lease)
+            with self._lock:
+                self._leases.pop(lease_id, None)
+                self._stopping.discard(lease_id)
+            if not self._closing:
+                self._respond_success(request_id, {})
+        except Exception as failure:
+            self._emit_diagnostic("stop", failure)
+            with self._lock:
+                self._stopping.discard(lease_id)
+            if not self._closing:
+                self._respond_failure(request_id)
+        finally:
+            self._worker_finished(current_thread)
+
+    def _handle_request(self, value):
+        if not isinstance(value, dict):
+            return False
+        request_id = value.get("requestId")
+        try:
+            request_id = validate_uuid(request_id)
+        except HelperError:
+            return False
+
+        try:
+            if set(value) != {"requestId", "operation", "leaseId", "payload"}:
+                raise HelperError("Request schema is invalid")
+            operation = value["operation"]
+            if operation not in {"start", "stop"}:
+                raise HelperError("Request operation is unsupported")
+            lease_id = validate_uuid(value["leaseId"])
+            if operation == "stop":
+                validate_stop_request(value["payload"])
+                self._handle_stop(request_id, lease_id)
+                return True
+            if not isinstance(value["payload"], dict):
+                raise HelperError("Start payload must be an object")
+            payload = self.start_validator(value["payload"], self.uid)
+            self._handle_start(request_id, lease_id, payload)
+            return True
+        except Exception as failure:
+            self._emit_diagnostic("request", failure)
+            self._respond_failure(request_id)
+            return True
+
+    def _handle_start(self, request_id, lease_id, payload):
+        with self._lock:
+            if self._closing or lease_id in self._leases or lease_id in self._pending or lease_id in self._stopping:
+                self._respond_failure(request_id)
+                return
+            if len(self._leases) + len(self._pending) >= MAX_SESSION_LEASES:
+                self._respond_failure(request_id)
+                return
+            pending = _PendingBrokerStart(request_id, lease_id)
+            self._pending[lease_id] = pending
+            try:
+                thread = self._track_worker(
+                    lambda: self._start_worker(request_id, lease_id, payload, pending),
+                    "ozero-helper-session-start",
+                )
+            except SessionCapacityError:
+                self._pending.pop(lease_id, None)
+                self._respond_failure(request_id)
+                return
+            except Exception as failure:
+                self._emit_diagnostic("start", failure)
+                self._pending.pop(lease_id, None)
+                self._respond_failure(request_id)
+                return
+            pending.thread = thread
+
+    def _handle_stop(self, request_id, lease_id):
+        with self._lock:
+            pending = self._pending.get(lease_id)
+            if pending is not None:
+                if len(pending.stop_request_ids) >= MAX_STOP_WAITERS_PER_START:
+                    self._respond_failure(request_id)
+                    return
+                pending.cancel_event.set()
+                pending.stop_request_ids.append(request_id)
+                return
+            if lease_id in self._stopping:
+                self._respond_failure(request_id)
+                return
+            self._stopping.add(lease_id)
+            lease = self._leases.get(lease_id)
+            try:
+                self._track_worker(
+                    lambda: self._stop_worker(request_id, lease_id, lease),
+                    "ozero-helper-session-stop",
+                )
+            except SessionCapacityError:
+                self._stopping.discard(lease_id)
+                self._respond_failure(request_id)
+            except Exception as failure:
+                self._emit_diagnostic("stop", failure)
+                self._stopping.discard(lease_id)
+                self._respond_failure(request_id)
+
+    def _read_and_dispatch(self):
+        data = bytearray()
+        while not STOP_REQUESTED:
+            try:
+                readable, _, _ = select.select([self.input_fd], [], [], 0.2)
+            except InterruptedError:
+                continue
+            if not readable:
+                continue
+            try:
+                chunk = os.read(self.input_fd, 4096)
+            except InterruptedError:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                if data:
+                    self._log_cleanup_failure()
+                return
+            data.extend(chunk)
+            while True:
+                newline = data.find(b"\n")
+                if newline < 0:
+                    if len(data) > MAX_PLAN_BYTES:
+                        self._log_cleanup_failure()
+                        return
+                    break
+                line = bytes(data[:newline])
+                del data[:newline + 1]
+                if len(line) > MAX_PLAN_BYTES:
+                    self._log_cleanup_failure()
+                    return
+                try:
+                    value = parse_json_bytes(line, MAX_PLAN_BYTES)
+                except HelperError as failure:
+                    self._emit_diagnostic("request", failure)
+                    self._log_cleanup_failure()
+                    return
+                if not self._handle_request(value):
+                    self._log_cleanup_failure()
+                    return
+
+    def _close_owned_leases(self):
+        with self._lock:
+            for pending in self._pending.values():
+                pending.cancel_event.set()
+            workers = list(self._workers)
+        for worker in workers:
+            worker.join()
+        with self._lock:
+            self._closing = True
+            leases = list(reversed(list(self._leases.items())))
+        for lease_id, lease in leases:
+            try:
+                self.stop_handler(lease_id, self.uid, lease)
+                with self._lock:
+                    self._leases.pop(lease_id, None)
+            except Exception as failure:
+                self._emit_diagnostic("stop", failure)
+                self._log_cleanup_failure()
+                self._cleanup_failed = True
+            if lease.monitor_thread is not None and lease.monitor_thread is not threading.current_thread():
+                lease.monitor_thread.join(timeout=2)
+
+    def run(self):
+        self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
+        try:
+            self._read_and_dispatch()
+        finally:
+            self._close_owned_leases()
+        return 1 if self._cleanup_failed else 0
+
+
+def stop_owned_lease(lease_id, uid):
+    with lease_lock():
+        process_state = stop_lease(lease_id, uid)
+    if process_state is not None:
+        # A session-broker-owned TGWSS route lease is journaled with the broker's
+        # PID. Stopping that lease must roll back routes without terminating the
+        # broker that owns the relay and other leases.
+        broker_owned_route = (
+            process_state.get("mode") == "tgwss-warp-egress"
+            and process_state.get("pid") == os.getpid()
+        )
+        if not broker_owned_route:
+            terminate_owned_process(process_state)
+        with lease_lock():
+            remaining = read_state(lease_id)
+            if remaining is not None:
+                rollback_tgwss_underlay_routes(remaining)
+
+
+def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mode, interface_name, cancel_event):
+    deadline = time.monotonic() + HEV_STARTUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if STOP_REQUESTED or cancel_event.is_set():
+            raise HelperError("Start cancelled")
+        exit_code = process.poll()
+        if exit_code is not None:
+            raise HelperError("The tunnel process exited before becoming ready")
+        if mode == "hev":
+            ready = verify_hev_process_privileges(process.pid, start_ticks, uid, gid) and active_interface(interface_name)
+        else:
+            ready = verify_bydpi_process_privileges(process.pid, start_ticks, uid, gid)
+        if ready:
             with lease_lock():
-                process_state = stop_lease(lease_id, uid)
-            if process_state is not None:
-                terminate_owned_process(process_state)
+                state = read_state(lease_id)
+                if state is None or state["uid"] != uid or state["mode"] != mode:
+                    raise HelperError("The tunnel lease disappeared before becoming ready")
+                state["phase"] = "active"
+                write_state(state)
+            return "READY " + str(process.pid) if mode == "byedpi" else "READY"
+        time.sleep(0.1)
+    raise HelperError("The tunnel process did not become ready")
+
+
+def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
+    def monitor(on_exit, stop_requested):
+        next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
+        while not stop_requested.is_set():
+            exit_code = process.poll()
+            if exit_code is not None:
                 with lease_lock():
-                    remaining = read_state(lease_id)
-                    if remaining is not None:
-                        rollback_tgwss_underlay_routes(remaining)
-            return 0
+                    state = read_state(lease_id)
+                    if state is not None and state["uid"] == uid and state["phase"] != "stopping":
+                        state["phase"] = "failed"
+                        write_state(state)
+                on_exit(exit_code)
+                return
+            if mode == "hev" and time.monotonic() >= next_health_check:
+                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
+                if not active_interface(interface_name):
+                    try:
+                        stop_owned_lease(lease_id, uid)
+                    except Exception:
+                        pass
+                    on_exit(1)
+                    return
+            stop_requested.wait(0.2)
+    return monitor
 
-        request = read_request()
-        if operation == "start-tgwss-underlay":
-            request = validate_tgwss_underlay_request(request, uid)
-            if request["mode"] != "tgwss-underlay":
-                raise HelperError("TGWSS helper operation does not match the requested route mode")
-            return supervise_tgwss_underlay(request["socketMark"])
-        if operation == "start-fptn-tun":
-            validate_fptn_tun_request(request)
-            with lease_lock():
-                start_fptn_tun(lease_id, uid, gid, request)
-            return 0
-        if operation == "start-urnetwork-tun":
-            request = validate_urnetwork_tun_request(request)
-            with lease_lock():
-                start_urnetwork_tun(lease_id, uid, gid, request)
-            return 0
-        if operation == "start-singbox-tun":
-            request = validate_singbox_tun_request(request)
-            with lease_lock():
-                start_singbox_tun(lease_id, uid, gid, request)
-            return 0
-        if operation == "start-bydpi":
-            if request["mode"] != "byedpi":
-                raise HelperError("start-bydpi requires a ByeDPI request")
-            validate_installation(require_bydpi=True)
-            validate_bydpi_binary()
-            with lease_lock():
-                process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
-            return supervise_bydpi(lease_id, uid, gid, process, start_ticks)
-        if request["mode"] == "byedpi":
-            raise HelperError("ByeDPI requests require start-bydpi")
-        if request["mode"] == "routes":
-            with lease_lock():
-                start_routes(lease_id, uid, request)
-            return 0
 
-        if request["mode"] == "warp":
-            validate_installation(require_warp=True)
-            validate_warp_runtime()
-            with lease_lock():
-                process, _ = start_warp_lease(lease_id, uid, gid, request)
-            return supervise_warp(lease_id, uid, process)
+def validate_broker_stop_owner(lease_id, uid):
+    state = read_state(lease_id)
+    if state is not None and state["uid"] != uid:
+        raise HelperError("The route lease belongs to another user")
 
+
+def start_session_lease(lease_id, uid, gid, payload, cancel_event, on_exit):
+    request = validate_session_start_payload(payload, uid)
+    mode = request["mode"]
+    if cancel_event.is_set() or STOP_REQUESTED:
+        raise HelperError("Start cancelled")
+    cleanup = lambda: stop_owned_lease(lease_id, uid)
+    if mode == "routes":
+        with lease_lock():
+            start_routes(lease_id, uid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "fptn-tun":
+        with lease_lock():
+            start_fptn_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "urnetwork-tun":
+        with lease_lock():
+            start_urnetwork_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "singbox-tun":
+        with lease_lock():
+            start_singbox_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "tgwss-underlay":
+        relay = TgwssRelaySession(request["socketMark"])
+        result = {"ready": "READY", "port": relay.port, "token": relay.token}
+        return SessionBrokerLease(result, relay.close, relay.monitor)
+    if mode == "tgwss-warp-egress":
+        with lease_lock():
+            start_tgwss_underlay_routes(
+                lease_id, uid, request["parentLeaseId"], request["interfaceName"],
+            )
+        relay = None
+
+        def cleanup_warp_egress_tgwss():
+            failure = None
+            if relay is not None:
+                try:
+                    relay.close()
+                except BaseException as close_failure:
+                    failure = close_failure
+            try:
+                stop_owned_lease(lease_id, uid)
+            except BaseException as route_failure:
+                if failure is None:
+                    failure = route_failure
+                else:
+                    failure.add_note("TGWSS route cleanup also failed")
+                    failure.__context__ = route_failure
+            if failure is not None:
+                raise failure
+
+        try:
+            relay = TgwssRelaySession(request["socketMark"])
+            result = {"ready": "READY", "port": relay.port, "token": relay.token}
+            return SessionBrokerLease(
+                result,
+                cleanup_warp_egress_tgwss,
+                relay.monitor,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_warp_egress_tgwss()
+            except BaseException as cleanup_failure:
+                start_failure.add_note("TGWSS startup rollback also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
+    if mode == "warp":
+        validate_installation(require_warp=True)
+        validate_warp_runtime()
+        with lease_lock():
+            process, _ = start_warp_lease(lease_id, uid, gid, request, cancel_event)
+        return SessionBrokerLease(
+            {"ready": "READY"},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode),
+        )
+    if mode == "byedpi":
+        validate_installation(require_bydpi=True)
+        validate_bydpi_binary()
+        with lease_lock():
+            process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
+        ready = wait_for_managed_process_ready(
+            lease_id, uid, gid, process, start_ticks, mode, None, cancel_event,
+        )
+        return SessionBrokerLease(
+            {"ready": ready, "pid": process.pid},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode),
+        )
+    if mode == "hev":
         validate_installation(require_hev=True)
         validate_hev_binary()
         with lease_lock():
             process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
-        return supervise_hev(lease_id, uid, gid, process, start_ticks, request["interfaceName"])
-    except HelperError as failure:
-        sys.stderr.write(str(failure) + "\n")
+        ready = wait_for_managed_process_ready(
+            lease_id, uid, gid, process, start_ticks, mode, request["interfaceName"], cancel_event,
+        )
+        return SessionBrokerLease(
+            {"ready": ready},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode, request["interfaceName"]),
+        )
+    raise HelperError("Request mode is unsupported")
+
+
+def stop_session_lease(lease_id, uid, lease):
+    if lease is not None:
+        lease.stop()
+    else:
+        stop_owned_lease(lease_id, uid)
+
+
+def main(arguments):
+    global STOP_REQUESTED
+    try:
+        if len(arguments) != 2:
+            raise HelperError("Usage: ozero-net-helper session")
+        operation = arguments[1]
+        if operation != "session":
+            raise HelperError("Usage: ozero-net-helper session")
+        STOP_REQUESTED = False
+        uid, gid = validate_caller_identity()
+        validate_installation()
+        signal.signal(signal.SIGTERM, signal_stop_requested)
+        signal.signal(signal.SIGINT, signal_stop_requested)
+        return SessionBroker(uid, gid, sys.stdin.fileno(), sys.stdout).run()
+    except HelperError:
+        sys.stderr.write("The network helper session could not be started\n")
         return 1
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        sys.stderr.write("The network helper could not complete the request\n")
+        sys.stderr.write("The network helper session could not be started\n")
         return 1
     except Exception:
-        sys.stderr.write("The network helper could not complete the request\n")
+        sys.stderr.write("The network helper session could not be started\n")
         return 1
 
 

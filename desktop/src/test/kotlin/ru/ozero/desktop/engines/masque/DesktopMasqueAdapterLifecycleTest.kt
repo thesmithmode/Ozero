@@ -103,6 +103,173 @@ class DesktopMasqueAdapterLifecycleTest {
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
     }
 
+    @Test
+    fun `AUTO transport falls back from H3 to H2 and removes failed attempt workspace`() {
+        val h3Process = FakeProcess()
+        val h2Process = FakeProcess(forceAfter = 1)
+        val processes = listOf(h3Process, h2Process)
+        val commands = mutableListOf<List<String>>()
+        var launchIndex = 0
+        var now = 0L
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, readyMarker ->
+                commands += command
+                val process = processes[launchIndex]
+                if (launchIndex == 1) Files.writeString(readyMarker, "ready")
+                launchIndex++
+                process
+            },
+            allocateLoopbackPort = { 43_124 + launchIndex },
+            nanoTime = { now },
+            sleep = { now += it * 1_000_000L },
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+
+        val session = adapter.start(PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+
+        assertEquals(MasqueTransport.H2, session.transport)
+        assertFalse("--http2" in commands[0])
+        assertTrue("--http2" in commands[1])
+        assertTrue("--no-tunnel-ipv6" in commands[0])
+        assertTrue("9.9.9.9" in commands[0])
+        assertFalse(h3Process.isAlive)
+        assertTrue(h2Process.isAlive)
+        assertEquals(1, Files.list(privateRoot()).use { it.count() })
+
+        adapter.stop()
+
+        assertFalse(h2Process.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `IPv6 endpoint fallback retries with the IPv6 endpoint flag`() {
+        val ipv4Attempt = FakeProcess()
+        val ipv6Attempt = FakeProcess(forceAfter = 1)
+        val processes = listOf(ipv4Attempt, ipv6Attempt)
+        val commands = mutableListOf<List<String>>()
+        var launchIndex = 0
+        var now = 0L
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, readyMarker ->
+                commands += command
+                val process = processes[launchIndex]
+                if (launchIndex == 1) Files.writeString(readyMarker, "ready")
+                launchIndex++
+                process
+            },
+            allocateLoopbackPort = { 43_124 + launchIndex },
+            nanoTime = { now },
+            sleep = { now += it * 1_000_000L },
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+        val profile = JSONObject(PROFILE_JSON)
+            .put("endpoint_v6", "2001:db8::8")
+            .toString()
+
+        val session = adapter.start(profile, MasqueTransport.H3, ipv6Enabled = true)
+
+        assertEquals(MasqueTransport.H3, session.transport)
+        assertFalse("--ipv6" in commands[0])
+        assertTrue("--ipv6" in commands[1])
+        assertFalse("--http2" in commands[1])
+        assertFalse(ipv4Attempt.isAlive)
+        assertTrue(ipv6Attempt.isAlive)
+
+        adapter.stop()
+
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `isReady requires a successful probe while process and ready marker remain`() {
+        val process = FakeProcess(forceAfter = 1)
+        var probeReady = true
+        val runtime = runtime(process, ready = true, probe = { probeReady })
+        val adapter = adapter(runtime)
+        adapter.start(PROFILE_JSON, MasqueTransport.H2, ipv6Enabled = true)
+
+        probeReady = false
+
+        assertFalse(adapter.isReady())
+        assertTrue(process.isAlive)
+
+        probeReady = true
+        assertTrue(adapter.isReady())
+        adapter.stop()
+        assertFalse(process.isAlive)
+    }
+
+    @Test
+    fun `stale session close does not stop a replacement using the same port`() {
+        val firstProcess = FakeProcess()
+        val replacementProcess = FakeProcess(forceAfter = 1)
+        val processes = listOf(firstProcess, replacementProcess)
+        var launchIndex = 0
+        val runtime = DesktopMasqueRuntime(
+            launch = { _, _, readyMarker ->
+                Files.writeString(readyMarker, "ready")
+                processes[launchIndex++]
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = {},
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+        val config = JSONObject()
+            .put("profileJson", PROFILE_JSON)
+            .put("transport", "H2")
+            .put("ipv6Enabled", true)
+            .toString()
+        val staleSession = adapter.start(config)
+        val currentSession = adapter.start(config)
+
+        staleSession.close()
+
+        assertTrue(replacementProcess.isAlive)
+        assertTrue(adapter.isReady())
+        assertEquals(1, Files.list(privateRoot()).use { it.count() })
+
+        currentSession.close()
+        assertFalse(replacementProcess.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `start config rejects invalid fields before launching a process`() {
+        val process = FakeProcess()
+        var launches = 0
+        val runtime = runtime(process, ready = true, onLaunch = { launches++ })
+        val adapter = adapter(runtime)
+        val valid = JSONObject()
+            .put("profileJson", PROFILE_JSON)
+            .put("transport", "H2")
+            .put("ipv6Enabled", true)
+        val invalidConfigs = listOf(
+            "not-json",
+            valid.deepCopy().put("unknown", true).toString(),
+            valid.deepCopy().apply { remove("profileJson") }.toString(),
+            valid.deepCopy().apply { remove("transport") }.toString(),
+            valid.deepCopy().apply { remove("ipv6Enabled") }.toString(),
+            valid.deepCopy().put("profileJson", 1).toString(),
+            valid.deepCopy().put("transport", 1).toString(),
+            valid.deepCopy().put("ipv6Enabled", "true").toString(),
+            valid.deepCopy().put("transport", "H4").toString(),
+        )
+
+        invalidConfigs.forEach { config ->
+            assertThrows(IllegalArgumentException::class.java) { adapter.start(config) }
+        }
+
+        assertEquals(0, launches)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    private fun JSONObject.deepCopy(): JSONObject = JSONObject(toString())
+
     private fun adapter(runtime: DesktopMasqueRuntime): DesktopMasqueAdapter {
         val binary = Files.createFile(directory.resolve("usque"))
         if (Files.getFileStore(binary).supportsFileAttributeView("posix")) {
