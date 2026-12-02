@@ -2,6 +2,11 @@ plugins {
     id("org.jetbrains.kotlin.multiplatform")
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    jacoco
+}
+
+jacoco {
+    toolVersion = "0.8.12"
 }
 kotlin {
     jvm()
