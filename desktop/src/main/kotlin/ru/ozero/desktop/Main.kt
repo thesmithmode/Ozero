@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 57162)
-Total output lines: 4154
-
 package ru.ozero.desktop
 
 import androidx.compose.foundation.BorderStroke
@@ -442,7 +439,3280 @@ private fun OzeroDesktopApp(
     var routingPolicyError by remember {
         mutableStateOf(if (loadedRoutingPolicy.isFailure) "Не удалось загрузить правила маршрутизации." else null)
     }
-    var routingPolicyValid by remember(routingPolicyStore) { mutableStateOf(loadedRoutingPolicy.isSuccess) }…47162 tokens truncated…sted, never the profile JSON or credentials.
+    var routingPolicyValid by remember(routingPolicyStore) { mutableStateOf(loadedRoutingPolicy.isSuccess) }
+    var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
+    var colorModeSaveError by remember { mutableStateOf<String?>(null) }
+    var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
+    var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
+    var profileError by remember { mutableStateOf<String?>(null) }
+    val subscriptionStore = remember { DesktopSubscriptionStore() }
+    val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.load() } }
+    var subscriptionGroups by remember(subscriptionStore) {
+        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var refreshingSubscriptionId by remember { mutableStateOf<String?>(null) }
+    var subscriptionError by remember {
+        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    }
+    val subscriptionClient = remember { DesktopSubscriptionClient() }
+    val preferencesStore = remember { DesktopPreferencesStore() }
+    val autoStartManager = remember { DesktopAutoStartManager() }
+    var autoStartError by remember { mutableStateOf<String?>(null) }
+    var userPreferences by remember(preferencesStore) {
+        mutableStateOf(
+            runCatching { preferencesStore.load() }
+                .getOrDefault(DesktopUserPreferences()),
+        )
+    }
+    val autoConnectAtLaunch = remember { userPreferences.autoConnect }
+    var autoConnectStartupHandled by remember { mutableStateOf(false) }
+    var splitTunnelError by remember { mutableStateOf<String?>(null) }
+    val warpProfileStore = remember { DesktopWarpProfileStore() }
+    val loadedWarpProfiles = remember(warpProfileStore) { runCatching { warpProfileStore.load() } }
+    var warpProfiles by remember(warpProfileStore) {
+        mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+    }
+    val masqueProfileStore = remember { DesktopMasqueProfileStore() }
+    val loadedMasqueSettings = remember(masqueProfileStore) { runCatching { masqueProfileStore.load() } }
+    var masqueSettings by remember(masqueProfileStore) {
+        mutableStateOf(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
+    }
+    var masqueBusy by remember { mutableStateOf(false) }
+    var masqueError by remember {
+        mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
+    }
+    val fptnTokenStore = remember { DesktopFptnTokenStore() }
+    val loadedFptnToken = remember(fptnTokenStore) { runCatching { fptnTokenStore.load() } }
+    var fptnRawToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+    }
+    val masterDnsConfigStore = remember { DesktopMasterDnsConfigStore() }
+    val loadedMasterDnsConfig = remember(masterDnsConfigStore) { runCatching { masterDnsConfigStore.load() } }
+    var masterDnsConfig by remember(masterDnsConfigStore) {
+        mutableStateOf(loadedMasterDnsConfig.getOrDefault(DesktopMasterDnsConfig()))
+    }
+    var masterDnsError by remember {
+        mutableStateOf(if (loadedMasterDnsConfig.isFailure) "Не удалось загрузить конфигурацию MasterDNS." else null)
+    }
+
+    val savedWarpProfileId = userPreferences.selectedServerId
+        ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
+        ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+    var selectedWarpProfileId by remember(warpProfileStore, savedWarpProfileId) {
+        val savedProfile = loadedWarpProfiles.getOrNull()?.firstOrNull { it.id == savedWarpProfileId }
+        mutableStateOf(savedProfile?.id ?: loadedWarpProfiles.getOrNull()?.firstOrNull()?.id)
+    }
+    var warpProfileError by remember {
+        mutableStateOf(
+            if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
+        )
+    }
+    val warpAutoConfig = remember { DesktopWarpAutoConfig() }
+    var warpRegistrationInProgress by remember { mutableStateOf(false) }
+    var warpRegistrationProgress by remember { mutableStateOf<String?>(null) }
+    var warpRegistrationCurrent by remember { mutableStateOf(0) }
+    var warpRegistrationTotal by remember { mutableStateOf(0) }
+    var warpCooldownRemainingMs by remember { mutableStateOf(warpAutoConfig.remainingCooldownMs()) }
+    var warpRegistrationJob by remember { mutableStateOf<Job?>(null) }
+    var profileSaveError by remember { mutableStateOf<String?>(null) }
+    var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
+    var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
+    var proxyConnectionSnapshot by remember { mutableStateOf(policyRuntime.snapshot()) }
+    var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
+    var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
+    var byeDpiOperationPending by remember { mutableStateOf(false) }
+    val byeDpiSettingsStore = remember { DesktopByeDpiSettingsStore() }
+    val loadedByeDpiSettings = remember(byeDpiSettingsStore) { runCatching { byeDpiSettingsStore.load() } }
+    var byeDpiSettings by remember(byeDpiSettingsStore) {
+        mutableStateOf(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
+    }
+    var byeDpiSettingsError by remember {
+        mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
+    }
+    var autoConnectPending by remember { mutableStateOf(false) }
+    var fptnSnapshot by remember { mutableStateOf(fptnConnection.snapshot()) }
+    var urNetworkSnapshot by remember { mutableStateOf(urNetworkConnection.snapshot()) }
+    var fptnToken by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token)
+    }
+    var selectedFptnServer by remember(fptnTokenStore) {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
+    }
+    var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
+    var fptnImportError by remember {
+        mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
+    }
+    val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
+    val platformSupportedEngineIds = remember(byeDpiCapabilities) {
+        setOfNotNull(
+            DesktopEngineOption.BYEDPI.name.takeIf { byeDpiCapabilities.availableForFullTunnel },
+            DesktopEngineOption.URNETWORK.name.takeIf { UrnetworkDesktopHostAdapter.isSupportedPlatform() },
+        ).toSet()
+    }
+    LaunchedEffect(warpAutoConfig) {
+        while (isActive) {
+            warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+            delay(WARP_COOLDOWN_POLL_MS)
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (autoConnectAtLaunch) {
+            runCatching {
+                if (!autoStartManager.isEnabled()) autoStartManager.enable()
+            }.onFailure {
+                autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
+            }
+        }
+    }
+    val desktopLogStore = remember { DesktopLogStore() }
+    val coroutineExceptionHandler = remember(desktopLogStore) {
+        DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
+    }
+    val coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    var desktopLogEntries by remember(desktopLogStore) {
+        mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
+    }
+    var desktopLogError by remember { mutableStateOf<String?>(null) }
+    var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
+    val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
+        DesktopTrafficSessionRecorder(desktopTrafficStatsStore)
+    }
+    val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
+    var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
+        mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
+    }
+    var desktopTrafficStatsError by remember {
+        mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
+    }
+    var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
+    var trafficStatsStartAttempted by remember { mutableStateOf(false) }
+    var lastTrafficCheckpointAt by remember { mutableStateOf(0L) }
+    var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
+    var desktopBackupBusy by remember { mutableStateOf(false) }
+    val profileId = remember(profile, subscriptionGroups) {
+        profile?.sourceJson?.let { source ->
+            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .firstOrNull { it.profileJson == source }
+                ?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+        } ?: profile?.desktopSelectionId()
+    }
+    val savedProfileId = userPreferences.selectedServerId?.takeIf {
+        userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+    }
+    val selectedSubscriptionProfileId = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+    val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
+    val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
+        userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
+    }
+    var selectedDesktopServerId by remember(preferencesStore) { mutableStateOf(savedDesktopServerId) }
+    var desktopServerSelectionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
+        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+            val selectedId = selectedSubscriptionProfileId
+            val saved = selectedId?.let { id ->
+                subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
+            }
+            if (saved != null) {
+                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                    .onSuccess { profile = it }
+                    .onFailure { subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop." }
+            }
+        }
+    }
+    val recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                desktopLogStore.append(level, component, message)
+                val entries = desktopLogStore.readRecent()
+                withContext(Dispatchers.Main) {
+                    desktopLogError = null
+                    if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val recordDesktopFailure: (String, String, Throwable) -> Unit = { component, message, failure ->
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
+                val entries = desktopLogStore.readRecent()
+                withContext(Dispatchers.Main) {
+                    desktopLogError = null
+                    if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val refreshDesktopLogs: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val entries = desktopLogStore.readRecent()
+                withContext(Dispatchers.Main) {
+                    desktopLogEntries = entries
+                    desktopLogError = null
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось прочитать журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val clearDesktopLogs: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                desktopLogStore.clear()
+                withContext(Dispatchers.Main) {
+                    desktopLogEntries = emptyList()
+                    desktopLogError = null
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    desktopLogError = "Не удалось очистить журнал на этом устройстве."
+                }
+            }
+        }
+    }
+    val deleteDesktopTrafficSession: (String) -> Unit = { id ->
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                desktopTrafficStatsStore.deleteSession(id)
+                desktopTrafficStatsStore.load()
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось удалить сессию из истории статистики."
+                }
+            }
+        }
+    }
+    val clearDesktopTrafficSessions: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                desktopTrafficStatsStore.clearCompleted()
+                desktopTrafficStatsStore.load()
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось очистить историю статистики."
+                }
+            }
+        }
+    }
+
+    val saveWarpProfiles: (List<DesktopWarpProfileSlot>) -> Unit = { profiles ->
+        warpProfiles = profiles
+        try {
+            warpProfileStore.save(profiles)
+            warpProfileError = null
+        } catch (_: Exception) {
+            warpProfileError = "Профиль доступен в этом сеансе, но не удалось сохранить его на устройстве."
+        }
+    }
+    val saveWarpProfileSelection: (String?) -> Unit = { id ->
+        selectedWarpProfileId = id
+        val updatedPreferences = userPreferences.copy(
+            lastEngineId = WARP_ENGINE_ID,
+            selectedServerId = id?.let { "$WARP_PROFILE_ID_PREFIX$it" },
+        )
+        try {
+            preferencesStore.save(updatedPreferences)
+            userPreferences = updatedPreferences
+            warpProfileError = null
+        } catch (_: Exception) {
+            warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
+        }
+    }
+    val generateWarpProfile: () -> Unit = {
+        if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+            warpRegistrationInProgress = true
+            warpRegistrationProgress = null
+            warpRegistrationCurrent = 0
+            warpRegistrationTotal = 0
+            warpProfileError = null
+            warpRegistrationJob = coroutineScope.launch {
+                try {
+                    val result = warpAutoConfig.register { progress ->
+                        warpRegistrationProgress = progress
+                        val parts = progress.split('/')
+                        warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                        warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    }
+                    result.fold(
+                        onSuccess = { generated ->
+                            val existing = warpProfiles.firstOrNull {
+                                it.profile.runtimeConfig() == generated.profile.runtimeConfig()
+                            }
+                            if (existing != null) {
+                                saveWarpProfileSelection(existing.id)
+                                warpProfileError = null
+                            } else if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                                warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+                            } else {
+                                val slot = DesktopWarpProfileSlot(
+                                    name = nextDesktopWarpProfileSlotName(warpProfiles),
+                                    profile = generated.profile,
+                                )
+                                val nextProfiles = warpProfiles + slot
+                                try {
+                                    withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
+                                    warpProfiles = nextProfiles
+                                    saveWarpProfileSelection(slot.id)
+                                    warpProfileError = null
+                                } catch (_: Exception) {
+                                    warpProfileError = "Не удалось безопасно сохранить WARP-профиль на устройстве."
+                                }
+                            }
+                        },
+                        onFailure = {
+                            warpProfileError =
+                                "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
+                        },
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    warpProfileError = "Не удалось получить WARP-конфигурацию."
+                } finally {
+                    warpRegistrationInProgress = false
+                    warpRegistrationProgress = null
+                    warpRegistrationJob = null
+                    warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+                }
+            }
+        }
+    }
+    val cancelWarpProfileGeneration: () -> Unit = {
+        warpRegistrationJob?.cancel()
+    }
+
+    val importSingboxProfile = {
+        val selectedFile = chooseSingboxProfileFile()
+        if (selectedFile != null) {
+            profile = null
+            profileError = null
+            profileSaveError = null
+            try {
+                profile = SingboxDesktopProfile.read(selectedFile.toPath())
+            } catch (failure: IllegalArgumentException) {
+                profileError = failure.message ?: "Профиль sing-box не поддерживается."
+            } catch (_: Exception) {
+                profileError = "Не удалось прочитать JSON-файл профиля."
+            }
+        }
+    }
+    val saveSingboxProfileSelection = {
+        val selectedProfileId = profileId
+        if (selectedProfileId != null) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = SINGBOX_ENGINE_ID,
+                selectedServerId = selectedProfileId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            } catch (_: Exception) {
+                profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
+            }
+        }
+    }
+    val setSubscriptionProfileSortByName: (Boolean) -> Unit = { enabled ->
+        val updatedPreferences = userPreferences.copy(singboxSortByName = enabled)
+        runCatching { preferencesStore.save(updatedPreferences) }
+            .onSuccess {
+                userPreferences = updatedPreferences
+                profileSaveError = null
+            }
+            .onFailure { profileSaveError = "Не удалось сохранить порядок серверов sing-box." }
+    }
+    val refreshSubscription: (String, Boolean?) -> Unit = refresh@{ id, allowInsecureTls ->
+        if (refreshingSubscriptionId != null) return@refresh
+        val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+        val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
+        refreshingSubscriptionId = id
+        subscriptionError = null
+        coroutineScope.launch {
+            try {
+                val attemptedAt = System.currentTimeMillis()
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        Result.success(subscriptionClient.refresh(group, attemptedAt))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Result.failure(failure)
+                    }
+                }
+                val updatedGroup = result.getOrElse { failure ->
+                    val errorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown"
+                    subscriptionError = failure.message ?: "Не удалось обновить подписку."
+                    group.copy(lastAttemptAt = attemptedAt, lastRefreshErrorCode = errorCode)
+                }
+                val updatedGroups = subscriptionGroups.map { current ->
+                    if (current.id ==
+                        id
+                    ) {
+                        updatedGroup
+                    } else {
+                        current
+                    }
+                }
+                val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+                if (persisted.isSuccess) {
+                    subscriptionGroups = updatedGroups
+                    val selectedId = selectedSubscriptionProfileId
+                    if (selectedId != null &&
+                        group.profiles.any { it.id == selectedId } &&
+                        updatedGroup.profiles.none { it.id == selectedId }
+                    ) {
+                        profile = null
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences }
+                            .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                    }
+                } else {
+                    subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
+                }
+            } finally {
+                if (refreshingSubscriptionId == id) refreshingSubscriptionId = null
+            }
+        }
+    }
+    val refreshSubscriptionBatch: (List<DesktopSubscriptionGroup>, String) -> Unit = refreshBatch@{ requested, busyId ->
+        if (refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
+        val groupsToRefresh = requested
+        refreshingSubscriptionId = busyId
+        subscriptionError = null
+        coroutineScope.launch {
+            try {
+                val attemptedAt = System.currentTimeMillis()
+                val refreshedGroups = withContext(Dispatchers.IO) {
+                    refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
+                        subscriptionClient.refresh(group, timestamp)
+                    }
+                }
+                val refreshedById = refreshedGroups.associateBy(DesktopSubscriptionGroup::id)
+                val updatedGroups = subscriptionGroups.map { refreshedById[it.id] ?: it }
+                val failedCount = refreshedGroups.count {
+                    it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null
+                }
+                val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+                if (persisted.isSuccess) {
+                    subscriptionGroups = updatedGroups
+                    if (failedCount > 0) {
+                        subscriptionError = if (busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID) {
+                            "Не удалось автоматически обновить подписок: $failedCount из ${groupsToRefresh.size}."
+                        } else {
+                            "Не удалось обновить подписок: $failedCount из ${groupsToRefresh.size}."
+                        }
+                    }
+                    val selectedId = selectedSubscriptionProfileId
+                    val selectedWasRefreshed = selectedId != null &&
+                        groupsToRefresh.any { old ->
+                            old.profiles.any { it.id == selectedId }
+                        }
+                    val selectedStillExists = selectedId != null &&
+                        updatedGroups.any { current ->
+                            current.profiles.any { it.id == selectedId }
+                        }
+                    if (selectedWasRefreshed && !selectedStillExists) {
+                        profile = null
+                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences }
+                            .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                    }
+                } else {
+                    subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
+                }
+            } finally {
+                if (refreshingSubscriptionId == busyId) refreshingSubscriptionId = null
+            }
+        }
+    }
+    val refreshAllSubscriptions: () -> Unit = {
+        refreshSubscriptionBatch(subscriptionGroups, ALL_SUBSCRIPTIONS_REFRESH_ID)
+    }
+    val refreshDueSubscriptions: () -> Unit = {
+        refreshSubscriptionBatch(
+            dueDesktopSubscriptions(subscriptionGroups, System.currentTimeMillis()),
+            AUTO_SUBSCRIPTIONS_REFRESH_ID,
+        )
+    }
+    val addSubscription: (String, String) -> Unit = add@{ name, url ->
+        if (refreshingSubscriptionId != null) return@add
+        val group = DesktopSubscriptionGroup(
+            id = DesktopSubscriptionStore.newGroupId(),
+            name = name.trim(),
+            url = url.trim(),
+            userOrder = subscriptionGroups.size,
+        )
+        val updatedGroups = subscriptionGroups + group
+        val saved = runCatching { subscriptionStore.save(updatedGroups) }
+        if (saved.isFailure) {
+            subscriptionError = saved.exceptionOrNull()?.message ?: "Не удалось сохранить подписку."
+        } else {
+            subscriptionGroups = updatedGroups
+            subscriptionError = null
+            refreshSubscription(group.id, null)
+        }
+    }
+    val editSubscription: (String, String, String) -> Unit = { id, name, url ->
+        if (refreshingSubscriptionId == null) {
+            val group = subscriptionGroups.firstOrNull { it.id == id }
+            val updated = updateDesktopSubscriptionSource(subscriptionGroups, id, name, url)
+            if (group != null && updated != null) {
+                val sourceChanged = group.url != updated.url
+                val updatedGroups = subscriptionGroups.map { if (it.id == id) updated else it }
+                runCatching { subscriptionStore.save(updatedGroups) }
+                    .onSuccess {
+                        subscriptionGroups = updatedGroups
+                        subscriptionError = null
+                        if (sourceChanged &&
+                            selectedSubscriptionProfileId != null &&
+                            group.profiles.any { it.id == selectedSubscriptionProfileId }
+                        ) {
+                            profile = null
+                            val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                            runCatching { preferencesStore.save(updatedPreferences) }
+                                .onSuccess { userPreferences = updatedPreferences }
+                                .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
+                        }
+                        if (sourceChanged) refreshSubscription(id, null)
+                    }
+                    .onFailure { subscriptionError = "Не удалось сохранить подписку. Проверьте название и URL." }
+            }
+        }
+    }
+    val removeSubscription: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null && refreshingSubscriptionId == null) {
+            val updatedGroups = removeDesktopSubscriptionGroup(subscriptionGroups, id)
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    val removedProfileIds = group.profiles.map(DesktopSubscriptionProfile::id).toSet()
+                    val selectedProfileRemoved = selectedSubscriptionProfileId != null &&
+                        selectedSubscriptionProfileId in removedProfileIds
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = if (selectedProfileRemoved) null else userPreferences.lastEngineId,
+                        selectedServerId = if (selectedProfileRemoved) null else userPreferences.selectedServerId,
+                        singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot {
+                            it in
+                                removedProfileIds
+                        },
+                    )
+                    if (updatedPreferences != userPreferences) {
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess {
+                                userPreferences = updatedPreferences
+                                if (selectedProfileRemoved) profile = null
+                            }
+                            .onFailure {
+                                profileSaveError = "Не удалось очистить удалённые профили из цепочки sing-box."
+                            }
+                    }
+                    subscriptionError = null
+                }
+                .onFailure { subscriptionError = "Не удалось удалить подписку." }
+        }
+    }
+    val moveSubscription: (String, Int) -> Unit = { id, offset ->
+        val ordered = subscriptionGroups.sortedBy(DesktopSubscriptionGroup::userOrder).toMutableList()
+        val from = ordered.indexOfFirst { it.id == id }
+        val to = from + offset
+        if (from >= 0 && to in ordered.indices) {
+            val moved = ordered.removeAt(from)
+            ordered.add(to, moved)
+            val updatedGroups = ordered.mapIndexed { index, group -> group.copy(userOrder = index) }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess { subscriptionGroups = updatedGroups }
+                .onFailure { subscriptionError = "Не удалось изменить порядок подписок." }
+        }
+    }
+    val allowInsecureTlsRetry: (String) -> Unit = { id ->
+        val group = subscriptionGroups.firstOrNull { it.id == id }
+        if (group != null) {
+            val updatedGroups = subscriptionGroups.map {
+                if (it.id == id) it.copy(allowInsecureTls = true) else it
+            }
+            runCatching { subscriptionStore.save(updatedGroups) }
+                .onSuccess {
+                    subscriptionGroups = updatedGroups
+                    refreshSubscription(id, true)
+                }
+                .onFailure { subscriptionError = "Не удалось сохранить настройку TLS." }
+        }
+    }
+    val disableInsecureTls: (String) -> Unit = { id ->
+        val updatedGroups = subscriptionGroups.map {
+            if (it.id == id) it.copy(allowInsecureTls = false) else it
+        }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось включить проверку TLS." }
+    }
+    val toggleSubscriptionAutoUpdate: (String, Boolean) -> Unit = { id, enabled ->
+        val updatedGroups = subscriptionGroups.map { if (it.id == id) it.copy(autoUpdate = enabled) else it }
+        runCatching { subscriptionStore.save(updatedGroups) }
+            .onSuccess { subscriptionGroups = updatedGroups }
+            .onFailure { subscriptionError = "Не удалось сохранить Auto-обновление подписки." }
+    }
+    val selectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = { selected ->
+        if (connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending &&
+            !connectionSnapshot.disconnecting
+        ) {
+            runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
+                .onSuccess { selectedProfile ->
+                    val updatedPreferences = userPreferences.copy(
+                        lastEngineId = SINGBOX_ENGINE_ID,
+                        selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
+                        singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot { it == selected.id },
+                    )
+                    runCatching { preferencesStore.save(updatedPreferences) }
+                        .onSuccess {
+                            profile = selectedProfile
+                            userPreferences = updatedPreferences
+                            profileSaveError = null
+                        }
+                        .onFailure { profileSaveError = "Не удалось сохранить выбор сервера подписки." }
+                }
+                .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }
+        } else {
+            subscriptionError = "Отключите sing-box перед сменой сервера подписки."
+        }
+    }
+    val currentRefreshDueSubscriptions = rememberUpdatedState(refreshDueSubscriptions)
+    LaunchedEffect(subscriptionStore) {
+        while (isActive) {
+            currentRefreshDueSubscriptions.value()
+            delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
+        }
+    }
+    val saveDesktopServerSelection = {
+        val selectedId = selectedDesktopServerId
+        if (selectedId != null && desktopGfVpnServers.any { it.id == selectedId }) {
+            val updatedPreferences = userPreferences.copy(
+                lastEngineId = GFVPN_ENGINE_ID,
+                selectedServerId = selectedId,
+            )
+            try {
+                preferencesStore.save(updatedPreferences)
+                userPreferences = updatedPreferences
+                desktopServerSelectionError = null
+            } catch (_: Exception) {
+                desktopServerSelectionError = "Не удалось сохранить выбор сервера в настройках ПК."
+            }
+        }
+    }
+    val clearDesktopServerSelection = {
+        val updatedPreferences = userPreferences.copy(
+            lastEngineId = GFVPN_ENGINE_ID,
+            selectedServerId = null,
+        )
+        try {
+            preferencesStore.save(updatedPreferences)
+            userPreferences = updatedPreferences
+            selectedDesktopServerId = null
+            desktopServerSelectionError = null
+        } catch (_: Exception) {
+            desktopServerSelectionError = "Не удалось очистить выбор сервера в настройках ПК."
+        }
+    }
+    val importWarpProfile = {
+        val selectedFile = chooseWarpProfileFile()
+        if (selectedFile != null) {
+            warpProfileError = null
+            if (!selectedFile.name.endsWith(".conf", ignoreCase = true)) {
+                warpProfileError = "Выберите файл WARP с расширением .conf."
+            } else {
+                try {
+                    val bytes = selectedFile.inputStream().use { it.readNBytes(MAX_WARP_PROFILE_BYTES + 1) }
+                    if (bytes.size > MAX_WARP_PROFILE_BYTES) {
+                        warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                    } else {
+                        val source = Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes))
+                            .toString()
+                        when (val result = DesktopWarpProfile.parse(source)) {
+                            is DesktopWarpProfileResult.Parsed -> {
+                                if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                                    warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+                                } else {
+                                    val fileLabel = selectedFile.name
+                                        .substringBeforeLast('.', selectedFile.name)
+                                        .filterNot { Character.isISOControl(it) }
+                                        .trim()
+                                        .take(64)
+                                    val slot = DesktopWarpProfileSlot(
+                                        name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
+                                        profile = result.profile,
+                                    )
+                                    saveWarpProfiles(warpProfiles + slot)
+                                    saveWarpProfileSelection(slot.id)
+                                }
+                            }
+                            DesktopWarpProfileResult.InvalidProfile -> {
+                                warpProfileError = "Не удалось разобрать WARP .conf. Проверьте файл и попробуйте снова."
+                            }
+                            DesktopWarpProfileResult.TooLarge -> {
+                                warpProfileError = "Файл WARP .conf превышает допустимый размер."
+                            }
+                        }
+                    }
+                } catch (_: CharacterCodingException) {
+                    warpProfileError = "WARP .conf должен быть в кодировке UTF-8."
+                } catch (_: Exception) {
+                    warpProfileError = "Не удалось прочитать WARP .conf."
+                }
+            }
+        }
+    }
+    val createWarpProfileCopy = {
+        val selectedSlot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
+        if (selectedSlot != null) {
+            if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
+            } else {
+                val slot = DesktopWarpProfileSlot(
+                    name = nextDesktopWarpProfileSlotName(warpProfiles),
+                    profile = selectedSlot.profile,
+                )
+                saveWarpProfiles(warpProfiles + slot)
+                saveWarpProfileSelection(slot.id)
+            }
+        }
+    }
+    val renameWarpProfile: (String, String) -> Unit = { id, name ->
+        val safeName = name.trim().filterNot { Character.isISOControl(it) }.take(64)
+        if (safeName.isNotBlank()) {
+            saveWarpProfiles(
+                warpProfiles.map { slot ->
+                    if (slot.id == id) slot.copy(name = safeName) else slot
+                }
+            )
+        }
+    }
+    val editWarpProfile: (WarpEditDraft) -> Boolean = { draft ->
+        if (warpRegistrationInProgress ||
+            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            warpConnectionSnapshot.operationPending
+        ) {
+            warpProfileError = "Отключите WARP перед изменением профиля."
+            false
+        } else {
+            val existing = warpProfiles.firstOrNull { it.id == draft.slotId }
+            val edited = existing?.let { editDesktopWarpProfile(it, draft) }
+            if (edited == null) {
+                warpProfileError = "Проверьте поля профиля WARP и повторите сохранение."
+                false
+            } else {
+                val updatedProfiles = warpProfiles.map { if (it.id == edited.id) edited else it }
+                runCatching { warpProfileStore.save(updatedProfiles) }
+                    .onSuccess {
+                        warpProfiles = updatedProfiles
+                        warpProfileError = null
+                    }
+                    .onFailure { warpProfileError = "Не удалось безопасно сохранить профиль WARP." }
+                    .isSuccess
+            }
+        }
+    }
+    val deleteWarpProfile: (String) -> Unit = { id ->
+        val remaining = warpProfiles.filterNot { it.id == id }
+        saveWarpProfiles(remaining)
+        if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
+    }
+    val exportDesktopBackup = {
+        if (loadedSubscriptionGroups.isFailure) {
+            desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
+        } else {
+            val target = chooseDesktopBackupFile(save = true)
+            if (target != null) {
+                val password = requestDesktopBackupPassword(confirm = true)
+                if (password != null) {
+                    val backup = DesktopBackupData(
+                        preferences = userPreferences,
+                        warpProfiles = warpProfiles,
+                        appMode = appMode.name,
+                        singboxProfileJson = profile?.sourceJson,
+                        masqueProfileJson = masqueSettings.profile?.exportJson(),
+                        masqueTransport = masqueSettings.transport.name,
+                        fptnToken = fptnRawToken,
+                        masterDnsConfigToml = masterDnsConfig.configToml,
+                        masterDnsResolvers = masterDnsConfig.resolvers,
+                        subscriptionGroups = subscriptionGroups,
+                        byeDpiSettings = byeDpiSettings,
+                    )
+                    desktopBackupBusy = true
+                    desktopBackupMessage = null
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val saved = runCatching {
+                            DesktopBackupArchive.write(target.toPath(), backup, password)
+                        }.isSuccess
+                        Arrays.fill(password, '\u0000')
+                        withContext(Dispatchers.Main) {
+                            desktopBackupMessage = if (saved) {
+                                "Зашифрованная резервная копия сохранена."
+                            } else {
+                                "Не удалось создать резервную копию. Проверьте пароль и место сохранения."
+                            }
+                            desktopBackupBusy = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val importDesktopBackup = {
+        val vpnIsActive = connectionSnapshot.operationPending ||
+            connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+            warpConnectionSnapshot.operationPending ||
+            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            proxyConnectionSnapshot.operationPending ||
+            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+            byeDpiOperationPending ||
+            byeDpiState != DesktopVpnController.State.STOPPED ||
+            fptnSnapshot.operationPending ||
+            fptnSnapshot.state != DesktopVpnController.State.STOPPED
+        if (vpnIsActive) {
+            desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
+        } else {
+            val source = chooseDesktopBackupFile(save = false)
+            if (source != null) {
+                val password = requestDesktopBackupPassword(confirm = false)
+                if (password != null) {
+                    val originalProfiles = warpProfiles
+                    val originalMasqueSettings = masqueSettings
+                    val originalFptnToken = fptnRawToken
+                    val originalMasterDnsConfig = masterDnsConfig
+                    val originalSubscriptionGroups = subscriptionGroups
+                    val originalUserPreferences = userPreferences
+                    val originalByeDpiSettings = byeDpiSettings
+                    desktopBackupBusy = true
+                    desktopBackupMessage = null
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val restored = runCatching {
+                            val backup = DesktopBackupArchive.read(source.toPath(), password)
+                            val restoredSingboxProfile = backup.singboxProfileJson
+                                ?.let { SingboxDesktopProfile.parse(it) }
+                            val restoredMasqueSettings = DesktopMasqueSettings(
+                                profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
+                                transport = MasqueTransport.valueOf(backup.masqueTransport),
+                            )
+                            val restoredFptnToken = backup.fptnToken?.let { rawToken ->
+                                when (val parsed = FptnDesktopTokenParser.parse(rawToken)) {
+                                    is FptnTokenParseResult.Parsed -> parsed.token
+                                    FptnTokenParseResult.InvalidToken,
+                                    FptnTokenParseResult.UnsupportedScheme ->
+                                        throw IllegalArgumentException("Backup FPTN token is invalid")
+                                }
+                            }
+                            val restoredMasterDnsConfig = DesktopMasterDnsConfig(
+                                backup.masterDnsConfigToml,
+                                backup.masterDnsResolvers,
+                            )
+                            val selectedId = backup.preferences.selectedServerId
+                                ?.takeIf {
+                                    backup.preferences.lastEngineId == WARP_ENGINE_ID &&
+                                        it.startsWith(WARP_PROFILE_ID_PREFIX)
+                                }
+                                ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+                            var preferences = backup.preferences
+                            if (preferences.lastEngineId == WARP_ENGINE_ID &&
+                                backup.warpProfiles.none { it.id == selectedId }
+                            ) {
+                                preferences = preferences.copy(selectedServerId = null)
+                            } else if (preferences.lastEngineId == GFVPN_ENGINE_ID &&
+                                desktopGfVpnServers.none { it.id == preferences.selectedServerId }
+                            ) {
+                                preferences = preferences.copy(selectedServerId = null)
+                            } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                                restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId &&
+                                backup.subscriptionGroups.none { group ->
+                                    group.profiles.any { profile ->
+                                        preferences.selectedServerId == SINGBOX_PROFILE_ID_PREFIX + profile.id
+                                    }
+                                }
+                            ) {
+                                preferences = preferences.copy(selectedServerId = null)
+                            }
+                            try {
+                                warpProfileStore.save(backup.warpProfiles)
+                                subscriptionStore.save(backup.subscriptionGroups)
+                                masqueProfileStore.save(restoredMasqueSettings)
+                                if (backup.fptnToken == null) {
+                                    fptnTokenStore.clear()
+                                } else {
+                                    fptnTokenStore.save(backup.fptnToken)
+                                }
+                                masterDnsConfigStore.save(restoredMasterDnsConfig)
+                                preferencesStore.save(preferences)
+                                byeDpiSettingsStore.save(backup.byeDpiSettings)
+                            } catch (failure: Exception) {
+                                val rollbackFailures = mutableListOf<Throwable>()
+                                fun rollback(action: () -> Unit) {
+                                    runCatching(action).onFailure(rollbackFailures::add)
+                                }
+                                rollback { warpProfileStore.save(originalProfiles) }
+                                rollback { subscriptionStore.save(originalSubscriptionGroups) }
+                                rollback { masqueProfileStore.save(originalMasqueSettings) }
+                                rollback {
+                                    if (originalFptnToken == null) {
+                                        fptnTokenStore.clear()
+                                    } else {
+                                        fptnTokenStore.save(originalFptnToken)
+                                    }
+                                }
+                                rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
+                                rollback { preferencesStore.save(originalUserPreferences) }
+                                rollback { byeDpiSettingsStore.save(originalByeDpiSettings) }
+                                if (rollbackFailures.isNotEmpty()) {
+                                    rollbackFailures.forEach(failure::addSuppressed)
+                                    throw DesktopBackupRollbackException(failure, rollbackFailures.size)
+                                }
+                                throw failure
+                            }
+                            Triple(
+                                backup,
+                                preferences,
+                                Triple(
+                                    restoredSingboxProfile,
+                                    restoredMasqueSettings,
+                                    restoredFptnToken to restoredMasterDnsConfig,
+                                ),
+                            )
+                        }
+                        Arrays.fill(password, '\u0000')
+                        withContext(Dispatchers.Main) {
+                            restored.onSuccess { (backup, preferences, restoredProfiles) ->
+                                val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) =
+                                    restoredProfiles
+                                val (restoredFptnToken, restoredMasterDnsConfig) = restoredTokenAndDns
+                                warpProfiles = backup.warpProfiles
+                                subscriptionGroups = backup.subscriptionGroups
+                                subscriptionError = null
+                                masqueSettings = restoredMasqueSettings
+                                masqueError = null
+                                fptnRawToken = backup.fptnToken
+                                fptnToken = restoredFptnToken
+                                selectedFptnServer = restoredFptnToken?.servers?.firstOrNull()
+                                fptnImportError = null
+                                masterDnsConfig = restoredMasterDnsConfig
+                                masterDnsError = null
+                                byeDpiSettings = backup.byeDpiSettings
+                                byeDpiSettingsError = null
+                                userPreferences = preferences
+                                appMode = DesktopAppMode.valueOf(backup.appMode)
+                                saveDesktopAppMode(appMode)
+                                profile = restoredSingboxProfile
+                                profileError = null
+                                profileSaveError = null
+                                selectedDesktopServerId = preferences.selectedServerId
+                                    ?.takeIf {
+                                        preferences.lastEngineId == GFVPN_ENGINE_ID &&
+                                            desktopGfVpnServers.any { server -> server.id == it }
+                                    }
+                                val selectedId = preferences.selectedServerId
+                                    ?.takeIf {
+                                        preferences.lastEngineId == WARP_ENGINE_ID &&
+                                            it.startsWith(WARP_PROFILE_ID_PREFIX)
+                                    }
+                                    ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+                                selectedWarpProfileId = selectedId
+                                    ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
+                                    ?: backup.warpProfiles.firstOrNull()?.id
+                                desktopBackupMessage = "Резервная копия восстановлена."
+                            }.onFailure { failure ->
+                                desktopBackupMessage = if (failure is DesktopBackupRollbackException) {
+                                    "Импорт прерван, и откат настроек тоже не завершён. Перезапустите приложение и проверьте сохранённые настройки."
+                                } else {
+                                    "Не удалось восстановить копию. Проверьте файл и пароль."
+                                }
+                            }
+                            desktopBackupBusy = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(connection) {
+        while (isActive) {
+            val nextConnectionSnapshot = connection.snapshot()
+            val nextWarpConnectionSnapshot = warpConnection.snapshot()
+            val nextProxyConnectionSnapshot = policyRuntime.snapshot()
+            val policyByeDpiActive = nextProxyConnectionSnapshot.engineId == "byedpi-singbox"
+            val nextByeDpiState = if (policyByeDpiActive) nextProxyConnectionSnapshot.state else byeDpiRuntime.state
+            val nextByeDpiFailure =
+                if (policyByeDpiActive) nextProxyConnectionSnapshot.errorMessage else byeDpiRuntime.failure?.message
+            val nextByeDpiDiagnosticFailure =
+                if (policyByeDpiActive) nextProxyConnectionSnapshot.diagnosticFailure else byeDpiRuntime.failure
+            val nextFptnSnapshot = fptnConnection.snapshot()
+            val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
+            if (nextConnectionSnapshot.state != connectionSnapshot.state ||
+                nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage ||
+                nextConnectionSnapshot.diagnosticFailure !== connectionSnapshot.diagnosticFailure
+            ) {
+                val level = if (nextConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val failure = nextConnectionSnapshot.diagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure(
+                        "sing-box",
+                        nextConnectionSnapshot.errorMessage ?: "sing-box connection failed",
+                        failure,
+                    )
+                    profileError = nextConnectionSnapshot.errorMessage
+                        ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
+                } else {
+                    recordDesktopEvent(
+                        level,
+                        "sing-box",
+                        nextConnectionSnapshot.errorMessage ?: nextConnectionSnapshot.state.name,
+                    )
+                }
+            }
+            if (nextWarpConnectionSnapshot.state != warpConnectionSnapshot.state ||
+                nextWarpConnectionSnapshot.errorMessage != warpConnectionSnapshot.errorMessage ||
+                nextWarpConnectionSnapshot.diagnosticFailure !== warpConnectionSnapshot.diagnosticFailure
+            ) {
+                val level = if (nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED ||
+                    nextWarpConnectionSnapshot.diagnosticFailure != null
+                ) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val failure = nextWarpConnectionSnapshot.diagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure(
+                        "WARP",
+                        nextWarpConnectionSnapshot.errorMessage ?: "WARP connection failed",
+                        failure,
+                    )
+                } else {
+                    recordDesktopEvent(
+                        level,
+                        "WARP",
+                        nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
+                    )
+                }
+            }
+            if (nextFptnSnapshot.state != fptnSnapshot.state ||
+                nextFptnSnapshot.operationPending != fptnSnapshot.operationPending ||
+                nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage ||
+                nextFptnSnapshot.diagnosticFailure !== fptnSnapshot.diagnosticFailure
+            ) {
+                val level = if (nextFptnSnapshot.state == DesktopVpnController.State.FAILED ||
+                    nextFptnSnapshot.diagnosticFailure != null
+                ) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val transition = "${fptnSnapshot.state} -> ${nextFptnSnapshot.state}"
+                val cleanup = if (nextFptnSnapshot.operationPending) "; operation pending" else ""
+                val error = nextFptnSnapshot.errorMessage?.let { "; $it" }.orEmpty()
+                val failure = nextFptnSnapshot.diagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure("FPTN", nextFptnSnapshot.errorMessage ?: "FPTN connection failed", failure)
+                } else {
+                    recordDesktopEvent(level, "FPTN", "$transition$cleanup$error")
+                }
+            }
+            if (nextUrNetworkSnapshot.state != urNetworkSnapshot.state ||
+                nextUrNetworkSnapshot.failure != urNetworkSnapshot.failure ||
+                nextUrNetworkSnapshot.diagnosticFailure !== urNetworkSnapshot.diagnosticFailure
+            ) {
+                val level = if (nextUrNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED ||
+                    nextUrNetworkSnapshot.diagnosticFailure != null
+                ) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val transition = "${urNetworkSnapshot.state} -> ${nextUrNetworkSnapshot.state}"
+                val error = nextUrNetworkSnapshot.failure?.let { "; $it" }.orEmpty()
+                val failure = nextUrNetworkSnapshot.diagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure(
+                        "URnetwork",
+                        nextUrNetworkSnapshot.failure ?: "URnetwork connection failed",
+                        failure,
+                    )
+                } else {
+                    recordDesktopEvent(level, "URnetwork", "$transition$error")
+                }
+            }
+            val nowMs = System.currentTimeMillis()
+            val warpActive = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+            val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
+            if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
+                trafficStatsStartAttempted = true
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        desktopTrafficStatsStore.startSession("WARP", nowMs)
+                    }
+                }.onSuccess {
+                    activeTrafficSessionId = it
+                    lastTrafficCheckpointAt = nowMs
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
+                }
+            }
+            val currentTrafficSessionId = activeTrafficSessionId
+            if (currentTrafficSessionId != null && warpSessionOpen) {
+                val received = nextWarpConnectionSnapshot.receivedBytes
+                val sent = nextWarpConnectionSnapshot.sentBytes
+                if (received != null && sent != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            desktopTrafficStatsStore.updateTraffic(currentTrafficSessionId, received, sent)
+                            if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
+                                desktopTrafficStatsStore.checkpoint()
+                            }
+                        }
+                    }.onSuccess {
+                        if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
+                            lastTrafficCheckpointAt = nowMs
+                        }
+                    }.onFailure {
+                        desktopTrafficStatsError = "Не удалось сохранить счётчики WARP в истории статистики."
+                    }
+                }
+            } else if (currentTrafficSessionId != null &&
+                nextWarpConnectionSnapshot.state in
+                setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
+            ) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        desktopTrafficStatsStore.finishSession(
+                            id = currentTrafficSessionId,
+                            endedAt = nowMs,
+                            failed = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED,
+                        )
+                        desktopTrafficStatsStore.load()
+                    }
+                }.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                    activeTrafficSessionId = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось завершить WARP-сессию в истории статистики."
+                }
+            }
+            if (!warpActive &&
+                activeTrafficSessionId == null &&
+                nextWarpConnectionSnapshot.state in
+                setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
+            ) {
+                trafficStatsStartAttempted = false
+            }
+            val otherTrafficSessionFinished = runCatching {
+                withContext(Dispatchers.IO) {
+                    desktopTrafficSessionRecorder.observe(
+                        observations = listOf(
+                            DesktopTrafficSessionObservation(
+                                sourceId = "singbox",
+                                engineId = "SINGBOX",
+                                phase = nextConnectionSnapshot.state.trafficSessionPhase(),
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "proxy",
+                                engineId = nextProxyConnectionSnapshot.engineId ?: "PROXY",
+                                phase = if (nextProxyConnectionSnapshot.disconnecting) {
+                                    DesktopTrafficSessionPhase.STOPPING
+                                } else {
+                                    nextProxyConnectionSnapshot.state.trafficSessionPhase()
+                                },
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "byedpi",
+                                engineId = "BYEDPI",
+                                phase = nextByeDpiState.trafficSessionPhase(),
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "fptn",
+                                engineId = "FPTN",
+                                phase = nextFptnSnapshot.state.trafficSessionPhase(),
+                            ),
+                            DesktopTrafficSessionObservation(
+                                sourceId = "urnetwork",
+                                engineId = "URNETWORK",
+                                phase = when (urNetworkSnapshot.state) {
+                                    UrnetworkDesktopConnection.State.STARTING -> DesktopTrafficSessionPhase.STARTING
+                                    UrnetworkDesktopConnection.State.CONNECTED -> DesktopTrafficSessionPhase.ACTIVE
+                                    UrnetworkDesktopConnection.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
+                                    UrnetworkDesktopConnection.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
+                                    UrnetworkDesktopConnection.State.FAILED -> DesktopTrafficSessionPhase.FAILED
+                                },
+                            ),
+                        ),
+                        now = nowMs,
+                    )
+                }
+            }.onFailure {
+                desktopTrafficStatsError = "Не удалось сохранить историю desktop-сессий."
+            }.getOrDefault(false)
+            if (otherTrafficSessionFinished) {
+                runCatching {
+                    withContext(Dispatchers.IO) { desktopTrafficStatsStore.load() }
+                }.onSuccess {
+                    desktopTrafficSessions = it
+                    desktopTrafficStatsError = null
+                }.onFailure {
+                    desktopTrafficStatsError = "Не удалось обновить историю desktop-сессий."
+                }
+            }
+            if (nextProxyConnectionSnapshot.state != proxyConnectionSnapshot.state ||
+                nextProxyConnectionSnapshot.errorMessage != proxyConnectionSnapshot.errorMessage ||
+                nextProxyConnectionSnapshot.diagnosticFailure !== proxyConnectionSnapshot.diagnosticFailure
+            ) {
+                val level = if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
+                    nextProxyConnectionSnapshot.diagnosticFailure != null
+                ) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val failure = nextProxyConnectionSnapshot.diagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure(
+                        nextProxyConnectionSnapshot.engineId ?: "Proxy engine",
+                        nextProxyConnectionSnapshot.errorMessage ?: "Engine startup failed",
+                        failure,
+                    )
+                } else {
+                    recordDesktopEvent(
+                        level,
+                        nextProxyConnectionSnapshot.engineId ?: "Proxy engine",
+                        nextProxyConnectionSnapshot.errorMessage ?: nextProxyConnectionSnapshot.state.name,
+                    )
+                }
+                if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
+                    nextProxyConnectionSnapshot.diagnosticFailure != null
+                ) {
+                    profileError = nextProxyConnectionSnapshot.errorMessage
+                        ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
+                }
+            }
+            if (proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID &&
+                nextProxyConnectionSnapshot.errorMessage != null
+            ) {
+                masterDnsError = nextProxyConnectionSnapshot.errorMessage
+            }
+            if (nextByeDpiState != byeDpiState ||
+                nextByeDpiFailure != byeDpiFailure ||
+                nextByeDpiDiagnosticFailure !== if (policyByeDpiActive) {
+                    proxyConnectionSnapshot.diagnosticFailure
+                } else {
+                    byeDpiRuntime.failure
+                }
+            ) {
+                val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
+                    DesktopLogStore.Level.ERROR
+                } else {
+                    DesktopLogStore.Level.INFO
+                }
+                val failure = nextByeDpiDiagnosticFailure
+                if (failure != null) {
+                    recordDesktopFailure("ByeDPI", nextByeDpiFailure ?: "Startup failed", failure)
+                } else {
+                    recordDesktopEvent(level, "ByeDPI", nextByeDpiFailure ?: nextByeDpiState.name)
+                }
+            }
+            connectionSnapshot = nextConnectionSnapshot
+            warpConnectionSnapshot = nextWarpConnectionSnapshot
+            proxyConnectionSnapshot = nextProxyConnectionSnapshot
+            byeDpiState = nextByeDpiState
+            byeDpiFailure = nextByeDpiFailure
+            fptnSnapshot = nextFptnSnapshot
+            urNetworkSnapshot = nextUrNetworkSnapshot
+            delay(CONNECTION_STATE_POLL_MS)
+        }
+    }
+
+    val importFptnToken: () -> Unit = {
+        val file = chooseFptnTokenFile()
+        if (file != null) {
+            try {
+                require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+                val raw = file.inputStream().use { input ->
+                    val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
+                    require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+                    String(bytes, Charsets.UTF_8)
+                }
+                when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
+                    is FptnTokenParseResult.Parsed -> {
+                        val storedToken = fptnTokenStore.save(raw.trim())
+                        fptnRawToken = storedToken.rawToken
+                        fptnToken = storedToken.token
+                        selectedFptnServer = storedToken.token.servers.firstOrNull()
+                        fptnImportError = null
+                    }
+                    FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
+                    FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
+                }
+            } catch (failure: Exception) {
+                fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
+            }
+        }
+    }
+    val disconnectFptn: () -> Unit = {
+        if (proxyConnectionSnapshot.engineId == "fptn") {
+            policyRuntime.disconnect().whenComplete { _, _ ->
+                SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
+            }
+        } else {
+            fptnConnection.disconnect()
+            fptnSnapshot = fptnConnection.snapshot()
+        }
+    }
+
+    val disconnectByeDpi: () -> Unit = {
+        if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+            policyRuntime.disconnect().whenComplete { _, _ ->
+                SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
+            }
+        } else if (!byeDpiOperationPending) {
+            byeDpiOperationPending = true
+            coroutineScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { byeDpiRuntime.stop() }
+                } catch (failure: Exception) {
+                    byeDpiFailure = failure.message ?: "Не удалось остановить ByeDPI."
+                } finally {
+                    byeDpiState = byeDpiRuntime.state
+                    byeDpiFailure = byeDpiRuntime.failure?.message ?: byeDpiFailure
+                    byeDpiOperationPending = false
+                }
+            }
+        }
+    }
+    val registerMasqueProfile: () -> Unit = {
+        if (!masqueBusy) {
+            masqueBusy = true
+            masqueError = null
+            coroutineScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val profile = DesktopProxyEngineFactory.registerMasque(acceptedTerms = true)
+                        DesktopMasqueSettings(profile = profile, transport = masqueSettings.transport).also {
+                            masqueProfileStore.save(it)
+                        }
+                    }
+                }
+                result.onSuccess { masqueSettings = it }
+                    .onFailure { masqueError = "Не удалось зарегистрировать MASQUE-профиль. Проверьте сеть и журнал." }
+                masqueBusy = false
+            }
+        }
+    }
+    val clearMasqueProfile: () -> Unit = {
+        if (proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !proxyConnectionSnapshot.operationPending &&
+            !masqueBusy
+        ) {
+            masqueBusy = true
+            coroutineScope.launch {
+                val cleared = masqueSettings.copy(profile = null)
+                val result = withContext(Dispatchers.IO) { runCatching { masqueProfileStore.save(cleared) } }
+                result.onSuccess { masqueSettings = cleared }
+                    .onFailure { masqueError = "Не удалось удалить MASQUE-профиль." }
+                masqueBusy = false
+            }
+        } else {
+            masqueError = "Отключите VPN перед изменением MASQUE-профиля."
+        }
+    }
+    val saveMasqueTransport: (MasqueTransport) -> Unit = { transport ->
+        if (!masqueBusy) {
+            val updated = masqueSettings.copy(transport = transport)
+            runCatching { masqueProfileStore.save(updated) }
+                .onSuccess {
+                    masqueSettings = updated
+                    masqueError = null
+                }
+                .onFailure { masqueError = "Не удалось сохранить транспорт MASQUE." }
+        }
+    }
+    val setMasqueAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.MASQUE.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.MASQUE.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess {
+                userPreferences = updated
+                masqueError = null
+            }
+            .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
+    }
+    val saveMasterDnsConfig: (String, List<String>) -> Unit = { toml, resolvers ->
+        runCatching {
+            DesktopMasterDnsConfig(toml, resolvers).also(masterDnsConfigStore::save)
+        }
+            .onSuccess {
+                masterDnsConfig = it
+                masterDnsError = null
+            }
+            .onFailure { masterDnsError = "Не удалось сохранить конфигурацию MasterDNS." }
+    }
+    val setMasterDnsAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.MASTERDNS.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.MASTERDNS.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess {
+                userPreferences = updated
+                masterDnsError = null
+            }
+            .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
+    }
+    val masterDnsSessionActive = proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID
+    val masterDnsConnectionState = if (masterDnsSessionActive) {
+        when {
+            proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
+            proxyConnectionSnapshot.operationPending &&
+                proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED ->
+                DesktopVpnController.State.STARTING
+            else -> proxyConnectionSnapshot.state
+        }
+    } else {
+        DesktopVpnController.State.STOPPED
+    }
+    val masterDnsOperationPending = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
+    val masterDnsAnotherSessionActive = connectionSnapshot.operationPending ||
+        connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+        fptnSnapshot.operationPending ||
+        fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+        byeDpiOperationPending ||
+        byeDpiState != DesktopVpnController.State.STOPPED ||
+        warpConnectionSnapshot.operationPending ||
+        warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+        (
+            proxyConnectionSnapshot.operationPending ||
+                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+            ) &&
+        !masterDnsSessionActive
+    val connectMasterDns: () -> Unit = {
+        if (!routingPolicyValid) {
+            masterDnsError = routingPolicyError ?: "Исправьте ошибки правил маршрутизации перед подключением."
+        } else if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+            selectedTab = DesktopTab.Settings
+            settingsDestination = SettingsDestination.MasterDns
+            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
+        } else if (masterDnsAnotherSessionActive || masterDnsConnectionState != DesktopVpnController.State.STOPPED) {
+            masterDnsError = "Сначала отключите другой VPN-сеанс."
+        } else {
+            masterDnsError = null
+            runCatching {
+                val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                val config = org.json.JSONObject()
+                    .put("configToml", masterDnsConfig.configToml)
+                    .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                    .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                    .toString()
+                val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+                policyRuntime.connectWithOutcome(
+                    engine,
+                    config,
+                    upstreamHosts,
+                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                    routingEngineId = "masterdns",
+                ).whenComplete { result, failure ->
+                    SwingUtilities.invokeLater {
+                        if (failure != null) {
+                            masterDnsError = failure.message ?: "MasterDNS не удалось запустить сейчас."
+                        } else {
+                            when (result) {
+                                DesktopProxyConnection.StartOutcome.Started -> masterDnsError = null
+                                DesktopProxyConnection.StartOutcome.Cancelled -> masterDnsError = null
+                                DesktopProxyConnection.StartOutcome.Rejected -> {
+                                    runCatching { (engine as? AutoCloseable)?.close() }
+                                    masterDnsError = "MasterDNS не удалось запустить сейчас."
+                                }
+                                is DesktopProxyConnection.StartOutcome.Failed -> masterDnsError = result.message
+                                null -> masterDnsError = "MasterDNS не удалось запустить сейчас."
+                            }
+                        }
+                        proxyConnectionSnapshot = policyRuntime.snapshot()
+                    }
+                }
+            }.onFailure {
+                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
+            }
+        }
+    }
+    val disconnectMasterDns: () -> Unit = { policyRuntime.disconnect() }
+    val desktopEngineAvailable: (String) -> Boolean = { engineId ->
+        when (engineId) {
+            DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.SINGBOX.name -> profile != null
+            DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
+            DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
+            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
+                masterDnsConfig.resolvers.isNotEmpty()
+            DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
+            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
+            else -> false
+        }
+    }
+    fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
+        return DesktopPolicyEnginePlan.requiredTargetIds(
+            activeEngineId,
+            DesktopRoutingPolicyAdapter.fromEditor(routingPolicy),
+        )
+    }
+
+    fun configuredProxyEngineIds(): List<String> = DesktopPolicyEnginePlan.configuredProxyTargetIds(
+        DesktopProxyTargetAvailability(
+            singbox = profile != null,
+            byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
+            opera = userPreferences.operaServerAddress != null,
+            masque = masqueSettings.profile != null,
+            masterDns = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
+        ),
+    )
+
+    fun configuredProxyTargetFactories(
+        requiredEngineIds: Set<String>,
+        alreadyPreparedEngineIds: Set<String>,
+    ): List<PolicyTunTargetFactory> {
+        val needed = DesktopPolicyEnginePlan.additionalTargetIds(
+            required = requiredEngineIds,
+            alreadyPrepared = alreadyPreparedEngineIds,
+            configured = configuredProxyEngineIds(),
+        ).toSet()
+        val factories = buildList {
+            val selected = profile
+            if (selected != null && "singbox" in needed) {
+                add(
+                    PolicyTunTargetFactory("singbox") {
+                        val runtime = BundledSingboxRuntime.extract()
+                        val engine = OwnedSingboxProxyEngine(runtime, selected)
+                        PolicyTunTargetProxy.start(engine, selected.sourceJson, selected.upstreamHosts, "singbox")
+                    }
+                )
+            }
+            if (selected != null && "byedpi-singbox" in needed && byeDpiCapabilities.availableForFullTunnel) {
+                val byeDpiConfig = byeDpiSettings.runtimeConfig()
+                add(
+                    PolicyTunTargetFactory("byedpi-singbox") {
+                        var head: BundledByeDpiRuntime? = null
+                        var tailRuntime: BundledSingboxRuntime? = null
+                        var chain: DesktopProxyChainEngine? = null
+                        try {
+                            val headRuntime = BundledByeDpiRuntime().also { head = it }
+                            check(headRuntime.availability().availableForFullTunnel) {
+                                headRuntime.availability().reason
+                            }
+                            val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
+                            val tail = singboxRuntime.createEngine(selected)
+                            chain = DesktopProxyChainEngine(
+                                head = headRuntime,
+                                tail = tail,
+                                headConfigJson = byeDpiConfig,
+                                tailConfigJson = selected.sourceJson,
+                                ownedResources = listOf(singboxRuntime),
+                            )
+                            head = null
+                            tailRuntime = null
+                            PolicyTunTargetProxy.start(
+                                checkNotNull(chain),
+                                "",
+                                selected.upstreamHosts,
+                                "byedpi-singbox",
+                            )
+                        } catch (failure: Throwable) {
+                            runCatching {
+                                if (chain != null) {
+                                    chain?.close()
+                                } else {
+                                    head?.close()
+                                    tailRuntime?.close()
+                                }
+                            }.onFailure(failure::addSuppressed)
+                            throw failure
+                        }
+                    }
+                )
+            }
+            val operaAddress = userPreferences.operaServerAddress
+            if (operaAddress != null && "opera" in needed) {
+                val config = org.json.JSONObject()
+                    .put("region", userPreferences.operaRegion)
+                    .put("selection", userPreferences.operaSelection)
+                    .put("serverAddress", operaAddress)
+                    .toString()
+                val upstream = operaAddress.substringAfter(',').substringBefore(':')
+                add(
+                    PolicyTunTargetFactory("opera") {
+                        PolicyTunTargetProxy.start(
+                            DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.OPERA_ID),
+                            config,
+                            listOf(upstream),
+                            "opera",
+                        )
+                    }
+                )
+            }
+            val masqueProfile = masqueSettings.profile
+            if (masqueProfile != null && "masque" in needed) {
+                val profileJson = masqueProfile.exportJson()
+                val fields = org.json.JSONObject(profileJson)
+                val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
+                    .mapNotNull { field -> fields.optString(field).takeIf(String::isNotBlank) }
+                val config = org.json.JSONObject()
+                    .put("profileJson", profileJson)
+                    .put("transport", masqueSettings.transport.name)
+                    .put("ipv6Enabled", false)
+                    .toString()
+                add(
+                    PolicyTunTargetFactory("masque") {
+                        PolicyTunTargetProxy.start(
+                            DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID),
+                            config,
+                            upstreamHosts,
+                            "masque",
+                        )
+                    }
+                )
+            }
+            if (masterDnsConfig.configToml.isNotBlank() &&
+                masterDnsConfig.resolvers.isNotEmpty() &&
+                "masterdns" in needed
+            ) {
+                val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                add(
+                    PolicyTunTargetFactory("masterdns") {
+                        val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+                        val config = org.json.JSONObject()
+                            .put("configToml", masterDnsConfig.configToml)
+                            .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                            .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                            .toString()
+                        PolicyTunTargetProxy.start(
+                            engine,
+                            config,
+                            upstreamHosts,
+                            "masterdns",
+                        )
+                    }
+                )
+            }
+        }
+        val available = factories.map(PolicyTunTargetFactory::engineId).toSet()
+        val missing = needed - available
+        require(missing.isEmpty()) {
+            "Routing policy references unavailable live targets: ${missing.sorted().joinToString()}. " +
+                "Only configured SOCKS engines can be started alongside the selected Bridge target."
+        }
+        return factories
+    }
+    fun failedBeforeStart(message: String): CompletableFuture<DesktopEngineStartOutcome> =
+        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = message))
+    fun connectPolicyProxyEngine(
+        engine: ru.ozero.desktop.vpn.core.DesktopProxyEngine,
+        config: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean,
+        routingEngineId: String,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        if (!routingPolicyValid) {
+            runCatching { (engine as? AutoCloseable)?.close() }
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(true, "Исправьте ошибки правил маршрутизации перед подключением."),
+            )
+        }
+        val additional = try {
+            configuredProxyTargetFactories(requiredPolicyEngineIds(routingEngineId), setOf(routingEngineId))
+        } catch (failure: Throwable) {
+            val closed = runCatching {
+                (engine as? AutoCloseable)?.close()
+                true
+            }.getOrDefault(false)
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(
+                    closed,
+                    failure.message ?: "Правила требуют target, который нельзя безопасно запустить.",
+                ),
+            )
+        }
+        return policyRuntime.connectWithOutcome(
+            engine,
+            config,
+            upstreamHosts,
+            bypassLan,
+            routingEngineId,
+            additional,
+        ).thenApply { result ->
+            when (result) {
+                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+                DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                DesktopProxyConnection.StartOutcome.Rejected -> {
+                    val closed = runCatching {
+                        (engine as? AutoCloseable)?.close()
+                        true
+                    }.getOrDefault(false)
+                    if (closed) {
+                        DesktopEngineStartOutcome.Rejected
+                    } else {
+                        DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованный runtime движка.")
+                    }
+                }
+                is DesktopProxyConnection.StartOutcome.Failed ->
+                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+            }
+        }
+    }
+    fun connectProxyEngine(
+        engineId: String,
+        config: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        val engine = try {
+            DesktopProxyEngineFactory.create(engineId)
+        } catch (failure: Throwable) {
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(true, failure.message ?: "Движок недоступен в этом desktop-пакете."),
+            )
+        }
+        return connectPolicyProxyEngine(engine, config, upstreamHosts, bypassLan, engineId.lowercase())
+    }
+    fun startPolicyTargets(
+        targets: List<ru.ozero.desktop.engines.singbox.PolicyTunTarget>,
+        bypassLan: Boolean,
+    ): CompletableFuture<DesktopEngineStartOutcome> {
+        if (!routingPolicyValid) {
+            val cleaned = runCatching {
+                targets.asReversed().forEach(AutoCloseable::close)
+                true
+            }.getOrDefault(false)
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(
+                    cleaned,
+                    "Исправьте ошибки правил маршрутизации перед подключением.",
+                ),
+            )
+        }
+        val activeEngineId = targets.firstOrNull()?.engineId.orEmpty()
+        val additional = try {
+            configuredProxyTargetFactories(
+                requiredPolicyEngineIds(activeEngineId),
+                targets.map(PolicyTunTarget::engineId).toSet(),
+            )
+        } catch (failure: Throwable) {
+            val cleaned = runCatching {
+                targets.asReversed().forEach(AutoCloseable::close)
+                true
+            }.getOrDefault(false)
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(
+                    cleaned,
+                    failure.message ?: "Правила требуют target, который нельзя безопасно запустить.",
+                ),
+            )
+        }
+        return policyRuntime.startTargets(
+            targets = targets,
+            bypassLan = bypassLan,
+            targetFactories = additional,
+            activeEngineId = activeEngineId,
+        ).thenApply { result ->
+            when (result) {
+                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+                DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                DesktopProxyConnection.StartOutcome.Rejected -> {
+                    val closed = runCatching {
+                        targets.asReversed().forEach(AutoCloseable::close)
+                        true
+                    }.getOrDefault(false)
+                    if (closed) {
+                        DesktopEngineStartOutcome.Rejected
+                    } else {
+                        DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target.")
+                    }
+                }
+                is DesktopProxyConnection.StartOutcome.Failed ->
+                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+            }
+        }
+    }
+    fun desktopSessionIsIdle(): Boolean =
+        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !connectionSnapshot.operationPending &&
+            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !proxyConnectionSnapshot.operationPending &&
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
+            !warpConnectionSnapshot.operationPending &&
+            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+            !fptnSnapshot.operationPending &&
+            byeDpiState == DesktopVpnController.State.STOPPED &&
+            !byeDpiOperationPending &&
+            urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STOPPED
+    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+        if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
+            failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
+        } else if (!desktopSessionIsIdle()) {
+            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+        } else {
+            when (engineId) {
+                DesktopEngineOption.URNETWORK.name -> {
+                    CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
+                        val anotherSessionActive = connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                            connectionSnapshot.operationPending ||
+                            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                            warpConnectionSnapshot.operationPending ||
+                            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                            proxyConnectionSnapshot.operationPending ||
+                            fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                            fptnSnapshot.operationPending ||
+                            byeDpiState != DesktopVpnController.State.STOPPED ||
+                            byeDpiOperationPending
+                        if (anotherSessionActive) {
+                            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+                        } else if (!userPreferences.urNetworkTermsAccepted) {
+                            CompletableFuture.completedFuture(
+                                DesktopEngineStartOutcome.Failed(
+                                    true,
+                                    "Подтвердите условия URnetwork перед Auto-подключением.",
+                                ),
+                            )
+                        } else {
+                            try {
+                                val target = urNetworkConnection.prepareEgressTarget(termsAccepted = true)
+                                urNetworkSnapshot = urNetworkConnection.snapshot()
+                                target.exitSignal()?.whenComplete { failure, _ ->
+                                    if (failure != null) {
+                                        SwingUtilities.invokeLater {
+                                            profileError =
+                                                failure.message
+                                                    ?: "URnetwork-сеанс завершился неожиданно; " +
+                                                    "защита маршрутов сохранена."
+                                        }
+                                    }
+                                }
+                                val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
+                                    engineId = "urnetwork",
+                                    target = target,
+                                    owner = AutoCloseable { urNetworkConnection.disconnect() },
+                                )
+                                startPolicyTargets(
+                                    listOf(policyTarget),
+                                    userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                )
+                            } catch (failure: Throwable) {
+                                urNetworkSnapshot = urNetworkConnection.snapshot()
+                                CompletableFuture.completedFuture(
+                                    DesktopEngineStartOutcome.Failed(
+                                        urNetworkConnection.startupCleanupComplete(),
+                                        failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                                    ),
+                                )
+                            }
+                        }
+                    }.thenCompose { it }
+                }
+                DesktopEngineOption.WARP.name -> {
+                    val slot = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }
+                    if (slot == null) {
+                        failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+                    } else {
+                        warpConnection.connectEgressOnly(
+                            slot.profile,
+                            slot.name,
+                        ).thenCompose { result ->
+                            when (result) {
+                                DesktopWarpConnection.StartupAttemptResult.Active -> {
+                                    val target = warpConnection.egressTarget()
+                                    if (target == null) {
+                                        CompletableFuture.completedFuture(
+                                            DesktopEngineStartOutcome.Failed(
+                                                false,
+                                                "WARP egress interface is not ready; cleanup is retained.",
+                                            ),
+                                        )
+                                    } else {
+                                        val policyTarget = PolicyTunTargetBridge.fromWarp(
+                                            engineId = "warp",
+                                            target = target,
+                                            owner = AutoCloseable { warpConnection.disconnect() },
+                                            isAlive = {
+                                                warpConnection.snapshot().state ==
+                                                    DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+                                            },
+                                        )
+                                        startPolicyTargets(
+                                            listOf(policyTarget),
+                                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                        )
+                                    }
+                                }
+                                DesktopWarpConnection.StartupAttemptResult.Cancelled ->
+                                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
+                                    CompletableFuture.completedFuture(
+                                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить WARP."),
+                                    )
+                                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
+                                    CompletableFuture.completedFuture(
+                                        DesktopEngineStartOutcome.Failed(
+                                            false,
+                                            "Не удалось очистить WARP route lease.",
+                                        ),
+                                    )
+                                DesktopWarpConnection.StartupAttemptResult.NotStarted ->
+                                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+                            }
+                        }
+                    }
+                }
+                DesktopEngineOption.BYEDPI.name -> {
+                    startStandaloneByeDpi(
+                        capabilities = byeDpiCapabilities,
+                        settings = byeDpiSettings,
+                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        connectRuntime = { id, config, bypassLan ->
+                            byeDpiRuntime.connect(id, config, bypassLan)
+                        },
+                        startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                        failure = { byeDpiRuntime.failure },
+                    )
+                }
+                DesktopEngineOption.SINGBOX.name -> profile?.let { singboxProfile ->
+                    val wrapperIds = if (selectedSubscriptionProfileId == null) {
+                        emptyList()
+                    } else {
+                        userPreferences.singboxChainProfileIds.filterNot { it == selectedSubscriptionProfileId }
+                    }
+                    val wrappers = subscriptionGroups.asSequence()
+                        .flatMap { it.profiles.asSequence() }
+                        .filter { it.id in wrapperIds }
+                        .associateBy(DesktopSubscriptionProfile::id)
+                    if (wrappers.size != wrapperIds.size) {
+                        failedBeforeStart("Обновите подписку: один из узлов цепочки больше недоступен.")
+                    } else {
+                        runCatching {
+                            wrapperIds.map { wrapperId ->
+                                SingboxDesktopProfile.parse(wrappers.getValue(wrapperId).profileJson)
+                            }
+                        }.fold(
+                            onSuccess = { chainProfiles ->
+                                val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
+                                if (userPreferences.desktopProxyChainEnabled) {
+                                    val composedProfile = runCatching {
+                                        SingboxDesktopProfile.parse(
+                                            DesktopSingboxChainConfig.build(
+                                                singboxProfile.sourceJson,
+                                                chainProfiles.map(SingboxDesktopProfile::sourceJson),
+                                            ),
+                                        )
+                                    }.getOrElse {
+                                        return@fold failedBeforeStart(
+                                            "Не удалось собрать цепочку sing-box из выбранных профилей.",
+                                        )
+                                    }
+                                    val byeDpiConfig = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
+                                        return@fold failedBeforeStart("Параметры ByeDPI некорректны.")
+                                    }
+                                    val additionalTargets = runCatching {
+                                        configuredProxyTargetFactories(
+                                            requiredPolicyEngineIds("byedpi-singbox"),
+                                            setOf("byedpi-singbox", "singbox"),
+                                        )
+                                    }.getOrElse {
+                                        return@fold failedBeforeStart(
+                                            it.message ?: "Правила требуют недоступный target."
+                                        )
+                                    }
+                                    startByeDpiSingboxChainWithOutcome(
+                                        composedProfile,
+                                        policyRuntime,
+                                        bypassLan,
+                                        byeDpiConfig,
+                                        additionalTargets,
+                                    )
+                                } else {
+                                    val profileWithChain = if (chainProfiles.isEmpty()) {
+                                        singboxProfile
+                                    } else {
+                                        runCatching {
+                                            SingboxDesktopProfile.parse(
+                                                DesktopSingboxChainConfig.build(
+                                                    singboxProfile.sourceJson,
+                                                    chainProfiles.map(SingboxDesktopProfile::sourceJson),
+                                                ),
+                                            )
+                                        }.getOrElse {
+                                            return@fold failedBeforeStart(
+                                                "Не удалось собрать цепочку sing-box из выбранных профилей.",
+                                            )
+                                        }
+                                    }
+                                    runCatching {
+                                        val runtime = BundledSingboxRuntime.extract()
+                                        val ownedEngine = OwnedSingboxProxyEngine(runtime, profileWithChain)
+                                        connectPolicyProxyEngine(
+                                            ownedEngine,
+                                            profileWithChain.sourceJson,
+                                            profileWithChain.upstreamHosts,
+                                            bypassLan,
+                                            "singbox",
+                                        )
+                                    }.getOrElse {
+                                        failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
+                                    }
+                                }
+                            },
+                            onFailure = {
+                                failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
+                            },
+                        )
+                    }
+                } ?: failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
+                DesktopEngineOption.FPTN.name -> {
+                    val token = fptnToken
+                    val server = selectedFptnServer
+                    if (token == null || server == null) {
+                        failedBeforeStart("Импортируйте токен и выберите сервер FPTN перед подключением.")
+                    } else {
+                        fptnConnection.connectEgressAsync(
+                            token,
+                            server,
+                            fptnSni,
+                        ).thenCompose { result ->
+                            when (result) {
+                                FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
+                                    val target = fptnConnection.activeEgressTarget()
+                                    if (target == null) {
+                                        CompletableFuture.completedFuture(
+                                            DesktopEngineStartOutcome.Failed(
+                                                false,
+                                                "FPTN egress target is not ready; cleanup is retained.",
+                                            ),
+                                        )
+                                    } else {
+                                        val policyTarget = PolicyTunTargetBridge.fromFptn(
+                                            engineId = "fptn",
+                                            target = target,
+                                            owner = AutoCloseable { fptnConnection.disconnect() },
+                                        )
+                                        startPolicyTargets(
+                                            listOf(policyTarget),
+                                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                        )
+                                    }
+                                }
+                                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
+                                    CompletableFuture.completedFuture(
+                                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
+                                    )
+                                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
+                                    CompletableFuture.completedFuture(
+                                        DesktopEngineStartOutcome.Failed(
+                                            false,
+                                            "Не удалось очистить FPTN route lease.",
+                                        ),
+                                    )
+                                FptnDesktopConnection.StartAttemptResult.CANCELLED ->
+                                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                                FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->
+                                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+                            }
+                        }
+                    }
+                }
+                DesktopEngineOption.OPERA.name -> {
+                    userPreferences.operaServerAddress?.let { serverAddress ->
+                        val config = org.json.JSONObject()
+                            .put("region", userPreferences.operaRegion)
+                            .put("selection", userPreferences.operaSelection)
+                            .put("serverAddress", serverAddress)
+                            .toString()
+                        val upstreamHost = serverAddress.substringAfter(',').substringBefore(':')
+                        connectProxyEngine(
+                            DesktopProxyEngineFactory.OPERA_ID,
+                            config,
+                            listOf(upstreamHost),
+                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        )
+                    } ?: failedBeforeStart("Закрепите сервер Opera перед подключением.")
+                }
+                DesktopEngineOption.MASQUE.name -> {
+                    val masqueProfile = masqueSettings.profile
+                    if (masqueProfile == null) {
+                        failedBeforeStart("Зарегистрируйте MASQUE-профиль перед подключением.")
+                    } else {
+                        val profileJson = masqueProfile.exportJson()
+                        val profileFields = org.json.JSONObject(profileJson)
+                        val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
+                            .mapNotNull { field -> profileFields.optString(field).takeIf(String::isNotBlank) }
+                        val config = masqueSettings.engineConfigJson()
+                        connectProxyEngine(
+                            DesktopProxyEngineFactory.MASQUE_ID,
+                            config,
+                            upstreamHosts,
+                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        )
+                    }
+                }
+                DesktopEngineOption.MASTERDNS.name -> {
+                    if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
+                        failedBeforeStart("Добавьте конфигурацию MasterDNS перед подключением.")
+                    } else {
+                        val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
+                        val config = org.json.JSONObject()
+                            .put("configToml", masterDnsConfig.configToml)
+                            .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
+                            .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                            .toString()
+                        connectProxyEngine(
+                            DesktopProxyEngineFactory.MASTER_DNS_ID,
+                            config,
+                            upstreamHosts,
+                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                        )
+                    }
+                }
+                else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+            }
+        }
+    }
+    val connectByeDpi: () -> Unit = {
+        byeDpiFailure = null
+        val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
+        // startDesktopEngine checks desktopSessionIsIdle synchronously, so set
+        // this UI-only flag only after it has accepted/rejected the operation.
+        byeDpiOperationPending = true
+        start.whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                byeDpiOperationPending = false
+                byeDpiState = if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+                    proxyConnectionSnapshot.state
+                } else {
+                    byeDpiRuntime.state
+                }
+                byeDpiFailure = when {
+                    failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI."
+                    result is DesktopEngineStartOutcome.Started -> null
+                    result == DesktopEngineStartOutcome.Cancelled -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    else -> "Не удалось запустить ByeDPI."
+                }
+            }
+        }
+    }
+    val connectFptn: () -> Unit = {
+        startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                fptnSnapshot = fptnConnection.snapshot()
+                fptnImportError = when {
+                    failure != null -> failure.message ?: "Не удалось безопасно подключить FPTN."
+                    result is DesktopEngineStartOutcome.Started -> null
+                    result == DesktopEngineStartOutcome.Cancelled -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    else -> "Не удалось подключить FPTN."
+                }
+            }
+        }
+    }
+    val connectDesktopEngine: () -> Unit = connectDesktopEngine@{
+        if (!autoConnectPending) {
+            val manualEngineId = userPreferences.manualEngineId
+            if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
+                val accepted = JOptionPane.showConfirmDialog(
+                    null,
+                    "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
+                    "Условия URnetwork",
+                    JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.INFORMATION_MESSAGE,
+                ) == JOptionPane.OK_OPTION
+                if (!accepted) return@connectDesktopEngine
+                val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+                if (runCatching { preferencesStore.save(updated) }.isFailure) {
+                    profileError = "Не удалось сохранить подтверждение условий URnetwork."
+                    return@connectDesktopEngine
+                }
+                userPreferences = updated
+            }
+            val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
+            autoConnectPending = true
+            profileError = null
+            autoConnectCoordinator.connect(
+                priority = priority,
+                eligible = { candidate ->
+                    desktopEngineAvailable(candidate) &&
+                        (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+                },
+                allowFallback = manualEngineId == null,
+                start = startDesktopEngine,
+                cancelEngine = { engineId ->
+                    when (engineId) {
+                        DesktopEngineOption.WARP.name ->
+                            warpConnection.cancelConnect() || policyRuntime.cancelConnect()
+                        DesktopEngineOption.FPTN.name ->
+                            fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+                        DesktopEngineOption.BYEDPI.name ->
+                            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+                        DesktopEngineOption.URNETWORK.name ->
+                            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                        DesktopEngineOption.SINGBOX.name ->
+                            policyRuntime.cancelConnect() || connection.cancelConnect()
+                        else -> policyRuntime.cancelConnect()
+                    }
+                },
+            ).whenComplete { result, failure ->
+                SwingUtilities.invokeLater {
+                    autoConnectPending = false
+                    profileError = when {
+                        failure != null ->
+                            "Не удалось получить безопасный результат подключения. " +
+                                "Очистите текущий сеанс перед повтором."
+                        result is DesktopAutoConnectCoordinator.Result.Connected -> null
+                        result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
+                        result is DesktopAutoConnectCoordinator.Result.Exhausted ->
+                            "Не удалось подключиться: ${result.lastFailure}"
+                        result is DesktopAutoConnectCoordinator.Result.Blocked ->
+                            "Auto остановлен на ${result.engineId}: ${result.message} Сначала завершите очистку."
+                        result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
+                            "Auto-подключение уже выполняется."
+                        else -> "Не удалось подключиться."
+                    }
+                }
+            }
+        }
+    }
+
+    OzeroDesktopTheme(userPreferences.colorMode) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = OzeroDesktopPalette.Bg0,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (selectedTab == DesktopTab.Home) {
+                    OzeroDesktopBackground(
+                        state = desktopHomeBackdropState(
+                            connectionSnapshot,
+                            warpConnectionSnapshot,
+                            proxyConnectionSnapshot,
+                            byeDpiState,
+                        ),
+                        content = {},
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(OzeroDesktopPalette.Bg1, OzeroDesktopPalette.Bg0),
+                                ),
+                            ),
+                    )
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (selectedTab != DesktopTab.Home) {
+                        DesktopHeader(
+                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
+                                SettingsDestination.Singbox.title
+                            } else {
+                                selectedTab.screenTitle
+                            },
+                            onBack = {
+                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
+                                    settingsDestination = null
+                                } else {
+                                    selectedTab = DesktopTab.Home
+                                }
+                            },
+                        )
+                    }
+                    when (selectedTab) {
+                        DesktopTab.Home -> HomePage(
+                            modifier = Modifier.weight(1f),
+                            profileLoaded = profile != null,
+                            profileError = profileError,
+                            connectionSnapshot = connectionSnapshot,
+                            activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
+                            warpSnapshot = warpConnectionSnapshot,
+                            warpProfileName = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.name,
+                            appMode = appMode,
+                            manualEngineId = userPreferences.manualEngineId,
+                            engineAutoPriority = userPreferences.engineAutoPriority,
+                            platformSupportedEngineIds = platformSupportedEngineIds,
+                            operaConfigured = userPreferences.operaServerAddress != null,
+                            masqueConfigured = masqueSettings.profile != null,
+                            masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
+                                masterDnsConfig.resolvers.isNotEmpty(),
+                            selectedEngineAvailable = userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                                ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
+                            autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
+                            onAutoConnectHandled = { autoConnectStartupHandled = true },
+                            onAutoConnectUnavailable = {
+                                autoStartError =
+                                    "Автоподключение не выполнено: настройте выбранный движок и его профиль."
+                            },
+                            showCancelConnect = autoConnectPending ||
+                                (proxyConnectionSnapshot.operationPending && !proxyConnectionSnapshot.disconnecting) ||
+                                (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
+                                (
+                                    warpConnectionSnapshot.operationPending &&
+                                        warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
+                                    ) ||
+                                (
+                                    fptnSnapshot.operationPending &&
+                                        fptnSnapshot.state == DesktopVpnController.State.STARTING
+                                    ) ||
+                                (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
+                                urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING,
+                            onCancelConnect = {
+                                val cancelled = when {
+                                    autoConnectPending -> autoConnectCoordinator.cancel()
+                                    proxyConnectionSnapshot.operationPending &&
+                                        !proxyConnectionSnapshot.disconnecting ->
+                                        when (proxyConnectionSnapshot.engineId) {
+                                            "warp" -> warpConnection.cancelConnect() || policyRuntime.cancelConnect()
+                                            "fptn" -> fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+                                            "byedpi-singbox" -> policyRuntime.cancelConnect()
+                                            "urnetwork" ->
+                                                policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                                            else -> policyRuntime.cancelConnect() || connection.cancelConnect()
+                                        }
+                                    warpConnectionSnapshot.operationPending -> warpConnection.cancelConnect()
+                                    fptnSnapshot.operationPending -> fptnConnection.cancelConnect()
+                                    byeDpiOperationPending ->
+                                        policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+                                    urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING ->
+                                        policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                                    connectionSnapshot.operationPending -> connection.cancelConnect()
+                                    else -> false
+                                }
+                                if (!cancelled) {
+                                    profileError = "Подключение уже завершилось; проверьте состояние соединения."
+                                }
+                            },
+                            onManualEngineSelect = { engineId ->
+                                val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
+                                runCatching { preferencesStore.save(updatedPreferences) }
+                                    .onSuccess { userPreferences = updatedPreferences }
+                                    .onFailure {
+                                        profileSaveError =
+                                            "Не удалось сохранить выбранный движок в настройках ПК."
+                                    }
+                            },
+                            onConnectWarp = {
+                                if (!autoConnectPending &&
+                                    !connectionSnapshot.operationPending &&
+                                    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                    !fptnSnapshot.operationPending &&
+                                    fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                    !byeDpiOperationPending &&
+                                    byeDpiState == DesktopVpnController.State.STOPPED &&
+                                    !proxyConnectionSnapshot.operationPending &&
+                                    proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+                                    !warpConnectionSnapshot.operationPending &&
+                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
+                                ) {
+                                    startDesktopEngine(DesktopEngineOption.WARP.name).whenComplete { result, failure ->
+                                        SwingUtilities.invokeLater {
+                                            warpConnectionSnapshot = warpConnection.snapshot()
+                                            warpProfileError = when {
+                                                failure != null ->
+                                                    failure.message
+                                                        ?: "Не удалось безопасно подключить WARP."
+                                                result is DesktopEngineStartOutcome.Started -> null
+                                                result == DesktopEngineStartOutcome.Cancelled -> null
+                                                result is DesktopEngineStartOutcome.Failed -> result.message
+                                                result == DesktopEngineStartOutcome.Rejected ->
+                                                    "Сначала отключите другой VPN-сеанс."
+                                                else -> "Не удалось подключить WARP."
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    warpProfileError = "Сначала отключите другой VPN-сеанс."
+                                }
+                            },
+                            onDisconnectWarp = {
+                                if (proxyConnectionSnapshot.engineId == "warp") {
+                                    policyRuntime.disconnect()
+                                } else {
+                                    warpConnection.disconnect()
+                                }
+                            },
+                            onOpenWarpSettings = {
+                                selectedTab = DesktopTab.Settings
+                                settingsDestination = SettingsDestination.Warp
+                            },
+                            otherSessionActive = autoConnectPending ||
+                                urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
+                                fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                fptnSnapshot.operationPending ||
+                                byeDpiState != DesktopVpnController.State.STOPPED ||
+                                byeDpiOperationPending ||
+                                warpConnectionSnapshot.operationPending ||
+                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+                            otherSessionLabel = if (autoConnectPending) {
+                                "Auto"
+                            } else if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
+                                "URnetwork"
+                            } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                fptnSnapshot.operationPending
+                            ) {
+                                "FPTN"
+                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                "ByeDPI"
+                            } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                warpConnectionSnapshot.operationPending
+                            ) {
+                                "WARP"
+                            } else if (proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+                            ) {
+                                proxyConnectionSnapshot.engineId ?: "Proxy"
+                            } else {
+                                null
+                            },
+                            otherSessionState = if (autoConnectPending) {
+                                DesktopVpnController.State.STARTING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING) {
+                                DesktopVpnController.State.STARTING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STOPPING) {
+                                DesktopVpnController.State.STOPPING
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED) {
+                                DesktopVpnController.State.FAILED
+                            } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.CONNECTED) {
+                                DesktopVpnController.State.ACTIVE_UNVERIFIED
+                            } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                fptnSnapshot.operationPending
+                            ) {
+                                fptnSnapshot.state
+                            } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
+                                byeDpiState
+                            } else if (proxyConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+                            ) {
+                                proxyConnectionSnapshot.state
+                            } else {
+                                warpConnectionSnapshot.state.toVpnControllerState()
+                            },
+                            otherSessionOperationPending = fptnSnapshot.operationPending ||
+                                byeDpiOperationPending ||
+                                warpConnectionSnapshot.operationPending ||
+                                proxyConnectionSnapshot.operationPending ||
+                                autoConnectPending ||
+                                urNetworkSnapshot.state in setOf(
+                                    UrnetworkDesktopConnection.State.STARTING,
+                                    UrnetworkDesktopConnection.State.STOPPING,
+                                ),
+                            onImport = importSingboxProfile,
+                            onConnect = connectDesktopEngine,
+                            onDisconnect = { policyRuntime.disconnect() },
+                            onDisconnectOther = {
+                                if (proxyConnectionSnapshot.engineId in setOf("urnetwork", "warp")) {
+                                    policyRuntime.disconnect()
+                                } else if (proxyConnectionSnapshot.engineId == "fptn") {
+                                    disconnectFptn()
+                                } else if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
+                                    coroutineScope.launch {
+                                        runCatching { withContext(Dispatchers.IO) { urNetworkConnection.disconnect() } }
+                                            .onFailure {
+                                                profileError = it.message ?: "Не удалось отключить URnetwork."
+                                            }
+                                        urNetworkSnapshot = urNetworkConnection.snapshot()
+                                    }
+                                } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    fptnSnapshot.operationPending
+                                ) {
+                                    disconnectFptn()
+                                } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
+                                    byeDpiOperationPending
+                                ) {
+                                    disconnectByeDpi()
+                                } else if (proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending
+                                ) {
+                                    policyRuntime.disconnect()
+                                } else {
+                                    warpConnection.disconnect()
+                                }
+                            },
+                        )
+                        DesktopTab.Servers -> DesktopServersScreen(
+                            modifier = Modifier.weight(1f),
+                            selectedServerId = selectedDesktopServerId,
+                            savedServerId = savedDesktopServerId,
+                            preferencesError = desktopServerSelectionError,
+                            onServerSelect = {
+                                selectedDesktopServerId = it
+                                desktopServerSelectionError = null
+                            },
+                            onSaveSelection = saveDesktopServerSelection,
+                            onClearSelection = clearDesktopServerSelection,
+                        )
+                        DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(
+                            modifier = Modifier.weight(1f),
+                            selectedMode = userPreferences.splitTunnelMode,
+                            routingPolicy = routingPolicy,
+                            availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
+                                .filterNot {
+                                    it == "singbox" &&
+                                        "byedpi-singbox" in proxyConnectionSnapshot.liveEngineIds
+                                },
+                            routingPolicyError = routingPolicyError,
+                            onRoutingPolicyChange = { editorPolicy ->
+                                routingPolicy = editorPolicy
+                                runCatching {
+                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(editorPolicy)
+                                    routingPolicyStore.save(desktopPolicy)
+                                    routingPolicyError = null
+                                    routingPolicyValid = true
+                                }.onFailure { failure ->
+                                    routingPolicyValid = false
+                                    routingPolicyError =
+                                        failure.message ?: "Не удалось сохранить правила маршрутизации."
+                                }
+                            },
+                            onImportRoutingPolicy = { json ->
+                                runCatching {
+                                    val imported = DesktopRoutingPolicyAdapter.parse(json)
+                                    routingPolicyStore.save(imported)
+                                    routingPolicy = DesktopRoutingPolicyAdapter.toEditor(imported)
+                                    routingPolicyError = null
+                                    routingPolicyValid = true
+                                }.onFailure { failure ->
+                                    routingPolicyError =
+                                        failure.message ?: "Не удалось импортировать правила маршрутизации."
+                                }
+                            },
+                            onExportRoutingPolicy = { editorPolicy ->
+                                runCatching {
+                                    val json = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(
+                                        DesktopRoutingPolicyAdapter.fromEditor(editorPolicy),
+                                    )
+                                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
+                                    routingPolicyError = "JSON политики скопирован в буфер обмена."
+                                }.onFailure { failure ->
+                                    routingPolicyError =
+                                        failure.message ?: "Не удалось экспортировать правила маршрутизации."
+                                }
+                            },
+                            error = splitTunnelError,
+                            onModeChange = { mode ->
+                                val updated = userPreferences.copy(splitTunnelMode = mode)
+                                runCatching { preferencesStore.save(updated) }
+                                    .onSuccess {
+                                        userPreferences = updated
+                                        splitTunnelError = null
+                                    }
+                                    .onFailure {
+                                        splitTunnelError =
+                                            "Не удалось сохранить режим раздельного туннелирования."
+                                    }
+                            },
+                        )
+                        DesktopTab.Settings -> if (settingsDestination == null) {
+                            SettingsPage(
+                                modifier = Modifier.weight(1f),
+                                appMode = appMode,
+                                onAppModeSelected = { selectedMode ->
+                                    appMode = selectedMode
+                                    saveDesktopAppMode(selectedMode)
+                                },
+                                onNavigate = { settingsDestination = it },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Singbox) {
+                            SingboxProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profile = profile,
+                                profileId = profileId,
+                                savedProfileId = savedProfileId,
+                                importError = profileError,
+                                preferencesError = profileSaveError,
+                                connectionSnapshot = connectionSnapshot,
+                                subscriptions = subscriptionGroups,
+                                subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
+                                refreshingSubscriptionId = refreshingSubscriptionId,
+                                subscriptionError = subscriptionError,
+                                anotherSessionActive = warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    byeDpiOperationPending ||
+                                    byeDpiState != DesktopVpnController.State.STOPPED ||
+                                    fptnSnapshot.operationPending ||
+                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+                                onAddSubscription = addSubscription,
+                                onEditSubscription = editSubscription,
+                                onRefreshSubscription = { id -> refreshSubscription(id, null) },
+                                onRefreshAllSubscriptions = refreshAllSubscriptions,
+                                onRemoveSubscription = removeSubscription,
+                                onMoveSubscription = moveSubscription,
+                                onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+                                onDisableInsecureTls = disableInsecureTls,
+                                onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+                                selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                chainProfileIds = userPreferences.singboxChainProfileIds,
+                                onChainProfileToggle = { profileId, enabled ->
+                                    val ids = if (enabled) {
+                                        (userPreferences.singboxChainProfileIds + profileId).distinct()
+                                    } else {
+                                        userPreferences.singboxChainProfileIds.filterNot { it == profileId }
+                                    }
+                                    val updated = userPreferences.copy(singboxChainProfileIds = ids)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess {
+                                            userPreferences = updated
+                                            profileSaveError = null
+                                        }
+                                        .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
+                                },
+                                sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+                                onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
+                                onSelectSubscriptionProfile = selectSubscriptionProfile,
+                                onSelectImportedProfile = { importedProfile ->
+                                    profile = importedProfile
+                                    profileError = null
+                                    profileSaveError = null
+                                    subscriptionError = null
+                                },
+                                onImport = importSingboxProfile,
+                                onSaveSelection = saveSingboxProfileSelection,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Fptn) {
+                            FptnDesktopSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                servers = fptnToken?.servers.orEmpty(),
+                                selectedServer = selectedFptnServer,
+                                sni = fptnSni,
+                                state = fptnSnapshot.state,
+                                operationPending = fptnSnapshot.operationPending,
+                                anotherSessionActive = connectionSnapshot.operationPending ||
+                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending ||
+                                    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    byeDpiOperationPending ||
+                                    byeDpiState != DesktopVpnController.State.STOPPED,
+                                failure = fptnSnapshot.errorMessage,
+                                importError = fptnImportError,
+                                onImport = importFptnToken,
+                                onSelectServer = { selectedFptnServer = it },
+                                onSniChange = { fptnSni = it },
+                                onConnect = connectFptn,
+                                onDisconnect = disconnectFptn,
+                            )
+                        } else if (settingsDestination == SettingsDestination.ByeDpi) {
+                            val policyByeDpiSession = proxyConnectionSnapshot.engineId == "byedpi-singbox"
+                            val byeDpiScreenState =
+                                if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
+                            ByeDpiDesktopSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                available = byeDpiCapabilities.availableForFullTunnel,
+                                unavailableReason = byeDpiCapabilities.reason,
+                                anotherSessionActive = connectionSnapshot.operationPending ||
+                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    fptnSnapshot.operationPending ||
+                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    warpConnectionSnapshot.operationPending ||
+                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending ||
+                                    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+                                state = byeDpiScreenState,
+                                failure =
+                                if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
+                                operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
+                                settings = byeDpiSettings,
+                                settingsError = byeDpiSettingsError,
+                                settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
+                                    !byeDpiOperationPending &&
+                                    !proxyConnectionSnapshot.operationPending,
+                                onSaveSettings = { candidate ->
+                                    runCatching { byeDpiSettingsStore.save(candidate) }
+                                        .onSuccess {
+                                            byeDpiSettings = candidate
+                                            byeDpiSettingsError = null
+                                        }
+                                        .onFailure {
+                                            byeDpiSettingsError = it.message ?: "Не удалось сохранить параметры ByeDPI."
+                                        }
+                                },
+                                onConnect = connectByeDpi,
+                                onDisconnect = disconnectByeDpi,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Warp) {
+                            WarpProfileSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                profiles = warpProfiles,
+                                selectedProfileId = selectedWarpProfileId,
+                                importError = warpProfileError,
+                                connectionSnapshot = warpConnectionSnapshot,
+                                registrationInProgress = warpRegistrationInProgress,
+                                registrationProgress = warpRegistrationProgress,
+                                registrationCurrent = warpRegistrationCurrent,
+                                registrationTotal = warpRegistrationTotal,
+                                cooldownRemainingMs = warpCooldownRemainingMs,
+                                onGenerate = generateWarpProfile,
+                                onCancelGenerate = cancelWarpProfileGeneration,
+                                onImport = importWarpProfile,
+                                onConnect = {
+                                    startDesktopEngine(DesktopEngineOption.WARP.name).whenComplete { result, failure ->
+                                        SwingUtilities.invokeLater {
+                                            warpConnectionSnapshot = warpConnection.snapshot()
+                                            warpProfileError = when {
+                                                failure != null ->
+                                                    failure.message
+                                                        ?: "Не удалось безопасно подключить WARP."
+                                                result is DesktopEngineStartOutcome.Started -> null
+                                                result == DesktopEngineStartOutcome.Cancelled -> null
+                                                result is DesktopEngineStartOutcome.Failed -> result.message
+                                                result == DesktopEngineStartOutcome.Rejected ->
+                                                    "Сначала отключите другой VPN-сеанс."
+                                                else -> "Не удалось подключить WARP."
+                                            }
+                                        }
+                                    }
+                                },
+                                onDisconnect = {
+                                    if (proxyConnectionSnapshot.engineId == "warp") {
+                                        policyRuntime.disconnect()
+                                    } else {
+                                        warpConnection.disconnect()
+                                    }
+                                },
+                                onCreateCopy = createWarpProfileCopy,
+                                onSelect = saveWarpProfileSelection,
+                                onRename = renameWarpProfile,
+                                onEdit = editWarpProfile,
+                                onDelete = deleteWarpProfile,
+                            )
+                        } else if (settingsDestination == SettingsDestination.AutoMode) {
+                            DesktopAutoModeSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                priority = userPreferences.engineAutoPriority,
+                                manualEngineId = userPreferences.manualEngineId,
+                                autoStartAtLogin = userPreferences.autoConnect,
+                                autoStartUnavailableReason = autoStartManager.availabilityError(),
+                                autoStartError = autoStartError,
+                                onAutoStartToggle = { enabled ->
+                                    val previous = userPreferences
+                                    runCatching {
+                                        if (enabled) autoStartManager.enable() else autoStartManager.disable()
+                                        val updated = previous.copy(autoConnect = enabled)
+                                        preferencesStore.save(updated)
+                                        updated
+                                    }.onSuccess { updated ->
+                                        userPreferences = updated
+                                        autoStartError = null
+                                    }.onFailure { failure ->
+                                        runCatching {
+                                            if (enabled) autoStartManager.disable() else autoStartManager.enable()
+                                        }
+                                        autoStartError =
+                                            failure.message ?: "Не удалось сохранить настройку запуска при входе."
+                                    }
+                                },
+                                proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
+                                onProxyChainEnabledChange = { enabled ->
+                                    val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess { userPreferences = updated }
+                                        .onFailure { profileSaveError = "Не удалось сохранить настройку цепочки." }
+                                },
+                                onMove = { engineId, delta ->
+                                    val current = userPreferences.engineAutoPriority
+                                    val index = current.indexOf(engineId)
+                                    val target = index + delta
+                                    if (index >= 0 && target in current.indices) {
+                                        val reordered = current.toMutableList().apply {
+                                            add(target, removeAt(index))
+                                        }
+                                        val updatedPreferences = userPreferences.copy(engineAutoPriority = reordered)
+                                        runCatching { preferencesStore.save(updatedPreferences) }
+                                            .onSuccess { userPreferences = updatedPreferences }
+                                            .onFailure {
+                                                profileSaveError = "Не удалось сохранить порядок Auto-режима."
+                                            }
+                                    }
+                                },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Opera) {
+                            DesktopOperaSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                region = userPreferences.operaRegion,
+                                selection = userPreferences.operaSelection,
+                                serverAddress = userPreferences.operaServerAddress,
+                                autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
+                                saveError = profileSaveError,
+                                onAutoEnabledChange = { enabled ->
+                                    val priority = if (enabled) {
+                                        (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
+                                    } else {
+                                        userPreferences.engineAutoPriority
+                                            .filterNot { it == DesktopEngineOption.OPERA.name }
+                                            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+                                    }
+                                    val updatedPreferences = userPreferences.copy(engineAutoPriority = priority)
+                                    runCatching { preferencesStore.save(updatedPreferences) }
+                                        .onSuccess { userPreferences = updatedPreferences }
+                                        .onFailure { profileSaveError = "Не удалось сохранить Auto-приоритет Opera." }
+                                },
+                                onSave = { region, selection, address ->
+                                    val updatedPreferences = userPreferences.copy(
+                                        operaRegion = region,
+                                        operaSelection = selection,
+                                        operaServerAddress = address,
+                                    )
+                                    runCatching { preferencesStore.save(updatedPreferences) }
+                                        .onSuccess {
+                                            userPreferences = updatedPreferences
+                                            profileSaveError = null
+                                        }
+                                        .onFailure { profileSaveError = "Не удалось сохранить настройки Opera Proxy." }
+                                },
+                            )
+                        } else if (settingsDestination == SettingsDestination.Masque) {
+                            DesktopMasqueSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                registered = masqueSettings.profile != null,
+                                transport = masqueSettings.transport,
+                                autoEnabled = DesktopEngineOption.MASQUE.name in userPreferences.engineAutoPriority,
+                                canClear = masqueSettings.profile != null || masqueError != null,
+                                active = proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+                                    proxyConnectionSnapshot.operationPending,
+                                busy = masqueBusy,
+                                error = masqueError,
+                                onRegister = registerMasqueProfile,
+                                onClear = clearMasqueProfile,
+                                onTransport = saveMasqueTransport,
+                                onAutoEnabled = setMasqueAutoEnabled,
+                            )
+                        } else if (settingsDestination == SettingsDestination.MasterDns) {
+                            DesktopMasterDnsSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                configToml = masterDnsConfig.configToml,
+                                resolvers = masterDnsConfig.resolvers,
+                                autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
+                                error = masterDnsError ?: proxyConnectionSnapshot.errorMessage
+                                    .takeIf { masterDnsSessionActive },
+                                state = masterDnsConnectionState,
+                                operationPending = masterDnsOperationPending,
+                                anotherSessionActive = masterDnsAnotherSessionActive,
+                                onSave = saveMasterDnsConfig,
+                                onAutoEnabled = setMasterDnsAutoEnabled,
+                                onConnect = connectMasterDns,
+                                onDisconnect = disconnectMasterDns,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Logs) {
+                            DesktopLogsScreen(
+                                modifier = Modifier.weight(1f),
+                                entries = desktopLogEntries,
+                                error = desktopLogError,
+                                actionMessage = desktopLogActionMessage,
+                                logLocation = desktopLogStore.location().toString(),
+                                onRefresh = refreshDesktopLogs,
+                                onClear = clearDesktopLogs,
+                                onCopy = { text ->
+                                    runCatching {
+                                        Toolkit.getDefaultToolkit().systemClipboard
+                                            .setContents(StringSelection(text), null)
+                                    }.onSuccess {
+                                        desktopLogActionMessage = "Журнал скопирован в буфер обмена."
+                                    }.onFailure {
+                                        desktopLogActionMessage = "Не удалось скопировать журнал."
+                                    }
+                                },
+                                onExport = { text ->
+                                    chooseDesktopLogExportFile()?.let { target ->
+                                        runCatching { DesktopLogExport.write(target.toPath(), text) }
+                                            .onSuccess { desktopLogActionMessage = "Файл журнала сохранён." }
+                                            .onFailure {
+                                                desktopLogActionMessage = "Не удалось сохранить файл журнала."
+                                            }
+                                    }
+                                },
+                            )
+                        } else if (settingsDestination == SettingsDestination.TrafficStats) {
+                            DesktopTrafficStatsScreen(
+                                modifier = Modifier.weight(1f),
+                                sessions = desktopTrafficSessions,
+                                liveEngineId = when {
+                                    connectionSnapshot.state ==
+                                        DesktopVpnController.State.ACTIVE_UNVERIFIED -> "SINGBOX"
+                                    warpConnectionSnapshot.state ==
+                                        DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "WARP"
+                                    proxyConnectionSnapshot.state ==
+                                        DesktopVpnController.State.ACTIVE_UNVERIFIED ->
+                                        proxyConnectionSnapshot.engineId ?: "PROXY"
+                                    byeDpiState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "BYEDPI"
+                                    fptnSnapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "FPTN"
+                                    else -> null
+                                },
+                                liveWarpSnapshot = warpConnectionSnapshot,
+                                error = desktopTrafficStatsError,
+                                onDeleteSession = deleteDesktopTrafficSession,
+                                onClearSessions = clearDesktopTrafficSessions,
+                            )
+                        } else if (settingsDestination == SettingsDestination.About) {
+                            DesktopAboutScreen(modifier = Modifier.weight(1f))
+                        } else if (settingsDestination == SettingsDestination.Appearance) {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                DesktopColorModeSettingsScreen(
+                                    selectedMode = userPreferences.colorMode,
+                                    onModeSelected = { mode ->
+                                        val updated = userPreferences.copy(colorMode = mode)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess {
+                                                userPreferences = updated
+                                                colorModeSaveError = null
+                                            }
+                                            .onFailure {
+                                                colorModeSaveError = "Не удалось сохранить тему оформления."
+                                            }
+                                    },
+                                )
+                                colorModeSaveError?.let { InfoCard(it) }
+                            }
+                        } else if (settingsDestination == SettingsDestination.Backup) {
+                            DesktopBackupScreen(
+                                modifier = Modifier.weight(1f),
+                                message = desktopBackupMessage,
+                                busy = desktopBackupBusy,
+                                onExport = exportDesktopBackup,
+                                onImport = importDesktopBackup,
+                            )
+                        } else {
+                            SettingsDestinationPage(
+                                destination = requireNotNull(settingsDestination),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (selectedTab == DesktopTab.Home) {
+                        DesktopDock(
+                            mode = appMode,
+                            selectedTab = selectedTab,
+                            onSelected = {
+                                selectedTab = it
+                                settingsDestination = null
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ByeDpiDesktopSettingsScreen(
+    modifier: Modifier = Modifier,
+    available: Boolean,
+    unavailableReason: String,
+    anotherSessionActive: Boolean,
+    state: DesktopVpnController.State,
+    failure: String?,
+    operationPending: Boolean,
+    settings: DesktopByeDpiSettings,
+    settingsError: String?,
+    settingsEditable: Boolean,
+    onSaveSettings: (DesktopByeDpiSettings) -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("ByeDPI", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = when (state) {
+                DesktopVpnController.State.STOPPED -> "Отключено"
+                DesktopVpnController.State.STARTING -> "Подключение…"
+                DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
+                DesktopVpnController.State.STOPPING -> "Отключение…"
+                DesktopVpnController.State.FAILED -> "Ошибка соединения"
+            },
+            color = OzeroDesktopPalette.Aqua,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (!available) InfoCard(unavailableReason)
+        if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
+            InfoCard("Сначала отключите другой VPN-сеанс.")
+        }
+        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
+        InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
+        DesktopByeDpiSettingsEditor(
+            settings = settings,
+            error = settingsError,
+            enabled = settingsEditable,
+            onSave = onSaveSettings,
+        )
+        if (state == DesktopVpnController.State.STOPPED) {
+            Button(
+                onClick = onConnect,
+                enabled = available && !anotherSessionActive && !operationPending,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(if (operationPending) "Подготовка…" else "Подключить ByeDPI")
+            }
+        } else {
+            OutlinedButton(
+                onClick = onDisconnect,
+                enabled = !operationPending,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(if (operationPending) "Остановка…" else "Отключить ByeDPI")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopHeader(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = OzeroDesktopPalette.Text),
+        ) {
+            Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(
+                text = "Ozero",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
+        Text(
+            text = "PC · PREVIEW",
+            style = MaterialTheme.typography.labelSmall,
+            color = OzeroDesktopPalette.Aqua,
+        )
+    }
+}
+
+private fun chooseFptnTokenFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт токена FPTN", FileDialog.LOAD)
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseSingboxProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseDesktopBackupFile(mode: Int): File? {
+    val isExport = mode == FileDialog.SAVE
+    val dialog = FileDialog(
+        null as Frame?,
+        if (isExport) "Экспорт настроек Ozero" else "Восстановление настроек Ozero",
+        mode,
+    ).apply {
+        filenameFilter = FilenameFilter { _, name ->
+            name.endsWith(".ozero-backup", ignoreCase = true) ||
+                name.endsWith(".properties", ignoreCase = true)
+        }
+        if (isExport) file = "ozero-desktop.ozero-backup"
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseDesktopLogExportFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Экспорт журнала Ozero", FileDialog.SAVE).apply {
+        file = "ozero.log"
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".log", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseWarpProfileFile(): File? {
+    val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val selected = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, selected)
+}
+
+private fun chooseDesktopBackupFile(save: Boolean): File? {
+    val dialog = FileDialog(
+        null as Frame?,
+        if (save) "Сохранить резервную копию Ozero" else "Открыть резервную копию Ozero",
+        if (save) FileDialog.SAVE else FileDialog.LOAD,
+    ).apply {
+        file = "ozero-backup.ozbk"
+        filenameFilter = FilenameFilter { _, name -> name.endsWith(".ozbk", ignoreCase = true) }
+    }
+    dialog.isVisible = true
+    val directory = dialog.directory ?: return null
+    val name = dialog.file ?: return null
+    return File(directory, name)
+}
+
+private fun requestDesktopBackupPassword(confirm: Boolean): CharArray? {
+    val passwordField = JPasswordField(24)
+    val confirmationField = if (confirm) JPasswordField(24) else null
+    val panel = JPanel(GridLayout(if (confirm) 4 else 2, 1, 0, 4)).apply {
+        add(JLabel(if (confirm) "Пароль (не менее 12 символов)" else "Пароль резервной копии"))
+        add(passwordField)
+        if (confirmationField != null) {
+            add(JLabel("Повторите пароль"))
+            add(confirmationField)
+        }
+    }
+    val choice = JOptionPane.showConfirmDialog(
+        null,
+        panel,
+        if (confirm) "Защитить резервную копию" else "Открыть резервную копию",
+        JOptionPane.OK_CANCEL_OPTION,
+        JOptionPane.PLAIN_MESSAGE,
+    )
+    val password = passwordField.password
+    val confirmation = confirmationField?.password
+    passwordField.text = ""
+    confirmationField?.text = ""
+    if (choice != JOptionPane.OK_OPTION) {
+        Arrays.fill(password, '\u0000')
+        confirmation?.let { Arrays.fill(it, '\u0000') }
+        return null
+    }
+    if (password.size !in 12..1024 || (confirmation != null && !password.contentEquals(confirmation))) {
+        Arrays.fill(password, '\u0000')
+        confirmation?.let { Arrays.fill(it, '\u0000') }
+        JOptionPane.showMessageDialog(
+            null,
+            if (confirmation == null) "Пароль должен содержать от 12 до 1024 символов." else "Пароли не совпадают.",
+            "Не удалось проверить пароль",
+            JOptionPane.ERROR_MESSAGE,
+        )
+        return null
+    }
+    confirmation?.let { Arrays.fill(it, '\u0000') }
+    return password
+}
+
+private fun DesktopVpnController.State.trafficSessionPhase(): DesktopTrafficSessionPhase = when (this) {
+    DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopTrafficSessionPhase.ACTIVE
+    DesktopVpnController.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
+    DesktopVpnController.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
+    DesktopVpnController.State.FAILED -> DesktopTrafficSessionPhase.FAILED
+    DesktopVpnController.State.STARTING -> DesktopTrafficSessionPhase.STARTING
+}
+
+private const val CONNECTION_STATE_POLL_MS = 250L
+private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
+private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
+private const val WARP_COOLDOWN_POLL_MS = 1_000L
+private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
+private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
+private const val MAX_WARP_PROFILE_BYTES = 65_536
+private const val MAX_DESKTOP_WARP_PROFILES = 50
+private const val DESKTOP_APP_MODE_PREFERENCE = "app_mode"
+private const val DESKTOP_PREFERENCES_NODE = "ru/ozero/desktop"
+private const val SINGBOX_ENGINE_ID = "singbox"
+private const val GFVPN_ENGINE_ID = "gfvpn"
+private const val WARP_ENGINE_ID = "warp"
+private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+private const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
+
+private fun masterDnsResolverHost(value: String): String =
+    if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {
+        value.substringBefore(':')
+    } else {
+        value
+    }
+
+private fun SingboxDesktopProfile.desktopSelectionId(): String {
+    val safeMetadata = buildString {
+        append(socksHost)
+        append(':')
+        append(socksPort)
+        append('\n')
+        upstreamHosts.sorted().forEach { host ->
+            append(host)
+            append('\n')
+        }
+    }
+    // Only a fingerprint of validated endpoint metadata is persisted, never the profile JSON or credentials.
     val digest = MessageDigest.getInstance("SHA-256").digest(safeMetadata.toByteArray(Charsets.UTF_8))
     val fingerprint = digest.take(24).joinToString(separator = "") { byte ->
         String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
