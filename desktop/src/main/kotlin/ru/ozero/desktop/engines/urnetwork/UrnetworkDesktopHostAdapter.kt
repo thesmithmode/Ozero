@@ -10,12 +10,13 @@ import java.util.EnumSet
 import java.util.Locale
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.TunnelOptions
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
+import ru.ozero.desktop.vpn.routing.LinuxHelperLease
+import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
-import ru.ozero.desktop.vpn.routing.LinuxHelperLease
-import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.WintunTunnelProvider
@@ -31,9 +32,7 @@ internal class UrnetworkDesktopHostAdapter(
     ) LinuxRouteConfigurator() else PlatformRouteConfigurator(),
     private val tunnelFactory: UrnetworkTunnelFactory = UrnetworkTunnelFactory(::openPlatformTunnel),
     private val routePlanFactory: (String, Boolean) -> RoutePlan = ::createRoutePlan,
-    private val endpointResolver: (String) -> List<String> = { hostname ->
-        java.net.InetAddress.getAllByName(hostname).map { it.hostAddress }
-    },
+    private val endpointResolver: (String) -> List<String> = secureEndpointResolver(),
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
@@ -142,6 +141,19 @@ internal class UrnetworkDesktopHostAdapter(
         )
 
         private val TUN_ADDRESSES = listOf("10.88.0.2/32", "fd88::2/128")
+
+        internal fun secureEndpointResolver(
+            lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
+        ): (String) -> List<String> = { hostname ->
+            if (isNumericIpLiteral(hostname)) {
+                listOf(RouteInputs.ip(hostname).literal)
+            } else {
+                lookup(hostname).map(java.net.InetAddress::getHostAddress)
+            }
+        }
+
+        private fun isNumericIpLiteral(hostname: String): Boolean =
+            hostname.contains(':') || hostname.all { it.isDigit() || it == '.' }
 
         fun isSupportedPlatform(): Boolean {
             val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)

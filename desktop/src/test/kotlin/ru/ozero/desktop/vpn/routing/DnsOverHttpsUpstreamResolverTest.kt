@@ -218,7 +218,7 @@ class DnsOverHttpsUpstreamResolverTest {
 
     private fun dnsDispatcher(response: (ByteArray, Int) -> ByteArray) = object : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse {
-            val query = request.body.readByteArray()
+            val query = request.body.clone().readByteArray()
             val type = queryType(query)
             return MockResponse()
                 .setHeader("Content-Type", "application/dns-message")

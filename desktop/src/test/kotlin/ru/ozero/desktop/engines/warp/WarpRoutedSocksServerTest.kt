@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,7 +95,11 @@ class WarpRoutedSocksServerTest {
                 }
             }.apply { isDaemon = true; start() }
             val routeActive = AtomicBoolean(true)
-            val server = WarpRoutedSocksServer(routeActive::get) { it.isLoopbackAddress }
+            val server = WarpRoutedSocksServer(
+                routeActive::get,
+                hostnameResolver = { error("Numeric IP destinations must not use DNS") },
+                destinationAllowed = { it.isLoopbackAddress },
+            )
             val endpoint = server.start()
             Socket(endpoint.host, endpoint.port).use { client ->
                 client.soTimeout = 2_000
@@ -116,6 +121,111 @@ class WarpRoutedSocksServerTest {
                 assertEquals(-1, input.read())
             }
             assertFalse(upstreamThread.isAlive)
+        }
+    }
+
+    @Test
+    fun `TCP CONNECT resolves hostname through injected secure resolver`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            val upstreamThread = Thread {
+                upstream.accept().use { socket ->
+                    socket.getInputStream().copyTo(socket.getOutputStream())
+                }
+            }.apply { isDaemon = true; start() }
+            val server = WarpRoutedSocksServer(
+                { true },
+                hostnameResolver = { hostname ->
+                    assertEquals("target.example", hostname)
+                    arrayOf(LOOPBACK)
+                },
+                destinationAllowed = { it.isLoopbackAddress },
+            )
+            val endpoint = server.start()
+            try {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(connectDomainRequest("target.example", upstream.localPort))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(0, input.readUnsignedByte())
+                    input.readFully(ByteArray(8))
+                    output.write(byteArrayOf(31, 32))
+                    output.flush()
+                    assertEquals(31, input.read())
+                    assertEquals(32, input.read())
+                }
+                assertTrue(upstreamThread.joinResult())
+            } finally {
+                server.close()
+            }
+        }
+    }
+
+    @Test
+    fun `TCP CONNECT fails closed when secure hostname resolution fails`() {
+        var lookupCount = 0
+        var policyCheckCount = 0
+        val server = WarpRoutedSocksServer(
+            { true },
+            hostnameResolver = {
+                lookupCount++
+                throw UnknownHostException("Pinned DoH unavailable")
+            },
+            destinationAllowed = {
+                policyCheckCount++
+                true
+            },
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectDomainRequest("unavailable.example", 443))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(4, input.readUnsignedByte())
+                input.readFully(ByteArray(8))
+            }
+            assertEquals(1, lookupCount)
+            assertEquals(0, policyCheckCount)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `TCP CONNECT applies destination policy to secure DNS results`() {
+        var policyCheckCount = 0
+        val server = WarpRoutedSocksServer(
+            { true },
+            hostnameResolver = { arrayOf(LOOPBACK) },
+            destinationAllowed = {
+                policyCheckCount++
+                false
+            },
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectDomainRequest("rejected.example", 443))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(4, input.readUnsignedByte())
+                input.readFully(ByteArray(8))
+            }
+            assertEquals(1, policyCheckCount)
+        } finally {
+            server.close()
         }
     }
 
@@ -434,6 +544,13 @@ class WarpRoutedSocksServerTest {
     private fun connectRequest(port: Int): ByteArray = byteArrayOf(
         5, 1, 0, 1, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte(),
     )
+
+    private fun connectDomainRequest(host: String, port: Int): ByteArray {
+        val hostname = host.toByteArray(Charsets.US_ASCII)
+        require(hostname.size in 1..255)
+        return byteArrayOf(5, 1, 0, 3, hostname.size.toByte()) + hostname +
+            byteArrayOf((port shr 8).toByte(), port.toByte())
+    }
 
     private fun Thread.joinResult(): Boolean {
         join(TimeUnit.SECONDS.toMillis(2))
