@@ -12,6 +12,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -268,9 +269,13 @@ class WarpRoutedSocksServerTest {
                 output.flush()
                 assertEquals(5, input.readUnsignedByte())
                 assertEquals(0, input.readUnsignedByte())
-                input.readUnsignedByte()
+                assertEquals(0, input.readUnsignedByte())
+                assertEquals(1, input.readUnsignedByte())
                 val bindAddress = ByteArray(4).also(input::readFully)
-                assertTrue(InetAddress.getByAddress(bindAddress).isLoopbackAddress)
+                assertTrue(
+                    InetAddress.getByAddress(bindAddress).isLoopbackAddress,
+                    "UDP relay must advertise its IPv4 loopback address: ${bindAddress.contentToString()}",
+                )
                 val relayPort = input.readUnsignedShort()
 
                 DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { udpClient ->
@@ -283,8 +288,13 @@ class WarpRoutedSocksServerTest {
                     udpClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
                     val response = DatagramPacket(ByteArray(64), 64)
                     udpClient.receive(response)
-                    assertEquals(42, response.data[10].toInt())
-                    assertEquals(43, response.data[11].toInt())
+                    assertArrayEquals(
+                        byteArrayOf(
+                            0, 0, 0, 1, 127, 0, 0, 1,
+                            (upstream.localPort shr 8).toByte(), upstream.localPort.toByte(), 42, 43,
+                        ),
+                        response.data.copyOf(response.length),
+                    )
 
                     val unpinned = DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { other ->
                         other.soTimeout = 150
@@ -320,7 +330,8 @@ class WarpRoutedSocksServerTest {
                     output.flush()
                     assertEquals(5, input.readUnsignedByte())
                     assertEquals(0, input.readUnsignedByte())
-                    input.readUnsignedByte()
+                    assertEquals(0, input.readUnsignedByte())
+                    assertEquals(1, input.readUnsignedByte())
                     input.readFully(ByteArray(4))
                     val relayPort = input.readUnsignedShort()
 
@@ -378,7 +389,10 @@ class WarpRoutedSocksServerTest {
                             wrongPortClient.soTimeout = 150
                             wrongPortClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
                             val packet = DatagramPacket(ByteArray(64), 64)
-                            assertFalse(runCatching { upstream.receive(packet) }.isSuccess)
+                            assertFalse(
+                                runCatching { wrongPortClient.receive(packet) }.isSuccess,
+                                "A UDP packet from the wrong requested client port must not receive a reply",
+                            )
                         }
 
                         udpClient.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))

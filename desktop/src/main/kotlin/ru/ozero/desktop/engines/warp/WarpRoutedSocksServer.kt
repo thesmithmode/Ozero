@@ -398,7 +398,10 @@ internal class WarpRoutedSocksServer(
                 for (target in targets) {
                     if (!isRouteActive()) break
                     if (remoteMappings.size >= MAX_UDP_DESTINATIONS && target !in remoteMappings) continue
-                    remoteMappings[target] = decoded.encodedAddress
+                    remoteMappings[target] = decoded.encodedAddress + byteArrayOf(
+                        (target.port shr 8).toByte(),
+                        target.port.toByte(),
+                    )
                     try {
                         relay.send(DatagramPacket(decoded.payload, decoded.payload.size, target))
                     } catch (_: IOException) {
@@ -567,7 +570,7 @@ internal class WarpRoutedSocksServer(
         if (!workers.awaitTermination(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) {
             throw IOException("WARP SOCKS connections did not stop")
         }
-        relayThreads.toList().forEach { thread ->
+        relayThreads.forEach { thread ->
             if (!awaitThread(thread)) throw IOException("WARP SOCKS relay thread did not stop")
         }
     }
