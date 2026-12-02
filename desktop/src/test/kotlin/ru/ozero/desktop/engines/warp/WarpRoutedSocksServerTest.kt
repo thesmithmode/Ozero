@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.warp
 import java.io.DataInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -18,6 +19,24 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 
 class WarpRoutedSocksServerTest {
+    @Test
+    fun `UDP source address comparison canonicalizes IPv4 mapped peers`() {
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val mappedBytes = ByteArray(16).apply {
+            this[10] = 0xff.toByte()
+            this[11] = 0xff.toByte()
+            this[12] = 127
+            this[15] = 1
+        }
+        val mapped = Inet6Address.getByAddress(null, mappedBytes, 0)
+        val ipv6Loopback = Inet6Address.getByAddress(null, ByteArray(16).apply { this[15] = 1 }, 0)
+
+        assertTrue(sameWarpSocksAddress(ipv4, mapped))
+        assertTrue(normalizeWarpSocksAddress(mapped).isLoopbackAddress)
+        assertFalse(sameWarpSocksAddress(ipv4, ipv6Loopback))
+        assertEquals(ipv6Loopback, normalizeWarpSocksAddress(ipv6Loopback))
+    }
+
     @Test
     fun `credential verifier buffers are wiped and holder drops immutable string references`() {
         val credentials = WarpRoutedSocksCredentials.create()
