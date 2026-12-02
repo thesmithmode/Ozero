@@ -123,7 +123,7 @@ object DesktopWarpSupport {
             !hasResource("/native/warp/windows-x86_64/wintun.dll") ||
             !hasResource("/native/warp/windows-x86_64/source-manifest.json")
         ) add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
-        if (!isWindowsAdministrator()) add("Run Ozero as Administrator to start the WARP tunnel service")
+        if (!isWindowsAdministrator()) add("The privileged Windows VPN service is not installed")
     }
 
     private fun hasResource(path: String): Boolean =

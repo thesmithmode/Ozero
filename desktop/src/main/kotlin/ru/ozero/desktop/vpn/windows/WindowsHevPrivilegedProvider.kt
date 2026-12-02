@@ -146,7 +146,7 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
         }
         if (!isAdministrator) {
             throw WindowsHevProviderException(
-                "Run Ozero as Administrator before starting HEV. This provider does not relaunch or elevate the application.",
+                "The privileged Windows VPN service required to start HEV is not installed.",
             )
         }
     }
