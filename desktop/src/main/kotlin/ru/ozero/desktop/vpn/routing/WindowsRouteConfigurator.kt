@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit
 
 internal object WindowsBridgeAdapterResolver {
     fun interfaceIndexForEgress(interfaceName: String, output: String): Int {
-        require(interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
-            "Invalid Windows bridge egress interface name"
+        if (!interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
+            throw RouteConfigurationException("Invalid Windows bridge egress interface name")
         }
         val records = output.lineSequence().filter { it.startsWith("BRIDGE|") }.toList()
         if (records.size != 1) {

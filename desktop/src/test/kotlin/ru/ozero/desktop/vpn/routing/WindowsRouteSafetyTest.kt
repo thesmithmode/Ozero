@@ -81,15 +81,19 @@ class WindowsRouteSafetyTest {
     @Test
     fun `bridge egress rejects hardware adapters and unavailable identities`() {
         listOf(
-            "BRIDGE|7|ozero-fptn|Up|True",
-            "BRIDGE|7|ozero-fptn|Down|False",
-            "BRIDGE|0|ozero-fptn|Up|False",
-            "BRIDGE|7|ozero-urnet|Up|False",
-            "BRIDGE|7|ozero-fptn|Up|Unknown",
-            "BRIDGE|7|ozero-fptn|Up|False\nBRIDGE|8|ozero-fptn|Up|False",
-        ).forEach { record ->
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|True",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Down|False",
+            "ozero-fptn" to "BRIDGE|0|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|invalid|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-urnet|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|Unknown",
+            "ozero-fptn" to "BRIDGE|7",
+            "ozero-fptn" to "",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|False\nBRIDGE|8|ozero-fptn|Up|False",
+            "not-reserved" to "BRIDGE|7|not-reserved|Up|False",
+        ).forEach { (interfaceName, record) ->
             assertThrows(RouteConfigurationException::class.java) {
-                WindowsBridgeAdapterResolver.interfaceIndexForEgress("ozero-fptn", record)
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress(interfaceName, record)
             }
         }
     }
