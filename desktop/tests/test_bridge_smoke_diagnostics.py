@@ -10,6 +10,10 @@ SMOKE_PATH = Path(__file__).with_name("smoke_singbox_bridge_fakeip.py")
 SPEC = importlib.util.spec_from_file_location("bridge_fakeip_smoke", SMOKE_PATH)
 SMOKE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SMOKE)
+WINDOWS_SMOKE_PATH = SMOKE_PATH.with_name("smoke_singbox_bridge_windows.py")
+WINDOWS_SPEC = importlib.util.spec_from_file_location("bridge_windows_smoke", WINDOWS_SMOKE_PATH)
+WINDOWS_SMOKE = importlib.util.module_from_spec(WINDOWS_SPEC)
+WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
@@ -50,6 +54,20 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         config = SMOKE.build_config("tun-test", "bridge-test", "peer0", 20300, 18000)
 
         self.assertEqual(config["log"]["level"], "debug")
+        self.assertEqual(config["route"]["final"], "block")
+        self.assertEqual(config["route"]["rules"][0]["action"], "hijack-dns")
+        self.assertEqual(config["route"]["rules"][1]["action"], "resolve")
+        bridge_rule = config["route"]["rules"][2]
+        self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
+
+    def test_windows_bridge_smoke_routes_fakeip_domain_in_prematch(self):
+        config = WINDOWS_SMOKE.build_config("tun-test", "peer-test")
+        rules = config["route"]["rules"]
+        bridge_rule = next(rule for rule in rules if rule.get("outbound") == "bridge")
+
+        self.assertEqual(rules[0]["action"], "hijack-dns")
+        self.assertEqual(rules[1]["action"], "resolve")
+        self.assertEqual(bridge_rule["preferred_by"], ["bridge"])
         self.assertEqual(config["route"]["final"], "block")
 
     def test_positive_probe_failure_includes_probe_and_singbox_output(self):
