@@ -27,6 +27,17 @@ import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 
 private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
 
+internal fun sameWarpSocksAddress(left: InetAddress, right: InetAddress): Boolean =
+    normalizeWarpSocksAddress(left).address.contentEquals(normalizeWarpSocksAddress(right).address)
+
+internal fun normalizeWarpSocksAddress(address: InetAddress): InetAddress {
+    val bytes = address.address
+    if (address !is Inet6Address || bytes.size != 16) return address
+    for (index in 0 until 10) if (bytes[index] != 0.toByte()) return address
+    if (bytes[10] != 0xff.toByte() || bytes[11] != 0xff.toByte()) return address
+    return InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+}
+
 internal data class WarpRoutedSocksEndpoint(
     val host: String,
     val port: Int,
@@ -306,7 +317,9 @@ internal class WarpRoutedSocksServer(
                 return
             }
             val requestedAddresses = runCatching { listOf(InetAddress.getByName(request.host)) }.getOrDefault(emptyList())
-            val addressMatches = requestedAddresses.any { it.isAnyLocalAddress || it == client.inetAddress }
+            val addressMatches = requestedAddresses.any {
+                it.isAnyLocalAddress || sameWarpSocksAddress(it, client.inetAddress)
+            }
             if (!addressMatches) {
                 reply(output, SOCKS_ADDRESS_UNSUPPORTED)
                 return
@@ -369,9 +382,10 @@ internal class WarpRoutedSocksServer(
             } catch (_: IOException) {
                 return
             }
-            val source = InetSocketAddress(packet.address, packet.port)
+            val sourceAddress = normalizeWarpSocksAddress(packet.address)
+            val source = InetSocketAddress(sourceAddress, packet.port)
             if (clientEndpoint == null || source == clientEndpoint) {
-                if (!packet.address.isLoopbackAddress || packet.address != client.inetAddress) continue
+                if (!sourceAddress.isLoopbackAddress || !sameWarpSocksAddress(sourceAddress, client.inetAddress)) continue
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                 val decoded = decodeUdpRequest(frame) ?: continue
                 if (clientEndpoint == null) {
