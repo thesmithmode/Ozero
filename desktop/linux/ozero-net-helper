@@ -1861,12 +1861,13 @@ def parse_rule_integer(value):
         return value
     if isinstance(value, str):
         try:
-            return int(value, 0)
+            parsed = int(value, 0)
         except ValueError:
             try:
-                return int(value, 10)
+                parsed = int(value, 10)
             except ValueError:
                 return None
+        return parsed if parsed >= 0 else None
     return None
 
 
