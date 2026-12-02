@@ -17,6 +17,7 @@ import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
@@ -134,6 +135,10 @@ internal object DesktopLinuxPackageSmoke {
                 "Installed helper accepted an invalid engine start request"
             }
             client.stop(rejectedLeaseId)
+            client.stop(rejectedLeaseId)
+            check(launches.get() == 1) {
+                "A failed installed-helper start or repeated stop launched another privileged helper"
+            }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             var logEntries = store.readRecent()
             while (System.nanoTime() < deadline &&
@@ -176,6 +181,37 @@ internal object DesktopLinuxPackageSmoke {
             }
             check(logEntries.any { it.contains("validate_routes_request") }) {
                 "Installed helper route validation stack was not persisted"
+            }
+            verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
+        } finally {
+            client.close()
+        }
+    }
+
+    internal fun verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid: Long) {
+        val launches = AtomicInteger()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                ProcessBuilder("/bin/sh", "-c", "exit 126").start()
+            },
+            expectedUid = { uid },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        try {
+            val leaseId = newLeaseId()
+            val failure = runCatching {
+                client.start(leaseId, tgwssRequest(uid), 2_000)
+            }.exceptionOrNull()
+            check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
+                "Authorization denial was not recognized as a helper that never ran"
+            }
+
+            client.stop(leaseId)
+            client.stop(leaseId)
+            check(launches.get() == 1) {
+                "Stopping an authorization-denied start relaunched the privileged helper"
             }
         } finally {
             client.close()
