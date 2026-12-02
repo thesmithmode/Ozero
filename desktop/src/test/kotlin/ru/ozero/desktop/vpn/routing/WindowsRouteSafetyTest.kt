@@ -46,6 +46,64 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `WARP Telegram route accepts only an allowlisted IPv4 host route`() {
+        val route = WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32")
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            warpTelegramRoutes = listOf(route),
+            bridgeRouteTables = emptyList(),
+        )
+
+        assertEquals(listOf(route), plan.warpTelegramRoutes)
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "149.154.175.50/24")),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "1.1.1.1/32")),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "2606:4700::/128")),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram route rejects duplicate destination ownership`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(
+                    WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozeroW87654321", "149.154.175.50/32"),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `Windows FPTN route plan accepts only numeric negotiated DNS`() {
         val plan = RoutePlan(
             interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
