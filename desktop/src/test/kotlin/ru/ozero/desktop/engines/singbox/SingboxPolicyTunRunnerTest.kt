@@ -93,6 +93,53 @@ class SingboxPolicyTunRunnerTest {
     }
 
     @Test
+    fun `unused Telegram WSS target does not create Windows WARP underlay routes`() {
+        val previousOsName = System.getProperty("os.name")
+        try {
+            System.setProperty("os.name", "Windows 11")
+            val warp = DesktopPolicyTunBridgeTarget(
+                engineId = "warp",
+                interfaceName = "ozeroW12345678",
+                upstreamHosts = listOf("162.159.192.1"),
+            )
+            val tgwss = DesktopPolicyTunProxyTarget(
+                ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTarget.fromRunningSession(
+                    ProxyEngineSession("127.0.0.1", 24010, closeAction = {}),
+                    "tgwss",
+                    listOf("149.154.175.50"),
+                ),
+            )
+
+            val json = SingboxPolicyTunConfig.build(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+                warp,
+                listOf(warp, tgwss),
+            )
+            val parsed = SingboxPolicyTunConfig.parse(json, warp, listOf(warp, tgwss))
+
+            assertTrue(parsed.warpTelegramRoutes.isEmpty())
+
+            val telegramPolicy = DesktopRoutingPolicy(
+                defaultAction = DesktopRoutingAction.BLOCK,
+                rules = listOf(DesktopRoutingRule(
+                    id = "telegram-wss",
+                    priority = 10,
+                    enabled = true,
+                    domains = listOf("telegram.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "tgwss",
+                )),
+            )
+            val routedJson = SingboxPolicyTunConfig.build(telegramPolicy, warp, listOf(warp, tgwss))
+            val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
+
+            assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
+        } finally {
+            if (previousOsName == null) System.clearProperty("os.name") else System.setProperty("os.name", previousOsName)
+        }
+    }
+
+    @Test
     fun `bridge outbound is interface pinned and resolves fake ip domains first`() {
         val target = DesktopPolicyTunBridgeTarget(
             engineId = "FPTN",
