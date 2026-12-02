@@ -1889,6 +1889,29 @@ def rule_matches_tgwss_mark(rule):
     return (mark & mask) == (TGWSS_FWMARK & mask)
 
 
+def is_default_local_rule(rule, priority):
+    if set(rule) != {"priority", "src", "table"} or priority != 0 or rule.get("src") != "all":
+        return False
+    table = rule.get("table")
+    return table == "local" or parse_rule_integer(table) == 255
+
+
+def validate_tgwss_local_routes():
+    routes = query_ip_json(["-4", "route", "show", "table", "local"])
+    if not isinstance(routes, list):
+        raise HelperError("The local route table could not be inspected")
+    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS)
+    for route in routes:
+        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
+            raise HelperError("The local route table could not be inspected")
+        try:
+            network = ipaddress.ip_network(route["dst"], strict=False)
+        except ValueError:
+            raise HelperError("The local route table could not be inspected") from None
+        if network.version == 4 and any(target in network for target in targets):
+            raise HelperError("The local route table overlaps a Telegram WARP target")
+
+
 def validate_tgwss_route_network_state(interface_name):
     if not active_interface(interface_name):
         raise HelperError("The egress-only WARP interface is unavailable")
@@ -1898,16 +1921,27 @@ def validate_tgwss_route_network_state(interface_name):
     rules = query_ip_json(["-4", "rule", "show"])
     if not isinstance(rules, list):
         raise HelperError("Network rules could not be inspected")
+    local_routes_checked = False
     for rule in rules:
         if not isinstance(rule, dict):
             raise HelperError("Network rules could not be inspected")
         priority = parse_rule_integer(rule.get("priority", rule.get("pref")))
+        if priority is None:
+            raise HelperError("Network rules could not be inspected")
         if priority == TGWSS_MARK_PRIORITY:
             raise HelperError("The Telegram WARP route rule priority is already in use")
-        if priority is None and "fwmark" in rule:
-            raise HelperError("Network rules could not be inspected")
-        if priority is not None and priority < TGWSS_MARK_PRIORITY and rule_matches_tgwss_mark(rule):
-            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+        if priority >= TGWSS_MARK_PRIORITY:
+            continue
+        if "fwmark" in rule:
+            if rule_matches_tgwss_mark(rule):
+                raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            continue
+        if is_default_local_rule(rule, priority):
+            if not local_routes_checked:
+                validate_tgwss_local_routes()
+                local_routes_checked = True
+            continue
+        raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
 
 
 def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
