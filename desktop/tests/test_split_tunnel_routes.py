@@ -250,6 +250,52 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
         run_ip.assert_not_called()
 
+    def test_bridge_cleanup_removes_exact_routes_on_reserved_egress_and_blackhole_defaults(self):
+        ipv4_routes = [
+            {"dst": "default", "dev": "ozero-warp", "protocol": "static"},
+            {"dst": "10.254.254.0/24", "dev": "ozero-warp", "scope": "link", "protocol": "kernel"},
+        ]
+        ipv6_routes = [
+            {"type": "blackhole", "dst": "default", "dev": "lo", "metric": 1024, "pref": "medium"},
+        ]
+
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
+                ipv4_routes, ipv6_routes, [], [],
+            ]),
+            mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+
+        self.assertEqual(
+            [call.args[0] for call in run_ip.call_args_list],
+            [
+                ["-4", "route", "del", "default", "table", "20300", "dev", "ozero-warp"],
+                ["-4", "route", "del", "10.254.254.0/24", "table", "20300", "dev", "ozero-warp"],
+                ["-6", "route", "del", "blackhole", "default", "table", "20300", "dev", "lo", "metric", "1024"],
+            ],
+        )
+
+    def test_bridge_cleanup_rejects_an_unsupported_route_before_deleting_owned_siblings(self):
+        routes = [
+            {"dst": "default", "dev": "ozero-warp"},
+            {"dst": "198.51.100.0/24", "dev": "other0", "protocol": "static"},
+            {"dst": "203.0.113.0/24", "dev": "ozero-warp", "nexthops": [{"dev": "other0"}]},
+        ]
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", side_effect=[routes, [], [], []]),
+            mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "ipv4 Bridge routes remain without provable sing-box ownership",
+            ):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+
+        run_ip.assert_not_called()
+
     def test_bridge_rule_cleanup_fails_closed_without_deleting_unmatched_rules(self):
         bridge_rules = mock.Mock(side_effect=[
             [{"priority": helper.BRIDGE_RULE_INDEX_BASE}],
@@ -388,7 +434,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "write_state"),
             mock.patch.object(helper, "remove_state") as remove_state,
             mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
-                [foreign_route], [], [], [],
+                [foreign_route], [], [], [], [], [],
             ]),
             mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
             mock.patch.object(helper, "run_ip") as run_ip,
