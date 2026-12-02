@@ -119,6 +119,11 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
     }
 
 
+def bridge_tun_interface_name(bridge_name):
+    """Return the Linux TUN name created by sing-box for a Bridge outbound."""
+    return f"{bridge_name}0"
+
+
 def dns_query(name, record_type, server_address):
     transaction = 0x4F5A
     labels = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\x00"
@@ -499,7 +504,6 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                         f"sing-box log tail: {recent_process_log(log_file)}"
                     )
                 table_ready = bool(route_entries)
-            observed_priorities = {rule_index, rule_index + 1}
             observations[label] = {
                 "rules": [
                     rule
@@ -749,8 +753,9 @@ def run_linux_bridge_smoke(
 ):
     if os.geteuid() != 0:
         raise SystemExit("Run the sing-box Bridge traffic smoke as root")
+    bridge_tun_name = bridge_tun_interface_name(bridge_name)
     if namespace_exists(namespace) or any(
-        interface_exists(name) for name in (host_interface, peer_interface, tun_name, bridge_name)
+        interface_exists(name) for name in (host_interface, peer_interface, tun_name, bridge_tun_name)
     ):
         raise RuntimeError("A temporary Bridge smoke network name is already in use")
     assert_routes_unused()
@@ -807,13 +812,19 @@ def run_linux_bridge_smoke(
                     raise RuntimeError("sing-box did not create its Bridge test TUN")
                 tun_interface_created = True
                 wait_for_interface_up(tun_name, singbox_process, log_file)
-                bridge_interface_created = interface_exists(bridge_name)
+                bridge_interface_created = interface_exists(bridge_tun_name)
                 install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                 install_test_routes(tun_name, owned_routes)
-                wait_for_bridge_rules_and_tables(bridge_name, table_index, rule_index, singbox_process, log_file)
+                wait_for_bridge_rules_and_tables(
+                    bridge_tun_name,
+                    table_index,
+                    rule_index,
+                    singbox_process,
+                    log_file,
+                )
 
-                verify_bridge_egress_route(PEER_IPV4, bridge_name, host_interface, table_index, 4)
-                verify_bridge_egress_route(PEER_IPV6, bridge_name, host_interface, table_index, 6)
+                verify_bridge_egress_route(PEER_IPV4, bridge_tun_name, host_interface, table_index, 4)
+                verify_bridge_egress_route(PEER_IPV6, bridge_tun_name, host_interface, table_index, 6)
 
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
@@ -863,9 +874,13 @@ def run_linux_bridge_smoke(
                                     remove_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                             finally:
                                 if bridge_interface_created:
-                                    remove_interface_if_present(bridge_name)
+                                    remove_interface_if_present(bridge_tun_name)
                                 if tun_interface_created:
                                     remove_interface_if_present(tun_name)
+                                if interface_exists(bridge_tun_name):
+                                    raise RuntimeError("The sing-box Bridge TUN interface could not be removed")
+                                if interface_exists(tun_name):
+                                    raise RuntimeError("The sing-box test TUN interface could not be removed")
                                 if bridge_resources_started:
                                     log_file.flush()
                                     log_file.seek(0)
