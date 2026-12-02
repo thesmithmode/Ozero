@@ -106,6 +106,40 @@ class SingboxPolicyTunRunnerTest {
     }
 
     @Test
+    fun `bridge domain policy is routed during prematch before protocol sniffing`() {
+        val target = DesktopPolicyTunBridgeTarget(
+            engineId = "FPTN",
+            interfaceName = "ozero-fptn",
+            upstreamHosts = listOf("203.0.113.4"),
+            parentHelperLeaseId = "12345678-1234-4234-8234-123456789abc",
+        )
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.BLOCK,
+            rules = listOf(DesktopRoutingRule(
+                id = "domain-through-bridge",
+                priority = 10,
+                enabled = true,
+                domains = listOf("example.org"),
+                action = DesktopRoutingAction.ENGINE,
+                engineId = "FPTN",
+            )),
+        )
+
+        val config = org.json.JSONObject(SingboxPolicyTunConfig.build(policy, target))
+        val inbound = config.getJSONArray("inbounds").getJSONObject(0)
+        val rules = config.getJSONObject("route").getJSONArray("rules")
+        val domainRule = (0 until rules.length())
+            .map(rules::getJSONObject)
+            .single { it.optJSONArray("domain")?.getString(0) == "example.org" }
+
+        assertFalse(inbound.getBoolean("sniff"))
+        assertEquals("hijack-dns", rules.getJSONObject(0).getString("action"))
+        assertEquals("resolve", rules.getJSONObject(1).getString("action"))
+        assertEquals("bridge", domainRule.getJSONArray("preferred_by").getString(0))
+        assertTrue((0 until rules.length()).none { rules.getJSONObject(it).optString("action") == "sniff" })
+    }
+
+    @Test
     fun `runner owns startup and cleanup in fail-closed order`() {
         val events = mutableListOf<String>()
         val process = FakeProcess(events)

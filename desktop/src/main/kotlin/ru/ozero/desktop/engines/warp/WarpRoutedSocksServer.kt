@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
+private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
+
 internal data class WarpRoutedSocksEndpoint(
     val host: String,
     val port: Int,
@@ -32,8 +34,8 @@ internal data class WarpRoutedSocksEndpoint(
 ) {
     init {
         require(host == LOOPBACK_HOST && port in 1..65_535)
-        require(username.isNotBlank() && username.length <= MAX_CREDENTIAL_BYTES)
-        require(password.isNotBlank() && password.length <= MAX_CREDENTIAL_BYTES)
+        require(username.isNotBlank() && username.length <= MAX_SOCKS_CREDENTIAL_BYTES)
+        require(password.isNotBlank() && password.length <= MAX_SOCKS_CREDENTIAL_BYTES)
     }
 
     fun applyToTelegramEngineConfig(configJson: String): String =
@@ -48,7 +50,6 @@ internal data class WarpRoutedSocksEndpoint(
         const val TELEGRAM_WARP_SOCKS_PORT = "warpSocksPort"
         const val TELEGRAM_WARP_SOCKS_USERNAME = "warpSocksUsername"
         const val TELEGRAM_WARP_SOCKS_PASSWORD = "warpSocksPassword"
-        const val MAX_CREDENTIAL_BYTES = 255
     }
 }
 
@@ -189,12 +190,12 @@ internal class WarpRoutedSocksServer(
     private fun authenticate(input: DataInputStream, output: java.io.OutputStream): Boolean {
         if (input.readUnsignedByte() != USERNAME_PASSWORD) return false
         val usernameLength = input.readUnsignedByte()
-        if (usernameLength !in 1..MAX_CREDENTIAL_BYTES) return false
+        if (usernameLength !in 1..MAX_SOCKS_CREDENTIAL_BYTES) return false
         val username = ByteArray(usernameLength)
         try {
             input.readFully(username)
             val passwordLength = input.readUnsignedByte()
-            if (passwordLength !in 1..MAX_CREDENTIAL_BYTES) return false
+            if (passwordLength !in 1..MAX_SOCKS_CREDENTIAL_BYTES) return false
             val password = ByteArray(passwordLength)
             try {
                 input.readFully(password)
@@ -336,7 +337,7 @@ internal class WarpRoutedSocksServer(
             }
         }
         try {
-            receiveUdp(client, relay, controlClosed)
+            receiveUdp(client, relay, controlClosed, request)
         } finally {
             release(relay)
             runCatching { client.close() }
@@ -348,7 +349,12 @@ internal class WarpRoutedSocksServer(
         }
     }
 
-    private fun receiveUdp(client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean) {
+    private fun receiveUdp(
+        client: Socket,
+        relay: DatagramSocket,
+        controlClosed: AtomicBoolean,
+        request: SocksRequest,
+    ) {
         var clientEndpoint: SocketAddress? = null
         val remoteMappings = LinkedHashMap<InetSocketAddress, ByteArray>()
         while (!closed.get() && isRouteActive() && !client.isClosed && !controlClosed.get()) {
@@ -421,72 +427,76 @@ internal class WarpRoutedSocksServer(
         return SocksRequest(command, address.first, port, address.second)
     }
 
-    private fun readAddress(input: DataInputStream, type: Int): Pair<String, ByteArray>? = try {
-        when (type) {
-            SOCKS_IPV4 -> {
-                val bytes = ByteArray(4).also(input::readFully)
-                InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV4.toByte()) + bytes)
+    private fun readAddress(input: DataInputStream, type: Int): Pair<String, ByteArray>? {
+        return try {
+            when (type) {
+                SOCKS_IPV4 -> {
+                    val bytes = ByteArray(4).also(input::readFully)
+                    InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV4.toByte()) + bytes)
+                }
+                SOCKS_IPV6 -> {
+                    val bytes = ByteArray(16).also(input::readFully)
+                    InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV6.toByte()) + bytes)
+                }
+                SOCKS_DOMAIN -> {
+                    val size = input.readUnsignedByte()
+                    if (size !in 1..MAX_DOMAIN_BYTES) return null
+                    val raw = ByteArray(size).also(input::readFully).toString(Charsets.US_ASCII)
+                    val host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
+                    if (!isValidHost(host)) return null
+                    host to (byteArrayOf(SOCKS_DOMAIN.toByte(), size.toByte()) + raw.toByteArray(Charsets.US_ASCII))
+                }
+                else -> null
             }
-            SOCKS_IPV6 -> {
-                val bytes = ByteArray(16).also(input::readFully)
-                InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV6.toByte()) + bytes)
-            }
-            SOCKS_DOMAIN -> {
-                val size = input.readUnsignedByte()
-                if (size !in 1..MAX_DOMAIN_BYTES) return null
-                val raw = ByteArray(size).also(input::readFully).toString(Charsets.US_ASCII)
-                val host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
-                if (!isValidHost(host)) return null
-                host to (byteArrayOf(SOCKS_DOMAIN.toByte(), size.toByte()) + raw.toByteArray(Charsets.US_ASCII))
-            }
-            else -> null
+        } catch (_: IllegalArgumentException) {
+            null
         }
-    } catch (_: IllegalArgumentException) {
-        null
     }
 
-    private fun decodeUdpRequest(frame: ByteArray): UdpRequest? = try {
-        if (frame.size < UDP_HEADER_MIN_BYTES || frame[0] != 0.toByte() ||
-            frame[1] != 0.toByte() || frame[2] != 0.toByte()
-        ) return null
-        val type = frame[3].toInt() and 0xff
-        var offset = 4
-        val host: String
-        val encodedAddress: ByteArray
-        when (type) {
-            SOCKS_IPV4 -> {
-                if (frame.size < offset + 6) return null
-                val address = frame.copyOfRange(offset, offset + 4)
-                host = InetAddress.getByAddress(address).hostAddress
-                encodedAddress = byteArrayOf(SOCKS_IPV4.toByte()) + address
-                offset += 4
+    private fun decodeUdpRequest(frame: ByteArray): UdpRequest? {
+        return try {
+            if (frame.size < UDP_HEADER_MIN_BYTES || frame[0] != 0.toByte() ||
+                frame[1] != 0.toByte() || frame[2] != 0.toByte()
+            ) return null
+            val type = frame[3].toInt() and 0xff
+            var offset = 4
+            val host: String
+            val encodedAddress: ByteArray
+            when (type) {
+                SOCKS_IPV4 -> {
+                    if (frame.size < offset + 6) return null
+                    val address = frame.copyOfRange(offset, offset + 4)
+                    host = InetAddress.getByAddress(address).hostAddress
+                    encodedAddress = byteArrayOf(SOCKS_IPV4.toByte()) + address
+                    offset += 4
+                }
+                SOCKS_IPV6 -> {
+                    if (frame.size < offset + 18) return null
+                    val address = frame.copyOfRange(offset, offset + 16)
+                    host = InetAddress.getByAddress(address).hostAddress
+                    encodedAddress = byteArrayOf(SOCKS_IPV6.toByte()) + address
+                    offset += 16
+                }
+                SOCKS_DOMAIN -> {
+                    if (frame.size < offset + 1) return null
+                    val length = frame[offset].toInt() and 0xff
+                    offset++
+                    if (length !in 1..MAX_DOMAIN_BYTES || frame.size < offset + length + 2) return null
+                    val nameBytes = frame.copyOfRange(offset, offset + length)
+                    val raw = nameBytes.toString(Charsets.US_ASCII)
+                    host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
+                    if (!isValidHost(host)) return null
+                    encodedAddress = byteArrayOf(SOCKS_DOMAIN.toByte(), length.toByte()) + nameBytes
+                    offset += length
+                }
+                else -> return null
             }
-            SOCKS_IPV6 -> {
-                if (frame.size < offset + 18) return null
-                val address = frame.copyOfRange(offset, offset + 16)
-                host = InetAddress.getByAddress(address).hostAddress
-                encodedAddress = byteArrayOf(SOCKS_IPV6.toByte()) + address
-                offset += 16
-            }
-            SOCKS_DOMAIN -> {
-                if (frame.size < offset + 1) return null
-                val length = frame[offset].toInt() and 0xff
-                offset++
-                if (length !in 1..MAX_DOMAIN_BYTES || frame.size < offset + length + 2) return null
-                val nameBytes = frame.copyOfRange(offset, offset + length)
-                val raw = nameBytes.toString(Charsets.US_ASCII)
-                host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
-                if (!isValidHost(host)) return null
-                encodedAddress = byteArrayOf(SOCKS_DOMAIN.toByte(), length.toByte()) + nameBytes
-                offset += length
-            }
-            else -> return null
+            val port = ((frame[offset].toInt() and 0xff) shl 8) or (frame[offset + 1].toInt() and 0xff)
+            if (port == 0) return null
+            UdpRequest(host, port, encodedAddress, frame.copyOfRange(offset + 2, frame.size))
+        } catch (_: IllegalArgumentException) {
+            null
         }
-        val port = ((frame[offset].toInt() and 0xff) shl 8) or (frame[offset + 1].toInt() and 0xff)
-        if (port == 0) return null
-        UdpRequest(host, port, encodedAddress, frame.copyOfRange(offset + 2, frame.size))
-    } catch (_: IllegalArgumentException) {
-        null
     }
 
     private fun resolve(host: String, port: Int): List<InetSocketAddress> {
