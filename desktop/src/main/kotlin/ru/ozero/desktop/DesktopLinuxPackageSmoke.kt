@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -61,13 +62,15 @@ internal object DesktopLinuxPackageSmoke {
                 }
 
                 val store = DesktopLogStore(directory.resolve("desktop.log"))
-                DesktopConnectionDiagnostics.recordFailure(
+                DesktopApplicationExceptionLogging.record(
                     store,
-                    "Package smoke",
-                    outcome.message,
+                    "Unhandled desktop runtime failure: ${outcome.message}",
                     startupFailure,
                 )
                 val entries = store.readRecent()
+                check(entries.any { it.contains("Unhandled desktop runtime failure:") }) {
+                    "Central diagnostics did not retain the runtime failure reason"
+                }
                 check(entries.any { it.contains("failure: java.lang.IllegalStateException") })
                 check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
                 check(entries.none { it.contains("package-smoke-secret") })
