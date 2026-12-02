@@ -7,7 +7,7 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-max_attempts=3
+max_attempts=5
 attempt=1
 while true; do
   log_file=$(mktemp)

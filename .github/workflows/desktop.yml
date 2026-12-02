@@ -154,7 +154,7 @@ jobs:
           if [[ "${{ needs.desktop-coverage-scope.outputs.enforce }}" == "true" ]]; then
             tasks+=(jacocoTestCoverageVerification)
           fi
-          xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
@@ -627,7 +627,7 @@ jobs:
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
       - name: Run desktop unit tests and build Debian package
-        run: ./gradlew -p desktop test packageDistributionForCurrentOS
+        run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Install Debian package and verify its launcher opens
@@ -798,7 +798,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
-          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          bash .github/scripts/gradle-retry.sh cmd.exe /c gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
@@ -947,7 +947,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
-          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          bash .github/scripts/gradle-retry.sh cmd.exe /c gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
