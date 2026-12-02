@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -9,14 +10,23 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 
 class DesktopWarpRoutePlanFactoryTest {
     @Test
-    fun `egress plan accepts a generated IPv4 only default profile`() {
-        val config = parseProfile().copy(allowedIps = listOf("0.0.0.0/0"))
+    fun `egress plans accept generated IPv4 only profiles on Linux and Windows`() {
+        val config = parseProfile().copy(
+            interfaceAddressV6 = "",
+            allowedIps = listOf("0.0.0.0/0"),
+        )
 
-        val plan = DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true).routePlan
+        val linuxPlan = DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true).routePlan
+        val windowsPlan = DesktopWarpRoutePlanFactory.create(config, linux = false, egressOnly = true).routePlan
 
-        assertTrue(plan.egressOnly)
-        assertTrue(plan.tunnelRoutes.isEmpty())
-        assertEquals(listOf("198.51.100.1/32"), plan.bypassRoutes)
+        listOf(linuxPlan, windowsPlan).forEach { plan ->
+            assertTrue(plan.egressOnly)
+            assertTrue(plan.tunnelRoutes.isEmpty())
+            assertEquals(listOf("10.64.0.2/32"), plan.addresses)
+            assertEquals(listOf("198.51.100.1/32"), plan.bypassRoutes)
+        }
+        assertEquals(438, linuxPlan.fwmark)
+        assertNull(windowsPlan.fwmark)
     }
 
     @Test

@@ -833,6 +833,23 @@ jobs:
       - name: Verify Windows network service packaging contract
         shell: pwsh
         run: python -m unittest desktop.tests.test_windows_network_service_contract -v
+      - name: Verify IPv4-only WARP in the staged Windows application
+        shell: pwsh
+        run: |
+          $app = (Resolve-Path 'desktop/build/windows-service-package/package/Ozero.exe').Path
+          $result = Join-Path $env:RUNNER_TEMP 'ozero-windows-package-smoke-result.txt'
+          Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+          $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $result
+          & $app --windows-package-smoke
+          if ($LASTEXITCODE -ne 0) { throw "Windows package smoke exited with code $LASTEXITCODE." }
+          if (-not (Test-Path -LiteralPath $result -PathType Leaf)) {
+            throw 'Staged Windows application did not complete its IPv4-only WARP smoke.'
+          }
+          $smokeResult = Get-Content -LiteralPath $result -Raw
+          if ($smokeResult -ne 'OZERO_WINDOWS_PACKAGE_SMOKE_OK') {
+            throw 'Staged Windows application returned an unexpected WARP smoke result.'
+          }
+          $smokeResult
       - name: Exercise installed Windows network service lifecycle
         shell: pwsh
         run: |

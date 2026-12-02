@@ -86,6 +86,30 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `authorization denial before helper readiness does not retry privileged stop`() {
+        val launches = AtomicInteger()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                ClosedBeforeReadyProcess(exitCode = 126)
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        val leaseId = uuid()
+
+        val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+            client.start(leaseId, JSONObject().put("mode", "warp"))
+        }
+
+        assertTrue(failure.helperDidNotRun)
+        client.stop(leaseId)
+
+        assertEquals(1, launches.get())
+    }
+
+    @Test
     fun `safe route conflict response is preserved for the connection error mapper`() {
         val process = FakeBrokerProcess(
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
@@ -311,6 +335,17 @@ class LinuxHelperSessionBrokerTest {
     )
 
     private fun uuid(): String = UUID.randomUUID().toString()
+
+    private class ClosedBeforeReadyProcess(private val exitCode: Int) : Process() {
+        override fun getOutputStream() = java.io.ByteArrayOutputStream()
+        override fun getInputStream() = ByteArrayInputStream(ByteArray(0))
+        override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int = exitCode
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun exitValue(): Int = exitCode
+        override fun destroy() = Unit
+        override fun destroyForcibly(): Process = this
+    }
 
     private class FakeBrokerProcess(
         private val ignoreStarts: Boolean = false,
