@@ -58,7 +58,7 @@ class TelegramWssProxyLifecycleTest {
                 assertArrayEquals(encryptedPacket, checkNotNull(winner.sent.poll(2, TimeUnit.SECONDS)).toByteArray())
                 assertTrue(slow.cancelled)
                 assertTrue(slow.sent.isEmpty())
-                assertEquals(encryptedPacket.size.toLong() + expectedInit.size, proxy.bytesOut)
+                awaitBytesOut(proxy, encryptedPacket.size.toLong() + expectedInit.size)
 
                 slow.open()
                 assertTrue(slow.cancelled)
@@ -129,6 +129,12 @@ class TelegramWssProxyLifecycleTest {
         output.write(byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte()))
         output.flush()
         assertArrayEquals(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), ByteArray(10).also { input.readFully(it) })
+    }
+
+    private fun awaitBytesOut(proxy: TelegramWssProxy, expected: Long) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (proxy.bytesOut != expected && System.nanoTime() < deadline) Thread.sleep(1)
+        assertEquals(expected, proxy.bytesOut)
     }
 
     private fun encryptedInitAndPacket(): Pair<ByteArray, ByteArray> {
