@@ -43,6 +43,35 @@ jobs:
       - name: Run desktop network helper tests
         run: python -m unittest discover -s desktop/tests -p 'test_*.py'
 
+  desktop-kotlin-coverage:
+    name: Desktop Kotlin coverage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Run desktop tests and enforce Kotlin coverage
+        run: ./gradlew -p desktop test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
+      - name: Upload desktop Kotlin coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-kotlin-coverage
+          path: |
+            desktop/build/reports/jacoco/test/html/**
+            desktop/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: warn
+          retention-days: 7
+
   native-linux:
     name: Linux native — ${{ matrix.component }}
     runs-on: ubuntu-22.04
@@ -374,7 +403,7 @@ jobs:
   linux-deb:
     name: linux-deb
     runs-on: ubuntu-22.04
-    needs: native-linux
+    needs: [native-linux, desktop-kotlin-coverage]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -440,7 +469,7 @@ jobs:
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
       - name: Run desktop unit tests and build Debian package
-        run: ./gradlew -p desktop test jacocoTestReport jacocoTestCoverageVerification packageDistributionForCurrentOS
+        run: ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Install Debian package and verify its launcher opens
@@ -547,7 +576,7 @@ jobs:
   windows-exe:
     name: windows-exe
     runs-on: windows-2022
-    needs: native-windows
+    needs: [native-windows, desktop-kotlin-coverage]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -597,7 +626,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
-          & .\gradlew.bat -p desktop test jacocoTestReport jacocoTestCoverageVerification packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
