@@ -86,10 +86,11 @@ internal class SingboxPolicyTunConfig private constructor(
                     .put("server_port", 53)
                     .put("detour", tagsByEngineId.getValue(activeTarget.engineId)))
             }
-            val rules = JSONArray().put(JSONObject()
+            val rules = JSONArray()
+            if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
+            rules.put(JSONObject()
                 .put("port", JSONArray().put(53))
                 .put("action", "hijack-dns"))
-            if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             return JSONObject()
                 .put("dns", dns)

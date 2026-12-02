@@ -74,9 +74,20 @@ class SingboxPolicyTunRunnerTest {
         )
         val json = SingboxPolicyTunConfig.build(policy, active, listOf(active, second))
         val config = SingboxPolicyTunConfig.parse(json, active, listOf(active, second))
-        assertTrue(json.contains("masque.example"))
-        assertTrue(json.contains("ozero-engine-"))
-        assertEquals(listOf("proxy.example", "masque.example"), config.upstreamHosts.sorted())
+        val root = org.json.JSONObject(json)
+        val routeRules = root.getJSONObject("route").getJSONArray("rules")
+        val masqueRule = (0 until routeRules.length())
+            .map(routeRules::getJSONObject)
+            .single { it.optJSONArray("domain")?.getString(0) == "example.org" }
+        val masqueTag = masqueRule.getString("outbound")
+        assertTrue(masqueTag.startsWith("ozero-engine-"))
+        val outbounds = root.getJSONArray("outbounds")
+        val masqueOutbound = (0 until outbounds.length())
+            .map(outbounds::getJSONObject)
+            .single { it.optString("tag") == masqueTag }
+        assertEquals("127.0.0.1", masqueOutbound.getString("server"))
+        assertEquals(24001, masqueOutbound.getInt("server_port"))
+        assertEquals(listOf("masque.example", "proxy.example"), config.upstreamHosts.sorted())
         active.close()
         second.close()
     }
@@ -319,7 +330,7 @@ class SingboxPolicyTunRunnerTest {
     )
 
     private fun validConfig(port: Int) =
-        """{"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.2/32","fd89::2/128"],"mtu":1420,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
+        """{"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.2/32","fd89::2/128"],"mtu":1420,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"dns":{"servers":[{"type":"fakeip","tag":"ozero-fakeip"}],"rules":[{"action":"route","server":"ozero-fakeip"}],"final":"ozero-fakeip"},"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
 
     private class FakeProcess(
         private val events: MutableList<String>,

@@ -367,16 +367,15 @@ internal class WarpRoutedSocksServer(
             } catch (_: IOException) {
                 return
             }
-            if (packet.address.isLoopbackAddress) {
-                if (clientEndpoint == null) {
-                    if (packet.address != client.inetAddress) continue
-                    if (request.port != 0 && packet.port != request.port) continue
-                    clientEndpoint = packet.socketAddress
-                } else if (packet.socketAddress != clientEndpoint) {
-                    continue
-                }
+            val source = InetSocketAddress(packet.address, packet.port)
+            if (clientEndpoint == null || source == clientEndpoint) {
+                if (!packet.address.isLoopbackAddress || packet.address != client.inetAddress) continue
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                 val decoded = decodeUdpRequest(frame) ?: continue
+                if (clientEndpoint == null) {
+                    if (request.port != 0 && packet.port != request.port) continue
+                    clientEndpoint = source
+                }
                 // The advertised relay socket is IPv4 loopback; reject IPv6 UDP targets until an
                 // IPv6 relay socket can be advertised and observed on both desktop platforms.
                 val targets = resolve(decoded.host, decoded.port).filter { it.address is Inet4Address }
@@ -391,7 +390,6 @@ internal class WarpRoutedSocksServer(
                     }
                 }
             } else {
-                val source = InetSocketAddress(packet.address, packet.port)
                 val encodedAddress = remoteMappings[source] ?: continue
                 if (!isRouteActive()) return
                 val frame = byteArrayOf(0, 0, 0) + encodedAddress +
