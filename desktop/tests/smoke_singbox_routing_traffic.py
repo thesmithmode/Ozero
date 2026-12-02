@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""Verify live TUN traffic is classified by sing-box process, domain, and IP rules."""
+
+import argparse
+import ctypes
+import json
+import os
+import shutil
+import socket
+import socketserver
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+
+
+INTERFACE_PREFIX = "ozroute-"
+INTERFACE = None
+DESTINATION = "203.0.113.77"
+DESTINATION_PORT = 18443
+DOMAIN = "priority.test"
+FAKEIP_RANGE = "198.18.0.0/15"
+DNS_TARGET = "192.0.2.53"
+TUN_IPV4_ADDRESS = "172.19.0.1"
+TUN_IPV4_PREFIX_LENGTH = 30
+MARKERS = {
+    "process": b"route-marker-process",
+    "domain": b"route-marker-domain",
+}
+
+
+def read_exact(connection, count):
+    result = bytearray()
+    while len(result) < count:
+        chunk = connection.recv(count - len(result))
+        if not chunk:
+            raise OSError("SOCKS client closed during handshake")
+        result.extend(chunk)
+    return bytes(result)
+
+
+class MarkerServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, marker):
+        self.marker = marker
+        super().__init__(address, MarkerHandler)
+
+
+class MarkerHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        client = self.request
+        client.settimeout(8)
+        version, method_count = read_exact(client, 2)
+        if version != 5:
+            return
+        read_exact(client, method_count)
+        client.sendall(b"\x05\x00")
+        version, command, reserved, address_type = read_exact(client, 4)
+        if version != 5 or command != 1 or reserved != 0:
+            return
+        if address_type == 1:
+            read_exact(client, 4)
+        elif address_type == 3:
+            read_exact(client, read_exact(client, 1)[0])
+        elif address_type == 4:
+            read_exact(client, 16)
+        else:
+            return
+        read_exact(client, 2)
+        client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+        request = bytearray()
+        while b"\r\n\r\n" not in request:
+            chunk = client.recv(4096)
+            if not chunk or len(request) + len(chunk) > 16384:
+                return
+            request.extend(chunk)
+        body = self.server.marker
+        client.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
+            + str(len(body)).encode("ascii")
+            + b"\r\n\r\n"
+            + body
+        )
+
+
+def run(command, *, check=True):
+    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def powershell(script, *, check=True):
+    return run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=check)
+
+
+def interface_ready(process, log_file):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            log_file.flush()
+            log_file.seek(0)
+            output = log_file.read().decode("utf-8", errors="replace")[-8000:]
+            raise RuntimeError(f"sing-box exited before TUN initialization: {output}")
+        if os.name == "nt":
+            check = powershell(
+                f"if (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue) {{ exit 0 }}; exit 1",
+                check=False,
+            )
+        else:
+            check = run(["ip", "link", "show", "dev", INTERFACE], check=False)
+        if check.returncode == 0:
+            return
+        time.sleep(0.2)
+    raise RuntimeError("sing-box did not create its TUN interface")
+
+
+def ensure_windows_tun_address(owned_addresses):
+    if os.name != "nt":
+        return
+    result = powershell(
+        "$ErrorActionPreference = 'Stop'; "
+        f"$address = '{TUN_IPV4_ADDRESS}'; "
+        f"$prefixLength = {TUN_IPV4_PREFIX_LENGTH}; "
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+        "$matches = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.IPAddress -eq $address }); "
+        "if ($matches.Count -gt 0) { "
+        "$owned = @($matches | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex -and $_.PrefixLength -eq $prefixLength }); "
+        "if ($matches.Count -ne 1 -or $owned.Count -ne 1) { "
+        "throw 'Expected smoke IPv4 address is already assigned to a different interface or prefix' "
+        "}; Write-Output ('TUN_ADDRESS|existing|{0}' -f $adapter.ifIndex); exit 0 }; "
+        "$created = New-NetIPAddress -IPAddress $address -PrefixLength $prefixLength "
+        "-InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop; "
+        "if ($created.InterfaceIndex -ne $adapter.ifIndex -or $created.PrefixLength -ne $prefixLength) { "
+        "throw 'Windows assigned the smoke IPv4 address to an unexpected interface or prefix' "
+        "}; Write-Output ('TUN_ADDRESS|created|{0}' -f $adapter.ifIndex)"
+    )
+    result_lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("TUN_ADDRESS|")]
+    if len(result_lines) != 1:
+        raise RuntimeError("Windows did not confirm the smoke IPv4 address on its exact TUN adapter")
+    fields = result_lines[0].split("|")
+    interface_index = int(fields[2]) if len(fields) == 3 and fields[2].isdigit() else 0
+    if interface_index <= 0 or fields[1] not in {"created", "existing"}:
+        raise RuntimeError("Windows returned invalid smoke IPv4 address ownership metadata")
+    if fields[1] == "created":
+        owned_addresses.append((TUN_IPV4_ADDRESS, TUN_IPV4_PREFIX_LENGTH, interface_index))
+
+
+def install_route(owned_routes, owned_addresses):
+    if os.name == "nt":
+        ensure_windows_tun_address(owned_addresses)
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+            owned_routes.append(prefix)
+            powershell(
+                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+                f"New-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
+                "-NextHop '0.0.0.0' -PolicyStore ActiveStore -RouteMetric 1 | Out-Null"
+            )
+    else:
+        run(["ip", "link", "set", "dev", INTERFACE, "up"])
+        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+            owned_routes.append(prefix)
+            run(["ip", "route", "add", prefix, "dev", INTERFACE])
+
+
+def remove_owned_windows_addresses(owned_addresses):
+    for address, prefix_length, interface_index in reversed(owned_addresses):
+        powershell(
+            "$ErrorActionPreference = 'Stop'; "
+            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
+            f"$interfaceIndex = {interface_index}; $address = '{address}'; $prefixLength = {prefix_length}; "
+            "if (-not $adapter) { "
+            "$remaining = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.InterfaceIndex -eq $interfaceIndex -and $_.IPAddress -eq $address }); "
+            "if ($remaining.Count -gt 0) { throw 'Smoke IPv4 address remains after its owning adapter disappeared' }; exit 0 }; "
+            "if ($adapter.ifIndex -ne $interfaceIndex) { throw 'Smoke TUN adapter identity changed before address cleanup' }; "
+            "$owned = @(Get-NetIPAddress -InterfaceIndex $interfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.IPAddress -eq $address -and $_.PrefixLength -eq $prefixLength }); "
+            "$owned | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop; "
+            "$remaining = @(Get-NetIPAddress -InterfaceIndex $interfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.IPAddress -eq $address }); "
+            "if ($remaining.Count -gt 0) { throw 'Owned smoke IPv4 address could not be removed' }; exit 0"
+        )
+    owned_addresses.clear()
+
+
+def assert_route_unused():
+    for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+        if os.name == "nt":
+            result = powershell(
+                f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+                check=False,
+            )
+        else:
+            result = run(["ip", "-4", "route", "show", "exact", prefix], check=False)
+        if result.returncode != 0 or result.stdout.strip():
+            raise RuntimeError("A smoke destination already has an OS route")
+
+
+def assert_dns_target_uses_smoke_tun():
+    if os.name != "nt":
+        return
+    result = powershell(
+        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
+        f"$found = Find-NetRoute -RemoteIPAddress '{DNS_TARGET}' -ErrorAction Stop; "
+        "$route = $found.NetRoute | Select-Object -First 1; "
+        "if ($null -eq $route) { $route = $found | Where-Object { $_.PSObject.Properties['InterfaceIndex'] } | Select-Object -First 1 }; "
+        "if ($null -eq $route) { throw 'No route was selected for the smoke DNS target' }; "
+        "if ($route.InterfaceIndex -ne $adapter.ifIndex) { "
+        "throw ('Smoke DNS target selected interface {0}, expected TUN interface {1}' -f $route.InterfaceIndex, $adapter.ifIndex) "
+        "}; Write-Output ('DNS_ROUTE|{0}|{1}' -f $route.InterfaceIndex, $route.DestinationPrefix)"
+    )
+    if not result.stdout.startswith("DNS_ROUTE|"):
+        raise RuntimeError("Windows did not confirm the selected route for the smoke DNS target")
+
+
+def assert_interface_unused():
+    if os.name == "nt":
+        result = powershell(
+            f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("The smoke TUN interface name is already in use")
+    else:
+        result = run(["ip", "link", "show", "dev", INTERFACE], check=False)
+        if result.returncode == 0:
+            raise RuntimeError("The smoke TUN interface name is already in use")
+
+
+def remove_interface():
+    if os.name == "nt":
+        result = powershell(
+            f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
+            "if ($adapter) { "
+                "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
+                "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+                "$instanceId = $devices[0].PNPDeviceID; "
+            "if ([string]::IsNullOrWhiteSpace($instanceId)) { throw 'Smoke Wintun adapter has no PnP identity' }; "
+            "pnputil.exe /remove-device $instanceId | Out-Null; "
+            "if ($LASTEXITCODE -ne 0) { throw 'Could not remove the smoke Wintun adapter' } }; "
+            "exit 0",
+        )
+    else:
+        run(["ip", "link", "del", "dev", INTERFACE], check=False)
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if os.name == "nt":
+            check = powershell(
+                f"if (Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+                check=False,
+            )
+        else:
+            check = run(["ip", "link", "show", "dev", INTERFACE], check=False)
+        if (os.name == "nt" and check.returncode == 0) or (os.name != "nt" and check.returncode != 0):
+            return
+        time.sleep(0.2)
+    raise RuntimeError("The smoke TUN interface could not be removed")
+
+
+def remove_route(owned_routes):
+    for prefix in reversed(owned_routes):
+        if os.name == "nt":
+            powershell(
+                f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
+                "if ($adapter) { "
+                f"Get-NetRoute -DestinationPrefix '{prefix}' -InterfaceIndex $adapter.ifIndex "
+                "-ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue }; "
+                f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
+            )
+        else:
+            run(["ip", "route", "del", prefix, "dev", INTERFACE], check=False)
+            result = run(["ip", "-4", "route", "show", "exact", prefix], check=False)
+            if result.returncode != 0 or result.stdout.strip():
+                raise RuntimeError("A smoke destination route could not be removed")
+
+
+def request_with_python(port, host):
+    with socket.create_connection((DESTINATION, port), timeout=8) as connection:
+        connection.settimeout(8)
+        connection.sendall(
+            f"GET /traffic-check HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii")
+        )
+        response = bytearray()
+        while True:
+            data = connection.recv(4096)
+            if not data:
+                break
+            response.extend(data)
+    return bytes(response)
+
+
+def fake_ip(domain, query_type=1):
+    transaction = 0x4F5A
+    labels = b"".join(bytes([len(label)]) + label.encode("ascii") for label in domain.split(".")) + b"\x00"
+    query = (
+        transaction.to_bytes(2, "big")
+        + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+        + labels
+        + query_type.to_bytes(2, "big")
+        + b"\x00\x01"
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+        connection.settimeout(8)
+        connection.bind((TUN_IPV4_ADDRESS, 0))
+        connection.sendto(query, (DNS_TARGET, 53))
+        try:
+            response, _ = connection.recvfrom(4096)
+        except TimeoutError as failure:
+            raise TimeoutError("sing-box FakeIP DNS query received no response") from failure
+    if len(response) < 12 or int.from_bytes(response[:2], "big") != transaction:
+        raise RuntimeError("sing-box did not return a valid DNS response")
+    if int.from_bytes(response[6:8], "big") < 1:
+        raise RuntimeError("sing-box did not return a FakeIP answer")
+    offset = 12
+    while response[offset] != 0:
+        offset += response[offset] + 1
+    offset += 5
+    answer_count = int.from_bytes(response[6:8], "big")
+    for _ in range(answer_count):
+        if response[offset] & 0xC0 == 0xC0:
+            offset += 2
+        else:
+            while response[offset] != 0:
+                offset += response[offset] + 1
+            offset += 1
+        record_type = int.from_bytes(response[offset:offset + 2], "big")
+        data_length = int.from_bytes(response[offset + 8:offset + 10], "big")
+        data = response[offset + 10:offset + 10 + data_length]
+        offset += 10 + data_length
+        if record_type == query_type and query_type == 1 and data_length == 4:
+            return socket.inet_ntop(socket.AF_INET, data)
+    raise RuntimeError("sing-box FakeIP response did not contain an IPv4 address")
+
+
+def request_with_fakeip(port, domain):
+    return request_to_address(fake_ip(domain), port, domain)
+
+
+def request_to_address(address, port, host):
+    with socket.create_connection((address, port), timeout=8) as connection:
+        connection.settimeout(8)
+        connection.sendall(
+            f"GET /traffic-check HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii")
+        )
+        response = bytearray()
+        while True:
+            data = connection.recv(4096)
+            if not data:
+                break
+            response.extend(data)
+    return bytes(response)
+
+
+def request_with_curl(curl, port):
+    command = [
+        curl,
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "8",
+        "--noproxy",
+        "*",
+        "--resolve",
+        f"{DOMAIN}:{port}:{DESTINATION}",
+        f"http://{DOMAIN}:{port}/traffic-check",
+    ]
+    response = run(command, check=False)
+    if response.returncode:
+        raise RuntimeError(f"curl routing probe failed ({response.returncode}): {response.stderr.strip()}")
+    return response.stdout.encode("utf-8")
+
+
+def assert_marker(response, marker_name, selector=None):
+    expected = MARKERS[marker_name]
+    if not response.endswith(expected):
+        context = f" for {selector}" if selector else ""
+        raise RuntimeError(f"Expected {marker_name} routing marker{context}, received {response[-256:]!r}")
+
+
+def recent_singbox_log(log_file, limit=8000):
+    log_file.seek(0, os.SEEK_END)
+    size = log_file.tell()
+    log_file.seek(max(0, size - limit))
+    return log_file.read(limit).decode("utf-8", errors="replace")
+
+
+def print_recent_singbox_log(log_file, limit=8000):
+    output = recent_singbox_log(log_file, limit)
+    print("Recent sing-box debug log (bounded):")
+    print(output or "<empty>")
+
+
+def assert_blocked(process):
+    if process.poll() is not None:
+        raise RuntimeError("sing-box exited before the IP blocking check")
+    try:
+        response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
+    except (OSError, TimeoutError):
+        if process.poll() is not None:
+            raise RuntimeError("sing-box exited during the IP blocking check")
+        return
+    if not response:
+        return
+    raise RuntimeError(f"Expected the IP rule to block traffic, received {response[-256:]!r}")
+
+
+def stop_process(process):
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def main():
+    global INTERFACE
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--singbox", required=True)
+    args = parser.parse_args()
+    if os.name == "nt":
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            raise SystemExit("Run the sing-box routing smoke test with administrator rights")
+    elif os.geteuid() != 0:
+        raise SystemExit("Run the sing-box routing smoke test as root")
+
+    singbox = os.path.abspath(args.singbox)
+    # Wintun adapters persist after the process closes. A per-run alias avoids stale adapters
+    # from an interrupted previous attempt blocking this run; the owned alias is removed below.
+    INTERFACE = INTERFACE_PREFIX + uuid.uuid4().hex[:6]
+    curl = shutil.which("curl")
+    if not curl:
+        raise SystemExit("curl is required for process-aware routing verification")
+    curl = os.path.realpath(curl)
+    markers = {name: MarkerServer(("127.0.0.1", 0), marker) for name, marker in MARKERS.items()}
+    for server in markers.values():
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    process = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
+            log_file = tempfile.TemporaryFile(mode="w+b")
+            config_path = os.path.join(directory, "config.json")
+            path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
+            path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
+            shutil.copy2(curl, path_curl)
+            policy_rules = [
+                {
+                    "priority": 30,
+                    "match": {"process_name": [os.path.basename(curl)]},
+                    "action": "engine",
+                },
+                {
+                    "priority": 30,
+                    "match": {"process_path": [path_curl]},
+                    "action": "engine",
+                },
+                {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
+                {"priority": 10, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "block"},
+            ]
+            policy_rules.sort(key=lambda rule: -rule["priority"])
+            config = {
+                "log": {"level": "debug"},
+                "inbounds": [{
+                    "type": "tun",
+                    "tag": "test-tun",
+                    "interface_name": INTERFACE,
+                    "address": ["172.19.0.1/30"],
+                    "mtu": 1500,
+                    "auto_route": False,
+                    "dns_mode": "hijack",
+                    "stack": "system",
+                }],
+                "outbounds": [
+                    {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": markers["process"].server_address[1]},
+                    {"type": "socks", "tag": "direct", "server": "127.0.0.1", "server_port": markers["domain"].server_address[1]},
+                    {"type": "block", "tag": "block"},
+                ],
+                "route": {
+                    # Mirror Ozero's production policy TUN config so sing-box
+                    # initializes the same interface/process discovery path.
+                    "auto_detect_interface": True,
+                    "find_process": True,
+                    "rules": [
+                        {"port": [53], "action": "hijack-dns"},
+                        {"action": "sniff", "sniffer": ["http", "quic"]},
+                        *[
+                            {**rule["match"], "action": "route", "outbound": rule["action"]}
+                            for rule in policy_rules[:2]
+                        ],
+                        {"ip_cidr": [FAKEIP_RANGE], "action": "resolve", "server": "hosts"},
+                        *[
+                            {**rule["match"], "action": "route", "outbound": rule["action"]}
+                            for rule in policy_rules[2:]
+                        ],
+                    ],
+                    "final": "block",
+                },
+                "dns": {
+                    "servers": [
+                        {"type": "fakeip", "tag": "fakeip", "inet4_range": FAKEIP_RANGE},
+                        {"type": "hosts", "tag": "hosts", "predefined": {DOMAIN: DESTINATION}},
+                    ],
+                    "rules": [{"domain": [DOMAIN], "action": "route", "server": "fakeip"}],
+                    "final": "hosts",
+                },
+            }
+            route = config["route"]
+            if route.get("find_process") is not True:
+                raise RuntimeError("The smoke must enable sing-box process metadata lookup")
+            if route.get("final") != "block":
+                raise RuntimeError("The synthetic priority fixture must fail closed with final block")
+            process_name_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
+            process_path_rule = next((index for index, rule in enumerate(route["rules"]) if "process_path" in rule), None)
+            domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
+            if process_name_rule is None or process_path_rule is None or domain_rule is None:
+                raise RuntimeError("The smoke must include both process-name and process-path routes")
+            if process_name_rule >= domain_rule or process_path_rule >= domain_rule:
+                raise RuntimeError("Higher-priority process routes must precede the same-domain direct route")
+            if route["rules"][process_name_rule].get("outbound") != "engine" or \
+                    route["rules"][process_path_rule].get("outbound") != "engine":
+                raise RuntimeError("Both process selectors must independently route through the engine outbound")
+            with open(config_path, "w", encoding="utf-8") as output:
+                json.dump(config, output)
+            owned_routes = []
+            owned_addresses = []
+            interface_may_exist = False
+            try:
+                assert_interface_unused()
+                assert_route_unused()
+                run([singbox, "check", "-c", config_path])
+                interface_may_exist = True
+                if os.name != "nt":
+                    # Ozero's helper owns and configures the Linux TUN before
+                    # sing-box starts. Recreate that startup order so its
+                    # process searcher sees the TUN address during discovery.
+                    run(["ip", "tuntap", "add", "dev", INTERFACE, "mode", "tun"])
+                    run([
+                        "ip", "address", "add",
+                        f"{TUN_IPV4_ADDRESS}/{TUN_IPV4_PREFIX_LENGTH}",
+                        "dev", INTERFACE,
+                    ])
+                    run(["ip", "link", "set", "dev", INTERFACE, "up"])
+                process = subprocess.Popen(
+                    [singbox, "run", "-c", config_path],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    cwd=os.path.dirname(singbox) if os.name == "nt" else None,
+                )
+                interface_ready(process, log_file)
+                install_route(owned_routes, owned_addresses)
+
+                process_name_response = request_with_curl(curl, DESTINATION_PORT)
+                process_path_response = request_with_curl(path_curl, DESTINATION_PORT)
+                process_failures = []
+                if not process_name_response.endswith(MARKERS["process"]):
+                    process_failures.append(f"process_name received {process_name_response[-256:]!r}")
+                if not process_path_response.endswith(MARKERS["process"]):
+                    process_failures.append(f"process_path received {process_path_response[-256:]!r}")
+                if process_failures:
+                    raise RuntimeError("Expected process routing marker; " + "; ".join(process_failures))
+                assert_dns_target_uses_smoke_tun()
+                try:
+                    fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)
+                except TimeoutError as failure:
+                    raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
+                assert_marker(fakeip_response, "domain")
+                assert_blocked(process)
+            except Exception as failure:
+                print_recent_singbox_log(log_file)
+                log_tail = recent_singbox_log(log_file, 2048).replace("\r", " ").replace("\n", " | ")
+                detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
+                detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error title=Sing-box routing smoke::{detail}")
+                raise
+            finally:
+                try:
+                    stop_process(process)
+                finally:
+                    try:
+                        if owned_routes:
+                            remove_route(owned_routes)
+                    finally:
+                        try:
+                            try:
+                                if owned_addresses:
+                                    remove_owned_windows_addresses(owned_addresses)
+                            finally:
+                                if interface_may_exist:
+                                    remove_interface()
+                                assert_interface_unused()
+                        finally:
+                            try:
+                                assert_route_unused()
+                            finally:
+                                log_file.close()
+    finally:
+        for server in markers.values():
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as failure:
+        detail = f"{type(failure).__name__}: {failure}"[:2048]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Sing-box routing smoke terminated::{detail}", flush=True)
+        raise

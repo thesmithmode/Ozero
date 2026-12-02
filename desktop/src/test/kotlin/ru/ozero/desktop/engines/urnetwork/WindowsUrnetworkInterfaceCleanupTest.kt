@@ -1,0 +1,136 @@
+package ru.ozero.desktop.engines.urnetwork
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.RetryableWindowsDeviceLease
+import ru.ozero.desktop.vpn.core.TunnelOptions
+
+class WindowsUrnetworkInterfaceCleanupTest {
+    @Test
+    fun `successful cleanup removes owned addresses restores mtu and is idempotent`() {
+        val commands = RecordingCommands()
+        val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
+        configurator.configure(options())
+
+        configurator.cleanup(options())
+        val commandsAfterCleanup = commands.history.size
+        configurator.cleanup(options())
+
+        assertEquals(commandsAfterCleanup, commands.history.size)
+        assertEquals(2, commands.removalAttempts)
+        assertEquals(2, commands.mtuRestoreAttempts)
+        assertTrue(commands.addresses.isEmpty())
+        assertEquals(mapOf("IPv4" to 1500, "IPv6" to 1500), commands.mtu)
+    }
+
+    @Test
+    fun `address cleanup failure keeps ownership for retry`() {
+        val commands = RecordingCommands().apply { failNextAddressRemoval = true }
+        val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
+        configurator.configure(options())
+
+        assertThrows(IllegalStateException::class.java) { configurator.cleanup(options()) }
+        assertEquals(1, commands.removalAttempts)
+        assertEquals(0, commands.mtuRestoreAttempts)
+
+        configurator.cleanup(options())
+
+        assertEquals(3, commands.removalAttempts)
+        assertEquals(2, commands.mtuRestoreAttempts)
+        assertTrue(commands.addresses.isEmpty())
+        assertEquals(mapOf("IPv4" to 1500, "IPv6" to 1500), commands.mtu)
+    }
+
+    @Test
+    fun `mtu cleanup failure preserves only remaining mtu ownership for retry`() {
+        val commands = RecordingCommands().apply { failNextMtuRestore = true }
+        val configurator = WindowsUrnetworkInterfaceConfigurator(commands::run)
+        configurator.configure(options())
+
+        assertThrows(IllegalStateException::class.java) { configurator.cleanup(options()) }
+        assertTrue(commands.addresses.isEmpty())
+        assertEquals(1, commands.mtuRestoreAttempts)
+
+        configurator.cleanup(options())
+
+        assertEquals(2, commands.removalAttempts)
+        assertEquals(3, commands.mtuRestoreAttempts)
+        assertEquals(mapOf("IPv4" to 1500, "IPv6" to 1500), commands.mtu)
+    }
+
+    @Test
+    fun `device lease does not release adapter until interface cleanup succeeds`() {
+        var failCleanup = true
+        var cleanupAttempts = 0
+        var adapterCloseAttempts = 0
+        val lease = RetryableWindowsDeviceLease(AutoCloseable { adapterCloseAttempts++ }) {
+            cleanupAttempts++
+            if (failCleanup) throw IllegalStateException("cleanup failed")
+        }
+
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        assertEquals(0, adapterCloseAttempts)
+
+        failCleanup = false
+        lease.close()
+        lease.close()
+
+        assertEquals(2, cleanupAttempts)
+        assertEquals(1, adapterCloseAttempts)
+    }
+
+    private fun options() = TunnelOptions(
+        name = "ozero-sbox",
+        mtu = 1420,
+        addresses = listOf("10.89.0.2/32", "fd89::2/128"),
+    )
+
+    private class RecordingCommands {
+        val history = mutableListOf<String>()
+        val addresses = linkedSetOf<String>()
+        val mtu = linkedMapOf("IPv4" to 1500, "IPv6" to 1500)
+        var removalAttempts = 0
+        var mtuRestoreAttempts = 0
+        var failNextAddressRemoval = false
+        var failNextMtuRestore = false
+
+        fun run(script: String, environment: Map<String, String>): String {
+            history += script
+            when {
+                "New-NetIPAddress" in script -> {
+                    addresses += environment.getValue("OZERO_TUN_ADDRESS")
+                    return "ADDED"
+                }
+                "Remove-NetIPAddress" in script -> {
+                    removalAttempts++
+                    if (failNextAddressRemoval) {
+                        failNextAddressRemoval = false
+                        throw IllegalStateException("address removal failed")
+                    }
+                    addresses -= environment.getValue("OZERO_TUN_ADDRESS")
+                    return "OK"
+                }
+                "Set-NetIPInterface" in script -> {
+                    val family = if ("IPv6" in script) "IPv6" else "IPv4"
+                    val requested = environment.getValue("OZERO_TUN_MTU").toInt()
+                    if (requested == 1500) {
+                        mtuRestoreAttempts++
+                        if (failNextMtuRestore) {
+                            failNextMtuRestore = false
+                            throw IllegalStateException("MTU restore failed")
+                        }
+                    }
+                    mtu[family] = requested
+                    return "OK"
+                }
+                "NlMtuBytes" in script -> {
+                    val family = if ("IPv6" in script) "IPv6" else "IPv4"
+                    return mtu.getValue(family).toString()
+                }
+                else -> return "OK"
+            }
+        }
+    }
+}

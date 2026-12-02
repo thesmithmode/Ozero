@@ -32,6 +32,20 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `egress-only WARP plan has no system routes`() {
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            egressOnly = true,
+        )
+
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertFalse(WindowsRouteSafety.isFullTunnel(plan))
+    }
+
+    @Test
     fun `Windows FPTN route plan accepts only numeric negotiated DNS`() {
         val plan = RoutePlan(
             interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
@@ -50,6 +64,37 @@ class WindowsRouteSafetyTest {
                 bypassRoutes = listOf("198.51.100.2/32"),
                 fwmark = null,
             )
+        }
+    }
+
+    @Test
+    fun `bridge egress accepts one live non-hardware Ozero adapter`() {
+        assertEquals(
+            7,
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress(
+                "ozero-fptn",
+                "BRIDGE|7|ozero-fptn|Up|False",
+            ),
+        )
+    }
+
+    @Test
+    fun `bridge egress rejects hardware adapters and unavailable identities`() {
+        listOf(
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|True",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Down|False",
+            "ozero-fptn" to "BRIDGE|0|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|invalid|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-urnet|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|Unknown",
+            "ozero-fptn" to "BRIDGE|7",
+            "ozero-fptn" to "",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|False\nBRIDGE|8|ozero-fptn|Up|False",
+            "not-reserved" to "BRIDGE|7|not-reserved|Up|False",
+        ).forEach { (interfaceName, record) ->
+            assertThrows(RouteConfigurationException::class.java) {
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress(interfaceName, record)
+            }
         }
     }
 

@@ -6,8 +6,9 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
-import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
+import ru.ozero.desktop.vpn.routing.LinuxHelperLease
+import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.io.BufferedReader
 import java.nio.charset.StandardCharsets
@@ -24,7 +25,10 @@ import java.util.concurrent.TimeUnit
 class FptnDesktopConnection(
     private val routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
     private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
+    private val resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
 ) : AutoCloseable {
+    enum class RoutingMode { FULL_TUNNEL, EGRESS_ONLY }
+
     data class Snapshot(
         val state: DesktopVpnController.State,
         val operationPending: Boolean,
@@ -76,7 +80,7 @@ class FptnDesktopConnection(
     )
 
     fun connect(token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean = false) {
-        scheduleConnect(token, server, sni, bypassLan, completion = null)
+        scheduleConnect(token, server, sni, bypassLan, RoutingMode.FULL_TUNNEL, completion = null)
     }
 
     /** Completes once the startup attempt either reaches ACTIVE or reports its cleanup disposition. */
@@ -87,8 +91,30 @@ class FptnDesktopConnection(
         bypassLan: Boolean = false,
     ): CompletableFuture<StartAttemptResult> {
         val completion = FptnStartAttemptCompletion()
-        scheduleConnect(token, server, sni, bypassLan, completion)
+        scheduleConnect(token, server, sni, bypassLan, RoutingMode.FULL_TUNNEL, completion)
         return completion.future
+    }
+
+    fun connectEgressAsync(
+        token: FptnDesktopToken,
+        server: FptnDesktopServer,
+        sni: String,
+    ): CompletableFuture<StartAttemptResult> {
+        val completion = FptnStartAttemptCompletion()
+        scheduleConnect(
+            token,
+            server,
+            sni,
+            bypassLan = false,
+            routingMode = RoutingMode.EGRESS_ONLY,
+            completion = completion,
+        )
+        return completion.future
+    }
+
+    fun activeEgressTarget(): DesktopFptnEgressTarget? = synchronized(lock) {
+        if (state != DesktopVpnController.State.ACTIVE_UNVERIFIED || operation != null) return@synchronized null
+        runner?.egressTarget?.takeIf(DesktopFptnEgressTarget::isReady)
     }
 
     private fun scheduleConnect(
@@ -96,6 +122,7 @@ class FptnDesktopConnection(
         server: FptnDesktopServer,
         sni: String,
         bypassLan: Boolean,
+        routingMode: RoutingMode,
         completion: FptnStartAttemptCompletion?,
     ) {
         if (sni.length > MAX_SNI_LENGTH || !sni.matches(SNI_PATTERN)) {
@@ -113,7 +140,7 @@ class FptnDesktopConnection(
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
-                        val active = startRunner(token, server, sni, bypassLan)
+                        val active = startRunner(token, server, sni, bypassLan, routingMode)
                         synchronized(lock) {
                             runner = active
                             state = DesktopVpnController.State.ACTIVE_UNVERIFIED
@@ -193,7 +220,16 @@ class FptnDesktopConnection(
         check(stopAndClose()) { CLEANUP_FAILED }
     }
 
-    private fun startRunner(token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean): RunnerSession {
+    private fun startRunner(
+        token: FptnDesktopToken,
+        server: FptnDesktopServer,
+        sni: String,
+        bypassLan: Boolean,
+        routingMode: RoutingMode,
+    ): RunnerSession {
+        // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
+        // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
+        val serverIpv4 = resolveServerIpv4(server.host)
         val workspace = Files.createTempDirectory("ozero-fptn-")
         var process: Process? = null
         var routeLease: AutoCloseable? = null
@@ -225,7 +261,7 @@ class FptnDesktopConnection(
                 .apply { isDaemon = true; start() }
             val request = JSONObject()
                 .put("version", 1)
-                .put("serverHost", server.host)
+                .put("serverHost", serverIpv4)
                 .put("serverPort", server.port)
                 .put("sni", sni)
                 .put("md5Fingerprint", server.md5Fingerprint)
@@ -240,14 +276,36 @@ class FptnDesktopConnection(
             if (ready.optString("event") != "READY") {
                 throw IllegalStateException(errorForCode(ready.optInt("code", ERROR_INTERNAL)))
             }
-            val routePlan = parseRoutePlan(ready, bypassLan = bypassLan)
-            routeLease = try {
-                routeConfigurator.activate(routePlan)
+            val negotiatedPlan = parseRoutePlan(ready, bypassLan = bypassLan)
+            routeLease = if (routingMode == RoutingMode.EGRESS_ONLY) {
+                NO_ROUTE_LEASE
+            } else try {
+                routeConfigurator.activate(negotiatedPlan)
             } catch (failure: RouteConfigurationException) {
                 routeLease = failure.pendingCleanup
                 throw failure
             }
-            val active = RunnerSession(child, output, child.outputStream, routeLease, tunLease ?: NO_ROUTE_LEASE, workspace)
+            val egressTarget = if (routingMode == RoutingMode.EGRESS_ONLY) {
+                DesktopFptnEgressTarget.create(
+                    negotiatedPlan,
+                    processAlive = child::isAlive,
+                    exit = child.onExit().thenApply { it.exitValue() },
+                    interfaceExists = { isWindows() || tunInterfaceExists() },
+                    parentHelperLeaseId = (tunLease as? LinuxHelperLease)?.leaseId,
+                    isWindows = isWindows(),
+                )
+            } else {
+                null
+            }
+            val active = RunnerSession(
+                child,
+                output,
+                child.outputStream,
+                routeLease,
+                tunLease ?: NO_ROUTE_LEASE,
+                workspace,
+                egressTarget,
+            )
             runner = active
             routeLease = null
             pendingTunLease = null
@@ -281,6 +339,7 @@ class FptnDesktopConnection(
                         routeLease ?: NO_ROUTE_LEASE,
                         tunLease ?: NO_ROUTE_LEASE,
                         workspace,
+                        null,
                     )
                     routeLease = null
                     pendingTunLease = null
@@ -492,6 +551,7 @@ class FptnDesktopConnection(
         val routeLease: AutoCloseable,
         val tunLease: AutoCloseable,
         val workspace: Path,
+        val egressTarget: DesktopFptnEgressTarget?,
     )
 
     companion object {

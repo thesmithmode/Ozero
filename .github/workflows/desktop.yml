@@ -28,8 +28,8 @@ permissions:
   contents: read
 
 jobs:
-  linux-route-preflight:
-    name: Linux route safety
+  desktop-linux-helper-tests:
+    name: Desktop Linux helper tests
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -40,15 +40,141 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
-      - name: Run Linux route preflight unit tests
-        run: python -m unittest discover -s desktop/tests -p 'test_split_tunnel_routes.py'
+      - name: Run desktop network helper tests
+        id: desktop-helper-tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s desktop/tests -p 'test_*.py' 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
+      - name: Summarize desktop network helper test failures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          log_path = Path("${{ runner.temp }}") / "desktop-network-helper-tests.log"
+          if "${{ steps.desktop-helper-tests.outcome }}" == "failure" and log_path.is_file():
+              lines = log_path.read_text(errors="replace").splitlines()
+              tail = [line.strip() for line in lines if line.strip()][-32:]
+              if tail:
+                  value = "\n".join(tail)
+                  value = re.sub(r"https?://[^\s]+", "<url>", value)
+                  value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+                  value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
+                  value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+                  value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print("::error title=Desktop network helper test failure::" + value[:6000])
+          PY
       - name: Verify Linux RPDB preflight in an isolated namespace
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
+      - name: Verify Telegram WARP target route isolation and cleanup
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
+
+  desktop-kotlin-coverage:
+    name: Desktop Kotlin coverage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Run desktop tests and enforce Kotlin coverage
+        id: desktop-coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew -p desktop test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification --console=plain 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Summarize desktop Kotlin test and coverage results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          def safe_text(value):
+              value = re.sub(r"https?://[^\s]+", "<url>", value)
+              value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+              value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
+              value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          log_path = Path("${{ runner.temp }}") / "desktop-kotlin-coverage.log"
+          patterns = ("e: ", "FAILURE:", "Execution failed for task", "Could not resolve ", "Could not GET ", "What went wrong:", "Caused by:")
+          selected = []
+          if log_path.is_file():
+              lines = log_path.read_text(errors="replace").splitlines()
+              selected = [line.strip() for line in lines if any(token in line for token in patterns)]
+              for line in selected[-12:]:
+                  print("::error title=Desktop Kotlin coverage diagnostic::" + safe_text(line[:700]))
+              if not selected:
+                  tail = [line.strip() for line in lines if line.strip()][-24:]
+                  if tail:
+                      print("::error title=Desktop Kotlin coverage log tail::" + safe_text("\n".join(tail)[:6000]))
+
+          test_reports = list(Path("desktop/build/test-results/test").glob("TEST-*.xml"))
+          test_reports += list(Path("shared-routing-ui/build/test-results/jvmTest").glob("TEST-*.xml"))
+          failures = []
+          for report in test_reports:
+              try:
+                  root = ET.parse(report).getroot()
+              except (ET.ParseError, OSError):
+                  continue
+              for case in root.iter("testcase"):
+                  for result in (case.find("failure"), case.find("error")):
+                      if result is not None:
+                          name = case.get("classname", "") + "." + case.get("name", "")
+                          message = (result.get("message", "") or (result.text or "")).splitlines()[0][:400]
+                          failures.append(safe_text(name + ": " + message))
+          for failure in failures[:12]:
+              print("::error title=Desktop Kotlin test failure::" + failure)
+
+          report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
+          if report.is_file():
+              try:
+                  counters = {node.get("type"): node for node in ET.parse(report).getroot().findall("counter")}
+                  def ratio(kind):
+                      counter = counters.get(kind)
+                      if counter is None:
+                          return "missing"
+                      covered = int(counter.get("covered", "0"))
+                      missed = int(counter.get("missed", "0"))
+                      total = covered + missed
+                      return f"{covered / total:.4%}" if total else "no data"
+                  print(f"::notice title=Desktop Kotlin coverage totals::LINE={ratio('LINE')} BRANCH={ratio('BRANCH')}")
+              except (ET.ParseError, OSError, ValueError):
+                  print("::warning title=Desktop Kotlin coverage totals::JaCoCo XML could not be parsed.")
+          elif "${{ steps.desktop-coverage.outcome }}" == "failure":
+              print("::warning title=Desktop Kotlin coverage totals::Gradle failed before creating the JaCoCo XML report.")
+          PY
+      - name: Upload desktop Kotlin coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-kotlin-coverage
+          path: |
+            desktop/build/reports/jacoco/test/html/**
+            desktop/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   native-linux:
     name: Linux native — ${{ matrix.component }}
     runs-on: ubuntu-22.04
+    needs: desktop-linux-helper-tests
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -192,6 +318,7 @@ jobs:
   native-windows:
     name: Windows native — ${{ matrix.component }}
     runs-on: windows-2022
+    needs: desktop-linux-helper-tests
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -204,6 +331,9 @@ jobs:
           - component: warp
             toolchain: go-1.25.14-windows-2022
             timeout: 40
+          - component: tgwss-underlay
+            toolchain: go-1.25.14-windows-2022
+            timeout: 20
           - component: masque
             toolchain: checksum-locked-windows-2022
             timeout: 20
@@ -234,9 +364,12 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp'
+        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay'
         with:
           go-version: '1.25.14'
+      - name: Verify Windows TGWSS helper endpoint and socket setup contracts
+        if: matrix.component == 'tgwss-underlay'
+        run: python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
       - name: Install NASM for BoringSSL
         if: matrix.component == 'fptn'
         shell: pwsh
@@ -313,6 +446,10 @@ jobs:
       - name: Stage HEV Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target windows-x86_64
+      - name: Build Windows TGWSS underlay helper
+        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'tgwss-underlay'
+        shell: pwsh
+        run: .\desktop\scripts\native\tgwss-underlay\build-windows.ps1
       - name: Build AmneziaWG Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'warp'
         shell: pwsh
@@ -365,7 +502,7 @@ jobs:
   linux-deb:
     name: linux-deb
     runs-on: ubuntu-22.04
-    needs: native-linux
+    needs: [native-linux, desktop-kotlin-coverage]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -416,8 +553,12 @@ jobs:
             test -s "$executable"
             chmod 0755 "$executable"
           done
-      - name: Run Linux network helper tests
-        run: python -m unittest discover -s desktop/tests -p 'test_*.py'
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify FakeIP Bridge routing and domain priority through isolated Linux peer
+        timeout-minutes: 10
+        run: sudo python desktop/tests/smoke_singbox_bridge_fakeip.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
       - name: Verify native ByeDPI and sing-box chain traffic
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
@@ -509,11 +650,32 @@ jobs:
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verify Telegram WSS underlay against the live service
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_uid="$(id -u)"
+          sudo install -d -o root -g root -m 0755 /usr/libexec/ozero
+          sudo install -o root -g root -m 0755 desktop/linux/ozero-net-helper /usr/libexec/ozero/ozero-net-helper
+          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
+          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
+            if [[ -z "$diagnostic" ]]; then
+              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
+            fi
+            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
+            exit "$status"
+          fi
 
   windows-exe:
     name: windows-exe
     runs-on: windows-2022
-    needs: native-windows
+    needs: [native-windows, desktop-kotlin-coverage]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -537,6 +699,12 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
+      - name: Verify Windows Bridge traffic reaches and returns from isolated Wintun peer
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
       - name: Verify native ByeDPI and sing-box chain traffic
         timeout-minutes: 5
         run: python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
@@ -554,7 +722,18 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run desktop unit tests and build Windows executable
-        run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
+          & .\gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows Gradle failure::$escaped"
+            exit $gradleExit
+          }
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
         run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'
@@ -577,3 +756,19 @@ jobs:
             desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
+        timeout-minutes: 8
+        env:
+          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
+          & .\gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
+            exit $gradleExit
+          }

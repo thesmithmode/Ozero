@@ -18,6 +18,7 @@ import stat
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -35,6 +36,9 @@ HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
 LOCK_PATH = STATE_DIRECTORY + "/lock"
 PLAN_VERSION = 1
 STATE_VERSION = 1
+POLICY_TUN_INTERFACE = "ozero-sbox"
+POLICY_TUN_ADDRESSES = ["10.89.0.2/32", "fd89::2/128"]
+POLICY_TUN_MTU = 1420
 HEV_VERSION = "2.20.0"
 HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
 HEV_PLATFORM = "LINUX_X86_64"
@@ -46,11 +50,28 @@ BYEDPI_SOURCE_COMMIT = "7efde1b1296eaaa187b70e951894dde17527489c"
 BYEDPI_PATCH_SHA256 = "1a9c8e1ca332c086e0e6ac84c956881678611f96f66fff53430f6bcabb7e6ef7"
 CAP_NET_ADMIN_MASK = 1 << 12
 FWMARK = 438
+TGWSS_FWMARK = 439
+SO_MARK = 36
+TGWSS_SOCKS_PORTS = {80, 443, 5222}
+TGWSS_SOCKS_IPS = frozenset({
+    "149.154.175.50", "149.154.175.51", "149.154.175.53", "149.154.175.54", "149.154.175.52",
+    "149.154.167.41", "149.154.167.50", "149.154.167.51", "149.154.167.220", "149.154.167.151",
+    "149.154.167.222", "149.154.167.223", "149.154.162.123", "95.161.76.100",
+    "149.154.175.100", "149.154.175.101", "149.154.175.102", "149.154.167.91", "149.154.167.92",
+    "149.154.164.250", "149.154.166.120", "149.154.166.121", "149.154.167.118", "149.154.165.111",
+    "91.108.56.100", "91.108.56.101", "91.108.56.116", "91.108.56.126", "149.154.171.5",
+    "91.108.56.102", "91.108.56.128", "91.108.56.151", "91.105.192.100",
+})
 ROUTE_TABLE = 20280
+TGWSS_ROUTE_TABLE = 20281
 ROUTE_GUARD_METRIC = 32767
 BYPASS_PRIORITY = 10000
 MARK_PRIORITY = 10001
 TUNNEL_PRIORITY = 10002
+TGWSS_MARK_PRIORITY = 9999
+BRIDGE_TABLE_INDEX_BASE = 20300
+BRIDGE_TABLE_INDEX_COUNT = 1
+BRIDGE_RULE_INDEX_BASE = 18000
 MIN_MTU = 576
 MAX_MTU = 9000
 MAX_PLAN_BYTES = 262144
@@ -209,6 +230,41 @@ def validate_caller_identity():
     ):
         raise HelperError("The pkexec caller is invalid")
     return uid, account.pw_gid
+
+
+def validate_tgwss_underlay_request(value, uid):
+    if not isinstance(value, dict):
+        raise HelperError("TGWSS underlay request schema is invalid")
+    mode = value.get("mode")
+    expected = {"version", "mode", "ownerUid", "socketMark"}
+    if mode == "tgwss-warp-egress":
+        expected.update({"parentLeaseId", "interfaceName"})
+    if set(value) != expected:
+        raise HelperError("TGWSS underlay request schema is invalid")
+    expected_mark = {
+        "tgwss-underlay": FWMARK,
+        "tgwss-warp-egress": TGWSS_FWMARK,
+    }.get(mode)
+    if (
+        type(value["version"]) is not int
+        or value["version"] != PLAN_VERSION
+        or expected_mark is None
+        or type(value["ownerUid"]) is not int
+        or value["ownerUid"] != uid
+        or type(value["socketMark"]) is not int
+        or value["socketMark"] != expected_mark
+    ):
+        raise HelperError("TGWSS underlay request owner or socket mark is invalid")
+    result = {
+        "version": PLAN_VERSION,
+        "mode": mode,
+        "ownerUid": uid,
+        "socketMark": expected_mark,
+    }
+    if mode == "tgwss-warp-egress":
+        result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
+        result["interfaceName"] = validate_interface_name(value["interfaceName"])
+    return result
 
 
 def validate_root_directory(path, exact_mode=None):
@@ -472,7 +528,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value):
+def validate_routes_request(value, allow_egress_only=False):
     fields = {
         "version",
         "mode",
@@ -483,7 +539,7 @@ def validate_routes_request(value):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    optional_fields = {"externalTunnel", "dnsServers", "bypassLan"}
+    optional_fields = {"externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables"}
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -501,9 +557,23 @@ def validate_routes_request(value):
     external_tunnel = value.get("externalTunnel", False)
     if (
         type(external_tunnel) is not bool
-        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet"})
+        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet", POLICY_TUN_INTERFACE})
     ):
         raise HelperError("Route plan external tunnel is invalid")
+
+    raw_bridge_tables = require_list(
+        value.get("bridgeRouteTables", []),
+        0,
+        BRIDGE_TABLE_INDEX_COUNT,
+        "Route plan Bridge tables are invalid",
+    )
+    bridge_tables = []
+    for raw_table in raw_bridge_tables:
+        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE or raw_table in bridge_tables:
+            raise HelperError("Route plan Bridge tables are invalid")
+        bridge_tables.append(raw_table)
+    if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
+        raise HelperError("Bridge route tables require the helper-owned sing-box TUN")
 
     raw_dns_servers = require_list(
         value.get("dnsServers", []),
@@ -526,6 +596,11 @@ def validate_routes_request(value):
     bypass_lan = value.get("bypassLan", False)
     if type(bypass_lan) is not bool:
         raise HelperError("Route plan LAN bypass setting is invalid")
+    egress_only = value.get("egressOnly", False)
+    if type(egress_only) is not bool:
+        raise HelperError("Route plan egress-only setting is invalid")
+    if egress_only and not allow_egress_only:
+        raise HelperError("Egress-only route plans are not allowed for this operation")
 
     raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
     addresses = []
@@ -540,7 +615,7 @@ def validate_routes_request(value):
 
     raw_tunnel_routes = require_list(
         value["tunnelRoutes"],
-        1,
+        0 if egress_only else 1,
         MAX_ROUTES,
         "Route plan tunnel routes are invalid",
     )
@@ -560,6 +635,8 @@ def validate_routes_request(value):
             expected_public_routes.add("2000::/3")
         if set(tunnel_routes) != expected_public_routes:
             raise HelperError("LAN bypass requires the validated public-unicast route set")
+    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers") or bridge_tables):
+        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, DNS, or Bridge tables")
 
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
@@ -589,7 +666,9 @@ def validate_routes_request(value):
         "bypassRoutes": bypass_routes,
         "bypassLan": bypass_lan,
         "externalTunnel": external_tunnel,
+        "egressOnly": egress_only,
         "dnsServers": dns_servers,
+        "bridgeRouteTables": bridge_tables,
     }
 
 
@@ -627,6 +706,42 @@ def validate_urnetwork_tun_request(value):
         "interfaceName": "ozero-urnet",
         "addresses": canonical,
         "mtu": mtu,
+    }
+
+
+def validate_singbox_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    optional_fields = {"parentLeaseId"}
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
+        raise HelperError("sing-box TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
+        raise HelperError("sing-box TUN request version or mode is unsupported")
+    if value["interfaceName"] != POLICY_TUN_INTERFACE:
+        raise HelperError("The sing-box TUN interface name is invalid")
+    if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
+        raise HelperError("The sing-box TUN MTU is invalid")
+    addresses = require_list(value["addresses"], 2, 2, "The sing-box TUN addresses are invalid")
+    canonical = []
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_interface(raw).with_prefixlen
+        except (ValueError, TypeError):
+            raise HelperError("The sing-box TUN addresses are invalid") from None
+        if address in canonical:
+            raise HelperError("The sing-box TUN addresses contain duplicates")
+        canonical.append(address)
+    if canonical != POLICY_TUN_ADDRESSES:
+        raise HelperError("The sing-box TUN addresses are unsupported")
+    parent_lease_id = value.get("parentLeaseId")
+    if parent_lease_id is not None:
+        parent_lease_id = validate_uuid(parent_lease_id)
+    return {
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": POLICY_TUN_INTERFACE,
+        "addresses": canonical,
+        "mtu": POLICY_TUN_MTU,
+        "parentLeaseId": parent_lease_id,
     }
 
 
@@ -894,6 +1009,8 @@ def read_request():
         return validate_warp_request(value)
     if mode == "byedpi":
         return parse_bydpi_request(value)
+    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
+        return value
     raise HelperError("Request mode is unsupported")
 
 
@@ -911,13 +1028,15 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | {"egressOnly"}):
         raise HelperError("WARP request schema is invalid")
+    egress_only = value.get("egressOnly", False)
     if (
         type(value["version"]) is not int
         or value["version"] != PLAN_VERSION
         or value["mode"] != "warp"
         or value["runtimeCommit"] != AWG_GO_COMMIT
+        or type(egress_only) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
     route_value = {
@@ -929,8 +1048,9 @@ def validate_warp_request(value):
         "fwmark": value["fwmark"],
         "tunnelRoutes": value["tunnelRoutes"],
         "bypassRoutes": value["bypassRoutes"],
+        "egressOnly": egress_only,
     }
-    plan = validate_routes_request(route_value)
+    plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
@@ -960,6 +1080,7 @@ def validate_warp_request(value):
         "plan": plan,
         "dnsServers": dns_servers,
         "profile": runtime_config,
+        "egressOnly": egress_only,
     }
 
 
@@ -1030,7 +1151,10 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
-    if set(plan["tunnelRoutes"]) != expected_routes:
+    if plan["egressOnly"]:
+        if not {"0.0.0.0/0", "::/0"}.issubset(set(canonical_allowed)):
+            raise HelperError("Egress-only WARP requires full IPv4 and IPv6 peer routes")
+    elif set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
 
     endpoint = peer.get("endpoint", "")
@@ -1178,7 +1302,11 @@ def query_ip_json(arguments, allow_missing=False):
     try:
         return json.loads(output.decode("utf-8", "strict"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        raise HelperError("The network state could not be inspected") from None
+        command = repr([IP_PATH, "-j", *arguments])
+        raise HelperError(
+            "The network state could not be inspected "
+            f"(invalid JSON from {command}; stdout_bytes={len(output)})"
+        ) from None
 
 
 def lan_bypass_networks(tunnel_routes):
@@ -1258,7 +1386,11 @@ def read_state(lease_id):
 
 
 def planned_route_operations(plan):
+    if plan.get("egressOnly"):
+        return []
     operations = []
+    for table_index in plan["bridgeRouteTables"]:
+        operations.append({"kind": "bridge_route_table", "value": table_index})
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
     for route in plan["tunnelRoutes"]:
@@ -1280,10 +1412,22 @@ def planned_route_operations(plan):
     return operations
 
 
+def planned_tgwss_route_operations(interface_name):
+    operations = [{"kind": "tgwss_guard_route", "family": 4}]
+    operations.extend(
+        {"kind": "tgwss_target_route", "family": 4, "value": address + "/32"}
+        for address in sorted(TGWSS_SOCKS_IPS, key=lambda value: int(ipaddress.IPv4Address(value)))
+    )
+    operations.append({"kind": "tgwss_mark_rule", "family": 4})
+    return operations
+
+
 def validate_route_state(value, lease_id):
-    fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
-    if not isinstance(value, dict) or set(value) != fields:
+    old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
+    fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
+    if not isinstance(value, dict) or set(value) not in (old_fields, fields):
         raise HelperError("The route lease state is invalid")
+    tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -1291,12 +1435,12 @@ def validate_route_state(value, lease_id):
         or value["uuid"] != lease_id
         or type(value["uid"]) is not int
         or value["uid"] <= 0
-        or not isinstance(value["hevUuid"], str)
+        or not isinstance(tunnel_uuid, str)
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
         raise HelperError("The route lease state is invalid")
-    hev_uuid = validate_uuid(value["hevUuid"])
-    if hev_uuid == lease_id:
+    tunnel_uuid = validate_uuid(tunnel_uuid)
+    if tunnel_uuid == lease_id:
         raise HelperError("The route lease state is invalid")
     plan = validate_routes_request(value["plan"])
     expected = planned_route_operations(plan)
@@ -1309,7 +1453,7 @@ def validate_route_state(value, lease_id):
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": value["uid"],
-        "hevUuid": hev_uuid,
+        "tunnelUuid": tunnel_uuid,
         "mode": "routes",
         "phase": value["phase"],
         "plan": plan,
@@ -1375,6 +1519,40 @@ def validate_urnetwork_tun_state(value, lease_id):
     }
 
 
+def validate_singbox_tun_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu", "parentUuid"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The sing-box TUN lease state is invalid")
+    request = validate_singbox_tun_request({
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": value.get("interfaceName"),
+        "addresses": value.get("addresses"),
+        "mtu": value.get("mtu"),
+    })
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "singbox-tun"
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The sing-box TUN lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "singbox-tun",
+        "phase": value["phase"],
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+        "parentUuid": validate_uuid(value["parentUuid"]) if value["parentUuid"] is not None else None,
+    }
+
+
 def validate_hev_state(value, lease_id):
     fields = {
         "version",
@@ -1412,7 +1590,7 @@ def validate_warp_state(value, lease_id):
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
         raise HelperError("The WARP lease state is invalid")
-    plan = validate_routes_request(plan_value)
+    plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
         raise HelperError("The WARP lease state is invalid")
     raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
@@ -1437,7 +1615,9 @@ def validate_warp_state(value, lease_id):
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
         raise HelperError("The WARP lease state is invalid")
-    if value["phase"] == "active" and (pid is None or applied != expected or not value["dnsApplied"]):
+    if value["phase"] == "active" and (
+        pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
+    ):
         raise HelperError("The WARP lease state is invalid")
     return {
         "version": STATE_VERSION,
@@ -1532,6 +1712,52 @@ def validate_bydpi_state(value, lease_id):
     }
 
 
+def validate_tgwss_underlay_state(value, lease_id):
+    fields = {
+        "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "tgwss-warp-egress"
+        or value["phase"] not in {"starting", "active", "stopping"}
+    ):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    interface_name = validate_interface_name(value["interfaceName"])
+    parent_uuid = validate_uuid(value["parentUuid"])
+    pid = value["pid"]
+    start_ticks = value["startTicks"]
+    if pid is not None and (type(pid) is not int or pid <= 1):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if (pid is None) != (start_ticks is None):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    expected = planned_tgwss_route_operations(interface_name)
+    applied = value["applied"]
+    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    if value["phase"] == "active" and (pid is None or applied != expected):
+        raise HelperError("The TGWSS underlay route lease is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "tgwss-warp-egress",
+        "phase": value["phase"],
+        "interfaceName": interface_name,
+        "parentUuid": parent_uuid,
+        "pid": pid,
+        "startTicks": start_ticks,
+        "applied": applied,
+    }
+
+
 def validate_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
@@ -1541,12 +1767,16 @@ def validate_state(value, lease_id):
         return validate_fptn_tun_state(value, lease_id)
     if value.get("mode") == "urnetwork-tun":
         return validate_urnetwork_tun_state(value, lease_id)
+    if value.get("mode") == "singbox-tun":
+        return validate_singbox_tun_state(value, lease_id)
     if value.get("mode") == "hev":
         return validate_hev_state(value, lease_id)
     if value.get("mode") == "warp":
         return validate_warp_state(value, lease_id)
     if value.get("mode") == "byedpi":
         return validate_bydpi_state(value, lease_id)
+    if value.get("mode") == "tgwss-warp-egress":
+        return validate_tgwss_underlay_state(value, lease_id)
     raise HelperError("The route lease state is invalid")
 
 
@@ -1611,6 +1841,234 @@ def find_active_urnetwork_tun_lease(uid, interface_name):
     return matches[0]
 
 
+def find_active_singbox_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "singbox-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero sing-box TUN device lease is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_warp_egress_lease(uid):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "warp"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["plan"].get("egressOnly") is True
+        ):
+            matches.append(state)
+    if len(matches) != 1 or not active_interface(matches[0]["interfaceName"]):
+        raise HelperError("An active egress-only WARP interface is required for Telegram WSS")
+    return matches[0]
+
+
+def parse_rule_integer(value):
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = int(value, 0)
+        except ValueError:
+            try:
+                parsed = int(value, 10)
+            except ValueError:
+                return None
+        return parsed if parsed >= 0 else None
+    return None
+
+
+def rule_matches_tgwss_mark(rule):
+    if "fwmark" not in rule:
+        return False
+    raw_mark = rule.get("fwmark")
+    if raw_mark is None:
+        raise HelperError("Network rules could not be inspected")
+    inline_mask = None
+    if isinstance(raw_mark, str) and "/" in raw_mark:
+        raw_mark, inline_mask = raw_mark.split("/", 1)
+    mark = parse_rule_integer(raw_mark)
+    mask = parse_rule_integer(
+        rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+    )
+    if mark is None or mask is None or mark > 0xFFFFFFFF or mask > 0xFFFFFFFF:
+        raise HelperError("Network rules could not be inspected")
+    return (mark & mask) == (TGWSS_FWMARK & mask)
+
+
+def is_default_local_rule(rule, priority):
+    if set(rule) != {"priority", "src", "table"} or priority != 0 or rule.get("src") != "all":
+        return False
+    table = rule.get("table")
+    return table == "local" or parse_rule_integer(table) == 255
+
+
+def validate_tgwss_local_routes():
+    routes = query_ip_json(["-4", "route", "show", "table", "local"])
+    if not isinstance(routes, list):
+        raise HelperError("The local route table could not be inspected")
+    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS)
+    for route in routes:
+        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
+            raise HelperError("The local route table could not be inspected")
+        destination = route["dst"]
+        route_type = route.get("type")
+        if route_type in {"local", "broadcast", "anycast", "multicast"}:
+            prefix = route_type + " "
+            if destination.startswith(prefix):
+                destination = destination[len(prefix):]
+        try:
+            network = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            raise HelperError("The local route table could not be inspected") from None
+        if network.version == 4 and any(target in network for target in targets):
+            raise HelperError("The local route table overlaps a Telegram WARP target")
+
+
+def validate_tgwss_route_network_state(interface_name):
+    if not active_interface(interface_name):
+        raise HelperError("The egress-only WARP interface is unavailable")
+    routes = query_ip_json(["-4", "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
+    if not isinstance(routes, list) or routes:
+        raise HelperError("The Telegram WARP route table is already in use")
+    rules = query_ip_json(["-4", "rule", "show"])
+    if not isinstance(rules, list):
+        raise HelperError("Network rules could not be inspected")
+    local_routes_checked = False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise HelperError("Network rules could not be inspected")
+        priority = parse_rule_integer(rule.get("priority", rule.get("pref")))
+        if priority is None:
+            raise HelperError("Network rules could not be inspected")
+        if priority == TGWSS_MARK_PRIORITY:
+            raise HelperError("The Telegram WARP route rule priority is already in use")
+        if priority > TGWSS_MARK_PRIORITY:
+            continue
+        flags = rule.get("flags", [])
+        if not isinstance(flags, list) or ("not" in rule and type(rule["not"]) is not bool):
+            raise HelperError("Network rules could not be inspected")
+        if rule.get("not") is True or (isinstance(flags, list) and "not" in flags):
+            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+        if "fwmark" in rule:
+            if rule_matches_tgwss_mark(rule):
+                raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            continue
+        if is_default_local_rule(rule, priority):
+            if not local_routes_checked:
+                validate_tgwss_local_routes()
+                local_routes_checked = True
+            continue
+        raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
+
+
+def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A TGWSS underlay route lease with this ID already exists")
+    parent = find_active_warp_egress_lease(uid)
+    if parent["uuid"] != parent_lease_id or parent["interfaceName"] != interface_name:
+        raise HelperError("The Telegram WARP route lease does not match its active egress target")
+    for active_id in lease_files():
+        existing = read_state(active_id)
+        if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
+            raise HelperError("A Telegram WARP underlay route lease is already active")
+    validate_tgwss_route_network_state(parent["interfaceName"])
+    process_id = os.getpid()
+    start_ticks = proc_start_ticks(process_id)
+    if start_ticks is None:
+        raise HelperError("The TGWSS underlay helper process could not be identified")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "tgwss-warp-egress",
+        "phase": "starting",
+        "interfaceName": parent["interfaceName"],
+        "parentUuid": parent["uuid"],
+        "pid": process_id,
+        "startTicks": start_ticks,
+        "applied": [],
+    }
+    write_state(state, create=True)
+    try:
+        for operation in planned_tgwss_route_operations(parent["interfaceName"]):
+            state["applied"].append(operation)
+            write_state(state)
+            add_route_operation(operation, {"interfaceName": parent["interfaceName"]})
+        state["phase"] = "active"
+        write_state(state)
+        return state
+    except (HelperError, OSError, subprocess.SubprocessError, ValueError):
+        try:
+            rollback_tgwss_underlay_routes(state)
+        except HelperError:
+            raise HelperError("TGWSS route setup failed and cleanup must be retried") from None
+        raise
+
+
+def rollback_tgwss_underlay_routes(state):
+    state["phase"] = "stopping"
+    write_state(state)
+    plan = {"interfaceName": state["interfaceName"]}
+    while state["applied"]:
+        operation = state["applied"][-1]
+        remove_route_operation(operation, plan)
+        state["applied"].pop()
+        write_state(state)
+    remove_state(state["uuid"])
+
+
+def validate_singbox_parent_lease(parent_lease_id, uid):
+    states = []
+    for existing_id in lease_files():
+        existing = read_state(existing_id)
+        if existing is not None:
+            states.append(existing)
+    if parent_lease_id is None:
+        if states:
+            raise HelperError("A policy TUN target lease is required when another Ozero session is active")
+        return None
+    matches = [state for state in states if state["uuid"] == parent_lease_id]
+    if len(matches) != 1:
+        raise HelperError("The policy TUN target lease is unavailable")
+    parent = matches[0]
+    if parent["uid"] != uid or parent["phase"] != "active":
+        raise HelperError("The policy TUN target lease is not active for this user")
+    if parent["mode"] == "warp":
+        permitted = parent.get("plan", {}).get("egressOnly") is True
+    elif parent["mode"] in {"fptn-tun", "urnetwork-tun"}:
+        permitted = True
+    else:
+        permitted = False
+    if not permitted:
+        raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
+    for state in states:
+        if state["uuid"] == parent_lease_id:
+            continue
+        if (
+            state["mode"] == "tgwss-warp-egress"
+            and state["uid"] == uid
+            and state.get("parentUuid") == parent_lease_id
+        ):
+            continue
+        if state["mode"] == "routes" and state.get("tunnelUuid", state.get("hevUuid")) == parent_lease_id:
+            raise HelperError("The policy TUN target already owns system routes")
+        raise HelperError("Only the selected egress-only target may coexist with a policy TUN")
+    return parent_lease_id
+
+
 def ensure_no_route_lease():
     for lease_id in lease_files():
         state = read_state(lease_id)
@@ -1649,6 +2107,22 @@ def ensure_tun_interface(interface_name, plan):
         expected = {ipaddress.ip_interface(value).ip for value in plan["addresses"]}
         if not expected.issubset(observed):
             raise HelperError("The tunnel addresses do not match the route plan")
+
+
+def ensure_singbox_tun_interface(state, plan):
+    ensure_tun_interface(state["interfaceName"], plan)
+    entries = query_ip_json(["-d", "link", "show", "dev", state["interfaceName"]])
+    expected_alias = "Ozero sing-box " + state["uuid"]
+    if not isinstance(entries, list) or len(entries) != 1 or entries[0].get("ifalias") != expected_alias:
+        raise HelperError("The sing-box TUN interface identity does not match its device lease")
+    if plan["addresses"] != state["addresses"] or plan["mtu"] != state["mtu"]:
+        raise HelperError("The sing-box TUN route plan does not match its device lease")
+
+
+def remove_persistent_tun(interface_name):
+    run_ip(["tuntap", "del", "dev", interface_name, "mode", "tun"], allow_missing=True)
+    if os.path.lexists("/sys/class/net/" + interface_name):
+        raise HelperError("The TUN interface is still open; cleanup must be retried")
 
 
 def route_rule_priority(rule):
@@ -1701,13 +2175,204 @@ def validate_route_network_state(interface_name):
                 raise HelperError("An earlier routing policy rule can bypass the Ozero tunnel")
 
 
+def bridge_route_table_routes(table_index, family):
+    label = "ipv4" if family == 4 else "ipv6"
+    arguments = ["-j", "-" + str(family), "route", "show", "table", str(table_index)]
+    try:
+        result = subprocess.run(
+            [IP_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 route-table query timed out") from None
+    except OSError:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 could not be executed") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("Bridge route table inspection returned excessive output")
+    expected_missing_table = (
+        f"Error: {label}: FIB table does not exist.\nDump terminated\n".encode("ascii")
+    )
+    if result.returncode == 2 and result.stdout in (b"", b"[]", b"[]\n", b"[") and result.stderr == expected_missing_table:
+        return []
+    if result.returncode != 0:
+        raise HelperError(
+            f"Bridge route table state could not be inspected: iproute2 exited with status {result.returncode}"
+        )
+    try:
+        routes = json.loads(result.stdout.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned invalid route JSON") from None
+    if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned an unexpected route JSON shape")
+    return routes
+
+
+def validate_bridge_route_tables_available(plan):
+    for table_index in plan["bridgeRouteTables"]:
+        for family in FAMILIES:
+            if bridge_route_table_routes(table_index, family):
+                raise HelperError("An Ozero Bridge route table is already in use")
+            if bridge_route_table_rules(table_index, family):
+                raise HelperError("An Ozero Bridge policy rule is already in use")
+
+
+def bridge_route_table_rules(table_index, family):
+    rules = query_ip_json(["-" + str(family), "rule", "show"])
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise HelperError("Network rules could not be inspected")
+    bridge_index = table_index - BRIDGE_TABLE_INDEX_BASE
+    reserved_priorities = {
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2,
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2 + 1,
+    }
+    matches = []
+    for rule in rules:
+        priority = rule.get("priority", rule.get("pref"))
+        if isinstance(priority, str) and priority.isdigit():
+            priority = int(priority)
+        target_table = rule.get("table", rule.get("lookup"))
+        if isinstance(target_table, str) and target_table.isdigit():
+            target_table = int(target_table)
+        if (isinstance(priority, int) and priority in reserved_priorities) or target_table == table_index:
+            matches.append(rule)
+    return matches
+
+
+def bridge_rule_delete_arguments(rule, table_index, family):
+    """Return an exact ip-rule delete command for a sing-box Bridge rule.
+
+    sing-box 1.14.6 installs only two rules per address family: an iif lookup
+    into the leased table and a destination lookup in main. Kernel rule JSON
+    has no owner field, so only these complete selector shapes are candidates;
+    every additional selector or action is left untouched and will keep the
+    lease fail-closed.
+    """
+    priority = rule.get("priority", rule.get("pref"))
+    if isinstance(priority, str) and priority.isdigit():
+        priority = int(priority)
+    table = rule.get("table", rule.get("lookup"))
+    if isinstance(table, str) and table.isdigit():
+        table = int(table)
+    elif table == "main":
+        table = 254
+    source = rule.get("src", "all")
+    if source != "all":
+        return None
+
+    index = table_index - BRIDGE_TABLE_INDEX_BASE
+    priorities = (
+        BRIDGE_RULE_INDEX_BASE + index * 2,
+        BRIDGE_RULE_INDEX_BASE + index * 2 + 1,
+    )
+    if priority == priorities[0] and table == table_index:
+        iif_name = rule.get("iif")
+        if not isinstance(iif_name, str) or not iif_name or len(iif_name) > 15:
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "iif"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "iif", iif_name,
+                "lookup", str(table_index)]
+
+    if priority == priorities[1] and table == 254:
+        destination = rule.get("dst")
+        if not isinstance(destination, str):
+            return None
+        try:
+            prefix = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            return None
+        if prefix.version != family or prefix.prefixlen not in (32, 128):
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "dst"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "to", str(prefix),
+                "lookup", "main"]
+    return None
+
+
+def cleanup_bridge_route_table(table_index):
+    if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
+        raise HelperError("The Ozero Bridge route table is outside its reserved range")
+    failures = []
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            routes = bridge_route_table_routes(table_index, family)
+            if routes:
+                failures.append(
+                    f"{label} Bridge routes remain without provable sing-box ownership"
+                )
+        except HelperError:
+            failures.append(f"{label} Bridge routes could not be inspected")
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            rules = bridge_route_table_rules(table_index, family)
+            for rule in rules:
+                arguments = bridge_rule_delete_arguments(rule, table_index, family)
+                if arguments is not None:
+                    run_ip(arguments)
+            if bridge_route_table_rules(table_index, family):
+                failures.append(f"{label} Bridge policy rules remain")
+        except HelperError:
+            failures.append(f"{label} Bridge policy rules could not be inspected")
+    if failures:
+        raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
+
+
 def add_route_operation(operation, plan):
     if operation["kind"] == "dns":
         apply_warp_dns(plan["interfaceName"], operation["servers"])
         return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
+        return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
-    if operation["kind"] == "guard_route":
+    if operation["kind"] == "tgwss_guard_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "unreachable",
+            "default",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tgwss_target_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "tgwss_mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "fwmark",
+            str(TGWSS_FWMARK) + "/0xffffffff",
+            "lookup",
+            str(TGWSS_ROUTE_TABLE),
+            "priority",
+            str(TGWSS_MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "guard_route":
         arguments = [
             family,
             "route",
@@ -1775,9 +2440,49 @@ def remove_route_operation(operation, plan):
         if os.path.exists("/sys/class/net/" + interface_name):
             revert_warp_dns(interface_name)
         return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
+        cleanup_bridge_route_table(operation["value"])
+        return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
-    if operation["kind"] == "guard_route":
+    if operation["kind"] == "tgwss_guard_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "unreachable",
+            "default",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tgwss_target_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "tgwss_mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "fwmark",
+            str(TGWSS_FWMARK) + "/0xffffffff",
+            "lookup",
+            str(TGWSS_ROUTE_TABLE),
+            "priority",
+            str(TGWSS_MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "guard_route":
         arguments = [
             family,
             "route",
@@ -1845,17 +2550,21 @@ def start_routes(lease_id, uid, plan):
     ensure_no_route_lease()
     if plan["externalTunnel"] and plan["interfaceName"] == "ozero-fptn":
         tunnel_state = find_active_fptn_tun_lease(uid, plan["interfaceName"])
+    elif plan["externalTunnel"] and plan["interfaceName"] == POLICY_TUN_INTERFACE:
+        tunnel_state = find_active_singbox_tun_lease(uid, plan["interfaceName"])
+        ensure_singbox_tun_interface(tunnel_state, plan)
     elif plan["externalTunnel"]:
         tunnel_state = find_active_urnetwork_tun_lease(uid, plan["interfaceName"])
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
     ensure_tun_interface(plan["interfaceName"], plan)
     validate_route_network_state(plan["interfaceName"])
+    validate_bridge_route_tables_available(plan)
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": uid,
-        "hevUuid": tunnel_state["uuid"],
+        "tunnelUuid": tunnel_state["uuid"],
         "mode": "routes",
         "phase": "starting",
         "plan": plan,
@@ -1907,7 +2616,7 @@ def start_fptn_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
@@ -1948,12 +2657,54 @@ def start_urnetwork_tun(lease_id, uid, gid, request):
         write_state(state)
     except HelperError as failure:
         try:
-            run_ip(["tuntap", "del", "dev", request["interfaceName"], "mode", "tun"], allow_missing=True)
+            remove_persistent_tun(request["interfaceName"])
             remove_state(lease_id)
         except HelperError:
             state["phase"] = "stopping"
             write_state(state)
             raise HelperError("URnetwork TUN setup failed; cleanup must be retried") from None
+        raise failure
+
+
+def start_singbox_tun(lease_id, uid, gid, request):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A sing-box TUN lease with this ID already exists")
+    parent_uuid = validate_singbox_parent_lease(request.get("parentLeaseId"), uid)
+    if os.path.lexists("/sys/class/net/" + POLICY_TUN_INTERFACE):
+        raise HelperError("The sing-box TUN interface is already in use")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "singbox-tun",
+        "phase": "starting",
+        "interfaceName": request["interfaceName"],
+        "addresses": request["addresses"],
+        "mtu": request["mtu"],
+        "parentUuid": parent_uuid,
+    }
+    write_state(state, create=True)
+    try:
+        run_ip([
+            "tuntap", "add", "dev", POLICY_TUN_INTERFACE, "mode", "tun",
+            "user", str(uid), "group", str(gid),
+        ])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "alias", "Ozero sing-box " + lease_id])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "mtu", str(POLICY_TUN_MTU)])
+        for address in POLICY_TUN_ADDRESSES:
+            run_ip(["address", "add", address, "dev", POLICY_TUN_INTERFACE])
+        run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "up"])
+        ensure_singbox_tun_interface(state, state)
+        state["phase"] = "active"
+        write_state(state)
+    except HelperError as failure:
+        try:
+            remove_persistent_tun(POLICY_TUN_INTERFACE)
+            remove_state(lease_id)
+        except HelperError:
+            state["phase"] = "stopping"
+            write_state(state)
+            raise HelperError("sing-box TUN setup failed; cleanup must be retried") from None
         raise failure
 
 
@@ -2341,9 +3092,10 @@ def start_warp_lease(lease_id, uid, gid, request):
 
         apply_warp_routes(state, plan)
 
-        state["dnsApplied"] = True
-        write_state(state)
-        apply_warp_dns(interface_name, state["dnsServers"])
+        if not plan["egressOnly"]:
+            state["dnsApplied"] = True
+            write_state(state)
+            apply_warp_dns(interface_name, state["dnsServers"])
         verify_warp_handshake(interface_name, process)
         state["phase"] = "active"
         write_state(state)
@@ -2903,21 +3655,38 @@ def stop_lease(lease_id, uid):
         cleanup_failed_hev_for_route(state, uid)
         return
     if state["mode"] == "warp":
+        for dependent_id in lease_files():
+            dependent = read_state(dependent_id)
+            if dependent is not None and dependent["mode"] == "singbox-tun" and dependent.get("parentUuid") == lease_id:
+                raise HelperError("The policy TUN must be stopped before its WARP target")
+            if dependent is not None and dependent["mode"] == "tgwss-warp-egress" and dependent.get("parentUuid") == lease_id:
+                raise HelperError("Telegram WSS must stop before its WARP target")
         cleanup_warp_state(state)
         return
-    if state["mode"] in {"fptn-tun", "urnetwork-tun"}:
+    if state["mode"] == "tgwss-warp-egress":
+        state["phase"] = "stopping"
+        write_state(state)
+        return state
+    if state["mode"] in {"fptn-tun", "urnetwork-tun", "singbox-tun"}:
         for dependent_id in lease_files():
             dependent = read_state(dependent_id)
             if (
                 dependent is not None
                 and dependent["mode"] == "routes"
                 and dependent["uid"] == uid
-                and dependent["hevUuid"] == lease_id
+                and dependent.get("tunnelUuid", dependent.get("hevUuid")) == lease_id
             ):
                 raise HelperError("Tunnel routes must be removed before its TUN device")
+            if (
+                dependent is not None
+                and dependent["mode"] == "singbox-tun"
+                and dependent["uid"] == uid
+                and dependent.get("parentUuid") == lease_id
+            ):
+                raise HelperError("The policy TUN must be stopped before its egress target")
         state["phase"] = "stopping"
         write_state(state)
-        run_ip(["tuntap", "del", "dev", state["interfaceName"], "mode", "tun"], allow_missing=True)
+        remove_persistent_tun(state["interfaceName"])
         remove_state(lease_id)
         return
     if state["mode"] == "byedpi":
@@ -2944,7 +3713,7 @@ def stop_lease(lease_id, uid):
                 dependent is not None
                 and dependent["mode"] == "routes"
                 and dependent["uid"] == uid
-                and dependent["hevUuid"] == lease_id
+                and dependent.get("tunnelUuid", dependent.get("hevUuid")) == lease_id
                 and dependent["plan"]["interfaceName"] == state["interfaceName"]
             ):
                 rollback_routes(dependent)
@@ -2962,7 +3731,7 @@ def signal_stop_requested(_signal, _frame):
 
 
 def cleanup_failed_hev_for_route(route_state, uid):
-    hev_uuid = route_state["hevUuid"]
+    hev_uuid = route_state.get("tunnelUuid", route_state.get("hevUuid"))
     hev_state = read_state(hev_uuid)
     if (
         hev_state is None
@@ -3195,13 +3964,203 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
             next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
 
 
+def read_socks_exact(connection, size):
+    result = bytearray()
+    while len(result) < size:
+        chunk = connection.recv(size - len(result))
+        if not chunk:
+            raise OSError("SOCKS client closed during request")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def tgwss_socks_destination(connection):
+    version, command, reserved, address_type = read_socks_exact(connection, 4)
+    if version != 5 or reserved != 0 or command != 1:
+        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+    if address_type == 1:
+        host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
+    elif address_type == 4:
+        host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
+    else:
+        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
+    port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
+    if port not in TGWSS_SOCKS_PORTS or host not in TGWSS_SOCKS_IPS:
+        raise HelperError("TGWSS SOCKS destination is not allowed")
+    return host, port
+
+
+def open_tgwss_underlay_socket(host, port, socket_mark):
+    if host not in TGWSS_SOCKS_IPS or port not in TGWSS_SOCKS_PORTS:
+        raise HelperError("TGWSS underlay destination is not allowed")
+    candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    last_error = None
+    for family, socktype, protocol, _, address in candidates:
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_global or str(ip) not in TGWSS_SOCKS_IPS:
+            continue
+        upstream = socket.socket(family, socktype, protocol)
+        try:
+            upstream.setsockopt(socket.SOL_SOCKET, SO_MARK, socket_mark)
+            upstream.settimeout(10)
+            upstream.connect(address)
+            upstream.settimeout(None)
+            return upstream
+        except OSError as failure:
+            last_error = failure
+            upstream.close()
+    if last_error is not None:
+        raise last_error
+    raise OSError("TGWSS destination has no globally routable address")
+
+
+def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections):
+    client.settimeout(5)
+    upstream = None
+    connected = False
+    try:
+        version, method_count = read_socks_exact(client, 2)
+        methods = read_socks_exact(client, method_count)
+        if version != 5 or 2 not in methods:
+            client.sendall(b"\x05\xff")
+            return
+        client.sendall(b"\x05\x02")
+        auth_version, username_length = read_socks_exact(client, 2)
+        username = read_socks_exact(client, username_length)
+        password_length = read_socks_exact(client, 1)[0]
+        password = bytearray(read_socks_exact(client, password_length))
+        try:
+            authenticated = auth_version == 1 and username == b"ozero-tgwss" and secrets.compare_digest(password, token)
+        finally:
+            password[:] = b"\x00" * len(password)
+        client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
+        if not authenticated or closing.is_set():
+            return
+        host, port = tgwss_socks_destination(client)
+        upstream = open_tgwss_underlay_socket(host, port, socket_mark)
+        with upstream_lock:
+            connections.add(upstream)
+        if closing.is_set():
+            return
+        peer = upstream.getpeername()
+        if upstream.family == socket.AF_INET6:
+            address = socket.inet_pton(socket.AF_INET6, peer[0])
+            reply = b"\x05\x00\x00\x04" + address + struct.pack("!H", peer[1])
+        else:
+            address = socket.inet_pton(socket.AF_INET, peer[0])
+            reply = b"\x05\x00\x00\x01" + address + struct.pack("!H", peer[1])
+        client.sendall(reply)
+        connected = True
+        client.settimeout(None)
+        with upstream_lock:
+            connections.add(client)
+        relay_tgwss_socks_stream(client, upstream, closing)
+    except (HelperError, OSError, UnicodeDecodeError, ValueError):
+        if not connected:
+            with contextlib.suppress(OSError):
+                client.sendall(b"\x05\x01\x00\x01\x00\x00\x00\x00\x00\x00")
+    finally:
+        with upstream_lock:
+            connections.discard(client)
+            if upstream is not None:
+                connections.discard(upstream)
+        with contextlib.suppress(OSError):
+            client.close()
+        if upstream is not None:
+            with contextlib.suppress(OSError):
+                upstream.close()
+
+
+def relay_tgwss_socks_stream(client, upstream, closing):
+    while not closing.is_set():
+        readable, _, exceptional = select.select([client, upstream], [], [client, upstream], 0.2)
+        if exceptional:
+            return
+        for source in readable:
+            data = source.recv(65536)
+            if not data:
+                return
+            target = upstream if source is client else client
+            target.sendall(data)
+
+
+upstream_lock = threading.Lock()
+
+
+def supervise_tgwss_underlay(socket_mark, control_fd=None):
+    global STOP_REQUESTED
+    token = bytearray(secrets.token_bytes(32))
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(32)
+    listener.settimeout(0.2)
+    closing = threading.Event()
+    connections = set()
+    workers = set()
+    try:
+        sys.stdout.write("READY " + str(listener.getsockname()[1]) + " " + base64.urlsafe_b64encode(token).decode("ascii").rstrip("=") + "\n")
+        sys.stdout.flush()
+    except OSError:
+        listener.close()
+        token[:] = b"\x00" * len(token)
+        return 1
+    input_fd = sys.stdin.fileno() if control_fd is None else control_fd
+    try:
+        while not STOP_REQUESTED and not closing.is_set():
+            readable, _, _ = select.select([input_fd], [], [], 0.1)
+            if readable:
+                data = os.read(input_fd, MAX_PLAN_BYTES + 1)
+                if data:
+                    raise HelperError("TGWSS underlay control input contains unexpected data")
+                break
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            with upstream_lock:
+                if len(workers) >= 32:
+                    client.close()
+                    continue
+                connections.add(client)
+            def serve_client(connection):
+                try:
+                    relay_tgwss_socks_connection(connection, token, socket_mark, closing, connections)
+                finally:
+                    with upstream_lock:
+                        workers.discard(threading.current_thread())
+            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
+            with upstream_lock:
+                workers.add(worker)
+            worker.start()
+        return 0
+    finally:
+        close_tgwss_underlay_resources(listener, closing, connections, workers)
+        token[:] = b"\x00" * len(token)
+
+
+def close_tgwss_underlay_resources(listener, closing, connections, workers):
+    closing.set()
+    with contextlib.suppress(OSError):
+        listener.close()
+    with upstream_lock:
+        for connection in list(connections):
+            with contextlib.suppress(OSError):
+                connection.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                connection.close()
+        connections.clear()
+    for worker in tuple(workers):
+        worker.join(timeout=1)
+
+
 def main(arguments):
     try:
         if len(arguments) != 3:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|start-tgwss-warp-egress|stop <lease-uuid>")
         operation = arguments[1]
-        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "stop"}:
-            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|stop <lease-uuid>")
+        if operation not in {"start", "start-bydpi", "start-fptn-tun", "start-urnetwork-tun", "start-singbox-tun", "start-tgwss-underlay", "start-tgwss-warp-egress", "stop"}:
+            raise HelperError("Usage: ozero-net-helper start|start-bydpi|start-fptn-tun|start-urnetwork-tun|start-singbox-tun|start-tgwss-underlay|start-tgwss-warp-egress|stop <lease-uuid>")
         lease_id = validate_uuid(arguments[2])
         uid, gid = validate_caller_identity()
         validate_installation()
@@ -3209,10 +4168,41 @@ def main(arguments):
         signal.signal(signal.SIGINT, signal_stop_requested)
         if operation == "stop":
             with lease_lock():
-                stop_lease(lease_id, uid)
+                process_state = stop_lease(lease_id, uid)
+            if process_state is not None:
+                terminate_owned_process(process_state)
+                with lease_lock():
+                    remaining = read_state(lease_id)
+                    if remaining is not None:
+                        rollback_tgwss_underlay_routes(remaining)
             return 0
 
         request = read_request()
+        if operation in {"start-tgwss-underlay", "start-tgwss-warp-egress"}:
+            request = validate_tgwss_underlay_request(request, uid)
+            warp_egress = operation == "start-tgwss-warp-egress"
+            if warp_egress != (request["mode"] == "tgwss-warp-egress"):
+                raise HelperError("TGWSS helper operation does not match the requested route mode")
+            if not warp_egress:
+                return supervise_tgwss_underlay(request["socketMark"])
+            with lease_lock():
+                start_tgwss_underlay_routes(
+                    lease_id,
+                    uid,
+                    request["parentLeaseId"],
+                    request["interfaceName"],
+                )
+            try:
+                return supervise_tgwss_underlay(request["socketMark"])
+            finally:
+                with lease_lock():
+                    state = read_state(lease_id)
+                    if (
+                        state is not None
+                        and state["mode"] == "tgwss-warp-egress"
+                        and state["phase"] != "stopping"
+                    ):
+                        rollback_tgwss_underlay_routes(state)
         if operation == "start-fptn-tun":
             validate_fptn_tun_request(request)
             with lease_lock():
@@ -3222,6 +4212,11 @@ def main(arguments):
             request = validate_urnetwork_tun_request(request)
             with lease_lock():
                 start_urnetwork_tun(lease_id, uid, gid, request)
+            return 0
+        if operation == "start-singbox-tun":
+            request = validate_singbox_tun_request(request)
+            with lease_lock():
+                start_singbox_tun(lease_id, uid, gid, request)
             return 0
         if operation == "start-bydpi":
             if request["mode"] != "byedpi":

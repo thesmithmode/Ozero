@@ -15,7 +15,43 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
+internal object WindowsBridgeAdapterResolver {
+    fun interfaceIndexForEgress(interfaceName: String, output: String): Int {
+        if (!interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
+            throw RouteConfigurationException("Invalid Windows bridge egress interface name")
+        }
+        val records = output.lineSequence().filter { it.startsWith("BRIDGE|") }.toList()
+        if (records.size != 1) {
+            throw RouteConfigurationException("Windows bridge adapter identity is missing or ambiguous")
+        }
+        val fields = records.single().split('|')
+        if (fields.size != 5 || fields[2] != interfaceName || !fields[3].equals("Up", ignoreCase = true)) {
+            throw RouteConfigurationException("Windows bridge adapter is not the expected active interface")
+        }
+        val interfaceIndex = fields[1].toIntOrNull()
+            ?: throw RouteConfigurationException("Windows bridge adapter index is invalid")
+        if (interfaceIndex <= 0) {
+            throw RouteConfigurationException("Windows bridge adapter index is invalid")
+        }
+        if (!fields[4].equals("False", ignoreCase = true)) {
+            throw RouteConfigurationException("Windows bridge egress must use a non-hardware tunnel adapter")
+        }
+        return interfaceIndex
+    }
+}
+
 class WindowsRouteConfigurator : RouteConfigurator {
+    fun verifyEgressTarget(plan: RoutePlan) {
+        require(plan.egressOnly) { "WARP egress validation requires an egress-only route plan" }
+        val endpoint = RouteInputs.network(plan.bypassRoutes.first()).address.literal
+        val upstream = PowerShellRunner().findRoute(plan.interfaceName, endpoint)
+        require(
+            upstream.tunnelIfIndex > 0 &&
+                upstream.tunnelIfIndex != upstream.interfaceIndex &&
+                upstream.hardwareInterface,
+        ) { "WARP egress interface or physical peer route is not ready" }
+    }
+
     internal fun recoverOrphanedEgressGuard() {
         var runner: PowerShellRunner? = null
         WindowsEgressGuard.recoverOrphanedLease { route ->
@@ -54,6 +90,12 @@ class WindowsRouteConfigurator : RouteConfigurator {
         if (!needsEgressGuard) recoverOrphanedEgressGuard()
 
         val runner = PowerShellRunner()
+        val permittedEgressInterfaceIndices = plan.permittedEgressInterfaces.map { name ->
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress(name, runner.findBridgeAdapter(name))
+        }.distinct()
+        require(permittedEgressInterfaceIndices.size == plan.permittedEgressInterfaces.size) {
+            "Bridge egress interface identities must be unique"
+        }
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
         var dnsLease: AutoCloseable? = null
@@ -136,6 +178,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
                             listOf("2000::/3")
                         } else emptyList()
                     } else emptyList(),
+                    permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
                     recoverRoute = { route ->
                         runner.removeRoute(
                             RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
@@ -312,6 +355,11 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }
             return UpstreamRoute(tunnelIfIndex, interfaceIndex, nextHop, selected.prefix, hardwareInterface)
         }
+
+        fun findBridgeAdapter(interfaceName: String): String = run(
+            BRIDGE_ADAPTER,
+            mapOf("BRIDGE_INTERFACE" to interfaceName),
+        )
 
         fun existingRoutes(prefix: String): List<RouteEntry> {
             val output = run(EXISTING_ROUTES, mapOf("DESTINATION_PREFIX" to prefix))
@@ -501,6 +549,19 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
                 if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__upstreamAdapter) { throw 'Upstream interface not found' }
                 Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}|{5}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric, [bool]__OZERO_DOLLAR__upstreamAdapter.HardwareInterface)
+                """,
+            )
+
+            private val BRIDGE_ADAPTER = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__adapters = @(Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE -ErrorAction Stop)
+                if (__OZERO_DOLLAR__adapters.Count -ne 1) { throw 'Bridge adapter identity is ambiguous' }
+                __OZERO_DOLLAR__adapter = __OZERO_DOLLAR__adapters[0]
+                if (__OZERO_DOLLAR__adapter.Name -cne __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE) { throw 'Bridge adapter name changed' }
+                __OZERO_DOLLAR__hardware = __OZERO_DOLLAR__adapter.PSObject.Properties['HardwareInterface']
+                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__hardware -or __OZERO_DOLLAR__hardware.Value -isnot [bool]) { throw 'Bridge adapter hardware identity is unavailable' }
+                Write-Output ('BRIDGE|{0}|{1}|{2}|{3}' -f [int]__OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__adapter.Name, [string]__OZERO_DOLLAR__adapter.Status, [bool]__OZERO_DOLLAR__adapter.HardwareInterface)
                 """,
             )
 

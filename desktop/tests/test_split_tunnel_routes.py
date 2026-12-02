@@ -71,8 +71,10 @@ class SplitTunnelRouteTest(unittest.TestCase):
             {"priority": 32766, "src": "all", "table": "main"},
             {"priority": 32767, "src": "all", "table": "default"},
         ]
-        with mock.patch.object(helper.os.path, "exists", return_value=True), \
-             mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]):
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]),
+        ):
             with self.assertRaisesRegex(
                 helper.HelperError,
                 "An earlier routing policy rule can bypass the Ozero tunnel",
@@ -85,12 +87,14 @@ class SplitTunnelRouteTest(unittest.TestCase):
             {"priority": 32766, "src": "all", "table": "main"},
             {"priority": 32767, "src": "all", "table": "default"},
         ]
-        with mock.patch.object(helper.os.path, "exists", return_value=True), \
-             mock.patch.object(
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
                 helper,
                 "query_ip_json",
                 side_effect=[[], standard_rules, [], standard_rules],
-             ) as query_ip_json:
+            ) as query_ip_json,
+        ):
             helper.validate_route_network_state("ozero-sbox")
         query_ip_json.assert_any_call(
             ["-4", "route", "show", "table", str(helper.ROUTE_TABLE)],
@@ -106,10 +110,319 @@ class SplitTunnelRouteTest(unittest.TestCase):
         )
         for rule in earlier_rules:
             with self.subTest(rule=rule):
-                with mock.patch.object(helper.os.path, "exists", return_value=True), \
-                     mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                with (
+                    mock.patch.object(helper.os.path, "exists", return_value=True),
+                    mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]),
+                ):
                     with self.assertRaises(helper.HelperError):
                         helper.validate_route_network_state("ozero-sbox")
+
+    def bridge_route_plan(self, **overrides):
+        plan = {
+            "version": helper.PLAN_VERSION,
+            "mode": "routes",
+            "interfaceName": helper.POLICY_TUN_INTERFACE,
+            "addresses": ["10.89.0.2/32", "fd89::2/128"],
+            "mtu": helper.POLICY_TUN_MTU,
+            "fwmark": helper.FWMARK,
+            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+            "bypassRoutes": [],
+            "externalTunnel": True,
+            "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+        }
+        plan.update(overrides)
+        return plan
+
+    def test_bridge_route_table_is_bound_to_singbox_external_tun_and_reserved_index(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        operations = helper.planned_route_operations(plan)
+        self.assertEqual(
+            operations[0],
+            {"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE},
+        )
+
+        for invalid in (
+            self.bridge_route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE + 1]),
+            self.bridge_route_plan(bridgeRouteTables=[True]),
+            self.bridge_route_plan(interfaceName="ozero123456789"),
+            self.bridge_route_plan(externalTunnel=False),
+            self.bridge_route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE] * 2),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                helper.validate_routes_request(invalid)
+
+    def test_bridge_table_preflight_rejects_foreign_routes_and_rules_without_flushing(self):
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", side_effect=[[{"dst": "default"}]]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaises(helper.HelperError):
+                helper.validate_bridge_route_tables_available({
+                    "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+                })
+        run_ip.assert_not_called()
+
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", return_value=[]),
+            mock.patch.object(helper, "query_ip_json", return_value=[{"priority": helper.BRIDGE_RULE_INDEX_BASE}]),
+        ):
+            with self.assertRaises(helper.HelperError):
+                helper.validate_bridge_route_tables_available({
+                    "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+                })
+
+    def test_missing_bridge_fib_table_accepts_only_exact_iproute_json_responses(self):
+        expected_stderr = b"Error: ipv4: FIB table does not exist.\nDump terminated\n"
+        for stdout in (b"", b"[]", b"[]\n", b"["):
+            with self.subTest(stdout=stdout), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=2, stdout=stdout, stderr=expected_stderr),
+            ):
+                self.assertEqual(
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4),
+                    [],
+                )
+
+        for returncode, stdout, stderr, expected_error in (
+            (2, b"[", expected_stderr + b"unexpected", "iproute2 exited with status 2"),
+            (2, b"[", b"Error: ipv4: permission denied.\n", "iproute2 exited with status 2"),
+            (0, b"[", b"", "iproute2 returned invalid route JSON"),
+        ):
+            with self.subTest(returncode=returncode, stdout=stdout, stderr=stderr), mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr),
+            ):
+                with self.assertRaisesRegex(helper.HelperError, expected_error):
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+    def test_bridge_route_table_inspection_errors_identify_safe_failure_class(self):
+        for failure, expected in (
+            (FileNotFoundError(), "iproute2 could not be executed"),
+            (helper.subprocess.TimeoutExpired("ip", 1), "iproute2 route-table query timed out"),
+        ):
+            with self.subTest(expected=expected), mock.patch.object(
+                helper.subprocess,
+                "run",
+                side_effect=failure,
+            ):
+                with self.assertRaisesRegex(helper.HelperError, expected):
+                    helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=0, stdout=b"[", stderr=b""),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "iproute2 returned invalid route JSON"):
+                helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=0, stdout=b"{}", stderr=b""),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "iproute2 returned an unexpected route JSON shape"):
+                helper.bridge_route_table_routes(helper.BRIDGE_TABLE_INDEX_BASE, 4)
+
+    def test_bridge_cleanup_preserves_foreign_route_added_after_preflight(self):
+        foreign_route = {"dst": "default", "dev": "other0", "protocol": "static"}
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
+                [], [], [foreign_route], [],
+            ]),
+            mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            helper.validate_bridge_route_tables_available({
+                "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+            })
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "ipv4 Bridge routes remain without provable sing-box ownership",
+            ):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+
+        run_ip.assert_not_called()
+        with mock.patch.object(helper, "run_ip") as run_ip:
+            with self.assertRaises(helper.HelperError):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE + 1)
+        run_ip.assert_not_called()
+
+    def test_bridge_rule_cleanup_fails_closed_without_deleting_unmatched_rules(self):
+        bridge_rules = mock.Mock(side_effect=[
+            [{"priority": helper.BRIDGE_RULE_INDEX_BASE}],
+            [{"priority": helper.BRIDGE_RULE_INDEX_BASE}],
+            [],
+            [],
+        ])
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", return_value=[]),
+            mock.patch.object(helper, "bridge_route_table_rules", bridge_rules),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "ipv4 Bridge policy rules remain"):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+        self.assertEqual(bridge_rules.call_count, 4)
+        run_ip.assert_not_called()
+
+    def test_bridge_rule_cleanup_deletes_only_complete_singbox_rule_shapes(self):
+        ipv4_bridge_iif = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE,
+            "src": "all",
+            "iif": "sb-bridge0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+        }
+        ipv4_bridge_destination = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE + 1,
+            "src": "all",
+            "dst": "198.18.0.10",
+            "table": "main",
+        }
+        foreign_priority = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE,
+            "src": "all",
+            "iif": "other0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+            "fwmark": "0x2/0xff",
+        }
+        foreign_table_rule = {
+            "priority": helper.BRIDGE_RULE_INDEX_BASE + 4,
+            "src": "all",
+            "iif": "other0",
+            "table": helper.BRIDGE_TABLE_INDEX_BASE,
+        }
+        bridge_rules = mock.Mock(side_effect=[
+            [ipv4_bridge_iif, ipv4_bridge_destination, foreign_priority, foreign_table_rule],
+            [foreign_priority, foreign_table_rule],
+            [],
+            [foreign_priority, foreign_table_rule],
+        ])
+        with (
+            mock.patch.object(helper, "bridge_route_table_routes", return_value=[]),
+            mock.patch.object(helper, "bridge_route_table_rules", bridge_rules),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "ipv6 Bridge policy rules remain"):
+                helper.cleanup_bridge_route_table(helper.BRIDGE_TABLE_INDEX_BASE)
+
+        self.assertEqual(
+            [call.args[0] for call in run_ip.call_args_list],
+            [
+                ["-4", "rule", "del", "priority", "18000", "iif", "sb-bridge0", "lookup", "20300"],
+                ["-4", "rule", "del", "priority", "18001", "to", "198.18.0.10/32", "lookup", "main"],
+            ],
+        )
+
+    def test_bridge_rule_cleanup_rejects_rules_with_extra_kernel_selectors(self):
+        cases = (
+            ({"priority": 18000, "iif": "sb-bridge0", "table": 20300, "fwmark": "0x1"}, 4),
+            ({"priority": 18001, "dst": "198.18.0.10", "table": "main", "protocol": "static"}, 4),
+            ({"priority": 18001, "dst": "198.18.0.10/32", "table": "main"}, 6),
+            ({"priority": 18001, "dst": "198.18.0.0/24", "table": "main"}, 4),
+        )
+        for rule, family in cases:
+            with self.subTest(rule=rule, family=family):
+                self.assertIsNone(helper.bridge_rule_delete_arguments(
+                    rule, helper.BRIDGE_TABLE_INDEX_BASE, family,
+                ))
+
+    def test_bridge_table_cleanup_is_bound_to_the_route_lease_journal(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "version": helper.STATE_VERSION,
+            "uuid": lease_id,
+            "uid": 1000,
+            "tunnelUuid": "87654321-4321-4321-8321-cba987654321",
+            "mode": "routes",
+            "phase": "active",
+            "plan": plan,
+            "applied": helper.planned_route_operations(plan),
+        }
+        validated = helper.validate_route_state(state, lease_id)
+        self.assertEqual(validated["plan"]["bridgeRouteTables"], [helper.BRIDGE_TABLE_INDEX_BASE])
+        self.assertEqual(validated["applied"][0], {
+            "kind": "bridge_route_table",
+            "value": helper.BRIDGE_TABLE_INDEX_BASE,
+        })
+        with self.assertRaises(helper.HelperError):
+            helper.validate_route_state(dict(state, applied=[]), lease_id)
+
+    def test_bridge_preflight_failure_does_not_create_a_cleanup_lease(self):
+        request = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/routes.json"),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_route_network_state"),
+            mock.patch.object(helper, "validate_bridge_route_tables_available", side_effect=helper.HelperError("foreign table")),
+            mock.patch.object(helper, "write_state") as write_state,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "foreign table"):
+                helper.start_routes(lease_id, 1000, request)
+        write_state.assert_not_called()
+
+    def test_unowned_bridge_route_keeps_lease_for_retry_and_blocks_parent_stop(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        bridge_operation = {"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}
+        state = {
+            "version": helper.STATE_VERSION,
+            "uuid": lease_id,
+            "uid": 1000,
+            "tunnelUuid": "87654321-4321-4321-8321-cba987654321",
+            "mode": "routes",
+            "phase": "stopping",
+            "plan": plan,
+            "applied": [bridge_operation],
+        }
+        foreign_route = {"dst": "198.51.100.0/24", "dev": "other0", "protocol": "static"}
+        with (
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "remove_state") as remove_state,
+            mock.patch.object(helper, "bridge_route_table_routes", side_effect=[
+                [foreign_route], [], [], [],
+            ]),
+            mock.patch.object(helper, "bridge_route_table_rules", return_value=[]),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaisesRegex(
+                helper.HelperError,
+                "ipv4 Bridge routes remain without provable sing-box ownership",
+            ):
+                helper.rollback_routes(state)
+            self.assertEqual(state["applied"], [bridge_operation])
+            remove_state.assert_not_called()
+            run_ip.assert_not_called()
+
+            parent_id = state["tunnelUuid"]
+            parent = {
+                "uuid": parent_id,
+                "uid": 1000,
+                "mode": "singbox-tun",
+                "phase": "active",
+                "interfaceName": helper.POLICY_TUN_INTERFACE,
+            }
+            with (
+                mock.patch.object(helper, "read_state", side_effect=[parent, state]),
+                mock.patch.object(helper, "lease_files", return_value=[parent_id, lease_id]),
+            ):
+                with self.assertRaisesRegex(
+                    helper.HelperError,
+                    "Tunnel routes must be removed before its TUN device",
+                ):
+                    helper.stop_lease(parent_id, 1000)
+
+            helper.rollback_routes(state)
+            self.assertEqual(state["applied"], [])
+            remove_state.assert_called_once_with(lease_id)
 
     def test_validated_lan_mode_preserves_full_tunnel_safety_for_public_networks(self):
         plan = {
