@@ -66,8 +66,10 @@ class WindowsTelegramUnderlayLiveTest {
                 .socketFactory(session.socketFactory())
                 .proxy(Proxy.NO_PROXY)
                 .dns(
-                    Dns { requestedHost ->
-                        if (requestedHost == host) listOf(remote) else Dns.SYSTEM.lookup(requestedHost)
+                    object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return if (hostname == host) listOf(remote) else Dns.SYSTEM.lookup(hostname)
+                        }
                     },
                 )
                 .connectTimeout(12, TimeUnit.SECONDS)

@@ -201,7 +201,7 @@ class TgwssUnderlayTest(unittest.TestCase):
                 helper,
                 "query_ip_json",
                 side_effect=[[], [local_rule], [{"dst": "149.154.175.0/24", "type": "local"}]],
-            ),
+            ), \
              self.assertRaisesRegex(helper.HelperError, "local route table overlaps a Telegram WARP target"):
             helper.validate_tgwss_route_network_state("ozero-warp0")
 

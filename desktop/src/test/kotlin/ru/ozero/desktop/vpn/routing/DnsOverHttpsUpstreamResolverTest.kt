@@ -37,7 +37,7 @@ class DnsOverHttpsUpstreamResolverTest {
                 addresses.map(InetAddress::getHostAddress).toSet(),
             )
             val requests = listOf(server.takeRequest(), server.takeRequest())
-            assertEquals(listOf("POST", "POST"), requests.map(RecordedRequest::getMethod))
+            assertEquals(listOf("POST", "POST"), requests.map { it.method })
             assertEquals(listOf(A_TYPE, AAAA_TYPE), requests.map { queryType(it.body.readByteArray()) })
             requests.forEach { request ->
                 assertEquals("application/dns-message", request.getHeader("Accept"))
@@ -203,9 +203,11 @@ class DnsOverHttpsUpstreamResolverTest {
     private fun resolver(server: MockWebServer): DnsOverHttpsUpstreamResolver {
         val client = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
-            .dns(Dns { hostname ->
-                if (!hostname.equals("localhost", ignoreCase = true)) throw UnknownHostException()
-                listOf(InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1)))
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    if (!hostname.equals("localhost", ignoreCase = true)) throw UnknownHostException()
+                    return listOf(InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1)))
+                }
             })
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(2, TimeUnit.SECONDS)

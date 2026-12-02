@@ -1,31 +1,23 @@
 package ru.ozero.desktop.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopSplitTunnelSupportTest {
     @Test
     fun `desktop exposes full tunnel and functional LAN bypass`() {
         assertEquals(
-            listOf(
-                "Все приложения",
-                "Обход локальной сети",
-                "Только выбранные приложения",
-                "Все, кроме выбранных приложений",
-            ),
-            DesktopSplitTunnelSupport.modes.map(DesktopSplitTunnelOption::title),
+            listOf("Все приложения", "Обход локальной сети"),
+            DesktopSplitTunnelSupport.modes.map { it.option.title },
         )
-        assertTrue(DesktopSplitTunnelOption.AllApps.available)
-        assertTrue(DesktopSplitTunnelOption.BypassLan.available)
-        assertFalse(DesktopSplitTunnelOption.Allowlist.available)
-        assertFalse(DesktopSplitTunnelOption.Blocklist.available)
+        assertEquals(
+            listOf(DesktopSplitTunnelMode.ALL, DesktopSplitTunnelMode.BYPASS_LAN),
+            DesktopSplitTunnelSupport.modes.map(DesktopSplitTunnelOption::preference),
+        )
     }
 
     @Test
-    fun `per app routing blocker names required process scoped backend support`() {
-        assertTrue(DesktopSplitTunnelSupport.apiBlocker.contains("Linux"))
-        assertTrue(DesktopSplitTunnelSupport.apiBlocker.contains("Windows Filtering Platform"))
+    fun `desktop modes map to stable routing policy identifiers`() {
+        assertEquals(listOf("all", "bypass_lan"), DesktopSplitTunnelSupport.modes.map { it.option.id })
     }
 }
