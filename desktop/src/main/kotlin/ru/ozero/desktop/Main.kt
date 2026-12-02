@@ -2294,11 +2294,7 @@ private fun OzeroDesktopApp(
                     val profileFields = org.json.JSONObject(profileJson)
                     val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
                         .mapNotNull { field -> profileFields.optString(field).takeIf(String::isNotBlank) }
-                    val config = org.json.JSONObject()
-                        .put("profileJson", profileJson)
-                        .put("transport", masqueSettings.transport.name)
-                        .put("ipv6Enabled", false)
-                        .toString()
+                    val config = masqueSettings.engineConfigJson()
                     connectProxyEngine(
                         DesktopProxyEngineFactory.MASQUE_ID,
                         config,
