@@ -55,6 +55,7 @@ internal object WindowsEgressGuard {
     private const val MAX_ROUTES = 1024
 
     private val activeInProcess = AtomicBoolean(false)
+    private val lifecycle = WindowsGuardLifecycle(activeInProcess, ::acquireGlobalSemaphore)
 
     private val providerKey = Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
     private val subLayerKey = Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
@@ -158,37 +159,39 @@ internal object WindowsEgressGuard {
             permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
             permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex }
         ) { "Windows bridge egress interface list is invalid" }
-        if (!activeInProcess.compareAndSet(false, true)) {
-            throw WindowsEgressGuardException("A Windows full-tunnel WFP guard lease is already active in this process")
-        }
-
-        var semaphore: SemaphoreLease? = null
-        try {
-            semaphore = acquireGlobalSemaphore()
-            WfpEngine().use { engine ->
-                recoverPreviousLease(engine, recoverRoute)
-                ensureProviderAndSublayer(engine)
-                val owner = UUID.randomUUID()
-                val filters = buildFilters(
-                    tunnelInterfaceIndex,
-                    permittedEgressInterfaceIndices,
-                    bypassEndpoints,
-                    protectedNetworks,
-                )
-                require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
-                val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
-                val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
-                val marker = markerFilter(recovery)
-                engine.addFilters(filters + marker)
+        val lease = try {
+            lifecycle.acquire {
+                WfpEngine().use { engine ->
+                    recoverPreviousLease(engine, recoverRoute)
+                    ensureProviderAndSublayer(engine)
+                    val owner = UUID.randomUUID()
+                    val filters = buildFilters(
+                        tunnelInterfaceIndex,
+                        permittedEgressInterfaceIndices,
+                        bypassEndpoints,
+                        protectedNetworks,
+                    )
+                    require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
+                    val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
+                    val recovery = RecoveryRecord(owner, allKeys, ownedRoutes).encode()
+                    val marker = markerFilter(recovery)
+                    engine.addFilters(filters + marker)
+                }
+                val removeFilters = {
+                    WfpEngine().use { engine ->
+                        val record = engine.readMarker()
+                            ?: throw WindowsEgressGuardException("Windows WFP recovery marker disappeared before guard cleanup")
+                        engine.deleteFilters(record.filterKeys.map { Guid.from(it) })
+                    }
+                }
+                removeFilters
             }
-            val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
-            return GuardLease(semaphore, tunnelInterfaceIndex, ipv4Underlay).also { activeGuardLease = it }
         } catch (failure: Throwable) {
-            runCatching { semaphore?.close() }.onFailure(failure::addSuppressed)
-            activeInProcess.set(false)
             if (failure is WindowsEgressGuardException || failure is IllegalArgumentException) throw failure
             throw WindowsEgressGuardException("Could not install the persistent Windows WFP egress guard", failure)
         }
+        val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
+        return GuardLease(lease, tunnelInterfaceIndex, ipv4Underlay).also { activeGuardLease = it }
     }
 
     /** Recover an orphaned persistent lease only while no live app instance owns it. */
@@ -196,25 +199,8 @@ internal object WindowsEgressGuard {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows egress guard can only recover on Windows"
         }
-        if (!activeInProcess.compareAndSet(false, true)) {
-            throw WindowsEgressGuardException("A live Windows WFP guard lease cannot be recovered")
-        }
-        var semaphore: SemaphoreLease? = null
-        var originalFailure: Throwable? = null
-        try {
-            semaphore = acquireGlobalSemaphore()
+        lifecycle.recover {
             WfpEngine().use { engine -> recoverPreviousLease(engine, recoverRoute) }
-        } catch (failure: Throwable) {
-            originalFailure = failure
-            throw failure
-        } finally {
-            try {
-                semaphore?.close()
-            } catch (releaseFailure: Throwable) {
-                if (originalFailure != null) originalFailure.addSuppressed(releaseFailure) else throw releaseFailure
-            } finally {
-                activeInProcess.set(false)
-            }
         }
     }
 
@@ -916,7 +902,7 @@ internal object WindowsEgressGuard {
     }
 
     private class GuardLease(
-        private val semaphore: SemaphoreLease,
+        private val lifecycleLease: WindowsGuardLifecycle.Lease,
         private val tunnelInterfaceIndex: Int,
         val underlayInterfaceIndex: Int,
     ) : AutoCloseable {
@@ -984,21 +970,17 @@ internal object WindowsEgressGuard {
             try {
                 closePendingUnderlayEngines()
                 if (!filtersRemoved) {
-                    WfpEngine().use { engine ->
-                        val record = engine.readMarker()
-                            ?: throw WindowsEgressGuardException("Windows WFP recovery marker disappeared before guard cleanup")
-                        engine.deleteFilters(record.filterKeys.map { Guid.from(it) })
-                    }
+                    lifecycleLease.close()
                     filtersRemoved = true
                 }
                 closed = true
                 if (activeGuardLease === this) activeGuardLease = null
-                semaphore.close()
             } catch (failure: Throwable) {
                 if (failure is WindowsEgressGuardException) throw failure
                 throw WindowsEgressGuardException("Could not remove the Windows WFP egress guard", failure)
             } finally {
-                if (filtersRemoved && semaphore.isClosed) activeInProcess.set(false)
+                filtersRemoved = lifecycleLease.isFiltersRemoved
+                if (filtersRemoved) activeGuardLease = null
             }
         }
     }
@@ -1021,9 +1003,9 @@ internal object WindowsEgressGuard {
     private class SemaphoreLease(
         private val kernel32: NativeLibrary,
         private val handle: Pointer,
-    ) : AutoCloseable {
+    ) : WindowsGuardSemaphore {
         private var closed = false
-        val isClosed: Boolean
+        override val isClosed: Boolean
             @Synchronized get() = closed
 
         @Synchronized
