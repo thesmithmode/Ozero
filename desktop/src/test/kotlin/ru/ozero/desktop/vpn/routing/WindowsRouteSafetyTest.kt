@@ -67,6 +67,33 @@ class WindowsRouteSafetyTest {
         }
     }
 
+    @Test
+    fun `bridge egress accepts one live non-hardware Ozero adapter`() {
+        assertEquals(
+            7,
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress(
+                "ozero-fptn",
+                "BRIDGE|7|ozero-fptn|Up|False",
+            ),
+        )
+    }
+
+    @Test
+    fun `bridge egress rejects hardware adapters and unavailable identities`() {
+        listOf(
+            "BRIDGE|7|ozero-fptn|Up|True",
+            "BRIDGE|7|ozero-fptn|Down|False",
+            "BRIDGE|0|ozero-fptn|Up|False",
+            "BRIDGE|7|ozero-urnet|Up|False",
+            "BRIDGE|7|ozero-fptn|Up|Unknown",
+            "BRIDGE|7|ozero-fptn|Up|False\nBRIDGE|8|ozero-fptn|Up|False",
+        ).forEach { record ->
+            assertThrows(RouteConfigurationException::class.java) {
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress("ozero-fptn", record)
+            }
+        }
+    }
+
     private fun isFullTunnel(vararg routes: String): Boolean = WindowsRouteSafety.isFullTunnel(
         RoutePlan(
             interfaceName = "ozero123456789",
