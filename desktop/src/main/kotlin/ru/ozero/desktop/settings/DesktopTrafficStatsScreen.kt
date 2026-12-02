@@ -56,15 +56,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 private val ENGINE_ORDER =
     listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
-private val ENGINE_COLORS = listOf(
-    OzeroDesktopPalette.Aqua,
-    OzeroDesktopPalette.Amber,
-    OzeroDesktopPalette.Violet,
-    OzeroDesktopPalette.Teal,
-    OzeroDesktopPalette.StateConnected,
-    OzeroDesktopPalette.StateDanger,
-)
-private val ALL_COLOR = OzeroDesktopPalette.Text
 
 @Composable
 internal fun DesktopTrafficStatsScreen(
@@ -271,6 +262,9 @@ private fun TrafficLineChart(
     timeframe: DesktopTrafficTimeframe,
     modifier: Modifier = Modifier,
 ) {
+    val allColor = OzeroDesktopPalette.Text
+    val chartGridColor = OzeroDesktopPalette.Text3
+    val chartColorByEngine = stats.chartLines.keys.associateWith { engine -> engineColor(engine) }
     val dataMax = stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0
     val niceMax = niceMaximum(dataMax)
     val axes = 5
@@ -295,9 +289,9 @@ private fun TrafficLineChart(
                     val linePx = 1.dp.toPx()
                     for (i in 1 until axes) {
                         val y = height * i / axes.toFloat()
-                        drawLine(OzeroDesktopPalette.Text3.copy(alpha = 0.2f), Offset(0f, y), Offset(width, y), linePx)
+                        drawLine(chartGridColor.copy(alpha = 0.2f), Offset(0f, y), Offset(width, y), linePx)
                     }
-                    drawRect(OzeroDesktopPalette.Text3.copy(alpha = 0.3f), style = Stroke(width = linePx))
+                    drawRect(chartGridColor.copy(alpha = 0.3f), style = Stroke(width = linePx))
                     if (stats.chartBuckets.size < 2 || niceMax <= 0.0) return@Canvas
                     val step = width / (stats.chartBuckets.size - 1)
                     stats.chartLines.forEach { (engine, values) ->
@@ -309,7 +303,11 @@ private fun TrafficLineChart(
                         }
                         drawPath(
                             path,
-                            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) ALL_COLOR else engineColor(engine),
+                            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) {
+                                allColor
+                            } else {
+                                chartColorByEngine.getValue(engine)
+                            },
                             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter),
                         )
                     }
@@ -334,7 +332,7 @@ private fun ChartLegend(engineIds: List<String>, showAll: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showAll) LegendItem(ALL_COLOR, "Все")
+        if (showAll) LegendItem(OzeroDesktopPalette.Text, "Все")
         engineIds.forEach { LegendItem(engineColor(it), it) }
     }
 }
@@ -509,10 +507,12 @@ private fun TrafficInfoCard(message: String) {
     }
 }
 
+@Composable
 private fun engineColor(engineId: String): Color {
+    val engineColors = OzeroDesktopPalette.EngineChartColors
     val index = ENGINE_ORDER.indexOfFirst { it.equals(engineId, ignoreCase = true) }
-        .takeIf { it >= 0 } ?: engineId.hashCode().and(0x7FFFFFFF).rem(ENGINE_COLORS.size)
-    return ENGINE_COLORS[index % ENGINE_COLORS.size]
+        .takeIf { it >= 0 } ?: engineId.hashCode().and(0x7FFFFFFF).rem(engineColors.size)
+    return engineColors[index % engineColors.size]
 }
 
 private fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {

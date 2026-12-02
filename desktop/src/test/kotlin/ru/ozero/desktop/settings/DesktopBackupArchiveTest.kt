@@ -46,6 +46,7 @@ class DesktopBackupArchiveTest {
                 operaRegion = "AS",
                 operaSelection = "RANDOM",
                 operaServerAddress = "vpn.example,198.51.100.8:443",
+                colorMode = DesktopColorMode.LIGHT,
             ),
             warpProfiles = listOf(warpSlot()),
             appMode = "EXPERT",
