@@ -278,7 +278,12 @@ internal class SingboxPolicyTunConfig private constructor(
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
             }
             validateOutboundReferences(tags)
-            val warpTelegramRoutes = if (isWindowsHost() && expectedTargets.values.any { it.engineId == "tgwss" }) {
+            val telegramOutboundTag = expectedTargets.entries
+                .singleOrNull { it.value.engineId == "tgwss" }
+                ?.key
+            val warpTelegramRoutes = if (
+                isWindowsHost() && telegramOutboundTag != null && telegramOutboundTag in usedTags
+            ) {
                 val interfaceName = expectedTargets.values
                     .singleOrNull { it.engineId == "warp" && it.isBridge }
                     ?.interfaceName
