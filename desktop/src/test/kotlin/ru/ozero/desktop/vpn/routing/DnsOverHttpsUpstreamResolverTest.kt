@@ -80,7 +80,7 @@ class DnsOverHttpsUpstreamResolverTest {
                 MockResponse()
                     .setHeader("Content-Type", "application/dns-message")
                     .setBody(Buffer().write(ByteArray(DNS_HEADER_SIZE)))
-                    .setBodyDelay(20, TimeUnit.SECONDS),
+                    .setBodyDelay(2, TimeUnit.SECONDS),
             )
             server.start()
             val resolver = resolver(server)
