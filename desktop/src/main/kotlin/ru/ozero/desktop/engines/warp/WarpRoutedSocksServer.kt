@@ -188,7 +188,7 @@ internal class WarpRoutedSocksServer(
     }
 
     private fun authenticate(input: DataInputStream, output: java.io.OutputStream): Boolean {
-        if (input.readUnsignedByte() != USERNAME_PASSWORD) return false
+        if (input.readUnsignedByte() != AUTH_VERSION) return false
         val usernameLength = input.readUnsignedByte()
         if (usernameLength !in 1..MAX_SOCKS_CREDENTIAL_BYTES) return false
         val username = ByteArray(usernameLength)
@@ -203,7 +203,7 @@ internal class WarpRoutedSocksServer(
                     val valid = !closed.get() && credentials.matches(username, password)
                     val accepted = valid && !closed.get()
                     output.write(byteArrayOf(
-                        USERNAME_PASSWORD.toByte(),
+                        AUTH_VERSION.toByte(),
                         if (accepted) AUTH_SUCCESS.toByte() else AUTH_FAILURE.toByte(),
                     ))
                     output.flush()
@@ -606,6 +606,7 @@ internal class WarpRoutedSocksServer(
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         private const val SOCKS_VERSION = 5
         private const val USERNAME_PASSWORD = 2
+        private const val AUTH_VERSION = 1
         private const val AUTH_SUCCESS = 0
         private const val AUTH_FAILURE = 1
         private const val NO_ACCEPTABLE = 0xff
