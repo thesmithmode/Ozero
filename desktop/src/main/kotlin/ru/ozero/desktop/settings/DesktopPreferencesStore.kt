@@ -52,6 +52,7 @@ data class DesktopUserPreferences(
     val operaServerAddress: String? = null,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
+    val colorMode: DesktopColorMode = DesktopColorMode.SYSTEM,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -176,6 +177,9 @@ class DesktopPreferencesStore(
             },
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
+            colorMode = properties.getProperty(KEY_COLOR_MODE)
+                ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
+                ?: DesktopColorMode.SYSTEM,
         )
     }
 
@@ -203,6 +207,7 @@ class DesktopPreferencesStore(
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
+            setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -254,6 +259,7 @@ class DesktopPreferencesStore(
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
+            setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -321,6 +327,7 @@ class DesktopPreferencesStore(
             KEY_AUTO_CONNECT,
             KEY_SINGBOX_CHAIN_PROFILE_IDS,
             KEY_URNETWORK_TERMS_ACCEPTED,
+            KEY_COLOR_MODE,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
             throw IOException("Desktop preferences backup contains unsupported fields")
@@ -350,6 +357,13 @@ class DesktopPreferencesStore(
             "true" -> true
             else -> throw IOException("Desktop preferences backup has an invalid urNetwork terms value")
         }
+        val colorMode = properties.getProperty(KEY_COLOR_MODE)
+            ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
+            ?: if (properties.containsKey(KEY_COLOR_MODE)) {
+                throw IOException("Desktop preferences backup has an invalid color mode")
+            } else {
+                DesktopColorMode.SYSTEM
+            }
 
         val preferences = try {
             DesktopUserPreferences(
@@ -360,6 +374,7 @@ class DesktopPreferencesStore(
                 autoConnect = autoConnect,
                 singboxChainProfileIds = chainIds,
                 urNetworkTermsAccepted = urNetworkTermsAccepted,
+                colorMode = colorMode,
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -406,6 +421,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
+        private const val KEY_COLOR_MODE = "colorMode"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"

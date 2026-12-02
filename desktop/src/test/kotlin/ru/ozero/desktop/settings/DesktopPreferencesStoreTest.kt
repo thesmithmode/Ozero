@@ -27,6 +27,19 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun `color mode defaults to system and preserves explicit choice`() {
+        val settingsFile = temporaryDirectory.resolve("color-mode.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+
+        assertEquals(DesktopColorMode.SYSTEM, store.load().colorMode)
+        store.save(DesktopUserPreferences(colorMode = DesktopColorMode.LIGHT))
+        assertEquals(DesktopColorMode.LIGHT, store.load().colorMode)
+
+        Files.writeString(settingsFile, "colorMode=UNKNOWN\n")
+        assertEquals(DesktopColorMode.SYSTEM, store.load().colorMode)
+    }
+
+    @Test
     fun savePersistsOnlyAllowlistedKeysAndLoadIgnoresUnknownKeys() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         val store = DesktopPreferencesStore(settingsFile)
@@ -55,7 +68,7 @@ class DesktopPreferencesStoreTest {
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName", "urNetworkTermsAccepted",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
             ),
             properties.stringPropertyNames(),
         )
@@ -173,7 +186,7 @@ class DesktopPreferencesStoreTest {
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
                 "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName", "urNetworkTermsAccepted",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )
@@ -216,6 +229,7 @@ class DesktopPreferencesStoreTest {
             singboxChainProfileIds = listOf("profile-one", "profile-two"),
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             urNetworkTermsAccepted = true,
+            colorMode = DesktopColorMode.DARK,
         )
 
         store.exportBackup(backupFile, preferences)
@@ -223,7 +237,7 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
-                "autoConnect", "singboxChainProfileIds", "urNetworkTermsAccepted",
+                "autoConnect", "singboxChainProfileIds", "urNetworkTermsAccepted", "colorMode",
             ),
             readProperties(backupFile).stringPropertyNames(),
         )

@@ -139,6 +139,7 @@ import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
@@ -152,8 +153,10 @@ import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
-import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopColorMode
+import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -200,6 +203,7 @@ internal enum class DesktopAppMode(
 private enum class SettingsDestination(val title: String) {
     AutoMode("Автоматический режим"),
     Language("Язык"),
+    Appearance("Внешний вид"),
     ByeDpi("ByeDPI"),
     Fptn("FPTN"),
     GfVpn("gfVPN"),
@@ -313,6 +317,7 @@ private class OwnedSingboxProxyEngine(
 }
 
 fun main(args: Array<String>) {
+    DesktopApplicationExceptionLogging.installDefaultUncaughtExceptionHandler()
     if (args.contentEquals(arrayOf("--linux-package-smoke"))) {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
         return
@@ -431,6 +436,7 @@ private fun OzeroDesktopApp(
     }
     var routingPolicyValid by remember(routingPolicyStore) { mutableStateOf(loadedRoutingPolicy.isSuccess) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
+    var colorModeSaveError by remember { mutableStateOf<String?>(null) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
@@ -538,8 +544,6 @@ private fun OzeroDesktopApp(
             DesktopEngineOption.URNETWORK.name.takeIf { UrnetworkDesktopHostAdapter.isSupportedPlatform() },
         ).toSet()
     }
-    val coroutineScope = rememberCoroutineScope()
-
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
@@ -556,6 +560,10 @@ private fun OzeroDesktopApp(
         }
     }
     val desktopLogStore = remember { DesktopLogStore() }
+    val coroutineExceptionHandler = remember(desktopLogStore) {
+        DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
+    }
+    val coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
     var desktopLogEntries by remember(desktopLogStore) {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
@@ -1970,7 +1978,7 @@ private fun OzeroDesktopApp(
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
             DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel && profile != null
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
             DesktopEngineOption.SINGBOX.name -> profile != null
             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
             DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
@@ -2276,7 +2284,7 @@ private fun OzeroDesktopApp(
             !byeDpiOperationPending &&
             urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STOPPED
     val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
-        if (!routingPolicyValid) {
+        if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
         } else if (!desktopSessionIsIdle()) {
             CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
@@ -2393,36 +2401,31 @@ private fun OzeroDesktopApp(
                     }
                 }
                 DesktopEngineOption.BYEDPI.name -> {
-                    val singboxProfile = profile
                     if (!byeDpiCapabilities.availableForFullTunnel) {
                         failedBeforeStart(byeDpiCapabilities.reason)
-                    } else if (singboxProfile == null) {
-                        failedBeforeStart(
-                            "Импортируйте профиль Sing-box: ByeDPI работает как защищённая цепочка " +
-                                "ByeDPI → Sing-box.",
-                        )
                     } else {
                         runCatching { byeDpiSettings.runtimeConfig() }.fold(
                             onSuccess = { byeDpiConfig ->
-                                runCatching {
-                                    configuredProxyTargetFactories(
-                                        requiredPolicyEngineIds("byedpi-singbox"),
-                                        setOf("byedpi-singbox", "singbox"),
-                                    )
-                                }.fold(
-                                    onSuccess = { additionalTargets ->
-                                        startByeDpiSingboxChainWithOutcome(
-                                            singboxProfile,
-                                            policyRuntime,
-                                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                            byeDpiConfig,
-                                            additionalTargets,
+                                val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
+                                CompletableFuture.supplyAsync {
+                                    try {
+                                        when (byeDpiRuntime.connect("byedpi", byeDpiConfig, bypassLan)) {
+                                            DesktopVpnController.State.ACTIVE_UNVERIFIED ->
+                                                DesktopEngineStartOutcome.Started
+                                            DesktopVpnController.State.STOPPED -> DesktopEngineStartOutcome.Cancelled
+                                            else -> DesktopEngineStartOutcome.Failed(
+                                                cleanupComplete = byeDpiRuntime.startupCleanupComplete,
+                                                message = byeDpiRuntime.failure?.message
+                                                    ?: "Не удалось запустить ByeDPI.",
+                                            )
+                                        }
+                                    } catch (failure: Throwable) {
+                                        DesktopEngineStartOutcome.Failed(
+                                            cleanupComplete = byeDpiRuntime.startupCleanupComplete,
+                                            message = failure.message ?: "Не удалось запустить ByeDPI.",
                                         )
-                                    },
-                                    onFailure = {
-                                        failedBeforeStart(it.message ?: "Правила требуют недоступный target.")
-                                    },
-                                )
+                                    }
+                                }
                             },
                             onFailure = { failedBeforeStart("Параметры ByeDPI некорректны.") },
                         )
@@ -2642,12 +2645,12 @@ private fun OzeroDesktopApp(
                     byeDpiRuntime.state
                 }
                 byeDpiFailure = when {
-                    failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI → Sing-box."
+                    failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI."
                     result is DesktopEngineStartOutcome.Started -> null
                     result == DesktopEngineStartOutcome.Cancelled -> null
                     result is DesktopEngineStartOutcome.Failed -> result.message
                     result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
-                    else -> "Не удалось запустить ByeDPI → Sing-box."
+                    else -> "Не удалось запустить ByeDPI."
                 }
             }
         }
@@ -2734,7 +2737,7 @@ private fun OzeroDesktopApp(
         }
     }
 
-    OzeroDesktopTheme {
+    OzeroDesktopTheme(userPreferences.colorMode) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = OzeroDesktopPalette.Bg0,
@@ -3160,12 +3163,8 @@ private fun OzeroDesktopApp(
                                 if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
                             ByeDpiDesktopSettingsScreen(
                                 modifier = Modifier.weight(1f),
-                                available = byeDpiCapabilities.availableForFullTunnel && profile != null,
-                                unavailableReason = if (profile == null) {
-                                    "Импортируйте профиль Sing-box для защищённой цепочки ByeDPI → Sing-box."
-                                } else {
-                                    byeDpiCapabilities.reason
-                                },
+                                available = byeDpiCapabilities.availableForFullTunnel,
+                                unavailableReason = byeDpiCapabilities.reason,
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     fptnSnapshot.operationPending ||
@@ -3411,6 +3410,27 @@ private fun OzeroDesktopApp(
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
+                        } else if (settingsDestination == SettingsDestination.Appearance) {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                DesktopColorModeSettingsScreen(
+                                    selectedMode = userPreferences.colorMode,
+                                    onModeSelected = { mode ->
+                                        val updated = userPreferences.copy(colorMode = mode)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess {
+                                                userPreferences = updated
+                                                colorModeSaveError = null
+                                            }
+                                            .onFailure {
+                                                colorModeSaveError = "Не удалось сохранить тему оформления."
+                                            }
+                                    },
+                                )
+                                colorModeSaveError?.let { InfoCard(it) }
+                            }
                         } else if (settingsDestination == SettingsDestination.Backup) {
                             DesktopBackupScreen(
                                 modifier = Modifier.weight(1f),
@@ -3745,9 +3765,10 @@ private fun SettingsPage(
     ) {
         DesktopAppModeSection(currentMode = appMode, onSelect = onAppModeSelected)
         Text("Общие", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
-        listOf(SettingsDestination.AutoMode, SettingsDestination.Language).forEach { destination ->
-            SettingsMenuItem(destination, onNavigate)
-        }
+        listOf(SettingsDestination.AutoMode, SettingsDestination.Language, SettingsDestination.Appearance)
+            .forEach { destination ->
+                SettingsMenuItem(destination, onNavigate)
+            }
         Text("Настройки движков", color = OzeroDesktopPalette.Aqua, style = MaterialTheme.typography.titleSmall)
         listOf(
             SettingsDestination.ByeDpi,
@@ -3827,7 +3848,10 @@ private fun SettingsMenuItem(
         onClick = { onNavigate(destination) },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = OzeroDesktopShellPalette.Panel),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = OzeroDesktopShellPalette.ShellPanel,
+            contentColor = OzeroDesktopPalette.Text,
+        ),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(destination.title)
@@ -3910,7 +3934,7 @@ private fun DesktopLogsScreen(
         Card(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF04091A)),
+            colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             if (filteredEntries.isEmpty()) {
@@ -4048,8 +4072,8 @@ internal fun InfoCard(message: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.Panel),
-        border = BorderStroke(1.dp, OzeroDesktopShellPalette.GlassEdge),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
+        border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
     ) {
         Text(
             text = message,
@@ -4079,7 +4103,7 @@ private fun DesktopDock(
             .clip(RoundedCornerShape(OzeroDesktopTokens.DockRadius))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)),
+                    colors = listOf(OzeroDesktopPalette.GlassFillStrong, OzeroDesktopPalette.GlassFill),
                 ),
             )
             .border(
@@ -4101,7 +4125,7 @@ private fun DesktopDock(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(OzeroDesktopTokens.DockButtonRadius))
-                    .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                    .background(if (isSelected) OzeroDesktopPalette.GlassFillStrong else Color.Transparent)
                     .clickable { onSelected(tab) }
                     .semantics {
                         role = Role.Tab
