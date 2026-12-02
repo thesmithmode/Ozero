@@ -215,6 +215,21 @@ class TgwssUnderlayTest(unittest.TestCase):
         ):
             helper.validate_tgwss_route_network_state("ozero-warp0")
 
+    def test_tgwss_preflight_rejects_negative_mark_values(self):
+        invalid_rules = (
+            {"priority": 1000, "fwmark": "-4294966857", "table": "main"},
+            {"priority": 1000, "fwmark": "439", "fwmask": "-1", "table": "main"},
+        )
+        for rule in invalid_rules:
+            with self.subTest(rule=rule), mock.patch.object(
+                helper, "active_interface", return_value=True
+            ), mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]):
+                with self.assertRaisesRegex(
+                    helper.HelperError,
+                    "Network rules could not be inspected",
+                ):
+                    helper.validate_tgwss_route_network_state("ozero-warp0")
+
     def test_request_is_bound_to_pkexec_owner_and_reserved_socket_mark(self):
         request = {
             "version": 1,
