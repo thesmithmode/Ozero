@@ -11,7 +11,7 @@ class FptnDesktopServerResolverTest {
     @Test
     fun `selects numeric ipv4 endpoint for the ipv4-only native overlay`() {
         val resolver = FptnDesktopServerResolver(
-            UpstreamBypassResolver {
+            UpstreamBypassResolver(lookup = { _ ->
                 arrayOf(
                     InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 44)),
                     InetAddress.getByAddress(byteArrayOf(
@@ -19,7 +19,7 @@ class FptnDesktopServerResolverTest {
                         0, 0, 0, 0, 0, 0, 0, 44,
                     )),
                 )
-            },
+            }),
         )
 
         assertEquals("192.0.2.44", resolver.resolveIpv4("fptn.example"))
@@ -28,12 +28,12 @@ class FptnDesktopServerResolverTest {
     @Test
     fun `fails closed when secure DNS has no ipv4 result`() {
         val resolver = FptnDesktopServerResolver(
-            UpstreamBypassResolver {
+            UpstreamBypassResolver(lookup = { _ ->
                 arrayOf(InetAddress.getByAddress(byteArrayOf(
                     0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
                     0, 0, 0, 0, 0, 0, 0, 44,
                 )))
-            },
+            }),
         )
 
         assertThrows(RouteConfigurationException::class.java) {
@@ -44,7 +44,7 @@ class FptnDesktopServerResolverTest {
     @Test
     fun `numeric ipv4 server does not invoke hostname lookup`() {
         val resolver = FptnDesktopServerResolver(
-            UpstreamBypassResolver { error("Numeric endpoint must not use DNS") },
+            UpstreamBypassResolver(lookup = { _: String -> error("Numeric endpoint must not use DNS") }),
         )
 
         assertEquals("192.0.2.44", resolver.resolveIpv4("192.0.2.44"))

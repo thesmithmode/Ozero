@@ -308,10 +308,10 @@ class SingboxPolicyTunRunnerTest {
     ): PolicyTunTargetProxy = PolicyTunTargetProxy.start(
         engine = object : DesktopProxyEngine, AutoCloseable {
             override val id: String = engineId
-            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port) {
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port, closeAction = {
                 events += "$engineId.session.close"
                 closeAction()
-            }
+            })
             override fun close() { events += "$engineId.engine.close" }
         },
         configJson = "{}",

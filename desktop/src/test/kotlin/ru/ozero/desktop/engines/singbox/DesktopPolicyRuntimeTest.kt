@@ -176,11 +176,10 @@ class DesktopPolicyRuntimeTest {
 
     private class TestTarget(
         override val engineId: String,
-        port: Int,
+        override val port: Int,
         private val events: MutableList<String>,
         private val failFirstClose: Boolean = false,
     ) : PolicyTunTarget {
-        private val port = port
         val closeCount = AtomicInteger()
         override val upstreamHosts: List<String> = listOf("${engineId.lowercase()}.example")
         override val isBridge: Boolean = false
