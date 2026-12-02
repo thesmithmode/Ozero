@@ -17,6 +17,8 @@ SOURCE_SUFFIXES = {".kt", ".java"}
 BUILD_CONFIGURATIONS = {
     "build.gradle.kts",
     "settings.gradle.kts",
+    "buildSrc/build.gradle.kts",
+    "buildSrc/settings.gradle.kts",
     "gradle/libs.versions.toml",
     "desktop/build.gradle.kts",
     "shared-routing-ui/build.gradle.kts",

@@ -17,6 +17,8 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             "engines-core/src/main/java/ru/ozero/enginescore/Engine.java",
             "desktop/build.gradle.kts",
             "shared-routing-ui/build.gradle.kts",
+            "buildSrc/build.gradle.kts",
+            "buildSrc/settings.gradle.kts",
             "buildSrc/src/main/kotlin/CoveragePlugin.kt",
         )
 
