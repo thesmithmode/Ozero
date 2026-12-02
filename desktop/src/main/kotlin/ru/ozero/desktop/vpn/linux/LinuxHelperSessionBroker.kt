@@ -835,21 +835,7 @@ internal object LinuxHelperSessionBroker {
         client?.cancelPendingStartsAsync(modes, timeoutMillis) ?: false
 
     private fun getClient(): LinuxHelperSessionBrokerClient = synchronized(lock) {
-        client ?: LinuxHelperSessionBrokerClient(
-            launchBroker = {
-                requireTrustedExecutable(Path.of(PKEXEC))
-                requireTrustedExecutable(Path.of(HELPER))
-                ProcessBuilder(PKEXEC, HELPER, "session").start()
-            },
-            diagnosticLogger = { message, failure ->
-                DesktopConnectionDiagnostics.recordFailure(
-                    DesktopLogStore(),
-                    "Linux helper broker",
-                    message,
-                    failure,
-                )
-            },
-        ).also { broker ->
+        client ?: createClient().also { broker ->
             client = broker
             if (shutdownHookInstalled.compareAndSet(false, true)) {
                 Runtime.getRuntime().addShutdownHook(
@@ -862,6 +848,33 @@ internal object LinuxHelperSessionBroker {
             }
         }
     }
+
+    /** Uses the trusted executable checks and command construction for the installed broker. */
+    internal fun createClient(
+        pkexecPath: Path = Path.of(PKEXEC),
+        helperPath: Path = Path.of(HELPER),
+        startupTimeoutMillis: Long = 15_000,
+        defaultRequestTimeoutMillis: Long = 120_000,
+        shutdownTimeoutMillis: Long = 60_000,
+        processLauncher: (List<String>) -> Process = { command -> ProcessBuilder(command).start() },
+    ): LinuxHelperSessionBrokerClient = LinuxHelperSessionBrokerClient(
+        launchBroker = {
+            requireTrustedExecutable(pkexecPath)
+            requireTrustedExecutable(helperPath)
+            processLauncher(listOf(pkexecPath.toString(), helperPath.toString(), "session"))
+        },
+        startupTimeoutMillis = startupTimeoutMillis,
+        defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
+        shutdownTimeoutMillis = shutdownTimeoutMillis,
+        diagnosticLogger = { message, failure ->
+            DesktopConnectionDiagnostics.recordFailure(
+                DesktopLogStore(),
+                "Linux helper broker",
+                message,
+                failure,
+            )
+        },
+    )
 
     private fun discardClient(expected: LinuxHelperSessionBrokerClient) {
         synchronized(lock) {
