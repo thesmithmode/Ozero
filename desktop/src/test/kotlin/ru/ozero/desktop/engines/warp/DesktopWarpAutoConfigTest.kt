@@ -71,20 +71,30 @@ class DesktopWarpAutoConfigTest {
 
     @Test
     fun `registration accepts an automatically generated IPv4-only full tunnel profile`() = runTest {
-        val v4OnlyRoute = validConf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
+        val ipv4OnlyProfile = validConf
+            .replace(
+                "Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366",
+                "Address = 172.16.0.2",
+            )
+            .replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
 
-        val result = auto(FakeTransport(Result.success(v4OnlyRoute))).register()
+        val result = auto(FakeTransport(Result.success(ipv4OnlyProfile))).register()
 
         assertTrue(result.isSuccess)
-        val config = result.getOrThrow().profile.config.copy(peerEndpoint = "198.51.100.1:4500")
-        val routePlan = DesktopWarpRoutePlanFactory.create(
-            config,
-            linux = true,
-            egressOnly = true,
-        ).routePlan
-        assertTrue(routePlan.egressOnly)
-        assertTrue(routePlan.tunnelRoutes.isEmpty())
-        assertEquals(listOf("198.51.100.1/32"), routePlan.bypassRoutes)
+        val generated = result.getOrThrow().profile.config
+        assertTrue(generated.interfaceAddressV6.isBlank())
+        listOf(true, false).forEach { linux ->
+            val routePlan = DesktopWarpRoutePlanFactory.create(
+                generated.copy(peerEndpoint = "198.51.100.1:4500"),
+                linux = linux,
+                egressOnly = true,
+            ).routePlan
+            assertTrue(routePlan.egressOnly)
+            assertTrue(routePlan.tunnelRoutes.isEmpty())
+            assertEquals(listOf("172.16.0.2/32"), routePlan.addresses)
+            assertEquals(listOf("198.51.100.1/32"), routePlan.bypassRoutes)
+            assertEquals(if (linux) 438 else null, routePlan.fwmark)
+        }
     }
 
     @Test

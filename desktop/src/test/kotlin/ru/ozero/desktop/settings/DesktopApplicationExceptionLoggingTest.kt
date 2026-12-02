@@ -3,7 +3,12 @@ package ru.ozero.desktop.settings
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -23,7 +28,9 @@ class DesktopApplicationExceptionLoggingTest {
             val installed = Thread.getDefaultUncaughtExceptionHandler()
             assertNotSame(previous, installed)
 
-            installed.uncaughtException(Thread.currentThread(), IllegalStateException("token=installed-secret"))
+            val thread = Thread({ throw IllegalStateException("token=installed-secret") }, "desktop-installed-handler")
+            thread.start()
+            thread.join()
 
             val log = store.readRecent().joinToString("\n")
             assertTrue(log.contains("Unhandled exception on thread"))
@@ -41,8 +48,11 @@ class DesktopApplicationExceptionLoggingTest {
         val previous = Thread.UncaughtExceptionHandler { _, _ -> delegated.set(true) }
         val handler = DesktopApplicationExceptionLogging.uncaughtExceptionHandler(store, previous)
         val failure = IllegalStateException("token=thread-secret-value")
+        val thread = Thread({ throw failure }, "desktop-test-native-callback")
+        thread.uncaughtExceptionHandler = handler
 
-        handler.uncaughtException(Thread.currentThread(), failure)
+        thread.start()
+        thread.join()
 
         val log = store.readRecent().joinToString("\n")
         assertTrue(delegated.get())
@@ -57,8 +67,12 @@ class DesktopApplicationExceptionLoggingTest {
         val handler: CoroutineExceptionHandler = DesktopApplicationExceptionLogging.coroutineExceptionHandler(store)
         val failure = IllegalArgumentException("password=coroutine-secret-value")
 
-        handler.handleException(EmptyCoroutineContext, failure)
+        val supervisor = SupervisorJob()
+        val scope = CoroutineScope(supervisor + Dispatchers.Default + handler)
+        val failedChild = scope.launch { throw failure }
+        runBlocking { failedChild.join() }
         handler.handleException(EmptyCoroutineContext, kotlinx.coroutines.CancellationException("cancelled"))
+        supervisor.cancel()
 
         val log = store.readRecent().joinToString("\n")
         assertTrue(log.contains("Unhandled coroutine failure"))

@@ -322,6 +322,10 @@ fun main(args: Array<String>) {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
         return
     }
+    if (args.contentEquals(arrayOf("--windows-package-smoke"))) {
+        DesktopWindowsPackageSmoke.run()
+        return
+    }
     if (args.contentEquals(arrayOf("--windows-network-service"))) {
         ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run()
         return
