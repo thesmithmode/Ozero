@@ -19,6 +19,9 @@ WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_linux_bridge_smoke_uses_singbox_generated_tun_interface_name(self):
+        self.assertEqual("ozbb12340", SMOKE.bridge_tun_interface_name("ozbb1234"))
+
     def test_isolated_bridge_peer_subnet_does_not_overlap_singbox_bridge_port_pool(self):
         peer_network = ipaddress.ip_network(f"{SMOKE.HOST_IPV4}/24", strict=False)
         self.assertIn(ipaddress.ip_address(SMOKE.PEER_IPV4), peer_network)
