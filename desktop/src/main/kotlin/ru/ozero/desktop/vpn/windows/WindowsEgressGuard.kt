@@ -1492,7 +1492,7 @@ internal object WindowsEgressGuard {
         "username",
         "kernelMode",
     )
-    private class WfpSession : Structure() {
+    internal class WfpSession : Structure() {
         @JvmField var sessionKey: Guid = Guid.NULL
         @JvmField var displayData: DisplayData = DisplayData()
         @JvmField var flags: Int = 0
@@ -1504,13 +1504,13 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("name", "description")
-    private class DisplayData : Structure() {
+    internal class DisplayData : Structure() {
         @JvmField var name: Pointer? = null
         @JvmField var description: Pointer? = null
     }
 
     @Structure.FieldOrder("size", "data")
-    private class ByteBlob : Structure {
+    internal class ByteBlob : Structure {
         @JvmField var size: Int = 0
         @JvmField var data: Pointer? = null
 
@@ -1519,13 +1519,13 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("type", "value")
-    private class WfpValue : Structure() {
+    internal class WfpValue : Structure() {
         @JvmField var type: Int = FWP_EMPTY
         @JvmField var value: WfpValueUnion = WfpValueUnion()
     }
 
     @Structure.FieldOrder("uint8", "uint16", "uint32", "pointer")
-    private class WfpValueUnion : Union() {
+    internal class WfpValueUnion : Union() {
         @JvmField var uint8: Byte = 0
         @JvmField var uint16: Short = 0
         @JvmField var uint32: Int = 0
@@ -1533,7 +1533,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("type", "value")
-    private class WfpConditionValue : Structure() {
+    internal class WfpConditionValue : Structure() {
         @JvmField var type: Int = FWP_EMPTY
         @JvmField var value: ConditionUnion = ConditionUnion()
     }
@@ -1547,44 +1547,44 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("fieldKey", "matchType", "conditionValue")
-    private class WfpFilterCondition : Structure() {
+    internal class WfpFilterCondition : Structure() {
         @JvmField var fieldKey: Guid = Guid.NULL
         @JvmField var matchType: Int = FWP_MATCH_EQUAL
         @JvmField var conditionValue: WfpConditionValue = WfpConditionValue()
     }
 
     @Structure.FieldOrder("address", "mask")
-    private class V4AddressMask : Structure() {
+    internal class V4AddressMask : Structure() {
         @JvmField var address: Int = 0
         @JvmField var mask: Int = 0
     }
 
     @Structure.FieldOrder("address", "prefixLength")
-    private class V6AddressMask : Structure() {
+    internal class V6AddressMask : Structure() {
         @JvmField var address: ByteArray = ByteArray(16)
         @JvmField var prefixLength: Byte = 0
     }
 
     @Structure.FieldOrder("type", "value")
-    private class WfpAction : Structure() {
+    internal class WfpAction : Structure() {
         @JvmField var type: Int = FWP_ACTION_BLOCK
         @JvmField var value: WfpActionUnion = WfpActionUnion()
     }
 
     @Structure.FieldOrder("filterType", "calloutKey")
-    private class WfpActionUnion : Union() {
+    internal class WfpActionUnion : Union() {
         @JvmField var filterType: Guid = Guid.NULL
         @JvmField var calloutKey: Guid = Guid.NULL
     }
 
     @Structure.FieldOrder("rawContext", "providerContextKey")
-    private class WfpFilterContext : Union() {
+    internal class WfpFilterContext : Union() {
         @JvmField var rawContext: Long = 0L
         @JvmField var providerContextKey: Guid = Guid.NULL
     }
 
     @Structure.FieldOrder("filterKey", "displayData", "flags", "providerKey", "providerData", "layerKey", "subLayerKey", "weight", "numFilterConditions", "filterCondition", "action", "context", "reserved", "filterId", "effectiveWeight")
-    private class WfpFilter : Structure {
+    internal class WfpFilter : Structure {
         @JvmField var filterKey: Guid = Guid.NULL
         @JvmField var displayData: DisplayData = DisplayData()
         @JvmField var flags: Int = 0
@@ -1606,7 +1606,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("providerKey", "displayData", "flags", "providerData", "serviceName")
-    private class WfpProvider : Structure {
+    internal class WfpProvider : Structure {
         @JvmField var providerKey: Guid = Guid.NULL
         @JvmField var displayData: DisplayData = DisplayData()
         @JvmField var flags: Int = 0
@@ -1618,7 +1618,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("subLayerKey", "displayData", "flags", "providerKey", "providerData", "weight")
-    private class WfpSublayer : Structure {
+    internal class WfpSublayer : Structure {
         @JvmField var subLayerKey: Guid = Guid.NULL
         @JvmField var displayData: DisplayData = DisplayData()
         @JvmField var flags: Int = 0
@@ -1631,7 +1631,7 @@ internal object WindowsEgressGuard {
     }
 
     @Structure.FieldOrder("providerKey", "layerKey", "enumType", "flags", "providerContextTemplate", "numFilterConditions", "filterCondition", "actionMask", "calloutKey")
-    private class FilterEnumTemplate : Structure() {
+    internal class FilterEnumTemplate : Structure() {
         @JvmField var providerKey: Pointer? = null
         @JvmField var layerKey: Guid = Guid.NULL
         @JvmField var enumType: Int = 0
