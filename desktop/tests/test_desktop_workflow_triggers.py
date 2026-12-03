@@ -1,0 +1,205 @@
+from pathlib import Path
+import unittest
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def event_block(workflow_path, event):
+    lines = (REPOSITORY_ROOT / workflow_path).read_text(encoding="utf-8").splitlines()
+    start = lines.index(f"  {event}:")
+    block = []
+    for line in lines[start + 1:]:
+        if line.startswith("  ") and not line.startswith("    ") and line.strip():
+            break
+        block.append(line)
+    return "\n".join(block)
+
+
+def job_block(workflow_path, job):
+    lines = (REPOSITORY_ROOT / workflow_path).read_text(encoding="utf-8").splitlines()
+    start = lines.index(f"  {job}:")
+    block = []
+    for line in lines[start + 1:]:
+        if line.startswith("  ") and not line.startswith("    ") and line.strip():
+            break
+        block.append(line)
+    return "\n".join(block)
+
+
+class DesktopWorkflowTriggersTest(unittest.TestCase):
+    def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
+        for workflow_path in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/desktop.yml",
+            ".github/workflows/gradle-wrapper-validation.yml",
+        ):
+            with self.subTest(workflow=workflow_path):
+                push = event_block(workflow_path, "push")
+                pull_request = event_block(workflow_path, "pull_request")
+                self.assertIn("      - PC", push)
+                self.assertNotIn("pc/**", push)
+                self.assertIn("      - PC", pull_request)
+
+    def test_desktop_runtime_and_package_jobs_remain_configured(self):
+        workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        for required_job in (
+            "desktop-linux-helper-tests:",
+            "desktop-kotlin-coverage:",
+            "native-linux:",
+            "native-windows:",
+            "linux-routing-smokes:",
+            "linux-functional-smokes:",
+            "linux-deb:",
+            "windows-routing-smokes:",
+            "windows-functional-smokes:",
+            "windows-exe:",
+        ):
+            with self.subTest(job=required_job):
+                self.assertIn(required_job, workflow)
+
+    def test_network_functional_smokes_run_independently_of_package_builds(self):
+        workflow = ".github/workflows/desktop.yml"
+        linux_routing = job_block(workflow, "linux-routing-smokes")
+        linux_functional = job_block(workflow, "linux-functional-smokes")
+        linux_helpers = job_block(workflow, "desktop-linux-helper-tests")
+        linux_package = job_block(workflow, "linux-deb")
+        windows_routing = job_block(workflow, "windows-routing-smokes")
+        windows_functional = job_block(workflow, "windows-functional-smokes")
+        windows_package = job_block(workflow, "windows-exe")
+
+        for step, command in (
+            (
+                "Verify real sing-box process, domain, IP, and priority routing",
+                "smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box",
+            ),
+            (
+                "Verify FakeIP Bridge routing and domain priority through isolated Linux peer",
+                "smoke_singbox_bridge_fakeip.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box",
+            ),
+        ):
+            with self.subTest(step=step):
+                self.assertIn(step, linux_routing)
+                self.assertIn(command, linux_routing)
+                self.assertNotIn(step, linux_functional)
+                self.assertNotIn(step, linux_package)
+        for step, command in (
+            (
+                "Verify native ByeDPI and sing-box chain traffic",
+                "smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi",
+            ),
+            (
+                "Verify real Linux TUN traffic through HEV",
+                "smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel",
+            ),
+        ):
+            with self.subTest(step=step):
+                self.assertIn(step, linux_functional)
+                self.assertIn(command, linux_functional)
+                self.assertNotIn(step, linux_routing)
+                self.assertNotIn(step, linux_package)
+
+        for step in (
+            "Verify real sing-box process, domain, IP, and priority routing",
+            "Verify Windows Bridge traffic reaches and returns from isolated Wintun peer",
+        ):
+            with self.subTest(step=step):
+                self.assertIn(step, windows_routing)
+                self.assertNotIn(step, windows_functional)
+                self.assertNotIn(step, windows_package)
+        self.assertIn(
+            "smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe",
+            windows_routing,
+        )
+        self.assertIn(
+            "smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe",
+            windows_routing,
+        )
+        for step in (
+            "Verify native ByeDPI and sing-box chain traffic",
+            "Verify real Windows Wintun traffic through HEV",
+            "Verify live Windows Telegram WSS underlay and exact WFP kill-switch",
+        ):
+            with self.subTest(step=step):
+                self.assertIn(step, windows_functional)
+                self.assertNotIn(step, windows_routing)
+                self.assertNotIn(step, windows_package)
+        self.assertIn(
+            "smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe",
+            windows_functional,
+        )
+        self.assertIn(
+            "smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe",
+            windows_functional,
+        )
+        self.assertIn("WindowsTelegramUnderlayLiveTest", windows_functional)
+
+        for step, command in (
+            (
+                "Verify Linux RPDB preflight in an isolated namespace",
+                "smoke_linux_rpdb_preflight.py",
+            ),
+            (
+                "Verify Telegram WARP target route isolation and cleanup",
+                "smoke_tgwss_warp_routes.py",
+            ),
+        ):
+            with self.subTest(step=step):
+                self.assertIn(step, linux_routing)
+                self.assertIn(command, linux_routing)
+                self.assertNotIn(step, linux_helpers)
+
+        self.assertIn("Install Debian package and verify its launcher opens", linux_package)
+        self.assertIn("smoke_tgwss_underlay.py", linux_package)
+        self.assertIn("Exercise installed Windows network service lifecycle", windows_package)
+        self.assertIn("Verify installed Debian helper rollback", linux_package)
+        self.assertIn("--windows-package-smoke", windows_package)
+
+        for job, block, package, native in (
+            ("linux-routing-smokes", linux_routing, linux_package, "linux"),
+            ("linux-functional-smokes", linux_functional, linux_package, "linux"),
+            ("windows-routing-smokes", windows_routing, windows_package, "windows"),
+            ("windows-functional-smokes", windows_functional, windows_package, "windows"),
+        ):
+            with self.subTest(job=job):
+                self.assertIn(f"needs: [native-{native}]", block)
+                self.assertNotIn(job, package)
+
+    def test_each_desktop_validation_job_records_its_immutable_source_and_tree_sha(self):
+        for job in (
+            "desktop-linux-helper-tests",
+            "desktop-coverage-scope",
+            "desktop-kotlin-coverage",
+            "native-linux",
+            "native-windows",
+            "linux-routing-smokes",
+            "linux-functional-smokes",
+            "linux-deb",
+            "windows-routing-smokes",
+            "windows-functional-smokes",
+            "windows-exe",
+        ):
+            with self.subTest(job=job):
+                block = job_block(".github/workflows/desktop.yml", job)
+                self.assertIn("./.github/actions/record-desktop-validation-sha", block)
+                self.assertIn("block_sha:", block)
+                self.assertIn("checkout_sha:", block)
+
+        sha_action = (REPOSITORY_ROOT / ".github/actions/record-desktop-validation-sha/action.yml").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('[[ "$BLOCK_SHA" =~ ^[0-9a-f]{40}$ ]]', sha_action)
+        self.assertIn('[[ "$CHECKOUT_SHA" =~ ^[0-9a-f]{40}$ ]]', sha_action)
+        self.assertIn("Block/source SHA:", sha_action)
+        self.assertIn("Checked tree SHA:", sha_action)
+
+    def test_native_package_runtime_builds_do_not_wait_for_route_smokes(self):
+        linux_native = job_block(".github/workflows/desktop.yml", "native-linux")
+        windows_native = job_block(".github/workflows/desktop.yml", "native-windows")
+
+        self.assertNotIn("needs: desktop-linux-helper-tests", linux_native)
+        self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
+
+
+if __name__ == "__main__":
+    unittest.main()
