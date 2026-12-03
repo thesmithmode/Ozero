@@ -1,0 +1,22 @@
+name: Record Desktop validation SHA
+inputs:
+  block_sha:
+    required: true
+  checkout_sha:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BLOCK_SHA: ${{ inputs.block_sha }}
+        CHECKOUT_SHA: ${{ inputs.checkout_sha }}
+      run: |
+        if ! [[ "$BLOCK_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$CHECKOUT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "Desktop validation requires immutable 40-character commit SHAs." >&2
+          exit 2
+        fi
+        {
+          printf 'Block/source SHA: `%s`\n' "$BLOCK_SHA"
+          printf 'Checked tree SHA: `%s`\n' "$CHECKOUT_SHA"
+        } >> "$GITHUB_STEP_SUMMARY"
