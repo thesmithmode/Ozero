@@ -5,7 +5,6 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
-import java.io.OutputStream
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -21,6 +20,7 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -63,16 +63,19 @@ class DesktopMasqueAdapter internal constructor(
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
         try {
-            child = launch(
+            val output = launch(
                 listOf(binary.toAbsolutePath().toString(), "--config", config.toString(), "register", "--accept-tos"),
                 workspace,
             )
+            child = output.process
             if (!child.waitFor(REGISTRATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 stopProcess(child)
-                throw MasqueException("MASQUE registration timed out")
+                throw MasqueException("MASQUE registration timed out (${output.lastLine() ?: "no output"})")
             }
             if (child.exitValue() != 0) {
-                throw MasqueException("MASQUE registration failed (exit " + child.exitValue() + ")")
+                throw MasqueException(
+                    "MASQUE registration failed (exit ${child.exitValue()}: ${output.lastLine() ?: "no output"})",
+                )
             }
             val json = Files.readString(config)
             restrictExistingFile(config)
@@ -140,17 +143,23 @@ class DesktopMasqueAdapter internal constructor(
             MasqueTransport.H3 -> listOf(MasqueTransport.H3)
             MasqueTransport.H2 -> listOf(MasqueTransport.H2)
         }
+        val failures = mutableListOf<String>()
         for (attempt in attempts) {
             val endpointModes = if (profile.hasIpv6Endpoint(attempt)) listOf(false, true) else listOf(false)
             for (endpointIpv6 in endpointModes) {
-                val started = tryStart(profile, attempt, ipv6Enabled, endpointIpv6)
+                val started = tryStart(profile, attempt, ipv6Enabled, endpointIpv6) { lastLine ->
+                    val endpoint = if (endpointIpv6) "IPv6" else "IPv4"
+                    failures += "${attempt.name}/$endpoint: ${lastLine ?: "no output"}"
+                }
                 if (started != null) {
                     active = started
                     return MasqueSocksSession(LOOPBACK, started.port, attempt)
                 }
             }
         }
-        throw MasqueException("MASQUE did not become ready on any configured transport")
+        throw MasqueException(
+            "MASQUE did not become ready on any configured transport (${failures.joinToString("; ")})",
+        )
     }
 
     @Synchronized
@@ -172,15 +181,18 @@ class DesktopMasqueAdapter internal constructor(
         transport: MasqueTransport,
         ipv6Enabled: Boolean,
         endpointIpv6: Boolean,
+        onFailure: (String?) -> Unit,
     ): ActiveProcess? {
         val workspace = newWorkspace()
         val config = workspace.resolve(CONFIG_NAME)
         var child: Process? = null
+        var output: OutputTail? = null
         var keepWorkspace = false
         try {
             writePrivateFile(config, profile.json)
             val port = allocateLoopbackPort()
-            child = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+            output = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+            child = output.process
             val marker = workspace.resolve(READY_NAME)
             val deadline = runtime.nanoTime() + STARTUP_TIMEOUT_MS * 1_000_000
             while (runtime.nanoTime() < deadline && child.isAlive) {
@@ -204,6 +216,7 @@ class DesktopMasqueAdapter internal constructor(
                 }
             }
         }
+        onFailure(output?.lastLine())
         return null
     }
 
@@ -234,16 +247,40 @@ class DesktopMasqueAdapter internal constructor(
         if (transport == MasqueTransport.H2) add("--http2")
     }
 
-    private fun launch(command: List<String>, workspace: Path): Process {
+    private fun launch(command: List<String>, workspace: Path): OutputTail {
         val process = runtime.launch(command, workspace, workspace.resolve(READY_NAME))
-        Thread(
-            { process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) } },
+        val tail = OutputTail(process)
+        tail.reader.start()
+        return tail
+    }
+
+    /** Keeps only the last usque log line so startup failures can name their cause. */
+    private class OutputTail(val process: Process) {
+        private val last = AtomicReference<String?>(null)
+        val reader = Thread(
+            {
+                try {
+                    process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.forEach { line ->
+                            line.trim().takeIf { it.isNotEmpty() }?.let { last.set(it.take(MAX_LINE)) }
+                        }
+                    }
+                } catch (_: IOException) {
+                    // The stream closes when the process is stopped.
+                }
+            },
             "ozero-masque-output",
-        ).apply {
-            isDaemon = true
-            start()
+        ).apply { isDaemon = true }
+
+        fun lastLine(): String? {
+            reader.join(OUTPUT_DRAIN_MS)
+            return last.get()
         }
-        return process
+
+        private companion object {
+            const val MAX_LINE = 300
+            const val OUTPUT_DRAIN_MS = 500L
+        }
     }
 
     private fun allocateLoopbackPort(): Int =
