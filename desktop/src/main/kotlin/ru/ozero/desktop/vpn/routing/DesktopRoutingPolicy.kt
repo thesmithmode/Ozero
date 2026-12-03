@@ -386,11 +386,12 @@ object DesktopRoutingPolicySingboxCompiler {
                 val compiled = selectorRule(rule)
                     .put("action", "route")
                     .put("outbound", ruleTargets[index].tag)
-                if (ruleTargets[index].isBridge) compiled.put("preferred_by", JSONArray().put("bridge"))
+                // preferred_by names outbound tags, not outbound types.
+                if (ruleTargets[index].isBridge) compiled.put("preferred_by", JSONArray().put(ruleTargets[index].tag))
                 put(compiled)
             }
             val defaultRule = JSONObject().put("action", "route").put("outbound", defaultTarget.tag)
-            if (defaultTarget.isBridge) defaultRule.put("preferred_by", JSONArray().put("bridge"))
+            if (defaultTarget.isBridge) defaultRule.put("preferred_by", JSONArray().put(defaultTarget.tag))
             put(defaultRule)
         }
     }

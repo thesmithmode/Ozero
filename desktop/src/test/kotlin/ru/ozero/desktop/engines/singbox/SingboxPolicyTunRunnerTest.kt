@@ -184,10 +184,22 @@ class SingboxPolicyTunRunnerTest {
         assertTrue(json.contains("\"type\":\"bridge\""))
         assertTrue(json.contains("\"interface\":\"ozero-fptn\""))
         assertTrue(json.contains("\"action\":\"resolve\""))
-        assertTrue(json.contains("\"detour\":\"engine\""))
+        val resolver = org.json.JSONObject(json).getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+        // Bridge cannot carry DNS sockets, so the resolver is pinned to the tunnel interface.
+        assertEquals("ozero-fptn", resolver.getString("bind_interface"))
+        assertFalse(resolver.has("detour"))
         assertFalse(json.contains("\"detour\":\"direct\""))
         assertThrows(IllegalArgumentException::class.java) {
-            SingboxPolicyTunConfig.parse(json.replace("\"detour\":\"engine\"", "\"detour\":\"direct\""), target)
+            SingboxPolicyTunConfig.parse(
+                json.replace("\"bind_interface\":\"ozero-fptn\"", "\"bind_interface\":\"eth0\""),
+                target,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(
+                json.replace("\"bind_interface\":\"ozero-fptn\"", "\"detour\":\"direct\""),
+                target,
+            )
         }
         val parsed = SingboxPolicyTunConfig.parse(json, target)
         assertEquals("12345678-1234-4234-8234-123456789abc", parsed.parentHelperLeaseId)
@@ -235,7 +247,7 @@ class SingboxPolicyTunRunnerTest {
         assertEquals("hijack-dns", portFallbackRule.getString("action"))
         assertEquals(53, portFallbackRule.getJSONArray("port").getInt(0))
         assertEquals("resolve", rules.getJSONObject(2).getString("action"))
-        assertEquals("bridge", domainRule.getJSONArray("preferred_by").getString(0))
+        assertEquals(domainRule.getString("outbound"), domainRule.getJSONArray("preferred_by").getString(0))
         assertTrue((0 until rules.length()).none { rules.getJSONObject(it).optString("action") == "sniff" })
     }
 
