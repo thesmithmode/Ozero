@@ -103,6 +103,43 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
     IOException("Remote helper $operation failed: $type: $message").apply { stackTrace = remoteStack.toTypedArray() }
 }.getOrNull()
 
+internal fun drainLinuxHelperDiagnostics(input: InputStream, recordFailure: (String, Throwable) -> Unit) {
+    try {
+        while (true) {
+            val line = readLinuxHelperDiagnosticLine(input) ?: return
+            val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
+            recordFailure("Linux helper reported a failed operation", remoteFailure)
+        }
+    } catch (readFailure: IOException) {
+        runCatching {
+            recordFailure(
+                "Linux helper diagnostic stream failed",
+                LinuxHelperBrokerException("Could not read Linux helper diagnostics", readFailure),
+            )
+        }
+    }
+}
+
+private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
+    val bytes = ByteArrayOutputStream()
+    var oversized = false
+    while (true) {
+        val value = input.read()
+        if (value < 0) {
+            if (bytes.size() == 0 && !oversized) return null
+            break
+        }
+        if (value == '\n'.code) break
+        if (!oversized) {
+            if (bytes.size() >= MAX_DIAGNOSTIC_FRAME_BYTES) oversized = true else bytes.write(value)
+        }
+    }
+    if (oversized) return ""
+    val data = bytes.toByteArray()
+    val length = if (data.lastOrNull() == '\r'.code.toByte()) data.size - 1 else data.size
+    return String(data, 0, length, Charsets.UTF_8)
+}
+
 private const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
 private const val MAX_DIAGNOSTIC_MESSAGE_LENGTH = 512
 private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
@@ -707,34 +744,7 @@ internal class LinuxHelperSessionBrokerClient(
         )
 
     private fun drainDiagnostics(input: InputStream) {
-        try {
-            while (true) {
-                val line = readDiagnosticLine(input) ?: return
-                val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
-                recordFailure("Linux helper reported a failed operation", remoteFailure)
-            }
-        } catch (_: IOException) {
-        }
-    }
-
-    private fun readDiagnosticLine(input: InputStream): String? {
-        val bytes = ByteArrayOutputStream()
-        var oversized = false
-        while (true) {
-            val value = input.read()
-            if (value < 0) {
-                if (bytes.size() == 0 && !oversized) return null
-                break
-            }
-            if (value == '\n'.code) break
-            if (!oversized) {
-                if (bytes.size() >= MAX_DIAGNOSTIC_FRAME_BYTES) oversized = true else bytes.write(value)
-            }
-        }
-        if (oversized) return ""
-        val data = bytes.toByteArray()
-        val length = if (data.lastOrNull() == '\r'.code.toByte()) data.size - 1 else data.size
-        return String(data, 0, length, Charsets.UTF_8)
+        drainLinuxHelperDiagnostics(input, ::recordFailure)
     }
 
     private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T {
