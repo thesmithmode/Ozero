@@ -22,7 +22,7 @@ class WindowsWarpTelegramFilterContractTest {
 
         val tuplePermit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val staticFilters = WindowsEgressGuard.buildFiltersForTest(
-            tunnelInterfaceIndex = WARP_INTERFACE_INDEX,
+            tunnelInterfaceIndex = flow.interfaceIndex,
             permittedEgressInterfaceIndices = emptyList(),
             bypassEndpoints = emptyList(),
             protectedNetworks = emptyList(),

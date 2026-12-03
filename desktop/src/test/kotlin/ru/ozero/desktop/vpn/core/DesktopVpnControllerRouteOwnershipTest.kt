@@ -7,6 +7,7 @@ import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicInteger
@@ -15,9 +16,11 @@ class DesktopVpnControllerRouteOwnershipTest {
     @Test
     fun `controller does not activate routes already owned by privileged tunnel process`() {
         val routeActivations = AtomicInteger()
-        val configurator = RouteConfigurator {
-            routeActivations.incrementAndGet()
-            AutoCloseable {}
+        val configurator = object : RouteConfigurator {
+            override fun activate(plan: RoutePlan): AutoCloseable {
+                routeActivations.incrementAndGet()
+                return AutoCloseable {}
+            }
         }
         val tunnelConfig = HevSocksTunnelConfig()
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("1.1.1.1"))

@@ -138,6 +138,7 @@ class WindowsNetworkBrokerProtocolTest {
                 interfaceName = "ozero",
                 fwmark = null,
                 tunnelRoutes = listOf("0.0.0.0/0", "::/0"),
+                bypassRoutes = listOf("198.51.100.8/32"),
             ),
         )
 
