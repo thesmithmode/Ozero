@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -286,10 +285,10 @@ private fun HomeDesktopConnectionStatus(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = when {
+                otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
                 otherSessionOperationPending -> "Подключение…"
                 otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
                 otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка соединения"
-                otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
                 else -> "Подключение…"
             },
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -500,7 +499,7 @@ private fun HomeConnectionControls(
             enabled = importEnabled,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+            colors = desktopSurfaceOutlinedButtonColors(),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             Text(
@@ -527,7 +526,7 @@ private fun HomeConnectionControls(
                 onClick = onCancelConnect,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                colors = desktopSurfaceOutlinedButtonColors(),
                 border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
             ) {
                 Text("Отменить подключение")
@@ -538,7 +537,7 @@ private fun HomeConnectionControls(
                 onClick = onOpenWarpSettings,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                colors = desktopSurfaceOutlinedButtonColors(),
                 border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
             ) {
                 Text("Настроить WARP")
@@ -553,7 +552,7 @@ private fun HomeConnectionControls(
                 enabled = !warpSnapshot.operationPending,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+                colors = desktopSurfaceOutlinedButtonColors(),
                 border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
             ) {
                 Text(

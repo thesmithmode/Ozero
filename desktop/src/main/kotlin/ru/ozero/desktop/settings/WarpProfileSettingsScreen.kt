@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
@@ -588,7 +589,7 @@ private fun WarpImportButton(
         enabled = enabled,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+        colors = desktopSurfaceOutlinedButtonColors(),
         border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
     ) {
         Text(label)
