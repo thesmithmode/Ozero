@@ -30,10 +30,12 @@ class DesktopWarpRoutePlanFactoryTest {
     fun `Windows IPv6-only full tunnel does not declare IPv4 Telegram SOCKS routes`() {
         val config = parseProfile().copy(
             interfaceAddressV4 = "",
+            interfaceAddressV6 = "2606:4700:110:8a36::2/128",
             allowedIps = listOf("::/0"),
         )
         val plan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
 
+        assertEquals(listOf("2606:4700:110:8a36::2/128"), plan.addresses)
         assertTrue(WindowsRouteSafety.isFullTunnel(plan))
         assertTrue(plan.warpTelegramRoutes.isEmpty())
     }
