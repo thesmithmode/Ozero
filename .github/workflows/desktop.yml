@@ -8,7 +8,6 @@ on:
   push:
     branches:
       - PC
-      - 'pc/**'
   pull_request:
     branches:
       - PC
@@ -37,9 +36,15 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
+      - name: Verify Desktop CI trigger and SHA contracts
+        run: python -m unittest discover -s desktop/tests -p 'test_desktop_ci_process.py'
       - name: Run Linux route preflight unit tests
         run: python -m unittest discover -s desktop/tests -p 'test_split_tunnel_routes.py'
       - name: Verify Linux RPDB preflight in an isolated namespace
@@ -87,6 +92,10 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
@@ -230,6 +239,10 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
@@ -372,6 +385,10 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
       - name: Configure release installer version
         if: inputs.package-version != ''
         shell: bash
@@ -576,6 +593,10 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'

@@ -74,10 +74,16 @@
 - Библиотеки/SDK: использовать Context7 MCP, если он доступен; сверять контракт с исходниками и закреплённой версией.
 - Тесты: AAA, exhaustive edge-cases, целевой coverage ≥95%; исполняемые CI-gates определены в `buildSrc` и workflow. Локальные прогоны помогают разработке, но не заменяют обязательную проверку GitHub Actions.
 - Новый движок = `engine-*` модуль, не файлы в `app/`.
-- Git: GitHub default — `main`, разработка — `dev`; рабочие ветки от `dev`, squash-merge в `dev`, `main` только по команде.
+- Android-разработка: рабочие ветки от `dev`, squash-merge в `dev`, `main` только по команде. Desktop-ограничения перечислены в `Desktop integration gates`.
 - Локализация: сохранять ресурсы поддерживаемых локалей; текущий список — `LocaleApplier.SUPPORTED_TAGS`, дополнительные XML движков — рядом со `strings.xml`.
 - Локальные `.codex/rules/*.md` могут дополнять правила, если присутствуют; в Git их нет.
 <!-- === rules:end === -->
 ## graphify
 - Если локально доступны `graphify` и `graphify-out/GRAPH_REPORT.md`: `graphify query/path/explain`, после правок кода — `graphify update .`.
 - `.memory/knowledge/concepts/` — project knowledge; пользоваться `.memory/knowledge/index.md`, если локальный индекс существует.
+
+## Desktop integration gates
+- Desktop-код и CI вести в `PC` и дочерних ветках; не менять `main`, `dev`, Android production code или `pc/linux-user-test`.
+- Перед каждым push запускать компиляцию, форматирование и затронутые тесты; зафиксировать source SHA и checked tree SHA и не менять проверяемый блок до завершения его CI.
+- Child-branch pull requests к PC получают обязательные Desktop route/network, native runtime, package/install, Kotlin test/lint и coverage jobs; не запускать те же проверки повторно на push дочерней ветки.
+- Итоговый gate Kotlin-покрытия — не менее 95% строк и ветвлений; не ослаблять assertions, обязательные проверки и область покрытия.

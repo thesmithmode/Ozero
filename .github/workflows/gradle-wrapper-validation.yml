@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - PC
-      - 'pc/**'
     paths:
       - .github/workflows/gradle-wrapper-validation.yml
       - gradle/wrapper/**
