@@ -858,6 +858,14 @@ internal object LinuxHelperSessionBroker {
         defaultRequestTimeoutMillis: Long = 120_000,
         shutdownTimeoutMillis: Long = 60_000,
         processLauncher: (List<String>) -> Process = { command -> ProcessBuilder(command).start() },
+        diagnosticLogger: (String, Throwable) -> Unit = { message, failure ->
+            DesktopConnectionDiagnostics.recordFailure(
+                DesktopLogStore(),
+                "Linux helper broker",
+                message,
+                failure,
+            )
+        },
     ): LinuxHelperSessionBrokerClient = LinuxHelperSessionBrokerClient(
         launchBroker = {
             requireTrustedExecutable(pkexecPath)
@@ -867,14 +875,7 @@ internal object LinuxHelperSessionBroker {
         startupTimeoutMillis = startupTimeoutMillis,
         defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
         shutdownTimeoutMillis = shutdownTimeoutMillis,
-        diagnosticLogger = { message, failure ->
-            DesktopConnectionDiagnostics.recordFailure(
-                DesktopLogStore(),
-                "Linux helper broker",
-                message,
-                failure,
-            )
-        },
+        diagnosticLogger = diagnosticLogger,
     )
 
     private fun discardClient(expected: LinuxHelperSessionBrokerClient) {
