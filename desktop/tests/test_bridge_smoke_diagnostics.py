@@ -247,6 +247,75 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn('"type": "blackhole"', message)
         self.assertIn("bridge egress route sync failed", message)
 
+    def test_linux_fakeip_timeout_collects_bounded_host_and_peer_state(self):
+        context = {
+            "bridge_tun_name": "bridge-test0",
+            "tun_name": "tun-test",
+            "egress_interface": "ozero-host",
+            "namespace": "ozero-peer-ns",
+            "peer_interface": "ozero-peer",
+            "table_index": 20300,
+        }
+        diagnostic = subprocess.CompletedProcess([], 0, "state=" + ("x" * 4000), "")
+
+        with mock.patch.object(SMOKE, "fetch", side_effect=TimeoutError("timed out")):
+            with mock.patch.object(
+                SMOKE, "run_diagnostic_command", return_value=diagnostic
+            ) as run:
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "IPv4 FakeIP a.test failed.*TimeoutError: timed out",
+                ) as failure:
+                    SMOKE.fetch_positive(
+                        "198.18.0.2",
+                        "a.test",
+                        "IPv4 FakeIP a.test",
+                        BytesIO(b"sing-box bridge log\n"),
+                        diagnostics_context=context,
+                    )
+
+        message = str(failure.exception)
+        self.assertIsInstance(failure.exception.__cause__, TimeoutError)
+        self.assertIn("sing-box bridge log", message)
+        self.assertIn("ip -j -4 rule show", message)
+        self.assertIn("ip -j -4 route show table 20300", message)
+        self.assertIn("ip -j -6 route show table 20300", message)
+        self.assertIn("ip -s -j link show dev bridge-test0", message)
+        self.assertIn("ip -s -j link show dev ozero-host", message)
+        self.assertIn("nft -a list table inet sing-box-bridge-test0", message)
+        self.assertIn("iptables -w 1 -t nat -L sing-box-bridge-test0 -v -n -x", message)
+        self.assertIn("ip -n ozero-peer-ns -s -j link show dev ozero-peer", message)
+        self.assertIn("ip -n ozero-peer-ns -j -4 route show table main", message)
+        self.assertLessEqual(len(message), SMOKE.MAX_LINUX_DIAGNOSTIC_CHARS + 3000)
+        self.assertEqual(run.call_count, 22)
+
+    def test_linux_fakeip_timeout_diagnostic_failures_do_not_mask_probe_error(self):
+        with mock.patch.object(SMOKE, "fetch", side_effect=TimeoutError("timed out")):
+            with mock.patch.object(
+                SMOKE, "run_diagnostic_command", side_effect=FileNotFoundError("ip missing")
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "IPv4 FakeIP a.test failed.*TimeoutError: timed out",
+                ) as failure:
+                    SMOKE.fetch_positive(
+                        "198.18.0.2",
+                        "a.test",
+                        "IPv4 FakeIP a.test",
+                        BytesIO(b"sing-box bridge log\n"),
+                        diagnostics_context={
+                            "bridge_tun_name": "bridge-test0",
+                            "tun_name": "tun-test",
+                            "egress_interface": "ozero-host",
+                            "namespace": "ozero-peer-ns",
+                            "peer_interface": "ozero-peer",
+                            "table_index": 20300,
+                        },
+                    )
+
+        self.assertIsInstance(failure.exception.__cause__, TimeoutError)
+        self.assertIn("diagnostic failed: FileNotFoundError: ip missing", str(failure.exception))
+
     def test_linux_fakeip_smoke_removes_capture_guard_in_reverse_and_verifies_cleanup(self):
         owned = [("-4", "route"), ("-4", "rule"), ("-6", "route"), ("-6", "rule")]
         commands = []

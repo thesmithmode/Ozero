@@ -37,6 +37,9 @@ TUN_IPV4 = "172.20.0.1/30"
 TUN_IPV6 = "fd42:4243::1/126"
 MARKER4 = b"ozero-bridge-fakeip-ipv4"
 MARKER6 = b"ozero-bridge-fakeip-ipv6"
+LINUX_DIAGNOSTIC_COMMAND_TIMEOUT_SECONDS = 1
+MAX_LINUX_DIAGNOSTIC_COMMAND_CHARS = 900
+MAX_LINUX_DIAGNOSTIC_CHARS = 28_000
 
 NETWORK_HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 NETWORK_HELPER_LOADER = importlib.machinery.SourceFileLoader(
@@ -196,13 +199,148 @@ def recent_process_log(log_file, limit=4096):
     return " ".join(output.split())[-2048:] or "<empty>"
 
 
-def fetch_positive(address, host, probe, singbox_log):
+def linux_bridge_diagnostic_commands(context):
+    bridge_tun_name = context["bridge_tun_name"]
+    tun_name = context["tun_name"]
+    egress_interface = context["egress_interface"]
+    namespace = context["namespace"]
+    peer_interface = context["peer_interface"]
+    table_index = str(context["table_index"])
+    table_name = f"sing-box-{bridge_tun_name}"
+    route_tables = (
+        ("Bridge", table_index),
+        ("tunnel capture", str(NETWORK_HELPER.ROUTE_TABLE)),
+        ("main", "main"),
+    )
+    commands = []
+    for family, label in (("-4", "IPv4"), ("-6", "IPv6")):
+        commands.append((f"{label} policy rules", ["ip", "-j", family, "rule", "show"]))
+        for table_label, table in route_tables:
+            commands.append((
+                f"{label} {table_label} routes",
+                ["ip", "-j", family, "route", "show", "table", table],
+            ))
+    for name, label in (
+        (tun_name, "capture TUN link counters"),
+        (bridge_tun_name, "Bridge TUN link counters"),
+        (egress_interface, "host egress link counters"),
+    ):
+        commands.append((label, ["ip", "-s", "-j", "link", "show", "dev", name]))
+    commands.extend((
+        (
+            "peer namespace interface counters",
+            ["ip", "-n", namespace, "-s", "-j", "link", "show", "dev", peer_interface],
+        ),
+        (
+            "peer namespace interface addresses",
+            ["ip", "-n", namespace, "-j", "address", "show", "dev", peer_interface],
+        ),
+    ))
+    for family, label in (("-4", "IPv4"), ("-6", "IPv6")):
+        commands.append((
+            f"peer namespace {label} routes",
+            ["ip", "-n", namespace, "-j", family, "route", "show", "table", "main"],
+        ))
+    commands.append((
+        "Bridge nftables rules and counters",
+        ["nft", "-a", "list", "table", "inet", table_name],
+    ))
+    for binary in ("iptables", "ip6tables"):
+        for table in ("nat", "mangle", "filter"):
+            commands.append((
+                f"Bridge {binary} {table} rules and counters",
+                [binary, "-w", "1", "-t", table, "-L", table_name, "-v", "-n", "-x"],
+            ))
+    return commands
+
+
+def run_diagnostic_command(command):
+    try:
+        return subprocess.run(
+            command,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=LINUX_DIAGNOSTIC_COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as failure:
+        stdout = failure.stdout or ""
+        stderr = failure.stderr or ""
+        return subprocess.CompletedProcess(
+            command,
+            124,
+            stdout,
+            f"{stderr}\ndiagnostic command timed out after "
+            f"{LINUX_DIAGNOSTIC_COMMAND_TIMEOUT_SECONDS}s",
+        )
+
+
+def collect_linux_bridge_diagnostics(context):
+    lines = []
+    total_chars = 0
+    for label, command in linux_bridge_diagnostic_commands(context):
+        try:
+            result = run_diagnostic_command(command)
+            stdout = result.stdout or ""
+            stderr = result.stderr or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", errors="replace")
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", errors="replace")
+            output = " ".join((stdout + " " + stderr).split()) or "<empty>"
+            diagnostic = (
+                f"{label}: $ {' '.join(command)} (exit {result.returncode}): {output}"
+            )
+        except Exception as failure:
+            diagnostic = (
+                f"{label}: $ {' '.join(command)} (diagnostic failed: "
+                f"{type(failure).__name__}: {failure})"
+            )
+        command_truncation_marker = " [truncated]"
+        if len(diagnostic) > MAX_LINUX_DIAGNOSTIC_COMMAND_CHARS:
+            diagnostic = (
+                diagnostic[:MAX_LINUX_DIAGNOSTIC_COMMAND_CHARS - len(command_truncation_marker)]
+                + command_truncation_marker
+            )
+        separator = "; " if lines else ""
+        remaining = MAX_LINUX_DIAGNOSTIC_CHARS - total_chars - len(separator)
+        if remaining <= 0:
+            break
+        if len(diagnostic) > remaining:
+            total_truncation_marker = " [total output limit reached]"
+            marker = total_truncation_marker[:remaining]
+            lines.append(diagnostic[:remaining - len(marker)] + marker)
+            total_chars += len(separator) + remaining
+            break
+        lines.append(diagnostic)
+        total_chars += len(separator) + len(diagnostic)
+    return "; ".join(lines)
+
+
+def fetch_positive(address, host, probe, singbox_log, *, diagnostics_context=None):
     try:
         return fetch(address, host)
     except OSError as failure:
+        try:
+            log_tail = recent_process_log(singbox_log)
+        except Exception as diagnostic_failure:
+            log_tail = f"<sing-box log unavailable: {type(diagnostic_failure).__name__}: {diagnostic_failure}>"
+        linux_diagnostics = ""
+        if diagnostics_context is not None:
+            try:
+                linux_diagnostics = collect_linux_bridge_diagnostics(diagnostics_context)
+            except Exception as diagnostic_failure:
+                linux_diagnostics = (
+                    f"<Linux diagnostics unavailable: {type(diagnostic_failure).__name__}: "
+                    f"{diagnostic_failure}>"
+                )
+        diagnostic_suffix = (
+            f"; Linux network state: {linux_diagnostics}" if linux_diagnostics else ""
+        )
         raise RuntimeError(
             f"{probe} failed ({type(failure).__name__}: {failure}); "
-            f"sing-box log tail: {recent_process_log(singbox_log)}"
+            f"sing-box log tail: {log_tail}{diagnostic_suffix}"
         ) from failure
 
 
@@ -912,14 +1050,34 @@ def run_linux_bridge_smoke(
                     PEER_IPV6, bridge_tun_name, host_interface, table_index, 6, log_file=log_file
                 )
 
+                diagnostics_context = {
+                    "bridge_tun_name": bridge_tun_name,
+                    "tun_name": tun_name,
+                    "egress_interface": host_interface,
+                    "namespace": namespace,
+                    "peer_interface": peer_interface,
+                    "table_index": table_index,
+                }
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
                     raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
-                response4 = fetch_positive(fake4, BRIDGE_DOMAIN, "IPv4 FakeIP a.test", log_file)
+                response4 = fetch_positive(
+                    fake4,
+                    BRIDGE_DOMAIN,
+                    "IPv4 FakeIP a.test",
+                    log_file,
+                    diagnostics_context=diagnostics_context,
+                )
                 if not response4.endswith(MARKER4):
                     raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
                 fake4_sniff = dns_query(SNIFF_DOMAIN, 1, DNS_IPV4)
-                response4_sniff = fetch_positive(fake4_sniff, SNIFF_DOMAIN, "IPv4 FakeIP c.test", log_file)
+                response4_sniff = fetch_positive(
+                    fake4_sniff,
+                    SNIFF_DOMAIN,
+                    "IPv4 FakeIP c.test",
+                    log_file,
+                    diagnostics_context=diagnostics_context,
+                )
                 if not response4_sniff.endswith(MARKER4):
                     raise RuntimeError("IPv4 FakeIP c.test traffic did not reach the isolated Bridge peer")
                 fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
@@ -928,11 +1086,23 @@ def run_linux_bridge_smoke(
                 fake6 = dns_query(BRIDGE_DOMAIN, 28, DNS_IPV6)
                 if ipaddress.ip_address(fake6) not in ipaddress.ip_network(FAKE_IPV6_RANGE):
                     raise RuntimeError("A query through sing-box did not return an IPv6 FakeIP")
-                response6 = fetch_positive(fake6, BRIDGE_DOMAIN, "IPv6 FakeIP a.test", log_file)
+                response6 = fetch_positive(
+                    fake6,
+                    BRIDGE_DOMAIN,
+                    "IPv6 FakeIP a.test",
+                    log_file,
+                    diagnostics_context=diagnostics_context,
+                )
                 if not response6.endswith(MARKER6):
                     raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
                 fake6_sniff = dns_query(SNIFF_DOMAIN, 28, DNS_IPV6)
-                response6_sniff = fetch_positive(fake6_sniff, SNIFF_DOMAIN, "IPv6 FakeIP c.test", log_file)
+                response6_sniff = fetch_positive(
+                    fake6_sniff,
+                    SNIFF_DOMAIN,
+                    "IPv6 FakeIP c.test",
+                    log_file,
+                    diagnostics_context=diagnostics_context,
+                )
                 if not response6_sniff.endswith(MARKER6):
                     raise RuntimeError("IPv6 FakeIP c.test traffic did not reach the isolated Bridge peer")
                 fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
