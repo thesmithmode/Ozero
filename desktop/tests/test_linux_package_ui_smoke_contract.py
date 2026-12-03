@@ -1,0 +1,81 @@
+import pathlib
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+MAIN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
+SMOKE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopByeDpiPackageUiSmoke.kt"
+BUILD = ROOT / "desktop/build.gradle.kts"
+VERSION_CATALOG = ROOT / "gradle/libs.versions.toml"
+WORKFLOW = ROOT / ".github/workflows/desktop.yml"
+
+
+class LinuxPackageUiSmokeContractTest(unittest.TestCase):
+    def test_coroutines_swing_runtime_has_one_version_catalog_alias(self):
+        version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
+
+        self.assertEqual(version_catalog.count("coroutines-swing = "), 1)
+
+    def test_installed_bye_dpi_ui_smoke_renders_production_screen_and_checks_live_window(self):
+        main = MAIN.read_text(encoding="utf-8")
+        smoke = SMOKE.read_text(encoding="utf-8")
+        build = BUILD.read_text(encoding="utf-8")
+        version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn('mainClass = "ru.ozero.desktop.MainKt"', build)
+        self.assertIn(
+            'coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }',
+            version_catalog,
+        )
+        self.assertIn("implementation(libs.coroutines.swing)", build)
+        self.assertIn('fun main(args: Array<String>)', main)
+        self.assertIn('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))', main)
+        self.assertIn("runByeDpiPackageUiSmoke()", main)
+        main_entry = main[main.index("fun main(args: Array<String>)"):]
+        smoke_dispatch = main_entry.index('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))')
+        smoke_return = main_entry.index("return", smoke_dispatch)
+        normal_ui_launch = main_entry.index("launch = ::runDesktopApplication", smoke_dispatch)
+        self.assertLess(smoke_dispatch, smoke_return)
+        self.assertLess(smoke_return, normal_ui_launch)
+        self.assertIn("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)", main_entry)
+        self.assertIn('args.contentEquals(arrayOf("--windows-network-service"))', main_entry)
+        self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", main)
+        self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
+        self.assertIn("OzeroDesktopTheme", smoke)
+        self.assertIn("height(300.dp)", smoke)
+        self.assertIn('title = "Ozero ByeDPI Nested Scroll Smoke"', smoke)
+        self.assertIn("WindowExceptionHandler(::failUiSmoke)", smoke)
+        self.assertNotIn("import androidx.compose.ui.window.exitApplication", smoke)
+        self.assertIn("onCloseRequest = { exitApplication() }", smoke)
+        self.assertIn('private const val UI_SMOKE_RENDERED = "rendered"', smoke)
+        self.assertIn('private const val UI_SMOKE_COMPOSE_FAILED = "compose-failed"', smoke)
+        self.assertIn("OZERO_BYEDPI_UI_SMOKE_RESULT_DIR", smoke)
+        self.assertIn("writeUiSmokeResult(UI_SMOKE_RENDERED)", smoke)
+        self.assertIn("writeUiSmokeResult(UI_SMOKE_COMPOSE_FAILED)", smoke)
+        self.assertIn("drawWithContent", smoke)
+        self.assertIn("drawContent()", smoke)
+        self.assertLess(smoke.index("drawContent()"), smoke.index("writeUiSmokeResult(UI_SMOKE_RENDERED)"))
+        self.assertIn("StandardOpenOption.CREATE_NEW", smoke)
+        self.assertIn("exitProcess(1)", smoke)
+        self.assertIn("--linux-bye-dpi-ui-smoke", workflow)
+        self.assertIn('"^Ozero ByeDPI Nested Scroll Smoke$"', workflow)
+        self.assertIn('kill -0 "$app_pid"', workflow)
+        self.assertIn('[[ -f "$success_marker" ]]', workflow)
+        self.assertIn('test ! -e "$failure_marker"', workflow)
+        self.assertIn("compose-failed", workflow)
+        self.assertIn('success_marker="$2"', workflow)
+        self.assertIn('failure_marker="$3"', workflow)
+        install_step, render_and_later = workflow.split(
+            "      - name: Render installed ByeDPI settings in a constrained viewport",
+            maxsplit=1,
+        )
+        render_step = render_and_later.split("      - name: Stage third-party source directions", maxsplit=1)[0]
+        self.assertIn('printf \'OZERO_INSTALLED_LAUNCHER=%s\\n\' "$launcher" >> "$GITHUB_ENV"', install_step)
+        self.assertIn(': "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"', render_step)
+        self.assertIn('test -x "$OZERO_INSTALLED_LAUNCHER"', render_step)
+        self.assertIn('bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"', render_step)
+
+
+if __name__ == "__main__":
+    unittest.main()

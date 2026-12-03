@@ -324,6 +324,10 @@ private class OwnedSingboxProxyEngine(
 
 fun main(args: Array<String>) {
     DesktopApplicationExceptionLogging.installDefaultUncaughtExceptionHandler()
+    if (args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))) {
+        runByeDpiPackageUiSmoke()
+        return
+    }
     if (args.contentEquals(arrayOf("--linux-package-smoke"))) {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
         return
