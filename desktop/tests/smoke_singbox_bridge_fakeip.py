@@ -430,16 +430,17 @@ def is_host_rule_destination(rule, destination, family):
     return True
 
 
-def has_bridge_egress_route(routes, destination, egress_interface):
+def bridge_route_selects_egress(routes, destination, egress_interface):
+    if not isinstance(routes, list):
+        return False
     try:
         target = ipaddress.ip_address(destination)
     except ValueError:
         return False
     default_prefix = "0.0.0.0/0" if target.version == 4 else "::/0"
+    candidates = []
     for route in routes:
-        if not isinstance(route, dict) or route.get("dev") != egress_interface:
-            continue
-        if route.get("type", "unicast") != "unicast":
+        if not isinstance(route, dict):
             continue
         prefix = route.get("dst") or default_prefix
         if prefix == "default":
@@ -448,9 +449,45 @@ def has_bridge_egress_route(routes, destination, egress_interface):
             network = ipaddress.ip_network(prefix, strict=False)
         except ValueError:
             continue
-        if network.version == target.version and target in network:
-            return True
-    return False
+        if network.version != target.version or target not in network:
+            continue
+        raw_metric = route.get("metric", route.get("priority", 0))
+        if isinstance(raw_metric, str) and raw_metric.isdecimal():
+            raw_metric = int(raw_metric)
+        if type(raw_metric) is not int or raw_metric < 0:
+            return False
+        candidates.append((network.prefixlen, raw_metric, route))
+
+    if not candidates:
+        return False
+    longest_prefix = max(candidate[0] for candidate in candidates)
+    lowest_metric = min(candidate[1] for candidate in candidates if candidate[0] == longest_prefix)
+    selected = [
+        route
+        for prefix_length, metric, route in candidates
+        if prefix_length == longest_prefix and metric == lowest_metric
+    ]
+    return bool(selected) and all(
+        route_selects_interface(route, egress_interface)
+        for route in selected
+    )
+
+
+def route_selects_interface(route, egress_interface):
+    if route.get("type", "unicast") != "unicast":
+        return False
+    interface = route.get("dev")
+    if isinstance(interface, str):
+        return interface == egress_interface
+    next_hops = route.get("nexthops", route.get("multipath"))
+    if not isinstance(next_hops, list) or not next_hops:
+        return False
+    return all(
+        isinstance(next_hop, dict)
+        and next_hop.get("type", "unicast") == "unicast"
+        and next_hop.get("dev") == egress_interface
+        for next_hop in next_hops
+    )
 
 
 def wait_for_bridge_rules_and_tables(
@@ -529,7 +566,7 @@ def wait_for_bridge_rules_and_tables(
                         f"The {label} Bridge route table returned an invalid shape; "
                         f"sing-box log tail: {recent_process_log(log_file)}"
                     )
-            egress_route_ready = has_bridge_egress_route(route_entries, peer_destination, egress_interface)
+            egress_route_ready = bridge_route_selects_egress(route_entries, peer_destination, egress_interface)
             observations[label] = {
                 "rules": [
                     rule
@@ -561,20 +598,21 @@ def verify_bridge_egress_route(
     destination, bridge_tun_name, egress_interface, table_index, family, *, log_file=None
 ):
     family_arg = "-4" if family == 4 else "-6"
-    result = run(["ip", family_arg, "route", "get", destination, "iif", bridge_tun_name], check=False)
-    fields = result.stdout.split()
-    selected_interface = fields[fields.index("dev") + 1] if "dev" in fields and fields.index("dev") + 1 < len(fields) else None
-    raw_table = fields[fields.index("table") + 1] if "table" in fields and fields.index("table") + 1 < len(fields) else None
+    result = run(["ip", "-j", family_arg, "route", "show", "table", str(table_index)], check=False)
     try:
-        selected_table = int(raw_table) if raw_table is not None else None
-    except ValueError:
-        selected_table = None
-    if result.returncode != 0 or selected_interface != egress_interface or selected_table != table_index:
+        routes = json.loads(result.stdout)
+    except (json.JSONDecodeError, RecursionError):
+        routes = None
+    routes_valid = (
+        result.returncode == 0
+        and isinstance(routes, list)
+        and all(isinstance(route, dict) for route in routes)
+    )
+    if not routes_valid or not bridge_route_selects_egress(routes, destination, egress_interface):
         detail = " ".join((result.stdout + " " + result.stderr).split())
         diagnostics = []
         for command in (
             ["ip", family_arg, "rule", "show"],
-            ["ip", family_arg, "route", "show", "table", str(table_index)],
             ["ip", "-j", "link", "show", "dev", bridge_tun_name],
             ["ip", "-j", "link", "show", "dev", egress_interface],
         ):
@@ -585,8 +623,8 @@ def verify_bridge_egress_route(
             diagnostics.append(f"sing-box log tail: {recent_process_log(log_file)}")
         diagnostic_detail = "; ".join(diagnostics)
         raise RuntimeError(
-            f"Bridge egress route for {destination} did not select table {table_index} and {egress_interface} "
-            f"before tunnel capture priority {NETWORK_HELPER.TUNNEL_PRIORITY}: {detail or 'no route output'}; "
+            f"Bridge route table {table_index} does not select a usable longest-prefix unicast route for "
+            f"{destination} via {egress_interface}: {detail or 'no route output'}; "
             f"route diagnostics: {diagnostic_detail}"
         )
 

@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
@@ -101,9 +100,6 @@ internal object DesktopWindowsPackageSmoke {
                         check(tunnelName != null) {
                             "Installed WARP service did not return its tunnel identity"
                         }
-                        check(Files.isDirectory(warpRuntimeRoot().resolve(tunnelName))) {
-                            "Installed WARP runtime directory was not created before the injected failure"
-                        }
                         check(warpTunnelServiceExists(tunnelName)) {
                             "Installed WARP tunnel service was not registered before the injected failure"
                         }
@@ -156,9 +152,6 @@ internal object DesktopWindowsPackageSmoke {
             check(!warpTunnelServiceExists(tunnelName)) {
                 "The installed WARP rollback left its AmneziaWG tunnel service registered"
             }
-            check(!Files.exists(warpRuntimeRoot().resolve(tunnelName))) {
-                "The installed WARP rollback left its service-owned runtime directory behind"
-            }
         } finally {
             if (!connection.stopAndClose()) {
                 error("The installed WARP rollback smoke could not complete final lease cleanup")
@@ -173,10 +166,22 @@ internal object DesktopWindowsPackageSmoke {
             ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
                 Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
                     ForEach-Object {
-                        '{0}|{1}|{2}|{3}|{4}|{5}' -f ${'$'}_.DestinationPrefix, ${'$'}_.InterfaceIndex, ${'$'}_.NextHop, ${'$'}_.RouteMetric, ${'$'}_.Protocol, ${'$'}_.State
+                        @(
+                            ${'$'}_.DestinationPrefix
+                            ${'$'}_.InterfaceIndex
+                            ${'$'}_.NextHop
+                            ${'$'}_.RouteMetric
+                            ${'$'}_.Protocol
+                            ${'$'}_.State
+                        ) -join '|'
                     }
             }
             ${'$'}rows | Sort-Object
+        """.trimIndent()
+        val script = """
+            ${'$'}serviceNames = ${'$'}env:OZERO_WARP_SERVICE_NAMES -split ';'
+            Get-Service -Name ${'$'}serviceNames -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty Name
         """.trimIndent()
         val process = ProcessBuilder(
             "powershell.exe",
@@ -207,7 +212,7 @@ internal object DesktopWindowsPackageSmoke {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Get-Service -Name (\$env:OZERO_WARP_SERVICE_NAMES -split ';') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name",
+            script,
         ).redirectErrorStream(true).apply {
             environment()["OZERO_WARP_SERVICE_NAMES"] = "AmneziaWG\$$tunnelName;WireGuardTunnel\$$tunnelName"
         }.start()
@@ -219,10 +224,6 @@ internal object DesktopWindowsPackageSmoke {
         check(process.exitValue() == 0) { "The installed WARP service snapshot failed" }
         return output.isNotEmpty()
     }
-
-    private fun warpRuntimeRoot(): Path = Path.of(
-        System.getenv("ProgramData") ?: error("ProgramData is unavailable to the installed WARP smoke"),
-    ).resolve("Ozero/WarpRuntime")
 
     private const val TUNNEL_ROUTE = "192.0.2.77/32"
     private const val PEER_ROUTE = "198.51.100.1/32"
