@@ -735,7 +735,7 @@ jobs:
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
       - name: Run desktop unit tests and build Debian package
-        run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop test packageDistributionForCurrentOS
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Install Debian package and verify its launcher opens

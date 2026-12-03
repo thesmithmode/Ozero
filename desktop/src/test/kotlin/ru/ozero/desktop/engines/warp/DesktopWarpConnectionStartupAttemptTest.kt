@@ -200,6 +200,17 @@ class DesktopWarpConnectionStartupAttemptTest {
                 !it.operationPending &&
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                // Windows Telegram WSS requires a verified WARP adapter, which a fake session
+                // cannot provide; the production rule must refuse instead of opening a SOCKS endpoint.
+                val refusal = assertThrows(IllegalStateException::class.java) {
+                    connection.createTelegramWssEngineConfig("{}")
+                }
+                assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
+                port.set(0)
+                assertTrue(connection.stopAndClose())
+                return
+            }
             val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
             port.set(config.getInt("warpSocksPort"))
             assertTrue(connection.stopAndClose())
