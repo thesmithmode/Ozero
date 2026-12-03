@@ -47,7 +47,7 @@ class WindowsRouteSafetyTest {
 
     @Test
     fun `WARP Telegram route accepts only an allowlisted IPv4 host route`() {
-        val route = WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32")
+        val route = WarpTelegramRoute("ozero123456789", "149.154.175.50/32")
         val plan = RoutePlan(
             interfaceName = "ozero123456789",
             tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
@@ -64,7 +64,7 @@ class WindowsRouteSafetyTest {
                 tunnelRoutes = plan.tunnelRoutes,
                 bypassRoutes = plan.bypassRoutes,
                 fwmark = null,
-                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "149.154.175.50/24")),
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "149.154.175.50/24")),
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
@@ -73,7 +73,7 @@ class WindowsRouteSafetyTest {
                 tunnelRoutes = plan.tunnelRoutes,
                 bypassRoutes = plan.bypassRoutes,
                 fwmark = null,
-                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "1.1.1.1/32")),
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "1.1.1.1/32")),
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
@@ -82,7 +82,7 @@ class WindowsRouteSafetyTest {
                 tunnelRoutes = plan.tunnelRoutes,
                 bypassRoutes = plan.bypassRoutes,
                 fwmark = null,
-                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroW12345678", "2606:4700::/128")),
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "2606:4700::/128")),
             )
         }
     }
@@ -96,9 +96,22 @@ class WindowsRouteSafetyTest {
                 bypassRoutes = listOf("198.51.100.2/32"),
                 fwmark = null,
                 warpTelegramRoutes = listOf(
-                    WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32"),
-                    WarpTelegramRoute("ozeroW87654321", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozero123456789", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozero123456789", "149.154.175.50/32"),
                 ),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram route cannot name a different network interface than its tunnel lease`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroOther1234", "149.154.175.50/32")),
             )
         }
     }

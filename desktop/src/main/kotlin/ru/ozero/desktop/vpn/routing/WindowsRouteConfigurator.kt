@@ -6,7 +6,6 @@ import com.sun.jna.NativeLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
-import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,6 +60,16 @@ internal data class WarpRouteTarget(
     val interfaceIndex: Int,
 )
 
+internal data class WindowsEgressGuardRequest(
+    val tunnelInterfaceIndex: Int,
+    val bypassEndpoints: List<WindowsEgressGuard.BypassEndpoint>,
+    val ownedRoutes: List<WindowsEgressGuard.OwnedRoute>,
+    val protectedNetworks: List<String>,
+    val permittedEgressInterfaceIndices: List<Int>,
+    val warpTelegramEndpoints: List<WindowsEgressGuard.WarpTelegramEndpoint>,
+    val recoverRoute: (WindowsEgressGuard.OwnedRoute) -> Unit,
+)
+
 internal interface WindowsRouteBackend : WindowsDnsBackend {
     fun findRoute(interfaceName: String, address: String): UpstreamRoute
     fun findBridgeAdapter(interfaceName: String): String
@@ -75,6 +84,17 @@ class WindowsRouteConfigurator internal constructor(
     private val recoverOrphanedGuard: (WindowsRouteBackend) -> Unit,
     private val dnsRecoveryJournal: WindowsDnsRecoveryJournal? = null,
     private val routeDelegate: RouteConfigurator? = null,
+    private val acquireEgressGuard: (WindowsEgressGuardRequest) -> AutoCloseable = { request ->
+        WindowsEgressGuard.acquire(
+            tunnelInterfaceIndex = request.tunnelInterfaceIndex,
+            bypassEndpoints = request.bypassEndpoints,
+            ownedRoutes = request.ownedRoutes,
+            protectedNetworks = request.protectedNetworks,
+            permittedEgressInterfaceIndices = request.permittedEgressInterfaceIndices,
+            warpTelegramEndpoints = request.warpTelegramEndpoints,
+            recoverRoute = request.recoverRoute,
+        )
+    },
 ) : RouteConfigurator {
     constructor() : this(
         isWindows = { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) },
@@ -103,17 +123,18 @@ class WindowsRouteConfigurator internal constructor(
         routeDelegate = null,
     )
 
-    fun verifyWarpTelegramRoute(interfaceName: String, endpointAddress: String) {
+    internal fun verifyWarpTelegramRoute(interfaceName: String, endpointAddress: String): UpstreamRoute {
         val endpoint = RouteInputs.ip(endpointAddress)
         require(
             endpoint.family == 4 &&
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
         ) { "WARP Telegram route verification requires an allowlisted IPv4 endpoint" }
-        val selected = PowerShellRunner().findRoute(interfaceName, endpoint.literal)
-        require(
-            selected.tunnelIfIndex == selected.interfaceIndex && selected.selectedPrefix == "${endpoint.literal}/32",
-        ) {
-            "The exact Telegram endpoint route no longer selects the WARP interface"
+        return PowerShellRunner().findRoute(interfaceName, endpoint.literal).also { selected ->
+            ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
+                interfaceName,
+                endpoint.literal,
+                selected,
+            )
         }
     }
 
@@ -176,19 +197,12 @@ class WindowsRouteConfigurator internal constructor(
         require(permittedEgressInterfaceIndices.size == plan.permittedEgressInterfaces.size) {
             "Bridge egress interface identities must be unique"
         }
-        val warpTelegramInterfaces = plan.warpTelegramRoutes.map { route ->
-            val network = RouteInputs.network(route.destinationPrefix)
-            val networkInterface = NetworkInterface.getNetworkInterfaces().toList()
-                .singleOrNull { it.name == route.interfaceName || it.displayName == route.interfaceName }
-                ?: throw RouteConfigurationException("The selected WARP Telegram route interface is unavailable")
-            if (!networkInterface.isUp ||
-                networkInterface.index <= 0 ||
-                networkInterface.name == plan.interfaceName ||
-                networkInterface.inetAddresses.asSequence().none { it is java.net.Inet4Address }
-            ) {
-                throw RouteConfigurationException("The selected WARP Telegram route interface is not ready")
+        val warpTelegramPrefixes = plan.warpTelegramRoutes.map { route ->
+            require(route.interfaceName == plan.interfaceName) {
+                "WARP Telegram route is outside the owning tunnel interface"
             }
-            WarpRouteTarget(network.prefix, networkInterface.index)
+            val network = RouteInputs.network(route.destinationPrefix)
+            network.prefix
         }
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
@@ -226,8 +240,11 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             val tunnelIfIndex = upstreams.first().tunnelIfIndex
-            require(upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
+            require(tunnelIfIndex > 0 && upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
                 "Windows tunnel adapter identity changed while taking the route snapshot"
+            }
+            val warpTelegramInterfaces = warpTelegramPrefixes.map { prefix ->
+                WarpRouteTarget(prefix, tunnelIfIndex)
             }
 
             val plannedTunnelRoutes = mutableListOf<RouteEntry>()
@@ -266,7 +283,7 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             if (needsEgressGuard) {
-                egressGuard = WindowsEgressGuard.acquire(
+                egressGuard = acquireEgressGuard(WindowsEgressGuardRequest(
                     tunnelInterfaceIndex = tunnelIfIndex,
                     bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
                         WindowsEgressGuard.BypassEndpoint(
@@ -306,7 +323,7 @@ class WindowsRouteConfigurator internal constructor(
                             RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
                         )
                     },
-                )
+                ))
             }
 
             if (plan.dnsServers.isNotEmpty()) {
@@ -324,8 +341,9 @@ class WindowsRouteConfigurator internal constructor(
 
             warpTelegramInterfaces.forEach { target ->
                 val selected = runner.findRoute(plan.interfaceName, target.destinationPrefix.substringBeforeLast('/'))
-                if (selected.interfaceIndex != target.interfaceIndex ||
-                    selected.tunnelIfIndex == target.interfaceIndex
+                if (selected.interfaceIndex != tunnelIfIndex ||
+                    selected.tunnelIfIndex != tunnelIfIndex ||
+                    selected.selectedPrefix != target.destinationPrefix
                 ) {
                     throw RouteConfigurationException(
                         "Could not prove Telegram endpoint ${target.destinationPrefix} uses the WARP interface",

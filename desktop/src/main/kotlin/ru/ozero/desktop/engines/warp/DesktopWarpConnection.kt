@@ -5,7 +5,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
-import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -356,7 +356,6 @@ class DesktopWarpConnection : AutoCloseable {
         egressOnly: Boolean = false,
     ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionProvider? = null
-        var windowsProvider: WindowsAmneziaWarpSessionProvider? = null
         return try {
             val linux = currentPlatform() == HostPlatform.LINUX
             val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan, egressOnly)
@@ -369,16 +368,19 @@ class DesktopWarpConnection : AutoCloseable {
                     routePlan = resolved.routePlan,
                     dnsServers = resolved.config.dnsServers,
                 )
-                HostPlatform.WINDOWS -> WindowsAmneziaWarpSessionProvider().also {
-                    windowsProvider = it
-                }.start(configIni = runtimeProfile, routePlan = resolved.routePlan)
+                HostPlatform.WINDOWS -> WindowsNetworkBrokerClient.shared.startWarpSession(
+                    configIni = runtimeProfile,
+                    bypassLan = bypassLan,
+                    egressOnly = egressOnly,
+                )
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
                 )
             }
             StartupOutcome.Started(
                 session = active,
-                interfaceName = resolved.interfaceName,
+                interfaceName = (active as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?.interfaceName
+                    ?: resolved.interfaceName,
                 upstreamHosts = resolved.upstreamHosts,
                 peerHandshakeConfirmed = active is LinuxWarpSessionProvider.LinuxWarpSession,
                 onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
@@ -394,8 +396,7 @@ class DesktopWarpConnection : AutoCloseable {
         } catch (failure: Throwable) {
             StartupOutcome.Failed(
                 failure = failure,
-                pendingCleanup = linuxProvider?.takePendingCleanupSession()
-                    ?: windowsProvider?.takePendingCleanupSession(),
+                pendingCleanup = linuxProvider?.takePendingCleanupSession(),
             )
         }
     }

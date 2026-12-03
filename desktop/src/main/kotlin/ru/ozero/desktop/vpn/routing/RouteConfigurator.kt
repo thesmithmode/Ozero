@@ -89,6 +89,9 @@ data class RoutePlan(
             "WARP Telegram route list is invalid"
         }
         warpTelegramRoutes.forEach { route ->
+            require(route.interfaceName == interfaceName) {
+                "WARP Telegram routes must use the owning tunnel interface"
+            }
             require(route.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
                 "WARP Telegram routes require a reserved Ozero adapter"
             }

@@ -93,6 +93,57 @@ class WindowsRouteConfiguratorLifecycleTest {
     }
 
     @Test
+    fun `WARP allowlisted host route and connector selection resolve on the owning tunnel adapter`() {
+        val endpoint = "149.154.175.50"
+        val backend = FakeBackend()
+        var guardRequest: WindowsEgressGuardRequest? = null
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { backend },
+            recoverOrphanedGuard = {},
+            acquireEgressGuard = { request ->
+                guardRequest = request
+                AutoCloseable { }
+            },
+        )
+        val routePlan = RoutePlan(
+            interfaceName = "ozero-test",
+            addresses = listOf("10.64.0.2/32"),
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("203.0.113.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-test", "$endpoint/32")),
+        )
+
+        val lease = configurator.activate(routePlan)
+
+        val exactRoute = backend.added.single { it.destinationPrefix == "$endpoint/32" }
+        assertEquals(7, exactRoute.interfaceIndex)
+        assertEquals("0.0.0.0", exactRoute.nextHop)
+        assertEquals(7, guardRequest?.warpTelegramEndpoints?.single()?.interfaceIndex)
+        assertTrue(guardRequest?.ownedRoutes?.any {
+            it.destinationPrefix == "$endpoint/32" && it.interfaceIndex == 7
+        } == true)
+        val selected = backend.findRoute(routePlan.interfaceName, endpoint)
+        assertEquals(7, selected.interfaceIndex)
+        assertEquals("$endpoint/32", selected.selectedPrefix)
+        ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
+            routePlan.interfaceName,
+            endpoint,
+            selected,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
+                routePlan.interfaceName,
+                endpoint,
+                selected.copy(interfaceIndex = 2, selectedPrefix = "0.0.0.0/0"),
+            )
+        }
+        lease.close()
+        assertEquals("$endpoint/32", backend.removed.first().destinationPrefix)
+    }
+
+    @Test
     fun `bypass route is rejected if its selected upstream is the tunnel interface`() {
         val backend = FakeBackend(upstream = UpstreamRoute(7, 7, "192.0.2.1", "0.0.0.0/0", true))
         val configurator = configurator(backend)
@@ -128,7 +179,21 @@ class WindowsRouteConfiguratorLifecycleTest {
         val removed = mutableListOf<RouteEntry>()
         private var removeFailureAvailable = failRemoveOnceFor != null
 
-        override fun findRoute(interfaceName: String, address: String): UpstreamRoute = upstream
+        override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
+            val ownedWarpRoute = if (
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address, 443) != null
+            ) added.singleOrNull { it.destinationPrefix == "$address/32" } else null
+            if (ownedWarpRoute != null) {
+                return UpstreamRoute(
+                    tunnelIfIndex = ownedWarpRoute.interfaceIndex,
+                    interfaceIndex = ownedWarpRoute.interfaceIndex,
+                    nextHop = ownedWarpRoute.nextHop,
+                    selectedPrefix = ownedWarpRoute.destinationPrefix,
+                    hardwareInterface = false,
+                )
+            }
+            return upstream
+        }
 
         override fun findBridgeAdapter(interfaceName: String) = ""
 

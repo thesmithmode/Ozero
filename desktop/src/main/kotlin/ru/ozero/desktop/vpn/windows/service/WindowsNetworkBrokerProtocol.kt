@@ -21,6 +21,8 @@ internal object WindowsNetworkBrokerProtocol {
     private const val RELEASE_WARP_FLOW = 4
     private const val HEALTH = 5
     private const val RESPONSE = 6
+    private const val START_WARP = 7
+    private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
         val requestId: UUID
@@ -44,9 +46,21 @@ internal object WindowsNetworkBrokerProtocol {
             val flowId: UUID,
         ) : Request
         data class Health(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StartWarp(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val configIni: String,
+            val bypassLan: Boolean,
+            val egressOnly: Boolean,
+        ) : Request
     }
 
-    data class Response(val requestId: UUID, val ok: Boolean, val errorCode: Int = 0)
+    data class Response(
+        val requestId: UUID,
+        val ok: Boolean,
+        val errorCode: Int = 0,
+        val tunnelInterfaceName: String? = null,
+    )
 
     fun encode(request: Request): ByteArray = frame { out ->
         out.writeInt(MAGIC)
@@ -85,6 +99,18 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.requestId)
                 writeUuid(out, request.leaseId)
             }
+            is Request.StartWarp -> {
+                require(request.configIni.isNotBlank() && request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES) {
+                    "WARP profile exceeds broker limit"
+                }
+                require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
+                out.writeByte(START_WARP)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                writeString(out, request.configIni, MAX_WARP_CONFIG_BYTES)
+                out.writeBoolean(request.bypassLan)
+                out.writeBoolean(request.egressOnly)
+            }
         }
     }
 
@@ -110,6 +136,13 @@ internal object WindowsNetworkBrokerProtocol {
             }
             RELEASE_WARP_FLOW -> Request.ReleaseWarpFlow(readUuid(input), readUuid(input), readUuid(input))
             HEALTH -> Request.Health(readUuid(input), readUuid(input))
+            START_WARP -> Request.StartWarp(
+                readUuid(input), readUuid(input), readString(input, MAX_WARP_CONFIG_BYTES),
+                input.readBoolean(), input.readBoolean(),
+            ).also { request ->
+                require(request.configIni.isNotBlank()) { "WARP profile is empty" }
+                require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
+            }
             else -> throw IllegalArgumentException("Unsupported broker operation")
         }
         require(input.available() == 0) { "Trailing data in broker request" }
@@ -123,6 +156,7 @@ internal object WindowsNetworkBrokerProtocol {
         writeUuid(out, response.requestId)
         out.writeBoolean(response.ok)
         out.writeInt(response.errorCode)
+        writeString(out, response.tunnelInterfaceName.orEmpty(), 64)
     }
 
     fun decodeResponse(bytes: ByteArray): Response {
@@ -132,10 +166,18 @@ internal object WindowsNetworkBrokerProtocol {
         require(input.readUnsignedShort() == VERSION && input.readUnsignedByte() == RESPONSE) {
             "Unsupported broker response"
         }
-        val response = Response(readUuid(input), input.readBoolean(), input.readInt())
+        val requestId = readUuid(input)
+        val ok = input.readBoolean()
+        val errorCode = input.readInt()
+        val tunnelInterfaceName = readString(input, 64).ifEmpty { null }
+        val response = Response(requestId, ok, errorCode, tunnelInterfaceName)
         require(input.available() == 0) { "Trailing data in broker response" }
         require(response.ok || response.errorCode in 1..255) { "Invalid broker error code" }
         require(!response.ok || response.errorCode == 0) { "Successful response contains an error" }
+        require(response.tunnelInterfaceName == null || response.tunnelInterfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "Invalid WARP tunnel identity in broker response"
+        }
+        require(response.ok || response.tunnelInterfaceName == null) { "Rejected response contains a tunnel identity" }
         return response
     }
 

@@ -34,6 +34,20 @@ internal fun interface WindowsWarpFlowLeaseBackend {
     fun permit(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable
 }
 
+internal interface WindowsWarpTunnelJournal {
+    fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String)
+    fun markWarpActive(leaseId: UUID)
+    fun clearWarp(leaseId: UUID)
+    fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend)
+}
+
+internal interface WindowsWarpTunnelBackend {
+    fun validateAndBuildPlan(configIni: String, tunnelName: String, bypassLan: Boolean, egressOnly: Boolean): RoutePlan
+    fun install(configIni: String, tunnelName: String): AutoCloseable
+    /** Idempotently removes only the tunnel whose name and runtime directory are service generated. */
+    fun recover(tunnelName: String)
+}
+
 /** Service-owned route lease registry. A single system-wide lease avoids ambiguous overlapping DNS/WFP ownership. */
 internal class WindowsNetworkLeaseService(
     private val configurator: RouteConfigurator,
@@ -41,6 +55,8 @@ internal class WindowsNetworkLeaseService(
     private val flowBackend: WindowsWarpFlowLeaseBackend = WindowsWarpFlowLeaseBackend { flow ->
         WindowsEgressGuard.permitWarpTelegramFlow(flow)
     },
+    private val warpJournal: WindowsWarpTunnelJournal? = null,
+    private val warpBackend: WindowsWarpTunnelBackend? = null,
 ) {
     private data class FlowLease(val id: UUID, val resource: AutoCloseable)
     private data class Lease(
@@ -48,6 +64,7 @@ internal class WindowsNetworkLeaseService(
         val owner: WindowsPipeCaller,
         val plan: RoutePlan,
         val resource: AutoCloseable,
+        val warp: Boolean = false,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
     )
 
@@ -58,6 +75,9 @@ internal class WindowsNetworkLeaseService(
     fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) {
         caller.requireInteractiveLocal()
         require(plan.fwmark == null) { "Windows network service rejects Linux route plans" }
+        require(plan.warpTelegramRoutes.isEmpty()) {
+            "WARP Telegram routes require the typed WARP tunnel service operation"
+        }
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         mutationInProgress = true
         var resource: AutoCloseable? = null
@@ -104,6 +124,102 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
+    fun startWarp(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        configIni: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+    ): String {
+        caller.requireInteractiveLocal()
+        require(!egressOnly || !bypassLan) { "WARP egress mode cannot bypass LAN" }
+        val backend = checkNotNull(warpBackend) { "Windows WARP service backend is unavailable" }
+        val tunnelJournal = checkNotNull(warpJournal) { "Windows WARP service journal is unavailable" }
+        check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
+        val tunnelName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
+        val plan = backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly)
+        require(plan.interfaceName == tunnelName && plan.fwmark == null) {
+            "Windows WARP backend returned a plan outside its service-owned tunnel identity"
+        }
+        mutationInProgress = true
+        var tunnel: AutoCloseable? = null
+        var routes: AutoCloseable? = null
+        var routeJournalWritten = false
+        var warpJournalWritten = false
+        try {
+            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName)
+            warpJournalWritten = true
+            tunnel = backend.install(configIni, tunnelName)
+            journal.persistPending(leaseId, caller.userSid, plan)
+            routeJournalWritten = true
+            routes = configurator.activate(plan)
+            journal.markActive(leaseId)
+            tunnelJournal.markWarpActive(leaseId)
+            val activeTunnel = checkNotNull(tunnel)
+            val activeRoutes = checkNotNull(routes)
+            val resource = AutoCloseable {
+                // Keep route/WFP protections active if the tunnel service cannot be removed.
+                activeTunnel.close()
+                activeRoutes.close()
+            }
+            current = Lease(leaseId, caller, plan, resource, warp = true)
+            tunnel = null
+            routes = null
+            return tunnelName
+        } catch (failure: Throwable) {
+            var cleanupComplete = true
+            val routeResource = routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
+            var tunnelStopped = false
+            if (tunnel != null) {
+                runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
+                    cleanupComplete = false
+                    failure.addSuppressed(it)
+                }
+            } else if (warpJournalWritten) {
+                runCatching { backend.recover(tunnelName) }.onSuccess { tunnelStopped = true }.onFailure {
+                    cleanupComplete = false
+                    failure.addSuppressed(it)
+                }
+            }
+            if (routeResource != null && tunnelStopped) {
+                runCatching(routeResource::close).onFailure {
+                    cleanupComplete = false
+                    failure.addSuppressed(it)
+                }
+            }
+            if (cleanupComplete && warpJournalWritten) {
+                runCatching { tunnelJournal.clearWarp(leaseId) }.onFailure {
+                    cleanupComplete = false
+                    failure.addSuppressed(it)
+                }
+            }
+            if (cleanupComplete && routeJournalWritten) {
+                runCatching { journal.clear(leaseId) }.onFailure {
+                    cleanupComplete = false
+                    failure.addSuppressed(it)
+                }
+            }
+            if (!cleanupComplete) {
+                val retainedTunnel = tunnel
+                val retainedRoute = routeResource
+                current = Lease(
+                    leaseId,
+                    caller,
+                    plan,
+                    AutoCloseable {
+                        if (retainedTunnel != null) retainedTunnel.close() else backend.recover(tunnelName)
+                        retainedRoute?.close()
+                    },
+                    warp = true,
+                )
+            }
+            throw failure
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
     fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
@@ -115,6 +231,7 @@ internal class WindowsNetworkLeaseService(
             closeFlowLeases(lease)
             lease.resource.close()
             journal.clear(lease.id)
+            if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
             mutationInProgress = false
@@ -124,10 +241,17 @@ internal class WindowsNetworkLeaseService(
     /** Called before the pipe starts listening; backend recovery restores orphaned routes/WFP/DNS. */
     @Synchronized
     fun recoverBeforeAcceptingClients(recover: () -> Unit) {
+        recoverBeforeAcceptingClients(recoverWarpTunnel = {}, recoverNetworkState = recover)
+    }
+
+    @Synchronized
+    fun recoverBeforeAcceptingClients(recoverWarpTunnel: () -> Unit, recoverNetworkState: () -> Unit) {
         check(current == null && !mutationInProgress)
         mutationInProgress = true
         try {
-            recover()
+            // Stop service-owned tunnel processes while persistent WFP protections still cover their routes.
+            recoverWarpTunnel()
+            recoverNetworkState()
             journalRecoveryCompleted()
         } finally {
             mutationInProgress = false
@@ -143,6 +267,7 @@ internal class WindowsNetworkLeaseService(
             closeFlowLeases(lease)
             lease.resource.close()
             journal.clear(lease.id)
+            if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
             mutationInProgress = false
@@ -159,7 +284,12 @@ internal class WindowsNetworkLeaseService(
     /** Retries a disconnect cleanup before the pipe accepts a new process identity. */
     @Synchronized
     fun retryDisconnectedOwnerCleanup() {
-        if (current == null) return
+        if (current == null) {
+            val journal = warpJournal ?: return
+            val backend = warpBackend ?: return
+            journal.recoverWarpTunnel(backend)
+            return
+        }
         stopForServiceShutdown()
     }
 

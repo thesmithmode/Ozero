@@ -22,8 +22,8 @@ class WindowsWarpTelegramFilterContractTest {
 
         val tuplePermit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val staticFilters = WindowsEgressGuard.buildFiltersForTest(
-            tunnelInterfaceIndex = TUNNEL_INTERFACE_INDEX,
-            permittedEgressInterfaceIndices = listOf(flow.interfaceIndex),
+            tunnelInterfaceIndex = WARP_INTERFACE_INDEX,
+            permittedEgressInterfaceIndices = emptyList(),
             bypassEndpoints = emptyList(),
             protectedNetworks = emptyList(),
             interfaceLuidResolver = { it.toLong() },
@@ -134,7 +134,6 @@ class WindowsWarpTelegramFilterContractTest {
     private companion object {
         const val WARP_INTERFACE = "ozeroW12345678"
         const val WARP_INTERFACE_LUID = 12L
-        const val TUNNEL_INTERFACE_INDEX = 7
         const val TELEGRAM_ENDPOINT = "149.154.175.50"
         const val INTERFACE_CONDITION = "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
         const val LOCAL_ADDRESS_CONDITION = "d9ee00de-c1ef-4617-bfe3-ffd8f5a08957"
