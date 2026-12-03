@@ -57,9 +57,17 @@ class DesktopProxyEnginesLiveTest {
             val session = engine.start(JSONObject().put("region", "EU").put("selection", "FASTEST").toString())
             try {
                 val trace = traceThrough(session)
-                println("OPERA trace: " + trace.lineSequence().filter { it.startsWith("loc=") || it.startsWith("warp=") }.toList())
+                println(
+                    "OPERA trace: " +
+                        trace.lineSequence().filter { it.startsWith("loc=") || it.startsWith("warp=") }.toList()
+                )
                 assertTrue(trace.contains("ip="))
-                assertTrue(trace.lineSequence().first { it.startsWith("ip=") } != directIp(), "Opera must change egress IP")
+                assertTrue(
+                    trace.lineSequence().first {
+                        it.startsWith("ip=")
+                    } != directIp(),
+                    "Opera must change egress IP"
+                )
             } finally {
                 session.close()
             }

@@ -93,6 +93,35 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `startup failure names the last usque log line for each attempt`() {
+        val process = FakeProcess(
+            output = "Establishing MASQUE connection to 192.0.2.1:443\n" +
+                "Failed to connect tunnel: failed to dial connect-ip: timeout: no recent network activity\n\n",
+        )
+        var now = 0L
+        val runtime = runtime(process, ready = false, nanoTime = { now }, sleep = { now += it * 1_000_000 })
+        val adapter = adapter(runtime)
+
+        val error = assertThrows(MasqueException::class.java) { adapter.start(PROFILE_JSON, MasqueTransport.H2, true) }
+
+        assertEquals(
+            "MASQUE did not become ready on any configured transport " +
+                "(H2/IPv4: Failed to connect tunnel: failed to dial connect-ip: timeout: no recent network activity)",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `startup failure without usque output says so`() {
+        val process = FakeProcess().apply { finish() }
+        val adapter = adapter(runtime(process, ready = false))
+
+        val error = assertThrows(MasqueException::class.java) { adapter.start(PROFILE_JSON, MasqueTransport.H2, true) }
+
+        assertTrue(error.message!!.endsWith("(H2/IPv4: no output)"))
+    }
+
+    @Test
     fun `launch failure removes private workspace and config`() {
         val process = FakeProcess()
         val runtime = runtime(process, ready = false, launchFailure = true)
@@ -308,14 +337,14 @@ class DesktopMasqueAdapterLifecycleTest {
         readinessProbe = { probe() },
     )
 
-    private class FakeProcess(private val forceAfter: Int = 0) : Process() {
+    private class FakeProcess(private val forceAfter: Int = 0, private val output: String = "") : Process() {
         private val exit = CompletableFuture<Process>()
         private var alive = true
         var forcibleStops = 0
             private set
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getInputStream(): InputStream = ByteArrayInputStream(output.toByteArray())
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int = exitValue()
         override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
