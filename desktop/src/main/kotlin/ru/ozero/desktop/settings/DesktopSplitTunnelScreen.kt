@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -72,7 +73,7 @@ internal fun DesktopSplitTunnelScreen(
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         SplitTunnelContent(
-            modifier = Modifier.fillMaxWidth().weight(0.32f),
+            modifier = Modifier.fillMaxWidth().height(300.dp),
             options = DesktopSplitTunnelSupport.modes.map { it.option },
             selectedModeId = DesktopSplitTunnelSupport.modes
                 .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
@@ -100,7 +101,7 @@ internal fun DesktopSplitTunnelScreen(
         )
         routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         RoutingPolicyEditorContent(
-            modifier = Modifier.weight(0.68f),
+            modifier = Modifier.weight(1f),
             policy = routingPolicy,
             engineOptions = availableEngineIds.distinct().map { id ->
                 RoutingEngineOption(

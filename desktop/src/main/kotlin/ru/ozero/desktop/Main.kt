@@ -2767,6 +2767,17 @@ internal fun OzeroDesktopApp(
         }
     }
 
+    LaunchedEffect(settingsDestination) {
+        if (settingsDestination == SettingsDestination.Logs) refreshDesktopLogs()
+    }
+    LaunchedEffect(Unit) {
+        recordDesktopEvent(
+            DesktopLogStore.Level.INFO,
+            "Ozero",
+            "Desktop запущен: ${System.getProperty("os.name")}, режим ${appMode.name}",
+        )
+    }
+
     OzeroDesktopTheme(userPreferences.colorMode) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -4185,14 +4196,14 @@ private fun DesktopLogsScreen(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onRefresh) { Text("Обновить") }
-            Text(
-                "${filteredEntries.size} / ${entries.size}",
-                modifier = Modifier.weight(1f),
-                color = OzeroDesktopPalette.Text3,
-                fontSize = 11.sp,
-            )
+        Text(
+            "${filteredEntries.size} / ${entries.size}",
+            color = OzeroDesktopPalette.Text3,
+            fontSize = 11.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Обновить") }
+            Spacer(modifier = Modifier.weight(1f))
             TextButton(onClick = {
                 onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
             }, enabled = filteredEntries.isNotEmpty()) { Text("Копировать") }
