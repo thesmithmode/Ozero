@@ -436,7 +436,7 @@ private fun runDesktopApplication() = application {
 }
 
 @Composable
-private fun OzeroDesktopApp(
+internal fun OzeroDesktopApp(
     connection: SingboxDesktopConnection,
     warpConnection: DesktopWarpConnection,
     byeDpiRuntime: LinuxDesktopVpnRuntime,
