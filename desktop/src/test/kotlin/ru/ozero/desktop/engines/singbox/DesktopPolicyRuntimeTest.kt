@@ -11,6 +11,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -100,6 +101,117 @@ class DesktopPolicyRuntimeTest {
             assertFalse(runtime.snapshot().operationPending)
             assertEquals(startFailure, runtime.snapshot().diagnosticFailure)
             assertNull(runtime.snapshot().activeProxyEndpoint)
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
+    fun `route startup and cleanup failures preserve the primary diagnostic through the runtime snapshot`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-route-diagnostics-")
+        val events = mutableListOf<String>()
+        val rootCause = IllegalArgumentException("cause token=cause-secret")
+        val routeFailure = IllegalStateException("route password=route-secret", rootCause)
+        val cleanupFailure = IllegalStateException("cleanup path=/private/runtime")
+        val cleanupAttempts = AtomicInteger()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = FakeProcess(events),
+                    deviceFactory = PolicyTunDeviceLeaseFactory {
+                        AutoCloseable {
+                            if (cleanupAttempts.incrementAndGet() == 1) throw cleanupFailure
+                        }
+                    },
+                    routeFactory = PolicyTunRouteLeaseFactory { throw routeFailure },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
+        val target = TestTarget("masque", 24001, events)
+
+        try {
+            val outcome = runtime.startTargets(
+                targets = listOf(target),
+                bypassLan = false,
+                activeEngineId = "masque",
+            ).get(5, TimeUnit.SECONDS)
+            val failed = outcome as? DesktopProxyConnection.StartOutcome.Failed
+            val snapshot = runtime.snapshot()
+
+            assertTrue(failed != null)
+            assertSame(routeFailure, failed?.failure)
+            assertFalse(failed?.cleanupComplete ?: true)
+            assertSame(routeFailure, snapshot.diagnosticFailure)
+            assertSame(rootCause, snapshot.diagnosticFailure?.cause)
+            assertTrue(snapshot.diagnosticFailure?.suppressed?.contains(cleanupFailure) == true)
+            assertFalse(snapshot.errorMessage.isNullOrBlank())
+            assertFalse(snapshot.errorMessage.orEmpty().contains("route-secret"))
+            assertFalse(snapshot.errorMessage.orEmpty().contains("cause-secret"))
+            assertFalse(snapshot.errorMessage.orEmpty().contains("/private/runtime"))
+
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertSame(routeFailure, runtime.snapshot().diagnosticFailure)
+            assertEquals(1, target.closeCount.get())
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
+    fun `route stop failure remains diagnostic while user-facing cleanup error is sanitized`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-stop-diagnostics-")
+        val events = mutableListOf<String>()
+        val stopCause = IllegalArgumentException("adapter secret=adapter-secret")
+        val stopFailure = IllegalStateException("route cleanup path=/private/routes", stopCause)
+        val cleanupAttempts = AtomicInteger()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = FakeProcess(events),
+                    deviceFactory = PolicyTunDeviceLeaseFactory {
+                        AutoCloseable { events += "device:close" }
+                    },
+                    routeFactory = PolicyTunRouteLeaseFactory {
+                        AutoCloseable {
+                            events += "routes:close"
+                            if (cleanupAttempts.incrementAndGet() == 1) throw stopFailure
+                        }
+                    },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
+        val target = TestTarget("masque", 24001, events)
+
+        try {
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(
+                    targets = listOf(target),
+                    bypassLan = false,
+                    activeEngineId = "masque",
+                ).get(5, TimeUnit.SECONDS),
+            )
+            assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+
+            val snapshot = runtime.snapshot()
+            assertSame(stopFailure, snapshot.diagnosticFailure)
+            assertSame(stopCause, snapshot.diagnosticFailure?.cause)
+            assertTrue(snapshot.errorMessage.orEmpty().contains("Protected routes could not be released"))
+            assertFalse(snapshot.errorMessage.orEmpty().contains("/private/routes"))
+            assertFalse(snapshot.errorMessage.orEmpty().contains("adapter-secret"))
+
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertSame(stopFailure, runtime.snapshot().diagnosticFailure)
         } finally {
             runtime.close()
             deleteTree(directory)

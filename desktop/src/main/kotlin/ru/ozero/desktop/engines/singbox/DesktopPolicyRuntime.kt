@@ -120,10 +120,12 @@ internal class DesktopPolicyRuntime(
                         activeRunner = null
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
+                        val failed = result as? SingboxPolicyTunRunner.State.Failed
                         errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                            (result as? SingboxPolicyTunRunner.State.Failed)?.message,
+                            failed?.message,
                             "The desktop routing policy did not become active.",
                         )
+                        recordDiagnosticFailure(failed?.failure)
                     }
                 }
                 if (result != SingboxPolicyTunRunner.State.Active && runner == null) {
@@ -143,6 +145,7 @@ internal class DesktopPolicyRuntime(
                     DesktopProxyConnection.StartOutcome.Failed(
                         snapshot.errorMessage ?: "The desktop routing policy did not become active.",
                         cleanupComplete = runner == null,
+                        failure = snapshot.diagnosticFailure,
                     )
                 }
             } catch (failure: Throwable) {
@@ -222,8 +225,10 @@ internal class DesktopPolicyRuntime(
                         activeRunner = null
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
-                        errorMessage = (result as? SingboxPolicyTunRunner.State.Failed)?.message
+                        val failed = result as? SingboxPolicyTunRunner.State.Failed
+                        errorMessage = failed?.message
                             ?: "The desktop routing policy did not become active."
+                        recordDiagnosticFailure(failed?.failure)
                     }
                 }
                 if (result != SingboxPolicyTunRunner.State.Active && runner == null) {
@@ -243,6 +248,7 @@ internal class DesktopPolicyRuntime(
                     DesktopProxyConnection.StartOutcome.Failed(
                         snapshot.errorMessage ?: "The desktop routing policy did not become active.",
                         cleanupComplete = runner == null,
+                        failure = snapshot.diagnosticFailure,
                     )
                 }
             } catch (failure: Throwable) {
@@ -268,7 +274,10 @@ internal class DesktopPolicyRuntime(
         unownedTargets: List<PolicyTunTarget>,
     ): DesktopProxyConnection.StartOutcome {
         val retainedRunner = activeRunner?.takeUnless {
-            runCatching { it.close() }.isSuccess &&
+            val closeFailure = runCatching { it.close() }.exceptionOrNull()
+            val runnerFailure = (it.state() as? SingboxPolicyTunRunner.State.Failed)?.failure
+            addSuppressedFailure(failure, closeFailure ?: runnerFailure)
+            closeFailure == null &&
                 it.state() == SingboxPolicyTunRunner.State.Stopped &&
                 !it.hasPendingCleanup()
         }
@@ -294,7 +303,7 @@ internal class DesktopPolicyRuntime(
             activeProxyEndpoint = null
             pendingTargets = retainedTargets
             errorMessage = message
-            diagnosticFailure = failure
+            recordDiagnosticFailure(failure)
             DesktopProxyConnection.StartOutcome.Failed(
                 message,
                 runner == null && pendingTargets.isEmpty(),
@@ -312,6 +321,22 @@ internal class DesktopPolicyRuntime(
 
     private fun closeUnownedTargets(targets: List<PolicyTunTarget>): List<PolicyTunTarget> =
         targets.asReversed().filter { target -> runCatching { target.close() }.isFailure }.asReversed()
+
+    private fun recordDiagnosticFailure(failure: Throwable?) {
+        if (failure == null) return
+        val primary = diagnosticFailure
+        if (primary == null) {
+            diagnosticFailure = failure
+        } else {
+            addSuppressedFailure(primary, failure)
+        }
+    }
+
+    private fun addSuppressedFailure(primary: Throwable, secondary: Throwable?) {
+        if (secondary != null && primary !== secondary && primary.suppressed.none { it === secondary }) {
+            primary.addSuppressed(secondary)
+        }
+    }
 
     fun disconnect(): CompletableFuture<Boolean> {
         val result = CompletableFuture<Boolean>()
@@ -356,6 +381,9 @@ internal class DesktopPolicyRuntime(
                             (active?.state() as? SingboxPolicyTunRunner.State.Failed)?.message,
                             "Policy route cleanup failed; retry disconnect.",
                         )
+                        recordDiagnosticFailure(
+                            (active?.state() as? SingboxPolicyTunRunner.State.Failed)?.failure,
+                        )
                     }
                 }
             } catch (failure: Throwable) {
@@ -364,6 +392,7 @@ internal class DesktopPolicyRuntime(
                         failure.message,
                         "Policy route cleanup failed; retry disconnect.",
                     )
+                    recordDiagnosticFailure(failure)
                 }
             } finally {
                 synchronized(lock) {
