@@ -8,6 +8,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -436,6 +437,10 @@ def linux_bridge_diagnostic_commands(context):
         ["nft", "-a", "list", "table", "inet", table_name],
     ))
     for binary in ("iptables", "ip6tables"):
+        commands.append((
+            f"Host {binary} FORWARD policy and rules",
+            [binary, "-w", "1", "-t", "filter", "-S", "FORWARD"],
+        ))
         for table in ("nat", "mangle", "filter"):
             commands.append((
                 f"Bridge {binary} {table} rules and counters",
@@ -1058,6 +1063,40 @@ def remove_test_routes(tun_name, owned_routes):
             raise RuntimeError(f"The FakeIP route {prefix} could not be removed")
 
 
+def forward_allowance_rules(bridge_tun_name, host_interface):
+    """Return the FORWARD rules that let only this smoke's Bridge traffic cross the host.
+
+    Hosts such as GitHub's Ubuntu runners run Docker, which sets the iptables FORWARD
+    policy to DROP. sing-box's own nftables table cannot override a drop verdict from
+    another base chain, so the smoke owns narrowly scoped ACCEPT rules for its own
+    Bridge TUN and isolated peer link and removes them afterwards.
+    """
+    return [
+        ["-i", bridge_tun_name, "-o", host_interface, "-j", "ACCEPT"],
+        ["-i", host_interface, "-o", bridge_tun_name, "-j", "ACCEPT"],
+    ]
+
+
+def install_forward_allowance(owned, bridge_tun_name, host_interface):
+    for binary in ("iptables", "ip6tables"):
+        if shutil.which(binary) is None:
+            continue
+        for rule in forward_allowance_rules(bridge_tun_name, host_interface):
+            run([binary, "-w", "5", "-I", "FORWARD", "1", *rule])
+            owned.append((binary, rule))
+
+
+def remove_forward_allowance(owned):
+    problems = []
+    while owned:
+        binary, rule = owned.pop()
+        run([binary, "-w", "5", "-D", "FORWARD", *rule], check=False)
+        if run([binary, "-w", "5", "-C", "FORWARD", *rule], check=False).returncode == 0:
+            problems.append(f"{binary} FORWARD {' '.join(rule)}")
+    if problems:
+        raise RuntimeError("Bridge smoke FORWARD rules remain after cleanup: " + "; ".join(problems))
+
+
 def setup_peer(namespace, host_interface, peer_interface, ownership):
     run(["ip", "netns", "add", namespace])
     ownership["namespace_created"] = True
@@ -1194,9 +1233,11 @@ def run_linux_bridge_smoke(
     ownership = {"namespace_created": False, "host_interface_created": False}
     owned_routes = []
     owned_tunnel_guard = []
+    owned_forward_rules = []
     packet_traces = []
     try:
         setup_peer(namespace, host_interface, peer_interface, ownership)
+        install_forward_allowance(owned_forward_rules, bridge_tun_name, host_interface)
         wait_for_ipv6_address(host_interface, HOST_IPV6)
         wait_for_ipv6_address(peer_interface, PEER_IPV6, namespace=namespace)
         server4 = start_http(namespace, PEER_IPV4, MARKER4)
@@ -1360,7 +1401,10 @@ def run_linux_bridge_smoke(
                             log_file.close()
     finally:
         try:
-            stop_process(server4)
+            try:
+                stop_process(server4)
+            finally:
+                remove_forward_allowance(owned_forward_rules)
         finally:
             try:
                 stop_process(server6)

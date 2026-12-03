@@ -454,8 +454,80 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn("Bridge TCP packet trace", message)
         self.assertIn('"flags":"SYN"', message)
         self.assertLessEqual(len(message), SMOKE.MAX_LINUX_DIAGNOSTIC_CHARS + 3000)
-        self.assertEqual(run.call_count, 22)
+        self.assertIn("iptables -w 1 -t filter -S FORWARD", message)
+        self.assertIn("ip6tables -w 1 -t filter -S FORWARD", message)
+        self.assertEqual(run.call_count, 24)
         packet_trace.assert_called_once_with(context)
+
+    def test_forward_allowance_is_scoped_to_bridge_and_peer_link(self):
+        commands = []
+
+        def fake_run(command, *, check=True):
+            commands.append((list(command), check))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        owned = []
+        with mock.patch.object(SMOKE.shutil, "which", return_value="/usr/sbin/iptables"):
+            with mock.patch.object(SMOKE, "run", side_effect=fake_run):
+                SMOKE.install_forward_allowance(owned, "ozbb12340", "ozbh1234")
+
+        expected_rules = [
+            ["-i", "ozbb12340", "-o", "ozbh1234", "-j", "ACCEPT"],
+            ["-i", "ozbh1234", "-o", "ozbb12340", "-j", "ACCEPT"],
+        ]
+        self.assertEqual(
+            commands,
+            [
+                ([binary, "-w", "5", "-I", "FORWARD", "1", *rule], True)
+                for binary in ("iptables", "ip6tables")
+                for rule in expected_rules
+            ],
+        )
+        self.assertEqual(
+            owned,
+            [(binary, rule) for binary in ("iptables", "ip6tables") for rule in expected_rules],
+        )
+
+    def test_forward_allowance_skips_missing_firewall_tools(self):
+        owned = []
+        with mock.patch.object(SMOKE.shutil, "which", return_value=None):
+            with mock.patch.object(SMOKE, "run") as run:
+                SMOKE.install_forward_allowance(owned, "ozbb12340", "ozbh1234")
+        run.assert_not_called()
+        self.assertEqual(owned, [])
+
+    def test_forward_allowance_cleanup_removes_and_verifies_every_rule(self):
+        rule = ["-i", "ozbb12340", "-o", "ozbh1234", "-j", "ACCEPT"]
+        owned = [("iptables", rule), ("ip6tables", rule)]
+        commands = []
+
+        def fake_run(command, *, check=True):
+            commands.append(list(command))
+            return subprocess.CompletedProcess(command, 1 if "-C" in command else 0, "", "")
+
+        with mock.patch.object(SMOKE, "run", side_effect=fake_run):
+            SMOKE.remove_forward_allowance(owned)
+
+        self.assertEqual(owned, [])
+        self.assertEqual(
+            commands,
+            [
+                ["ip6tables", "-w", "5", "-D", "FORWARD", *rule],
+                ["ip6tables", "-w", "5", "-C", "FORWARD", *rule],
+                ["iptables", "-w", "5", "-D", "FORWARD", *rule],
+                ["iptables", "-w", "5", "-C", "FORWARD", *rule],
+            ],
+        )
+
+    def test_forward_allowance_cleanup_reports_leftover_rules(self):
+        rule = ["-i", "ozbb12340", "-o", "ozbh1234", "-j", "ACCEPT"]
+        owned = [("iptables", rule)]
+        with mock.patch.object(
+            SMOKE, "run", return_value=subprocess.CompletedProcess([], 0, "", "")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "FORWARD rules remain after cleanup"):
+                SMOKE.remove_forward_allowance(owned)
+        self.assertEqual(owned, [])
 
     def test_linux_fakeip_timeout_diagnostic_failures_do_not_mask_probe_error(self):
         with mock.patch.object(SMOKE, "fetch", side_effect=TimeoutError("timed out")):
