@@ -488,6 +488,34 @@ jobs:
             echo "::error::Ozero exited before opening its main window"
             exit 1
           ' bash "$launcher"
+      - name: Render installed ByeDPI settings in a constrained viewport
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          timeout --kill-after=5s 75s xvfb-run -a bash -euo pipefail -c '
+            "$1" --linux-bye-dpi-ui-smoke &
+            app_pid=$!
+            trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
+            for attempt in $(seq 1 30); do
+              if ! kill -0 "$app_pid" 2>/dev/null; then
+                echo "::error::Installed ByeDPI UI smoke exited before showing its window"
+                exit 1
+              fi
+              window_id="$(xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero ByeDPI Nested Scroll Smoke$" 2>/dev/null | head -n 1 || true)"
+              if [[ -n "$window_id" ]]; then
+                sleep 2
+                kill -0 "$app_pid" 2>/dev/null || {
+                  echo "::error::Installed ByeDPI UI smoke exited after opening its window"
+                  exit 1
+                }
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "::error::Installed ByeDPI UI smoke did not show its constrained-viewport window"
+            exit 1
+          ' bash "$launcher"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
