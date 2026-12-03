@@ -32,22 +32,28 @@ internal class WindowsHevTunnelServiceBackend(
                 requireSecureDirectory(directory)
                 val executable = directory.resolve(HEV_FILE)
                 if (Files.exists(executable, LinkOption.NOFOLLOW_LINKS)) {
-                    require(!Files.isSymbolicLink(executable) && Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS)) {
+                    require(
+                        !Files.isSymbolicLink(executable) &&
+                            Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS),
+                    ) {
                         "Orphaned HEV executable path is unsafe"
                     }
                 }
                 val executablePath = executable.toAbsolutePath().normalize().toString()
                 val orphaned = ProcessHandle.allProcesses().filter { candidate ->
-                        candidate.info().command().orElse("").let { command ->
-                            command.isNotEmpty() && command.equals(executablePath, ignoreCase = true)
-                        }
-                    }.toList()
+                    candidate.info().command().orElse("").let { command ->
+                        command.isNotEmpty() && command.equals(executablePath, ignoreCase = true)
+                    }
+                }.toList()
                 orphaned.forEach { child ->
                     child.destroyForcibly()
                     try {
                         child.onExit().get(5, TimeUnit.SECONDS)
                     } catch (failure: Exception) {
-                        throw IOException("A service-owned HEV child could not be recovered before route restoration", failure)
+                        throw IOException(
+                            "A service-owned HEV child could not be recovered before route restoration",
+                            failure,
+                        )
                     }
                 }
                 deleteTree(directory)
@@ -76,12 +82,20 @@ internal class WindowsHevTunnelServiceBackend(
             val configPath = directory.resolve(CONFIG_FILE)
             Files.write(executablePath, executable, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             Files.write(directory.resolve(WINTUN_FILE), wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            Files.writeString(configPath, buildYaml(request), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            Files.writeString(
+                configPath,
+                buildYaml(request),
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
             requireSecureDirectory(directory)
             val handle = WindowsHevJobProcess.start(executablePath, configPath, directory)
             process = handle
             if (handle.awaitExit(request.startupGraceMillis)) {
-                throw IOException(nativeExitMessage("HEV exited during service startup with code ${handle.exitCodeOrNull()}", handle))
+                throw IOException(
+                    nativeExitMessage("HEV exited during service startup with code ${handle.exitCodeOrNull()}", handle),
+                )
             }
             check(handle.isAlive()) { "HEV process did not remain alive after service startup" }
             return ServiceProcess(handle, directory).also { process = null }
@@ -91,7 +105,9 @@ internal class WindowsHevTunnelServiceBackend(
                 val stopped = !active.isAlive()
                 val nativeFailure = if (stopped) {
                     IOException(nativeExitMessage(failure.message ?: "HEV exited during startup", active), failure)
-                } else failure
+                } else {
+                    failure
+                }
                 if (stopped) {
                     failure.addSuppressed(nativeFailure)
                     runCatching { onNativeFailure(nativeFailure) }
@@ -108,8 +124,10 @@ internal class WindowsHevTunnelServiceBackend(
             if (retainedProcess == null) {
                 runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
             }
-            throw if (failure is IllegalArgumentException || failure is IOException) failure
-            else IOException("Service-owned HEV startup failed", failure)
+            if (failure is IllegalArgumentException || failure is IOException) {
+                throw failure
+            }
+            throw IOException("Service-owned HEV startup failed", failure)
         }
     }
 
@@ -221,13 +239,18 @@ internal class WindowsHevTunnelServiceBackend(
     private fun deleteTree(path: Path) {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
         require(!Files.isSymbolicLink(path)) { "Refusing to delete a reparse runtime path" }
-        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) Files.newDirectoryStream(path).use { entries ->
-            entries.forEach(::deleteTree)
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(path).use { entries ->
+                entries.forEach(::deleteTree)
+            }
         }
         Files.deleteIfExists(path)
     }
 
-    private class ServiceProcess(private val process: WindowsHevJobProcess, private val runtimeDirectory: Path) : WindowsHevServiceProcess {
+    private inner class ServiceProcess(
+        private val process: WindowsHevJobProcess,
+        private val runtimeDirectory: Path,
+    ) : WindowsHevServiceProcess {
         override fun isAlive(): Boolean = process.isAlive()
         override fun awaitExit(timeoutMillis: Long): Boolean = process.awaitExit(timeoutMillis)
         override fun exitCodeOrNull(): Int? = process.exitCodeOrNull()

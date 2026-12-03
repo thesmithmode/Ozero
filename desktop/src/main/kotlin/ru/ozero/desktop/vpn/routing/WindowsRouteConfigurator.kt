@@ -283,47 +283,54 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             if (needsEgressGuard) {
-                egressGuard = acquireEgressGuard(WindowsEgressGuardRequest(
-                    tunnelInterfaceIndex = tunnelIfIndex,
-                    bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
-                        WindowsEgressGuard.BypassEndpoint(
-                            network.address.literal,
-                            upstreams[index].interfaceIndex,
-                            upstreams[index].hardwareInterface,
-                        )
-                    },
-                    ownedRoutes = (plannedBypassRoutes + plannedTunnelRoutes + plannedWarpRoutes).map { route ->
-                        WindowsEgressGuard.OwnedRoute(
-                            route.destinationPrefix,
-                            route.interfaceIndex,
-                            route.nextHop,
-                            route.routeMetric,
-                        )
-                    },
-                    protectedNetworks = if (plan.bypassLan && !fullTunnel) {
-                        plan.tunnelRoutes +
-                            if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
-                                // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
-                                listOf("2000::/3")
-                            } else {
-                                emptyList()
-                            }
-                    } else {
-                        emptyList()
-                    },
-                    permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
-                    warpTelegramEndpoints = warpTelegramInterfaces.map { target ->
-                        WindowsEgressGuard.WarpTelegramEndpoint(
-                            target.destinationPrefix.substringBeforeLast('/'),
-                            target.interfaceIndex,
-                        )
-                    },
-                    recoverRoute = { route ->
-                        runner.removeRoute(
-                            RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
-                        )
-                    },
-                ))
+                egressGuard = acquireEgressGuard(
+                    WindowsEgressGuardRequest(
+                        tunnelInterfaceIndex = tunnelIfIndex,
+                        bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
+                            WindowsEgressGuard.BypassEndpoint(
+                                network.address.literal,
+                                upstreams[index].interfaceIndex,
+                                upstreams[index].hardwareInterface,
+                            )
+                        },
+                        ownedRoutes = (plannedBypassRoutes + plannedTunnelRoutes + plannedWarpRoutes).map { route ->
+                            WindowsEgressGuard.OwnedRoute(
+                                route.destinationPrefix,
+                                route.interfaceIndex,
+                                route.nextHop,
+                                route.routeMetric,
+                            )
+                        },
+                        protectedNetworks = if (plan.bypassLan && !fullTunnel) {
+                            plan.tunnelRoutes +
+                                if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
+                                    // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
+                                    listOf("2000::/3")
+                                } else {
+                                    emptyList()
+                                }
+                        } else {
+                            emptyList()
+                        },
+                        permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
+                        warpTelegramEndpoints = warpTelegramInterfaces.map { target ->
+                            WindowsEgressGuard.WarpTelegramEndpoint(
+                                target.destinationPrefix.substringBeforeLast('/'),
+                                target.interfaceIndex,
+                            )
+                        },
+                        recoverRoute = { route ->
+                            runner.removeRoute(
+                                RouteEntry(
+                                    route.destinationPrefix,
+                                    route.interfaceIndex,
+                                    route.nextHop,
+                                    route.routeMetric,
+                                ),
+                            )
+                        },
+                    ),
+                )
             }
 
             if (plan.dnsServers.isNotEmpty()) {

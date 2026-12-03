@@ -138,5 +138,4 @@ object DesktopWarpSupport {
 
     private fun hasResource(path: String): Boolean =
         DesktopWarpProfile::class.java.getResourceAsStream(path)?.use { it.read() >= 0 } == true
-
 }

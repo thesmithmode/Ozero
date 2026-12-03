@@ -117,7 +117,10 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.leaseId)
             }
             is Request.StartWarp -> {
-                require(request.configIni.isNotBlank() && request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES) {
+                require(
+                    request.configIni.isNotBlank() &&
+                        request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES,
+                ) {
                     "WARP profile exceeds broker limit"
                 }
                 require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
@@ -216,7 +219,10 @@ internal object WindowsNetworkBrokerProtocol {
         require(input.available() == 0) { "Trailing data in broker response" }
         require(response.ok || response.errorCode in 1..255) { "Invalid broker error code" }
         require(!response.ok || response.errorCode == 0) { "Successful response contains an error" }
-        require(response.tunnelInterfaceName == null || response.tunnelInterfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+        require(
+            response.tunnelInterfaceName == null ||
+                response.tunnelInterfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")),
+        ) {
             "Invalid WARP tunnel identity in broker response"
         }
         require(response.ok || response.tunnelInterfaceName == null) { "Rejected response contains a tunnel identity" }
@@ -319,8 +325,10 @@ internal object WindowsNetworkBrokerProtocol {
         require(request.ipv6Address == null || RouteInputs.ip(request.ipv6Address).family == 6) {
             "HEV IPv6 address is invalid"
         }
-        require(request.wintunRingCapacityBytes in 131_072L..67_108_864L &&
-            request.wintunRingCapacityBytes and (request.wintunRingCapacityBytes - 1L) == 0L) {
+        require(
+            request.wintunRingCapacityBytes in 131_072L..67_108_864L &&
+                request.wintunRingCapacityBytes and (request.wintunRingCapacityBytes - 1L) == 0L,
+        ) {
             "HEV Wintun ring capacity is invalid"
         }
         require(request.startupGraceMillis in 0L..5_000L) { "HEV startup grace is invalid" }
