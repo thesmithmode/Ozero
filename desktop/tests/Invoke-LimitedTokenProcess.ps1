@@ -434,7 +434,9 @@ namespace Ozero.Ci
 }
 '@
 
-Add-Type -TypeDefinition $source -Language CSharp
+if ($null -eq ('Ozero.Ci.RestrictedTokenProcess' -as [type])) {
+    Add-Type -TypeDefinition $source -Language CSharp
+}
 $process = [Ozero.Ci.RestrictedTokenProcess]::Start($ExecutablePath, $ArgumentList)
 try {
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {

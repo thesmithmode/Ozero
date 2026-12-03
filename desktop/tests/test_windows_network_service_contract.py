@@ -128,6 +128,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WaitForExit($TimeoutSeconds * 1000)", smoke_helper)
         self.assertIn("taskkill.exe", smoke_helper)
 
+    def test_limited_token_helper_can_run_twice_in_one_powershell_session(self):
+        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertRegex(
+            smoke_helper,
+            r"if \(\$null -eq \('Ozero\.Ci\.RestrictedTokenProcess' -as \[type\]\)\)\s*\{\s*"
+            r"Add-Type -TypeDefinition \$source -Language CSharp\s*\}",
+        )
+        self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
+
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
