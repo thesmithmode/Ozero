@@ -24,6 +24,7 @@ internal fun DesktopAboutScreen(
     canOpenLinks: Boolean = Desktop.isDesktopSupported() &&
         runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false),
     openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
+    appVersionName: String = desktopAppVersionName(),
 ) {
     val osName = System.getProperty("os.name", "Unknown")
     val architecture = System.getProperty("os.arch", "Unknown")
@@ -48,6 +49,11 @@ internal fun DesktopAboutScreen(
                     text = "Ozero VPN",
                     style = MaterialTheme.typography.titleLarge,
                     color = OzeroDesktopPalette.Aqua,
+                )
+                Text(
+                    text = "Версия $appVersionName",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = OzeroDesktopPalette.Text,
                 )
                 Text(
                     text = "Desktop-клиент для Windows и Linux.",
@@ -92,6 +98,15 @@ internal fun DesktopAboutScreen(
         }
     }
 }
+
+internal fun desktopAppVersionName(): String =
+    sequenceOf(
+        System.getProperty("jpackage.app-version"),
+        DesktopAboutBuildInfo::class.java.`package`.implementationVersion,
+        "0.1.0",
+    ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+
+private object DesktopAboutBuildInfo
 
 private const val PROJECT_URL = "https://github.com/thesmithmode/Ozero"
 private const val TELEGRAM_URL = "https://t.me/vpn_ozero"

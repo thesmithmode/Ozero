@@ -43,6 +43,19 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `about screen shows the desktop app version`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(appVersionName = "1.2.3")
+                }
+            }
+        }
+
+        onNodeWithText("Версия 1.2.3").assertIsDisplayed()
+    }
+
+    @Test
     fun `external link controls are disabled when desktop has no browser handler`() = runComposeUiTest {
         val openedLinks = mutableListOf<URI>()
         setContent {
