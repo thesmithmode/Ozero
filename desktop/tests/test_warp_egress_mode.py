@@ -87,6 +87,41 @@ class WarpEgressModeTest(unittest.TestCase):
         self.assertEqual({"ready": "READY"}, lease.result)
         self.assertEqual([validated], started)
 
+    def test_warp_identity_check_waits_until_setpriv_execs_amneziawg(self):
+        process = mock.Mock(pid=4242)
+        process.poll.return_value = None
+        checks = iter((False, False, True))
+
+        with (
+            mock.patch.object(helper, "verify_warp_process_privileges", side_effect=lambda *_: next(checks)),
+            mock.patch.object(helper.time, "sleep"),
+        ):
+            self.assertTrue(helper.wait_for_warp_process_privileges(process, 7, 1000, 1000))
+
+    def test_warp_identity_check_stops_when_process_exits_or_start_is_cancelled(self):
+        exited = mock.Mock(pid=4242)
+        exited.poll.return_value = 1
+        running = mock.Mock(pid=4243)
+        running.poll.return_value = None
+        cancelled = threading.Event()
+        cancelled.set()
+
+        with mock.patch.object(helper, "verify_warp_process_privileges", return_value=False):
+            self.assertFalse(helper.wait_for_warp_process_privileges(exited, 7, 1000, 1000))
+            self.assertFalse(helper.wait_for_warp_process_privileges(running, 7, 1000, 1000, cancelled))
+
+    def test_warp_identity_check_gives_up_after_startup_timeout(self):
+        running = mock.Mock(pid=4243)
+        running.poll.return_value = None
+        clock = iter((0.0, 0.0, helper.AWG_STARTUP_TIMEOUT_SECONDS + 1))
+
+        with (
+            mock.patch.object(helper, "verify_warp_process_privileges", return_value=False),
+            mock.patch.object(helper.time, "monotonic", side_effect=lambda: next(clock)),
+            mock.patch.object(helper.time, "sleep"),
+        ):
+            self.assertFalse(helper.wait_for_warp_process_privileges(running, 7, 1000, 1000))
+
     def test_egress_plan_does_not_install_policy_routes_or_endpoint_bypasses(self):
         plan = helper.validate_routes_request({
             "version": 1,
