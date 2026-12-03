@@ -10,6 +10,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -72,7 +73,7 @@ class OzeroDesktopAppNavigationTest {
     }
 
     private fun ComposeUiTest.clickText(text: String) {
-        onAllNodesWithText(text).filterToOne(hasClickAction())
+        onAllNodesWithText(text).filterToOne(hasClickAction() and !isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
@@ -125,10 +126,16 @@ class OzeroDesktopAppNavigationTest {
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
-                    "Автоматический режим", "Язык", "Внешний вид", "ByeDPI", "FPTN", "gfVPN", "MASQUE",
-                    "MasterDNS", "Opera", "Telegram WSS", "URnetwork", "WARP", "sing-box", "Журнал",
-                    "Статистика трафика", "Резервная копия", "О приложении",
+                    "Auto-режим", "Язык", "Внешний вид", "ByeDPI args", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
+                    "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
+                    "История сессий", "Экспорт / Импорт", "О приложении",
                 )
+                // Auto-mode row is shown only in expert mode, as on Android.
+                clickDock("Настройки")
+                onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                back()
                 for (destination in destinations) {
                     println("navigation: $destination at ${System.currentTimeMillis()}")
                     clickDock("Настройки")
@@ -140,7 +147,7 @@ class OzeroDesktopAppNavigationTest {
                     if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
                 }
 
-                clickDock("Раздельное")
+                clickDock("Туннелирование")
                 back()
             }
         } finally {
