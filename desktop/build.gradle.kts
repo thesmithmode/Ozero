@@ -46,6 +46,18 @@ kotlin {
             kotlin.srcDir("../singbox-config/src/main/java")
             kotlin.srcDir("../singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser")
         }
+        // The shared sources above ship in the desktop bundle and are counted by its
+        // coverage gate, so their existing pure-JVM unit tests run in the desktop suite too.
+        test {
+            kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
+            kotlin.srcDir("../singbox-fmt/src/test/java")
+            kotlin.srcDir("../singbox-config/src/test/java")
+            kotlin.srcDir("../singbox-subscription/src/test/java/ru/ozero/singboxsubscription/parser")
+            resources.srcDir("../singbox-fmt/src/test/resources")
+            // This source-text check locates the repository by settings.gradle.kts from the
+            // working directory, which resolves to desktop/ here; it keeps running in singbox-fmt.
+            kotlin.exclude("**/singboxfmt/V2RayFmtParseVLESSTest.kt")
+        }
     }
 }
 
@@ -79,6 +91,7 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.17.0")
 
     testImplementation(libs.bundles.junit5)
+    testImplementation(libs.kotlin.test)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(compose.desktop.uiTestJUnit4)
