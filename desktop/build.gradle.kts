@@ -34,6 +34,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
 
 dependencies {
     implementation(compose.desktop.currentOs)
+    implementation(libs.coroutines.swing)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 
