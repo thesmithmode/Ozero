@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.window.WindowExceptionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
 
 internal object DesktopApplicationExceptionLogging {
@@ -18,6 +20,15 @@ internal object DesktopApplicationExceptionLogging {
         CoroutineExceptionHandler { _, failure ->
             record(store, "Unhandled coroutine failure", failure)
         }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun composeWindowExceptionHandler(
+        store: DesktopLogStore,
+        delegate: WindowExceptionHandler,
+    ): WindowExceptionHandler = WindowExceptionHandler { failure ->
+        record(store, "Unhandled Compose window failure", failure)
+        delegate.onException(failure)
+    }
 
     fun record(store: DesktopLogStore, message: String, failure: Throwable) {
         if (failure is kotlinx.coroutines.CancellationException) return

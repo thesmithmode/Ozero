@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.window.WindowExceptionHandler
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.EmptyCoroutineContext
@@ -11,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -18,6 +21,30 @@ import org.junit.jupiter.api.io.TempDir
 class DesktopApplicationExceptionLoggingTest {
     @TempDir
     lateinit var tempDir: Path
+
+    @Test
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun `compose window failures are logged then delegated without exposing secrets`() {
+        val store = DesktopLogStore(tempDir.resolve("compose-window.log"))
+        val delegated = AtomicBoolean(false)
+        val failure = IllegalStateException("token=compose-window-secret")
+        val handler = DesktopApplicationExceptionLogging.composeWindowExceptionHandler(
+            store,
+            WindowExceptionHandler {
+                delegated.set(true)
+                throw it
+            },
+        )
+
+        val propagated = runCatching { handler.onException(failure) }.exceptionOrNull()
+        val log = store.readRecent().joinToString("\n")
+        assertSame(failure, propagated)
+        assertTrue(delegated.get())
+        assertTrue(log.contains("Unhandled Compose window failure"))
+        assertTrue(log.contains("failure: java.lang.IllegalStateException"))
+        assertTrue(log.contains("DesktopApplicationExceptionLoggingTest"))
+        assertFalse(log.contains("compose-window-secret"))
+    }
 
     @Test
     fun `application installation registers the logging uncaught handler`() {
