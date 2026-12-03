@@ -98,8 +98,8 @@ internal class WindowsNetworkLeaseService(
     private data class PolicyAttachment(
         val id: UUID,
         val plan: RoutePlan,
-        val resource: AutoCloseable?,
-        val ready: Boolean = true,
+        var resource: AutoCloseable?,
+        var ready: Boolean = true,
     )
 
     private var current: Lease? = null
@@ -339,10 +339,7 @@ internal class WindowsNetworkLeaseService(
         mutationInProgress = true
         try {
             closeFlowLeases(lease)
-            attachment.resource?.close()
-            journal.clear(attachment.id)
-            lease.policyAttachment = null
-            lease.networkJournaled = false
+            clearPolicyAttachment(lease, attachment)
         } finally {
             mutationInProgress = false
         }
@@ -457,11 +454,7 @@ internal class WindowsNetworkLeaseService(
             closeFlowLeases(lease)
             lease.resource.close()
             val attachment = lease.policyAttachment
-            attachment?.let {
-                it.resource?.close()
-                journal.clear(it.id)
-                lease.policyAttachment = null
-            }
+            attachment?.let { clearPolicyAttachment(lease, it) }
             if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
@@ -513,11 +506,7 @@ internal class WindowsNetworkLeaseService(
             closeFlowLeases(lease)
             lease.resource.close()
             val attachment = lease.policyAttachment
-            attachment?.let {
-                it.resource?.close()
-                journal.clear(it.id)
-                lease.policyAttachment = null
-            }
+            attachment?.let { clearPolicyAttachment(lease, it) }
             if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
@@ -605,6 +594,17 @@ internal class WindowsNetworkLeaseService(
             flow.resource.close()
             lease.flows.remove(flow.id)
         }
+    }
+
+    private fun clearPolicyAttachment(lease: Lease, attachment: PolicyAttachment) {
+        attachment.ready = false
+        attachment.resource?.let { resource ->
+            resource.close()
+            attachment.resource = null
+        }
+        journal.clear(attachment.id)
+        lease.policyAttachment = null
+        lease.networkJournaled = false
     }
 
     private fun journalRecoveryCompleted() {
