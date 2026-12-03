@@ -42,6 +42,7 @@ MAX_LINUX_DIAGNOSTIC_COMMAND_CHARS = 900
 MAX_LINUX_DIAGNOSTIC_CHARS = 28_000
 MAX_PACKET_TRACE_EVENTS = 64
 MAX_PACKET_TRACE_CHARS = 3_000
+PACKET_TRACE_READY_TIMEOUT_SECONDS = 5
 
 NETWORK_HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 NETWORK_HELPER_LOADER = importlib.machinery.SourceFileLoader(
@@ -264,13 +265,15 @@ def summarize_tcp_frame(frame, interface, packet_type):
     }
 
 
-def packet_trace_worker(interface):
+def packet_trace_worker(interface, readiness_file=None):
     if not hasattr(socket, "AF_PACKET"):
         raise RuntimeError("Linux packet capture is unavailable")
     protocol = socket.htons(0x0003)
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, protocol) as capture:
         capture.bind((interface, protocol))
         capture.settimeout(0.25)
+        if readiness_file is not None:
+            Path(readiness_file).touch()
         events = 0
         while events < MAX_PACKET_TRACE_EVENTS:
             try:
@@ -285,11 +288,16 @@ def packet_trace_worker(interface):
 
 def start_packet_trace(namespace, interface):
     output = tempfile.TemporaryFile(mode="w+b")
+    readiness_descriptor, readiness_file = tempfile.mkstemp(prefix="ozero-packet-trace-ready-")
+    os.close(readiness_descriptor)
+    os.unlink(readiness_file)
     command = [
         sys.executable,
         os.path.abspath(__file__),
         "--packet-capture-interface",
         interface,
+        "--packet-capture-ready-file",
+        readiness_file,
     ]
     if namespace is not None:
         command = ["ip", "netns", "exec", namespace, *command]
@@ -303,8 +311,31 @@ def start_packet_trace(namespace, interface):
         )
     except OSError as failure:
         output.close()
+        try:
+            os.unlink(readiness_file)
+        except FileNotFoundError:
+            pass
         return {"interface": interface, "failure": f"{type(failure).__name__}: {failure}"}
-    return {"interface": interface, "process": process, "output": output}
+    trace = {
+        "interface": interface,
+        "process": process,
+        "output": output,
+        "readiness_file": readiness_file,
+        "ready": False,
+    }
+    deadline = time.monotonic() + PACKET_TRACE_READY_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if os.path.isfile(readiness_file):
+            trace["ready"] = True
+            return trace
+        if process.poll() is not None:
+            result = stop_packet_trace(trace)
+            trace["result"] = f"Capture exited before readiness: {result}"
+            return trace
+        time.sleep(0.05)
+    result = stop_packet_trace(trace)
+    trace["result"] = f"Capture did not become ready within {PACKET_TRACE_READY_TIMEOUT_SECONDS}s: {result}"
+    return trace
 
 
 def stop_packet_trace(trace):
@@ -350,6 +381,12 @@ def close_packet_traces(traces):
         output = trace.get("output")
         if output is not None and not output.closed:
             output.close()
+        readiness_file = trace.get("readiness_file")
+        if readiness_file is not None:
+            try:
+                os.unlink(readiness_file)
+            except FileNotFoundError:
+                pass
 
 
 def linux_bridge_diagnostic_commands(context):
@@ -1344,9 +1381,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--singbox")
     parser.add_argument("--packet-capture-interface", help=argparse.SUPPRESS)
+    parser.add_argument("--packet-capture-ready-file", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.packet_capture_interface:
-        packet_trace_worker(args.packet_capture_interface)
+        packet_trace_worker(args.packet_capture_interface, args.packet_capture_ready_file)
         return
     if not args.singbox:
         parser.error("--singbox is required")
