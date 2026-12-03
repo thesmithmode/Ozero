@@ -493,29 +493,54 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          result_directory="$(mktemp -d "$RUNNER_TEMP/ozero-bydpi-ui-smoke.XXXXXX")"
+          success_marker="$result_directory/rendered"
+          failure_marker="$result_directory/compose-failed"
+          export OZERO_BYEDPI_UI_SMOKE_RESULT_DIR="$result_directory"
           timeout --kill-after=5s 75s xvfb-run -a bash -euo pipefail -c '
+            success_marker="$2"
+            failure_marker="$3"
             "$1" --linux-bye-dpi-ui-smoke &
             app_pid=$!
             trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
             for attempt in $(seq 1 30); do
+              if [[ -e "$failure_marker" ]]; then
+                echo "::error::Installed ByeDPI UI smoke reported a Compose exception"
+                exit 1
+              fi
               if ! kill -0 "$app_pid" 2>/dev/null; then
                 echo "::error::Installed ByeDPI UI smoke exited before showing its window"
                 exit 1
               fi
               window_id="$(xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero ByeDPI Nested Scroll Smoke$" 2>/dev/null | head -n 1 || true)"
               if [[ -n "$window_id" ]]; then
-                sleep 2
-                kill -0 "$app_pid" 2>/dev/null || {
-                  echo "::error::Installed ByeDPI UI smoke exited after opening its window"
-                  exit 1
-                }
-                exit 0
+                if [[ -f "$success_marker" ]]; then
+                  if [[ "$(cat "$success_marker")" != "rendered" ]]; then
+                    echo "::error::Installed ByeDPI UI smoke returned an invalid render result"
+                    exit 1
+                  fi
+                  test ! -e "$failure_marker"
+                  sleep 2
+                  test ! -e "$failure_marker" || {
+                    echo "::error::Installed ByeDPI UI smoke reported a Compose exception after rendering"
+                    exit 1
+                  }
+                  kill -0 "$app_pid" 2>/dev/null || {
+                    echo "::error::Installed ByeDPI UI smoke exited after rendering its window"
+                    exit 1
+                  }
+                  exit 0
+                fi
               fi
               sleep 1
             done
-            echo "::error::Installed ByeDPI UI smoke did not show its constrained-viewport window"
+            if [[ -e "$failure_marker" ]]; then
+              echo "::error::Installed ByeDPI UI smoke reported a Compose exception"
+              exit 1
+            fi
+            echo "::error::Installed ByeDPI UI smoke did not complete a production Compose frame"
             exit 1
-          ' bash "$launcher"
+          ' bash "$launcher" "$success_marker" "$failure_marker"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
