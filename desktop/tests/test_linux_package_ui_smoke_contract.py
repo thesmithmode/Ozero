@@ -6,6 +6,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 MAIN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
 SMOKE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopByeDpiPackageUiSmoke.kt"
 BUILD = ROOT / "desktop/build.gradle.kts"
+VERSION_CATALOG = ROOT / "gradle/libs.versions.toml"
 WORKFLOW = ROOT / ".github/workflows/desktop.yml"
 
 
@@ -14,9 +15,15 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         main = MAIN.read_text(encoding="utf-8")
         smoke = SMOKE.read_text(encoding="utf-8")
         build = BUILD.read_text(encoding="utf-8")
+        version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
         self.assertIn('mainClass = "ru.ozero.desktop.MainKt"', build)
+        self.assertIn(
+            'coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }',
+            version_catalog,
+        )
+        self.assertIn("implementation(libs.coroutines.swing)", build)
         self.assertIn('fun main(args: Array<String>)', main)
         self.assertIn('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))', main)
         self.assertIn("runByeDpiPackageUiSmoke()", main)
