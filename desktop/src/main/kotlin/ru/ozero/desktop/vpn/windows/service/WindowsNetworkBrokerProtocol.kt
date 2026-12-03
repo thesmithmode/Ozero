@@ -162,7 +162,11 @@ internal object WindowsNetworkBrokerProtocol {
             }
             is Request.AttachWarpPolicy -> {
                 require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
-                require(!request.plan.egressOnly && !request.plan.externalTunnel && request.plan.warpTelegramRoutes.isNotEmpty()) {
+                require(
+                    !request.plan.egressOnly &&
+                        !request.plan.externalTunnel &&
+                        request.plan.warpTelegramRoutes.isNotEmpty(),
+                ) {
                     "WARP policy attachment must be an ordinary Windows plan with WARP route targets"
                 }
                 out.writeByte(ATTACH_WARP_POLICY)
