@@ -122,15 +122,15 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         }
     }
 
-    private class BrokerLease(
+    internal class BrokerLease(
         private val client: WindowsNetworkBrokerClient,
-        private val connection: PipeConnection,
+        private val connection: WindowsBrokerPipe,
         private val leaseId: UUID,
         val warpEgressOnly: Boolean = false,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
         private val flows = linkedMapOf<UUID, FlowLease>()
-        private var policyAttachment: PolicyAttachment? = null
+        private var policyAttachment: BrokerPolicyAttachment? = null
 
         @Synchronized
         fun attachWarpPolicy(plan: RoutePlan): AutoCloseable {
@@ -142,7 +142,23 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                     UUID.randomUUID(), leaseId, attachmentId, plan,
                 ),
             )
-            return PolicyAttachment(attachmentId).also { policyAttachment = it }
+            lateinit var attachment: BrokerPolicyAttachment
+            attachment = BrokerPolicyAttachment(
+                detach = {
+                    connection.exchange(
+                        WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy(
+                            UUID.randomUUID(), leaseId, attachmentId,
+                        ),
+                    )
+                },
+                onDetached = {
+                    synchronized(this@BrokerLease) {
+                        if (policyAttachment === attachment) policyAttachment = null
+                    }
+                },
+            )
+            policyAttachment = attachment
+            return attachment
         }
 
         @Synchronized
@@ -174,7 +190,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             if (!closed.compareAndSet(false, true)) return
             try {
                 synchronized(this) { flows.values.toList().forEach { it.close() } }
-                synchronized(this) { policyAttachment?.close() }
+                synchronized(this) { policyAttachment }?.close()
                 connection.exchange(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
             } finally {
                 client.clearLease(this)
@@ -202,21 +218,6 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             }
         }
 
-        private inner class PolicyAttachment(private val attachmentId: UUID) : AutoCloseable {
-            private val attachmentClosed = AtomicBoolean(false)
-            override fun close() {
-                if (!attachmentClosed.compareAndSet(false, true)) return
-                synchronized(this@BrokerLease) {
-                    if (policyAttachment !== this) return
-                    connection.exchange(
-                        WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy(
-                            UUID.randomUUID(), leaseId, attachmentId,
-                        ),
-                    )
-                    policyAttachment = null
-                }
-            }
-        }
     }
 
     private class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {
@@ -295,12 +296,12 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
     private class PipeConnection private constructor(
         private val handle: Pointer,
         private val api: Api,
-    ) : AutoCloseable {
+    ) : WindowsBrokerPipe {
         private val input = DataInputStream(HandleInputStream(handle, api))
         private val output = DataOutputStream(HandleOutputStream(handle, api))
 
         @Synchronized
-        fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
             WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
             val response = WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.readFrame(input))
             require(response.requestId == request.requestId) {
@@ -450,5 +451,24 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 written += count
             }
         }
+    }
+}
+
+internal interface WindowsBrokerPipe : AutoCloseable {
+    fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response
+}
+
+internal class BrokerPolicyAttachment(
+    private val detach: () -> Unit,
+    private val onDetached: () -> Unit,
+) : AutoCloseable {
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        detach()
+        onDetached()
+        closed = true
     }
 }
