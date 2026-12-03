@@ -13,6 +13,10 @@ class WindowsWarpTelegramFilterContractTest {
     fun `WARP permit authorizes one exact Telegram TCP tuple under the static endpoint deny`() {
         val flow = flow()
         val plannedInterfaces = mapOf(flow.remoteAddress to flow.interfaceIndex)
+        WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
+            tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
+            endpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex)),
+        )
         WindowsEgressGuard.validateWarpTelegramFlowForTest(
             flow = flow,
             plannedInterfaces = plannedInterfaces,
@@ -22,7 +26,7 @@ class WindowsWarpTelegramFilterContractTest {
 
         val tuplePermit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val staticFilters = WindowsEgressGuard.buildFiltersForTest(
-            tunnelInterfaceIndex = flow.interfaceIndex,
+            tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
             permittedEgressInterfaceIndices = emptyList(),
             bypassEndpoints = emptyList(),
             protectedNetworks = emptyList(),
@@ -72,6 +76,29 @@ class WindowsWarpTelegramFilterContractTest {
         assertAddressCondition(tuplePermit, REMOTE_ADDRESS_CONDITION, flow.remoteAddress)
         assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, endpointDeny.action)
         assertTrue(endpointDeny.flags and WindowsEgressGuard.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT != 0)
+    }
+
+    @Test
+    fun `direct WARP endpoint routes may use the owning tunnel adapter`() {
+        WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
+            tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
+            endpoints = listOf(
+                WindowsEgressGuard.WarpTelegramEndpoint(TELEGRAM_ENDPOINT, POLICY_TUNNEL_INTERFACE_INDEX),
+            ),
+        )
+    }
+
+    @Test
+    fun `WARP endpoint routes use one selected adapter for the complete endpoint set`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
+                tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
+                endpoints = listOf(
+                    WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12),
+                    WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.51", 13),
+                ),
+            )
+        }
     }
 
     @Test
@@ -134,6 +161,7 @@ class WindowsWarpTelegramFilterContractTest {
     private companion object {
         const val WARP_INTERFACE = "ozeroW12345678"
         const val WARP_INTERFACE_LUID = 12L
+        const val POLICY_TUNNEL_INTERFACE_INDEX = 7
         const val TELEGRAM_ENDPOINT = "149.154.175.50"
         const val INTERFACE_CONDITION = "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
         const val LOCAL_ADDRESS_CONDITION = "d9ee00de-c1ef-4617-bfe3-ffd8f5a08957"

@@ -336,22 +336,7 @@ internal object WindowsEgressGuard {
             "Duplicate Windows WFP endpoint/interface bypass"
         }
 
-        val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
-            val address = RouteInputs.ip(endpoint.address)
-            require(address.literal == endpoint.address && address.family == 4) {
-                "WARP Telegram endpoint must be a canonical IPv4 literal"
-            }
-            require(TelegramDestination.resolve(address.literal, 443) != null) {
-                "WARP Telegram endpoint is outside the allowlist"
-            }
-            require(endpoint.interfaceIndex == tunnelInterfaceIndex) {
-                "WARP Telegram endpoint route must use the owning WARP tunnel interface"
-            }
-            "${address.literal}:${endpoint.interfaceIndex}"
-        }
-        require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
-            "Duplicate WARP Telegram endpoint/interface route"
-        }
+        validateWarpTelegramEndpoints(tunnelInterfaceIndex, warpTelegramEndpoints)
 
         ownedRoutes.forEach { route ->
             val network = RouteInputs.network(route.destinationPrefix)
@@ -361,6 +346,37 @@ internal object WindowsEgressGuard {
             require(network.address.family == nextHop.family) { "Owned route recovery tuple has mixed IP families" }
         }
     }
+
+    private fun validateWarpTelegramEndpoints(
+        tunnelInterfaceIndex: Int,
+        warpTelegramEndpoints: List<WarpTelegramEndpoint>,
+    ) {
+        require(tunnelInterfaceIndex > 0) { "Invalid Windows tunnel interface index" }
+        val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
+            val address = RouteInputs.ip(endpoint.address)
+            require(address.literal == endpoint.address && address.family == 4) {
+                "WARP Telegram endpoint must be a canonical IPv4 literal"
+            }
+            require(TelegramDestination.resolve(address.literal, 443) != null) {
+                "WARP Telegram endpoint is outside the allowlist"
+            }
+            require(endpoint.interfaceIndex > 0) {
+                "WARP Telegram endpoint route must use a valid WARP adapter"
+            }
+            "${address.literal}:${endpoint.interfaceIndex}"
+        }
+        require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
+            "Duplicate WARP Telegram endpoint/interface route"
+        }
+        require(warpTelegramEndpoints.map(WarpTelegramEndpoint::interfaceIndex).distinct().size <= 1) {
+            "WARP Telegram endpoints must use one selected adapter"
+        }
+    }
+
+    internal fun validateWarpTelegramEndpointsForTest(
+        tunnelInterfaceIndex: Int,
+        endpoints: List<WarpTelegramEndpoint>,
+    ) = validateWarpTelegramEndpoints(tunnelInterfaceIndex, endpoints)
 
     private fun recoverPreviousLease(engine: WfpEngine, recoverRoute: (OwnedRoute) -> Unit) {
         val previous = engine.readMarker()

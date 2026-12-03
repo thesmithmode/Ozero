@@ -197,12 +197,20 @@ class WindowsRouteConfigurator internal constructor(
         require(permittedEgressInterfaceIndices.size == plan.permittedEgressInterfaces.size) {
             "Bridge egress interface identities must be unique"
         }
-        val warpTelegramPrefixes = plan.warpTelegramRoutes.map { route ->
-            require(route.interfaceName == plan.interfaceName) {
-                "WARP Telegram route is outside the owning tunnel interface"
-            }
+        val warpTelegramRoutes = plan.warpTelegramRoutes.map { route ->
             val network = RouteInputs.network(route.destinationPrefix)
-            network.prefix
+            val interfaceIndex = try {
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress(
+                    route.interfaceName,
+                    runner.findBridgeAdapter(route.interfaceName),
+                )
+            } catch (failure: RouteConfigurationException) {
+                throw RouteConfigurationException(
+                    "The selected WARP Telegram route interface is unavailable or untrusted",
+                    failure,
+                )
+            }
+            WarpRouteTarget(network.prefix, interfaceIndex)
         }
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
@@ -243,10 +251,6 @@ class WindowsRouteConfigurator internal constructor(
             require(tunnelIfIndex > 0 && upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
                 "Windows tunnel adapter identity changed while taking the route snapshot"
             }
-            val warpTelegramInterfaces = warpTelegramPrefixes.map { prefix ->
-                WarpRouteTarget(prefix, tunnelIfIndex)
-            }
-
             val plannedTunnelRoutes = mutableListOf<RouteEntry>()
             for (network in tunnelRoutes) {
                 if (bypassRoutes.any { it.prefix == network.prefix }) {
@@ -268,7 +272,7 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             val plannedWarpRoutes = mutableListOf<RouteEntry>()
-            for (target in warpTelegramInterfaces) {
+            for (target in warpTelegramRoutes) {
                 val existing = runner.existingRoutes(target.destinationPrefix)
                 if (existing.isNotEmpty()) {
                     if (existing.any { it.interfaceIndex != target.interfaceIndex || it.nextHop != IPV4_ON_LINK }) {
@@ -313,7 +317,7 @@ class WindowsRouteConfigurator internal constructor(
                             emptyList()
                         },
                         permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
-                        warpTelegramEndpoints = warpTelegramInterfaces.map { target ->
+                        warpTelegramEndpoints = warpTelegramRoutes.map { target ->
                             WindowsEgressGuard.WarpTelegramEndpoint(
                                 target.destinationPrefix.substringBeforeLast('/'),
                                 target.interfaceIndex,
@@ -346,9 +350,9 @@ class WindowsRouteConfigurator internal constructor(
             plannedTunnelRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
             plannedWarpRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
 
-            warpTelegramInterfaces.forEach { target ->
+            warpTelegramRoutes.forEach { target ->
                 val selected = runner.findRoute(plan.interfaceName, target.destinationPrefix.substringBeforeLast('/'))
-                if (selected.interfaceIndex != tunnelIfIndex ||
+                if (selected.interfaceIndex != target.interfaceIndex ||
                     selected.tunnelIfIndex != tunnelIfIndex ||
                     selected.selectedPrefix != target.destinationPrefix
                 ) {
