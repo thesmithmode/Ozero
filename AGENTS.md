@@ -3,10 +3,12 @@
 ## Android-продукт и архитектурный контракт
 Видение → [README.md](README.md). Архитектура → [docs/architecture.md](docs/architecture.md). Сборка → [docs/build.md](docs/build.md).
 **Нерушимые инварианты:**
-- Каждый движок = отдельный gradle-модуль `engine-*`. Падение одного не валит соседей.
-- Runtime-контракт: `EnginePlugin.start(config, upstream)`. Per-engine UI и DI находятся в `app/`; общая VPN-логика использует контракт.
-- Single-engine = chain длины 1. Новый движок никогда не идёт файлами в `app/`.
+- Android: каждый движок = отдельный gradle-модуль `engine-*`; падение одного не валит соседей.
+- Android runtime-контракт: `EnginePlugin.start(config, upstream)`. Per-engine UI и DI находятся в `app/`; общая VPN-логика использует контракт.
+- Android single-engine = chain длины 1. Новый Android-движок никогда не добавляется файлами в `app/`.
 - Единый UI, максимальная изоляция движков.
+
+Эти module-placement и runtime-контракт правила относятся к Android production. Desktop VPN-runtime реализуется в изолированном Gradle-модуле `desktop`; не переносить его код в Android `app/`, `engine-*` или shared-код с Android runtime-эффектом.
 ## Комментарии в коде — запрет
 - НЕ писать комментарии. Code self-documenting через имена.
 - Исключение: критическая нетривиальность (subtle invariant, hidden constraint, workaround конкретного бага). One-liner.
