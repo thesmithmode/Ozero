@@ -1,0 +1,77 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class DesktopCiProcessTest(unittest.TestCase):
+    def setUp(self):
+        self.desktop_workflow = (ROOT / ".github/workflows/desktop.yml").read_text()
+        self.wrapper_workflow = (ROOT / ".github/workflows/gradle-wrapper-validation.yml").read_text()
+        self.ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+
+    def branches_for(self, workflow, event):
+        match = re.search(
+            rf"(?ms)^  {event}:\n    branches:\n(?P<branches>(?:      - [^\n]+\n)+)",
+            workflow,
+        )
+        self.assertIsNotNone(match, f"workflow is missing {event}.branches")
+        return {line.removeprefix("      - ").strip("'\"") for line in match["branches"].splitlines()}
+
+    def job_block(self, name):
+        match = re.search(rf"(?m)^  {re.escape(name)}:\n", self.desktop_workflow)
+        self.assertIsNotNone(match, f"Desktop workflow is missing required job {name}")
+        next_job = re.search(r"(?m)^  [A-Za-z0-9_-]+:\n", self.desktop_workflow[match.end() :])
+        end = match.end() + next_job.start() if next_job else len(self.desktop_workflow)
+        return self.desktop_workflow[match.start() : end]
+
+    def test_child_branch_pushes_do_not_duplicate_pull_request_checks(self):
+        for workflow in (self.desktop_workflow, self.wrapper_workflow, self.ci_workflow):
+            self.assertNotIn("pc/**", self.branches_for(workflow, "push"))
+            self.assertIn("PC", self.branches_for(workflow, "pull_request"))
+
+        self.assertIn("PC", self.branches_for(self.desktop_workflow, "push"))
+        self.assertIn("PC", self.branches_for(self.wrapper_workflow, "push"))
+        self.assertIn("PC", self.branches_for(self.ci_workflow, "push"))
+        self.assertIn("dev", self.branches_for(self.ci_workflow, "push"))
+
+    def test_desktop_manual_and_reusable_entry_points_remain_available(self):
+        self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_dispatch:")
+        self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_call:")
+
+    def test_each_required_desktop_block_records_its_checked_sha(self):
+        jobs = (
+            "desktop-linux-helper-tests",
+            "desktop-coverage-scope",
+            "desktop-kotlin-coverage",
+            "linux-route-preflight",
+            "native-linux",
+            "native-windows",
+            "linux-routing-smokes",
+            "linux-functional-smokes",
+            "linux-deb",
+            "windows-routing-smokes",
+            "windows-functional-smokes",
+            "windows-exe",
+        )
+        for name in jobs:
+            with self.subTest(job=name):
+                block = self.job_block(name)
+                self.assertIn("uses: ./.github/actions/record-desktop-validation-sha", block)
+                self.assertIn("block_sha:", block)
+                self.assertIn("checkout_sha:", block)
+
+    def test_sha_action_rejects_mutable_or_malformed_refs_and_records_summary(self):
+        action = (ROOT / ".github/actions/record-desktop-validation-sha/action.yml").read_text()
+        self.assertIn('"$BLOCK_SHA" =~ ^[0-9a-f]{40}$', action)
+        self.assertIn('"$CHECKOUT_SHA" =~ ^[0-9a-f]{40}$', action)
+        self.assertIn("[0-9a-f]{40}$", action)
+        self.assertIn("$GITHUB_STEP_SUMMARY", action)
+        self.assertIn("Block/source SHA:", action)
+        self.assertIn("Checked tree SHA:", action)
+
+
+if __name__ == "__main__":
+    unittest.main()

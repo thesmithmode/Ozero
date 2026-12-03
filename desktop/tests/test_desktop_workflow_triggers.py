@@ -46,6 +46,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for required_job in (
             "desktop-linux-helper-tests:",
             "desktop-kotlin-coverage:",
+            "linux-route-preflight:",
             "native-linux:",
             "native-windows:",
             "linux-routing-smokes:",
@@ -60,6 +61,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
     def test_network_functional_smokes_run_independently_of_package_builds(self):
         workflow = ".github/workflows/desktop.yml"
+        linux_route_preflight = job_block(workflow, "linux-route-preflight")
         linux_routing = job_block(workflow, "linux-routing-smokes")
         linux_functional = job_block(workflow, "linux-functional-smokes")
         linux_helpers = job_block(workflow, "desktop-linux-helper-tests")
@@ -134,20 +136,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         )
         self.assertIn("WindowsTelegramUnderlayLiveTest", windows_functional)
 
-        for step, command in (
-            (
-                "Verify Linux RPDB preflight in an isolated namespace",
-                "smoke_linux_rpdb_preflight.py",
-            ),
-            (
-                "Verify Telegram WARP target route isolation and cleanup",
-                "smoke_tgwss_warp_routes.py",
-            ),
-        ):
-            with self.subTest(step=step):
-                self.assertIn(step, linux_routing)
-                self.assertIn(command, linux_routing)
-                self.assertNotIn(step, linux_helpers)
+        self.assertIn("Verify Linux RPDB preflight in an isolated namespace", linux_route_preflight)
+        self.assertIn("smoke_linux_rpdb_preflight.py", linux_route_preflight)
+        self.assertNotIn("needs:", linux_route_preflight)
+        self.assertNotIn("Verify Linux RPDB preflight in an isolated namespace", linux_routing)
+        self.assertNotIn("Verify Linux RPDB preflight in an isolated namespace", linux_package)
+        self.assertIn("Verify Telegram WARP target route isolation and cleanup", linux_routing)
+        self.assertIn("smoke_tgwss_warp_routes.py", linux_routing)
+        self.assertNotIn("Verify Telegram WARP target route isolation and cleanup", linux_helpers)
 
         self.assertIn("Install Debian package and verify its launcher opens", linux_package)
         self.assertIn("smoke_tgwss_underlay.py", linux_package)
@@ -170,6 +166,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-linux-helper-tests",
             "desktop-coverage-scope",
             "desktop-kotlin-coverage",
+            "linux-route-preflight",
             "native-linux",
             "native-windows",
             "linux-routing-smokes",
