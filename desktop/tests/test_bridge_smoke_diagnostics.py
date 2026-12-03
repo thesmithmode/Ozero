@@ -111,6 +111,72 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Bridge egress route.*priority 19000"):
                 SMOKE.verify_bridge_egress_route("10.254.254.2", "tun-test", "ozero-peer", 20300, 4)
 
+    def test_bridge_route_readiness_requires_a_usable_route_to_peer(self):
+        self.assertTrue(
+            SMOKE.has_bridge_egress_route(
+                [
+                    {"dst": "default", "type": "blackhole"},
+                    {"dst": "10.254.254.0/24", "dev": "ozero-peer"},
+                ],
+                "10.254.254.2",
+                "ozero-peer",
+            )
+        )
+        self.assertFalse(
+            SMOKE.has_bridge_egress_route(
+                [{"dst": "default", "type": "blackhole"}],
+                "10.254.254.2",
+                "ozero-peer",
+            )
+        )
+        self.assertFalse(
+            SMOKE.has_bridge_egress_route(
+                [{"dst": "10.254.254.0/24", "dev": "wrong-peer"}],
+                "10.254.254.2",
+                "ozero-peer",
+            )
+        )
+        self.assertFalse(
+            SMOKE.has_bridge_egress_route(
+                [{"dst": "10.254.254.0/24", "dev": "ozero-peer", "type": "unreachable"}],
+                "10.254.254.2",
+                "ozero-peer",
+            )
+        )
+
+    def test_bridge_route_readiness_matches_ipv6_peer_routes(self):
+        self.assertTrue(
+            SMOKE.has_bridge_egress_route(
+                [{"dst": "fd42:4242::/64", "dev": "ozero-peer"}],
+                "fd42:4242::2",
+                "ozero-peer",
+            )
+        )
+
+    def test_linux_fakeip_route_get_failure_includes_rules_table_and_process_log(self):
+        failed_route = subprocess.CompletedProcess(
+            [], 2, "", "RTNETLINK answers: Invalid argument\n"
+        )
+        rules = subprocess.CompletedProcess([], 0, "18000: iif bridge-test lookup 20300", "")
+        routes = subprocess.CompletedProcess([], 0, "default dev ozero-peer type blackhole", "")
+        bridge_link = subprocess.CompletedProcess([], 0, '[{"ifname":"bridge-test","flags":["UP"]}]', "")
+        egress_link = subprocess.CompletedProcess([], 0, '[{"ifname":"ozero-peer","flags":["UP"]}]', "")
+        log_file = BytesIO(b"bridge egress route sync failed\n")
+
+        with mock.patch.object(
+            SMOKE, "run", side_effect=[failed_route, rules, routes, bridge_link, egress_link]
+        ):
+            with self.assertRaises(RuntimeError) as failure:
+                SMOKE.verify_bridge_egress_route(
+                    "10.254.254.2", "bridge-test", "ozero-peer", 20300, 4, log_file=log_file
+                )
+
+        message = str(failure.exception)
+        self.assertIn("ip -4 rule show", message)
+        self.assertIn("ip -4 route show table 20300", message)
+        self.assertIn("type blackhole", message)
+        self.assertIn("bridge egress route sync failed", message)
+
     def test_linux_fakeip_smoke_accepts_bridge_route_get_from_bridge_tun(self):
         selected = subprocess.CompletedProcess(
             [],
@@ -245,7 +311,9 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 0, 1]),
             mock.patch.object(SMOKE.time, "sleep"),
         ):
-            SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=10)
+            SMOKE.wait_for_bridge_rules_and_tables(
+                "bridge-test", "ozero-peer", 20300, 18000, process, BytesIO(), timeout=10
+            )
 
         self.assertEqual(8, run.call_count)
 
@@ -309,7 +377,9 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             mock.patch.object(SMOKE.time, "sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, "did not become ready"):
-                SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=1)
+                SMOKE.wait_for_bridge_rules_and_tables(
+                    "bridge-test", "ozero-peer", 20300, 18000, process, BytesIO(), timeout=1
+                )
 
     def test_linux_fakeip_route_query_rejects_a_main_rule_for_the_wrong_peer(self):
         wrong_peer_rules = json.dumps([
@@ -334,7 +404,9 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             mock.patch.object(SMOKE.time, "sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, '"hostRule": false'):
-                SMOKE.wait_for_bridge_rules_and_tables("bridge-test", 20300, 18000, process, BytesIO(), timeout=1)
+                SMOKE.wait_for_bridge_rules_and_tables(
+                    "bridge-test", "ozero-peer", 20300, 18000, process, BytesIO(), timeout=1
+                )
 
     def test_linux_fakeip_route_query_timeout_includes_singbox_diagnostics(self):
         process = mock.Mock()
@@ -346,7 +418,9 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             mock.patch.object(SMOKE.time, "sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, "Bridge rule install failed") as failure:
-                SMOKE.wait_for_bridge_rules_and_tables("tun-test", 20300, 18000, process, log_file, timeout=1)
+                SMOKE.wait_for_bridge_rules_and_tables(
+                    "tun-test", "ozero-peer", 20300, 18000, process, log_file, timeout=1
+                )
 
         self.assertIn('"routeTable": []', str(failure.exception))
         self.assertIn('"hostRule": false', str(failure.exception))

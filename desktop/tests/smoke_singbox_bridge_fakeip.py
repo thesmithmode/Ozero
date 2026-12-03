@@ -430,7 +430,32 @@ def is_host_rule_destination(rule, destination, family):
     return True
 
 
-def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, process, log_file, timeout=15):
+def has_bridge_egress_route(routes, destination, egress_interface):
+    try:
+        target = ipaddress.ip_address(destination)
+    except ValueError:
+        return False
+    default_prefix = "0.0.0.0/0" if target.version == 4 else "::/0"
+    for route in routes:
+        if not isinstance(route, dict) or route.get("dev") != egress_interface:
+            continue
+        if route.get("type", "unicast") != "unicast":
+            continue
+        prefix = route.get("dst") or default_prefix
+        if prefix == "default":
+            prefix = default_prefix
+        try:
+            network = ipaddress.ip_network(prefix, strict=False)
+        except ValueError:
+            continue
+        if network.version == target.version and target in network:
+            return True
+    return False
+
+
+def wait_for_bridge_rules_and_tables(
+    bridge_tun_name, egress_interface, table_index, rule_index, process, log_file, timeout=15
+):
     deadline = time.monotonic() + timeout
     observations = {}
     while time.monotonic() < deadline:
@@ -440,9 +465,9 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                 f"sing-box log tail: {recent_process_log(log_file)}"
             )
         ready = True
-        for family, label, address_family, destination in (
-            ("-4", "ipv4", 4, BRIDGE_HOST_IPV4),
-            ("-6", "ipv6", 6, BRIDGE_HOST_IPV6),
+        for family, label, address_family, destination, peer_destination in (
+            ("-4", "ipv4", 4, BRIDGE_HOST_IPV4, PEER_IPV4),
+            ("-6", "ipv6", 6, BRIDGE_HOST_IPV6, PEER_IPV6),
         ):
             rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
             if rules_result.returncode != 0:
@@ -484,7 +509,6 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
             )
             routes_result = run(["ip", "-j", family, "route", "show", "table", str(table_index)], check=False)
             if is_missing_fib_table(routes_result, label):
-                table_ready = False
                 route_entries = []
             elif routes_result.returncode != 0:
                 details = " ".join((routes_result.stdout + " " + routes_result.stderr).split())
@@ -505,7 +529,7 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                         f"The {label} Bridge route table returned an invalid shape; "
                         f"sing-box log tail: {recent_process_log(log_file)}"
                     )
-                table_ready = bool(route_entries)
+            egress_route_ready = has_bridge_egress_route(route_entries, peer_destination, egress_interface)
             observations[label] = {
                 "rules": [
                     rule
@@ -518,10 +542,10 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
                 "expected": {
                     "routeRule": route_rule,
                     "hostRule": main_rule,
-                    "routeTableReady": table_ready,
+                    "egressRouteReady": egress_route_ready,
                 },
             }
-            if not route_rule or not main_rule or not table_ready:
+            if not route_rule or not main_rule or not egress_route_ready:
                 ready = False
         if ready:
             return
@@ -533,7 +557,9 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
     )
 
 
-def verify_bridge_egress_route(destination, bridge_tun_name, egress_interface, table_index, family):
+def verify_bridge_egress_route(
+    destination, bridge_tun_name, egress_interface, table_index, family, *, log_file=None
+):
     family_arg = "-4" if family == 4 else "-6"
     result = run(["ip", family_arg, "route", "get", destination, "iif", bridge_tun_name], check=False)
     fields = result.stdout.split()
@@ -545,9 +571,23 @@ def verify_bridge_egress_route(destination, bridge_tun_name, egress_interface, t
         selected_table = None
     if result.returncode != 0 or selected_interface != egress_interface or selected_table != table_index:
         detail = " ".join((result.stdout + " " + result.stderr).split())
+        diagnostics = []
+        for command in (
+            ["ip", family_arg, "rule", "show"],
+            ["ip", family_arg, "route", "show", "table", str(table_index)],
+            ["ip", "-j", "link", "show", "dev", bridge_tun_name],
+            ["ip", "-j", "link", "show", "dev", egress_interface],
+        ):
+            snapshot = run(command, check=False)
+            output = " ".join((snapshot.stdout + " " + snapshot.stderr).split()) or "<empty>"
+            diagnostics.append(f"{' '.join(command)} (exit {snapshot.returncode}): {output[:1000]}")
+        if log_file is not None:
+            diagnostics.append(f"sing-box log tail: {recent_process_log(log_file)}")
+        diagnostic_detail = "; ".join(diagnostics)
         raise RuntimeError(
             f"Bridge egress route for {destination} did not select table {table_index} and {egress_interface} "
-            f"before tunnel capture priority {NETWORK_HELPER.TUNNEL_PRIORITY}: {detail or 'no route output'}"
+            f"before tunnel capture priority {NETWORK_HELPER.TUNNEL_PRIORITY}: {detail or 'no route output'}; "
+            f"route diagnostics: {diagnostic_detail}"
         )
 
 
@@ -814,19 +854,25 @@ def run_linux_bridge_smoke(
                     raise RuntimeError("sing-box did not create its Bridge test TUN")
                 tun_interface_created = True
                 wait_for_interface_up(tun_name, singbox_process, log_file)
-                bridge_interface_created = interface_exists(bridge_tun_name)
                 install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                 install_test_routes(tun_name, owned_routes)
+                wait_for_interface_up(bridge_tun_name, singbox_process, log_file)
+                bridge_interface_created = True
                 wait_for_bridge_rules_and_tables(
                     bridge_tun_name,
+                    host_interface,
                     table_index,
                     rule_index,
                     singbox_process,
                     log_file,
                 )
 
-                verify_bridge_egress_route(PEER_IPV4, bridge_tun_name, host_interface, table_index, 4)
-                verify_bridge_egress_route(PEER_IPV6, bridge_tun_name, host_interface, table_index, 6)
+                verify_bridge_egress_route(
+                    PEER_IPV4, bridge_tun_name, host_interface, table_index, 4, log_file=log_file
+                )
+                verify_bridge_egress_route(
+                    PEER_IPV6, bridge_tun_name, host_interface, table_index, 6, log_file=log_file
+                )
 
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
@@ -875,7 +921,7 @@ def run_linux_bridge_smoke(
                                 if owned_tunnel_guard:
                                     remove_tunnel_capture_guard(owned_tunnel_guard, tun_name)
                             finally:
-                                if bridge_interface_created:
+                                if bridge_interface_created or interface_exists(bridge_tun_name):
                                     remove_interface_if_present(bridge_tun_name)
                                 if tun_interface_created:
                                     remove_interface_if_present(tun_name)
