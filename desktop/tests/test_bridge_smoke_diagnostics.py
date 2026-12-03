@@ -27,6 +27,10 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn(ipaddress.ip_address(SMOKE.PEER_IPV4), peer_network)
         self.assertNotIn(ipaddress.ip_address(SMOKE.HOST_IPV4), ipaddress.ip_network("192.0.2.0/24"))
         self.assertNotIn(ipaddress.ip_address(SMOKE.PEER_IPV4), ipaddress.ip_network("192.0.2.0/24"))
+        # sing-box v1.14.6 allocates bridgeInet6Base (::1) plus an index in [0, 253].
+        bridge_ipv6_port_pool = ipaddress.ip_network("2001:db8::/120")
+        self.assertNotIn(ipaddress.ip_address(SMOKE.HOST_IPV6), bridge_ipv6_port_pool)
+        self.assertNotIn(ipaddress.ip_address(SMOKE.PEER_IPV6), bridge_ipv6_port_pool)
 
     def test_tun_link_readiness_requires_the_kernel_up_flag(self):
         down = subprocess.CompletedProcess(
