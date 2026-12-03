@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -58,7 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DefaultWindowExceptionHandlerFactory
+import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.FileDialog
@@ -351,6 +356,7 @@ fun main(args: Array<String>) {
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 private fun runDesktopApplication() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
@@ -366,50 +372,62 @@ private fun runDesktopApplication() = application {
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
-    Window(
-        onCloseRequest = {
-            val policyStopped = policyRuntime.stopAndClose()
-            val singboxStopped = policyStopped && connection.stopAndClose()
-            val warpStopped = policyStopped && warpConnection.stopAndClose()
-            val proxyStopped = policyStopped && proxyConnection.stopAndClose()
-            val byeDpiStopped = policyStopped &&
-                runCatching {
-                    byeDpiRuntime.close()
+    val desktopLogStore = remember { DesktopLogStore() }
+    val windowExceptionHandlerFactory = remember(desktopLogStore) {
+        WindowExceptionHandlerFactory { window ->
+            DesktopApplicationExceptionLogging.composeWindowExceptionHandler(
+                desktopLogStore,
+                DefaultWindowExceptionHandlerFactory.exceptionHandler(window),
+            )
+        }
+    }
+    CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory) {
+        Window(
+            onCloseRequest = {
+                val policyStopped = policyRuntime.stopAndClose()
+                val singboxStopped = policyStopped && connection.stopAndClose()
+                val warpStopped = policyStopped && warpConnection.stopAndClose()
+                val proxyStopped = policyStopped && proxyConnection.stopAndClose()
+                val byeDpiStopped = policyStopped &&
+                    runCatching {
+                        byeDpiRuntime.close()
+                        true
+                    }.getOrDefault(false)
+                val fptnStopped = policyStopped && fptnConnection.stopAndClose()
+                val urNetworkStopped = policyStopped && urNetworkConnection.stopAndClose()
+                val allEnginesStopped =
+                    policyStopped &&
+                        singboxStopped &&
+                        warpStopped &&
+                        proxyStopped &&
+                        byeDpiStopped &&
+                        fptnStopped &&
+                        urNetworkStopped
+                val historyStopped = runCatching {
+                    trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
                     true
                 }.getOrDefault(false)
-            val fptnStopped = policyStopped && fptnConnection.stopAndClose()
-            val urNetworkStopped = policyStopped && urNetworkConnection.stopAndClose()
-            val allEnginesStopped =
-                policyStopped &&
-                    singboxStopped &&
-                    warpStopped &&
-                    proxyStopped &&
-                    byeDpiStopped &&
-                    fptnStopped &&
-                    urNetworkStopped
-            val historyStopped = runCatching {
-                trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
-                true
-            }.getOrDefault(false)
-            if (allEnginesStopped && historyStopped) {
-                autoConnectCoordinator.close()
-                exitApplication()
-            }
-        },
-        title = "Ozero VPN",
-        state = rememberWindowState(width = 460.dp, height = 800.dp),
-    ) {
-        OzeroDesktopApp(
-            connection,
-            warpConnection,
-            byeDpiRuntime,
-            fptnConnection,
-            trafficStatsStore,
-            autoConnectCoordinator,
-            urNetworkConnection,
-            policyRuntime,
-            routingPolicyStore,
-        )
+                if (allEnginesStopped && historyStopped) {
+                    autoConnectCoordinator.close()
+                    exitApplication()
+                }
+            },
+            title = "Ozero VPN",
+            state = rememberWindowState(width = 460.dp, height = 800.dp),
+        ) {
+            OzeroDesktopApp(
+                connection,
+                warpConnection,
+                byeDpiRuntime,
+                fptnConnection,
+                trafficStatsStore,
+                autoConnectCoordinator,
+                urNetworkConnection,
+                policyRuntime,
+                routingPolicyStore,
+                desktopLogStore,
+            )
+        }
     }
 }
 
@@ -424,6 +442,7 @@ private fun OzeroDesktopApp(
     urNetworkConnection: UrnetworkDesktopConnection,
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
+    desktopLogStore: DesktopLogStore,
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
@@ -564,7 +583,6 @@ private fun OzeroDesktopApp(
             }
         }
     }
-    val desktopLogStore = remember { DesktopLogStore() }
     val coroutineExceptionHandler = remember(desktopLogStore) {
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
