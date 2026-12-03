@@ -1,6 +1,8 @@
 import importlib.util
 import ipaddress
 import json
+import socket
+import struct
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -19,6 +21,63 @@ WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_linux_bridge_packet_trace_identifies_ipv4_and_ipv6_tcp_handshakes(self):
+        def frame(source, destination, source_port, destination_port, flags):
+            tcp = bytearray(20)
+            struct.pack_into("!HH", tcp, 0, source_port, destination_port)
+            tcp[12] = 5 << 4
+            tcp[13] = flags
+            if ":" in source:
+                ethernet = b"\x00" * 12 + struct.pack("!H", 0x86DD)
+                ip_header = bytearray(40)
+                ip_header[0] = 0x60
+                struct.pack_into("!H", ip_header, 4, len(tcp))
+                ip_header[6] = socket.IPPROTO_TCP
+                ip_header[7] = 64
+                ip_header[8:24] = socket.inet_pton(socket.AF_INET6, source)
+                ip_header[24:40] = socket.inet_pton(socket.AF_INET6, destination)
+            else:
+                ethernet = b"\x00" * 12 + struct.pack("!H", 0x0800)
+                ip_header = bytearray(20)
+                ip_header[0] = 0x45
+                struct.pack_into("!H", ip_header, 2, len(ip_header) + len(tcp))
+                ip_header[8] = 64
+                ip_header[9] = socket.IPPROTO_TCP
+                ip_header[12:16] = socket.inet_pton(socket.AF_INET, source)
+                ip_header[16:20] = socket.inet_pton(socket.AF_INET, destination)
+            return ethernet + ip_header + tcp
+
+        ipv4 = SMOKE.summarize_tcp_frame(
+            frame("172.20.0.1", "10.254.254.2", 40000, SMOKE.DESTINATION_PORT, 0x02),
+            "ozero-host",
+            getattr(socket, "PACKET_OUTGOING", 4),
+        )
+        ipv6 = SMOKE.summarize_tcp_frame(
+            frame("fd42:4243::1", "fd42:4242::2", SMOKE.DESTINATION_PORT, 40000, 0x12),
+            "ozero-peer",
+            0,
+        )
+
+        self.assertEqual(
+            {
+                "interface": "ozero-host",
+                "direction": "outgoing",
+                "source": "172.20.0.1:40000",
+                "destination": "10.254.254.2:18443",
+                "flags": "SYN",
+            },
+            ipv4,
+        )
+        self.assertEqual("SYN+ACK", ipv6["flags"])
+        self.assertEqual("incoming", ipv6["direction"])
+        self.assertIsNone(
+            SMOKE.summarize_tcp_frame(
+                frame("172.20.0.1", "10.254.254.2", 40000, 443, 0x02),
+                "ozero-host",
+                getattr(socket, "PACKET_OUTGOING", 4),
+            )
+        )
+
     def test_linux_bridge_smoke_uses_singbox_generated_tun_interface_name(self):
         self.assertEqual("ozbb12340", SMOKE.bridge_tun_interface_name("ozbb1234"))
 
@@ -259,24 +318,30 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             "namespace": "ozero-peer-ns",
             "peer_interface": "ozero-peer",
             "table_index": 20300,
+            "packet_traces": [{"interface": "ozero-peer"}],
         }
         diagnostic = subprocess.CompletedProcess([], 0, "state=" + ("x" * 4000), "")
 
         with mock.patch.object(SMOKE, "fetch", side_effect=TimeoutError("timed out")):
             with mock.patch.object(
-                SMOKE, "run_diagnostic_command", return_value=diagnostic
-            ) as run:
-                with self.assertRaisesRegex(
-                    RuntimeError,
-                    "IPv4 FakeIP a.test failed.*TimeoutError: timed out",
-                ) as failure:
-                    SMOKE.fetch_positive(
-                        "198.18.0.2",
-                        "a.test",
-                        "IPv4 FakeIP a.test",
-                        BytesIO(b"sing-box bridge log\n"),
-                        diagnostics_context=context,
-                    )
+                SMOKE,
+                "collect_packet_trace_diagnostics",
+                return_value='ozero-peer: {"destination":"10.254.254.2:18443","flags":"SYN"}',
+            ) as packet_trace:
+                with mock.patch.object(
+                    SMOKE, "run_diagnostic_command", return_value=diagnostic
+                ) as run:
+                    with self.assertRaisesRegex(
+                        RuntimeError,
+                        "IPv4 FakeIP a.test failed.*TimeoutError: timed out",
+                    ) as failure:
+                        SMOKE.fetch_positive(
+                            "198.18.0.2",
+                            "a.test",
+                            "IPv4 FakeIP a.test",
+                            BytesIO(b"sing-box bridge log\n"),
+                            diagnostics_context=context,
+                        )
 
         message = str(failure.exception)
         self.assertIsInstance(failure.exception.__cause__, TimeoutError)
@@ -290,8 +355,11 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn("iptables -w 1 -t nat -L sing-box-bridge-test0 -v -n -x", message)
         self.assertIn("ip -n ozero-peer-ns -s -j link show dev ozero-peer", message)
         self.assertIn("ip -n ozero-peer-ns -j -4 route show table main", message)
+        self.assertIn("Bridge TCP packet trace", message)
+        self.assertIn('"flags":"SYN"', message)
         self.assertLessEqual(len(message), SMOKE.MAX_LINUX_DIAGNOSTIC_CHARS + 3000)
         self.assertEqual(run.call_count, 22)
+        packet_trace.assert_called_once_with(context)
 
     def test_linux_fakeip_timeout_diagnostic_failures_do_not_mask_probe_error(self):
         with mock.patch.object(SMOKE, "fetch", side_effect=TimeoutError("timed out")):

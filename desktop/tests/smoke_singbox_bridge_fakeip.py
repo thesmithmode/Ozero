@@ -40,6 +40,8 @@ MARKER6 = b"ozero-bridge-fakeip-ipv6"
 LINUX_DIAGNOSTIC_COMMAND_TIMEOUT_SECONDS = 1
 MAX_LINUX_DIAGNOSTIC_COMMAND_CHARS = 900
 MAX_LINUX_DIAGNOSTIC_CHARS = 28_000
+MAX_PACKET_TRACE_EVENTS = 64
+MAX_PACKET_TRACE_CHARS = 3_000
 
 NETWORK_HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 NETWORK_HELPER_LOADER = importlib.machinery.SourceFileLoader(
@@ -199,6 +201,157 @@ def recent_process_log(log_file, limit=4096):
     return " ".join(output.split())[-2048:] or "<empty>"
 
 
+def summarize_tcp_frame(frame, interface, packet_type):
+    if len(frame) < 14:
+        return None
+    ether_type = struct.unpack("!H", frame[12:14])[0]
+    network_offset = 14
+    while ether_type in (0x8100, 0x88A8):
+        if len(frame) < network_offset + 4:
+            return None
+        ether_type = struct.unpack("!H", frame[network_offset + 2:network_offset + 4])[0]
+        network_offset += 4
+
+    if ether_type == 0x0800:
+        if len(frame) < network_offset + 20 or frame[network_offset + 9] != socket.IPPROTO_TCP:
+            return None
+        header_size = (frame[network_offset] & 0x0F) * 4
+        fragment = struct.unpack("!H", frame[network_offset + 6:network_offset + 8])[0] & 0x1FFF
+        if header_size < 20 or fragment != 0 or len(frame) < network_offset + header_size + 20:
+            return None
+        family = socket.AF_INET
+        source_bytes = frame[network_offset + 12:network_offset + 16]
+        destination_bytes = frame[network_offset + 16:network_offset + 20]
+        transport_offset = network_offset + header_size
+    elif ether_type == 0x86DD:
+        if len(frame) < network_offset + 60 or frame[network_offset + 6] != socket.IPPROTO_TCP:
+            return None
+        family = socket.AF_INET6
+        source_bytes = frame[network_offset + 8:network_offset + 24]
+        destination_bytes = frame[network_offset + 24:network_offset + 40]
+        transport_offset = network_offset + 40
+    else:
+        return None
+
+    source_port, destination_port = struct.unpack("!HH", frame[transport_offset:transport_offset + 4])
+    if DESTINATION_PORT not in (source_port, destination_port):
+        return None
+    tcp_header_size = (frame[transport_offset + 12] >> 4) * 4
+    if tcp_header_size < 20 or len(frame) < transport_offset + tcp_header_size:
+        return None
+    raw_flags = frame[transport_offset + 13]
+    flags = [
+        name for mask, name in (
+            (0x02, "SYN"),
+            (0x10, "ACK"),
+            (0x01, "FIN"),
+            (0x04, "RST"),
+            (0x08, "PSH"),
+            (0x20, "URG"),
+            (0x40, "ECE"),
+            (0x80, "CWR"),
+        ) if raw_flags & mask
+    ]
+    direction = "outgoing" if packet_type == getattr(socket, "PACKET_OUTGOING", 4) else "incoming"
+    source = socket.inet_ntop(family, source_bytes)
+    destination = socket.inet_ntop(family, destination_bytes)
+    return {
+        "interface": interface,
+        "direction": direction,
+        "source": f"{source}:{source_port}",
+        "destination": f"{destination}:{destination_port}",
+        "flags": "+".join(flags) or "none",
+    }
+
+
+def packet_trace_worker(interface):
+    if not hasattr(socket, "AF_PACKET"):
+        raise RuntimeError("Linux packet capture is unavailable")
+    protocol = socket.htons(0x0003)
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, protocol) as capture:
+        capture.bind((interface, protocol))
+        capture.settimeout(0.25)
+        events = 0
+        while events < MAX_PACKET_TRACE_EVENTS:
+            try:
+                frame, address = capture.recvfrom(65535)
+            except socket.timeout:
+                continue
+            summary = summarize_tcp_frame(frame, interface, address[2])
+            if summary is not None:
+                print(json.dumps(summary, sort_keys=True), flush=True)
+                events += 1
+
+
+def start_packet_trace(namespace, interface):
+    output = tempfile.TemporaryFile(mode="w+b")
+    command = [
+        sys.executable,
+        os.path.abspath(__file__),
+        "--packet-capture-interface",
+        interface,
+    ]
+    if namespace is not None:
+        command = ["ip", "netns", "exec", namespace, *command]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+        )
+    except OSError as failure:
+        output.close()
+        return {"interface": interface, "failure": f"{type(failure).__name__}: {failure}"}
+    return {"interface": interface, "process": process, "output": output}
+
+
+def stop_packet_trace(trace):
+    if "result" in trace:
+        return trace["result"]
+    if "failure" in trace:
+        trace["result"] = trace["failure"]
+        return trace["result"]
+    process = trace["process"]
+    output = trace["output"]
+    try:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
+        output.flush()
+        output.seek(0)
+        trace_output = output.read(MAX_PACKET_TRACE_CHARS + 1).decode("utf-8", errors="replace")
+        if len(trace_output) > MAX_PACKET_TRACE_CHARS:
+            trace_output = trace_output[:MAX_PACKET_TRACE_CHARS] + " [truncated]"
+        if process.returncode not in (0, -15, -9):
+            trace_output = f"capture exited with status {process.returncode}: {trace_output}"
+        trace["result"] = trace_output.strip() or "<no TCP packets captured>"
+    except Exception as failure:
+        trace["result"] = f"capture failed: {type(failure).__name__}: {failure}"
+    return trace["result"]
+
+
+def collect_packet_trace_diagnostics(diagnostics_context):
+    traces = diagnostics_context.get("packet_traces", ())
+    return "; ".join(
+        f"{trace['interface']}: {stop_packet_trace(trace)}"
+        for trace in traces
+    )
+
+
+def close_packet_traces(traces):
+    for trace in traces:
+        stop_packet_trace(trace)
+        output = trace.get("output")
+        if output is not None and not output.closed:
+            output.close()
+
+
 def linux_bridge_diagnostic_commands(context):
     bridge_tun_name = context["bridge_tun_name"]
     tun_name = context["tun_name"]
@@ -335,9 +488,20 @@ def fetch_positive(address, host, probe, singbox_log, *, diagnostics_context=Non
                     f"<Linux diagnostics unavailable: {type(diagnostic_failure).__name__}: "
                     f"{diagnostic_failure}>"
                 )
+        packet_trace_diagnostics = ""
+        if diagnostics_context is not None and diagnostics_context.get("packet_traces"):
+            try:
+                packet_trace_diagnostics = collect_packet_trace_diagnostics(diagnostics_context)
+            except Exception as diagnostic_failure:
+                packet_trace_diagnostics = (
+                    f"<packet capture unavailable: {type(diagnostic_failure).__name__}: "
+                    f"{diagnostic_failure}>"
+                )
         diagnostic_suffix = (
             f"; Linux network state: {linux_diagnostics}" if linux_diagnostics else ""
         )
+        if packet_trace_diagnostics:
+            diagnostic_suffix += f"; Bridge TCP packet trace: {packet_trace_diagnostics}"
         raise RuntimeError(
             f"{probe} failed ({type(failure).__name__}: {failure}); "
             f"sing-box log tail: {log_tail}{diagnostic_suffix}"
@@ -993,6 +1157,7 @@ def run_linux_bridge_smoke(
     ownership = {"namespace_created": False, "host_interface_created": False}
     owned_routes = []
     owned_tunnel_guard = []
+    packet_traces = []
     try:
         setup_peer(namespace, host_interface, peer_interface, ownership)
         wait_for_ipv6_address(host_interface, HOST_IPV6)
@@ -1058,6 +1223,11 @@ def run_linux_bridge_smoke(
                     "peer_interface": peer_interface,
                     "table_index": table_index,
                 }
+                packet_traces.extend((
+                    start_packet_trace(None, host_interface),
+                    start_packet_trace(namespace, peer_interface),
+                ))
+                diagnostics_context["packet_traces"] = packet_traces
                 fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
                 if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
                     raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
@@ -1108,6 +1278,7 @@ def run_linux_bridge_smoke(
                 fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
                 assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
             finally:
+                close_packet_traces(packet_traces)
                 try:
                     if owned_routes:
                         remove_test_routes(tun_name, owned_routes)
@@ -1171,8 +1342,14 @@ def run_linux_bridge_smoke(
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--singbox", required=True)
+    parser.add_argument("--singbox")
+    parser.add_argument("--packet-capture-interface", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.packet_capture_interface:
+        packet_trace_worker(args.packet_capture_interface)
+        return
+    if not args.singbox:
+        parser.error("--singbox is required")
     executable = os.path.abspath(args.singbox)
     suffix = f"{os.getpid() % 10000:04d}"
     tun_name = f"ozbt{suffix}"
