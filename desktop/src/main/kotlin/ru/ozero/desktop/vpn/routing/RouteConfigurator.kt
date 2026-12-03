@@ -131,7 +131,10 @@ data class RoutePlan(
         const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"
         const val SINGBOX_BRIDGE_TABLE_INDEX_BASE = 20_300
         const val SINGBOX_WINDOWS_INTERFACE = "ozero-sbox"
-        val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.2/32", "fd89::2/128")
+
+        // sing-box system/mixed stacks need a second address inside the first prefix.
+        val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.1/30", "fd89::1/126")
+
         const val SINGBOX_TUN_MTU = 1420
         const val MIN_MTU = 576
         const val MAX_MTU = 9000

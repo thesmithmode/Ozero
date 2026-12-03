@@ -10,7 +10,7 @@ class LinuxBridgeRouteTablePlanTest {
         bridgeRouteTables: List<Int> = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
     ) = RoutePlan(
         interfaceName = interfaceName,
-        addresses = listOf("10.89.0.2/32", "fd89::2/128"),
+        addresses = listOf("10.89.0.1/30", "fd89::1/126"),
         mtu = 1420,
         fwmark = RoutePlan.MARKED_PROXY_FWMARK,
         tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),

@@ -84,7 +84,7 @@ class WindowsUrnetworkInterfaceCleanupTest {
     private fun options() = TunnelOptions(
         name = "ozero-sbox",
         mtu = 1420,
-        addresses = listOf("10.89.0.2/32", "fd89::2/128"),
+        addresses = listOf("10.89.0.1/30", "fd89::1/126"),
     )
 
     private class RecordingCommands {

@@ -571,7 +571,7 @@ class SingboxPolicyTunRunnerTest {
     )
 
     private fun validConfig(port: Int) =
-        """{"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.2/32","fd89::2/128"],"mtu":1420,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"dns":{"servers":[{"type":"fakeip","tag":"ozero-fakeip"}],"rules":[{"action":"route","server":"ozero-fakeip"}],"final":"ozero-fakeip"},"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
+        """{"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.1/30","fd89::1/126"],"mtu":1420,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"dns":{"servers":[{"type":"fakeip","tag":"ozero-fakeip"}],"rules":[{"action":"route","server":"ozero-fakeip"}],"final":"ozero-fakeip"},"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
 
     private class FakeProcess(
         private val events: MutableList<String>,

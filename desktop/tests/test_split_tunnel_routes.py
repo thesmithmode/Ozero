@@ -187,7 +187,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             "version": helper.PLAN_VERSION,
             "mode": "routes",
             "interfaceName": helper.POLICY_TUN_INTERFACE,
-            "addresses": ["10.89.0.2/32", "fd89::2/128"],
+            "addresses": ["10.89.0.1/30", "fd89::1/126"],
             "mtu": helper.POLICY_TUN_MTU,
             "fwmark": helper.FWMARK,
             "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
