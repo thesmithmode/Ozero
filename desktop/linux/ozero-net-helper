@@ -40,7 +40,9 @@ PLAN_VERSION = 1
 STATE_VERSION = 1
 POLICY_TUN_INTERFACE = "ozero-sbox"
 POLICY_TUN_ADDRESSES = ["10.89.0.1/30", "fd89::1/126"]
-POLICY_TUN_MTU = 1420
+# Equal to the smallest Bridge target MTU (WARP 1280): Bridge answers bigger packets with
+# ICMP from a local address, which Linux drops as martian, so TLS stalls.
+POLICY_TUN_MTU = 1280
 HEV_VERSION = "2.20.0"
 HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
 HEV_PLATFORM = "LINUX_X86_64"
