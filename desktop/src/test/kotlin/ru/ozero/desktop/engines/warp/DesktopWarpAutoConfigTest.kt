@@ -84,8 +84,9 @@ class DesktopWarpAutoConfigTest {
         val generated = result.getOrThrow().profile.config
         assertTrue(generated.interfaceAddressV6.isBlank())
         listOf(true, false).forEach { linux ->
+            val runtimeConfig = generated.copy(peerEndpoint = "198.51.100.1:4500")
             val routePlan = DesktopWarpRoutePlanFactory.create(
-                generated.copy(peerEndpoint = "198.51.100.1:4500"),
+                runtimeConfig,
                 linux = linux,
                 egressOnly = true,
             ).routePlan
@@ -94,6 +95,13 @@ class DesktopWarpAutoConfigTest {
             assertEquals(listOf("172.16.0.2/32"), routePlan.addresses)
             assertEquals(listOf("198.51.100.1/32"), routePlan.bypassRoutes)
             assertEquals(if (linux) 438 else null, routePlan.fwmark)
+
+            val fullTunnelPlan = DesktopWarpRoutePlanFactory.create(runtimeConfig, linux = linux).routePlan
+            assertFalse(fullTunnelPlan.egressOnly)
+            assertEquals(listOf("0.0.0.0/1", "128.0.0.0/1"), fullTunnelPlan.tunnelRoutes)
+            assertEquals(listOf("172.16.0.2/32"), fullTunnelPlan.addresses)
+            assertEquals(listOf("198.51.100.1/32"), fullTunnelPlan.bypassRoutes)
+            assertEquals(if (linux) 438 else null, fullTunnelPlan.fwmark)
         }
     }
 
