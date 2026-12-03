@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -96,6 +97,50 @@ class DesktopHomeScreenTest {
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, disconnectCount)
+    }
+
+    @Test
+    fun `active WARP home announces profile and confirmed peer through accessible status`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+                peerHandshakeConfirmed = true,
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Узел отвечает").assertIsDisplayed()
+        onNodeWithContentDescription("Состояние WARP: WARP · Travel · Узел отвечает").assertIsDisplayed()
+    }
+
+    @Test
+    fun `WARP peer status is omitted when another engine is active`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "FPTN",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Узел отвечает").assertDoesNotExist()
+    }
+
+    @Test
+    fun `active WARP without peer confirmation reports pending response`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Ожидание ответа узла").assertIsDisplayed()
     }
 
     @Test
@@ -193,6 +238,11 @@ class DesktopHomeScreenTest {
         selectedEngineAvailable: Boolean = true,
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
+        otherSessionLabel: String? = null,
+        otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
+        warpProfileName: String? = null,
+        peerHandshakeConfirmed: Boolean = false,
         onAutoConnectHandled: () -> Unit = {},
         onAutoConnectUnavailable: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
@@ -213,15 +263,15 @@ class DesktopHomeScreenTest {
                     ),
                     activeProxyEndpoint = null,
                     warpSnapshot = DesktopWarpConnection.Snapshot(
-                        state = DesktopWarpConnection.State.STOPPED,
+                        state = warpState,
                         operationPending = false,
                         errorMessage = null,
-                        activeProfileName = null,
-                        peerHandshakeConfirmed = false,
+                        activeProfileName = warpProfileName,
+                        peerHandshakeConfirmed = peerHandshakeConfirmed,
                         receivedBytes = null,
                         sentBytes = null,
                     ),
-                    warpProfileName = null,
+                    warpProfileName = warpProfileName,
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
@@ -238,8 +288,8 @@ class DesktopHomeScreenTest {
                     onDisconnectWarp = {},
                     onOpenWarpSettings = {},
                     otherSessionActive = false,
-                    otherSessionLabel = null,
-                    otherSessionState = DesktopVpnController.State.STOPPED,
+                    otherSessionLabel = otherSessionLabel,
+                    otherSessionState = otherSessionState,
                     otherSessionOperationPending = false,
                     showCancelConnect = showCancelConnect,
                     onCancelConnect = onCancelConnect,

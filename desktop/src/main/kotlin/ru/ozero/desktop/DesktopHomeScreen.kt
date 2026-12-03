@@ -135,6 +135,7 @@ internal fun HomePage(
                     otherSessionLabel,
                     otherSessionState,
                     otherSessionOperationPending,
+                    warpSnapshot,
                 )
                 DesktopPowerDisc(
                     state = powerDiscState,
@@ -190,6 +191,7 @@ internal fun HomePage(
                     otherSessionLabel,
                     otherSessionState,
                     otherSessionOperationPending,
+                    warpSnapshot,
                 )
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -275,6 +277,7 @@ private fun HomeDesktopConnectionStatus(
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
+    warpSnapshot: DesktopWarpConnection.Snapshot,
 ) {
     if (otherSessionLabel == null) {
         DesktopConnectionStatus(snapshot)
@@ -301,7 +304,22 @@ private fun HomeDesktopConnectionStatus(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text3,
         )
+        if (otherSessionLabel == "WARP" && otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+            val warpDetail = desktopWarpHomeStatus(warpSnapshot)
+            Text(
+                text = warpDetail,
+                modifier = Modifier.semantics { contentDescription = "Состояние WARP: $warpDetail" },
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
+        }
     }
+}
+
+internal fun desktopWarpHomeStatus(snapshot: DesktopWarpConnection.Snapshot): String {
+    val profile = snapshot.activeProfileName?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+    val peerStatus = if (snapshot.peerHandshakeConfirmed) "Узел отвечает" else "Ожидание ответа узла"
+    return "WARP$profile · $peerStatus"
 }
 
 @Composable
