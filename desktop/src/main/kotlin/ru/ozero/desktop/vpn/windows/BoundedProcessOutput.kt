@@ -48,7 +48,10 @@ internal object BoundedProcessOutput {
             try {
                 outputDrain.get(OUTPUT_DRAIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
             } catch (failure: TimeoutException) {
-                val outputFailure = IOException("Windows system command output did not close after process exit.", failure)
+                val outputFailure = IOException(
+                    "Windows system command output did not close after process exit.",
+                    failure,
+                )
                 if (!terminate(process)) {
                     outputFailure.addSuppressed(IOException("Windows system command could not be terminated."))
                 }
