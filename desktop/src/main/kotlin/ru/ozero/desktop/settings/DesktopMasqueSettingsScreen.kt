@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
 @Composable
@@ -55,7 +56,11 @@ fun DesktopMasqueSettingsScreen(
         Button(onClick = { consent = true }, enabled = !busy && !registered && !active) {
             Text(if (busy) "Регистрация…" else "Зарегистрировать профиль")
         }
-        OutlinedButton(onClick = { clearConfirmation = true }, enabled = !busy && canClear && !active) {
+        OutlinedButton(
+            onClick = { clearConfirmation = true },
+            enabled = !busy && canClear && !active,
+            colors = desktopSurfaceOutlinedButtonColors(),
+        ) {
             Text("Удалить профиль")
         }
         Text("Транспорт", style = MaterialTheme.typography.titleMedium)

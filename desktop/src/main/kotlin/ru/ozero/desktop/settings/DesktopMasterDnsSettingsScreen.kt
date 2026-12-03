@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @Composable
@@ -76,7 +77,11 @@ fun DesktopMasterDnsSettingsScreen(
                 }
             }
             DesktopMasterDnsConnectionAction.DISCONNECT -> {
-                OutlinedButton(onClick = onDisconnect, enabled = !operationPending) {
+                OutlinedButton(
+                    onClick = onDisconnect,
+                    enabled = !operationPending,
+                    colors = desktopSurfaceOutlinedButtonColors(),
+                ) {
                     Text(connectionPresentation.actionLabel)
                 }
             }

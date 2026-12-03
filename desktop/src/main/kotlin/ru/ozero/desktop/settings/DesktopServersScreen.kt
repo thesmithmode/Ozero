@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.verticalScroll
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 
 @Composable
@@ -130,6 +131,7 @@ internal fun DesktopServersScreen(
             enabled = selectedServerId != null || savedServerId != null,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
+            colors = desktopSurfaceOutlinedButtonColors(),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             Text("Очистить выбор")
