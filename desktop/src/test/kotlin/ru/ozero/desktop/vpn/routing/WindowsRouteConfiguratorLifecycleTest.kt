@@ -121,9 +121,11 @@ class WindowsRouteConfiguratorLifecycleTest {
         assertEquals(7, exactRoute.interfaceIndex)
         assertEquals("0.0.0.0", exactRoute.nextHop)
         assertEquals(7, guardRequest?.warpTelegramEndpoints?.single()?.interfaceIndex)
-        assertTrue(guardRequest?.ownedRoutes?.any {
-            it.destinationPrefix == "$endpoint/32" && it.interfaceIndex == 7
-        } == true)
+        assertTrue(
+            guardRequest?.ownedRoutes?.any {
+                it.destinationPrefix == "$endpoint/32" && it.interfaceIndex == 7
+            } == true
+        )
         val selected = backend.findRoute(routePlan.interfaceName, endpoint)
         assertEquals(7, selected.interfaceIndex)
         assertEquals("$endpoint/32", selected.selectedPrefix)
@@ -182,7 +184,11 @@ class WindowsRouteConfiguratorLifecycleTest {
         override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
             val ownedWarpRoute = if (
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address, 443) != null
-            ) added.singleOrNull { it.destinationPrefix == "$address/32" } else null
+            ) {
+                added.singleOrNull { it.destinationPrefix == "$address/32" }
+            } else {
+                null
+            }
             if (ownedWarpRoute != null) {
                 return UpstreamRoute(
                     tunnelIfIndex = ownedWarpRoute.interfaceIndex,
