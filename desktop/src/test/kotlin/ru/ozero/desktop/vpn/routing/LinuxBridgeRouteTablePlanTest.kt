@@ -11,7 +11,7 @@ class LinuxBridgeRouteTablePlanTest {
     ) = RoutePlan(
         interfaceName = interfaceName,
         addresses = listOf("10.89.0.1/30", "fd89::1/126"),
-        mtu = 1420,
+        mtu = RoutePlan.SINGBOX_TUN_MTU,
         fwmark = RoutePlan.MARKED_PROXY_FWMARK,
         tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
         bypassRoutes = emptyList(),

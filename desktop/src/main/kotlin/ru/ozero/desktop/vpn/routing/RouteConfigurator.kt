@@ -135,7 +135,9 @@ data class RoutePlan(
         // sing-box system/mixed stacks need a second address inside the first prefix.
         val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.1/30", "fd89::1/126")
 
-        const val SINGBOX_TUN_MTU = 1420
+        // Equal to the smallest Bridge target MTU (WARP 1280). Larger packets get ICMP
+        // "fragmentation needed" from a local address, which Linux drops, so TLS stalls.
+        const val SINGBOX_TUN_MTU = 1280
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }
