@@ -798,7 +798,9 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
-          bash .github/scripts/gradle-retry.sh cmd.exe /c gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          # Git Bash/MSYS rewrites `/c` unless path conversion is disabled.
+          $env:MSYS_NO_PATHCONV = '1'
+          bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' --console=plain 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
           if ($gradleExit -ne 0) {
             $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
@@ -807,14 +809,25 @@ jobs:
             Write-Output "::error title=Windows Gradle failure::$escaped"
             exit $gradleExit
           }
+          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
+            throw 'Gradle wrapper returned success without reporting a successful Windows build.'
+          }
+          $distribution = 'desktop/build/compose/binaries/main/app'
+          foreach ($required in @('Ozero.exe', 'app')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $distribution $required))) {
+              throw "Compose Windows app image is missing required output: $required"
+            }
+          }
+          $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
+          if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
-        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'
+        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt'
       - name: Stage installed Windows network service package
         shell: pwsh
         run: |
           & 'desktop/windows/Stage-ServicePackage.ps1' `
-            -DistributionRoot 'desktop/build/compose/binaries/main/exe' `
+            -DistributionRoot 'desktop/build/compose/binaries/main/app' `
             -OutputRoot 'desktop/build/windows-service-package'
           $package = 'desktop/build/windows-service-package'
           foreach ($required in @(
@@ -929,7 +942,7 @@ jobs:
           name: ozero-windows-exe
           path: |
             desktop/build/compose/binaries/main/exe/*.exe
-            desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt
+            desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
       - name: Upload installable Windows service package tree
