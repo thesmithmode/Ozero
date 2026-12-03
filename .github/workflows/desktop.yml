@@ -475,6 +475,7 @@ jobs:
           sudo test -w "$applications_directory"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
+          printf 'OZERO_INSTALLED_LAUNCHER=%s\n' "$launcher" >> "$GITHUB_ENV"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
             "$1" &
             app_pid=$!
@@ -493,6 +494,8 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          test -x "$OZERO_INSTALLED_LAUNCHER"
           result_directory="$(mktemp -d "$RUNNER_TEMP/ozero-bydpi-ui-smoke.XXXXXX")"
           success_marker="$result_directory/rendered"
           failure_marker="$result_directory/compose-failed"
@@ -540,7 +543,7 @@ jobs:
             fi
             echo "::error::Installed ByeDPI UI smoke did not complete a production Compose frame"
             exit 1
-          ' bash "$launcher" "$success_marker" "$failure_marker"
+          ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
       - name: Upload desktop unit test reports
