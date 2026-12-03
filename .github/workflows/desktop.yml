@@ -856,6 +856,27 @@ jobs:
           $smokeRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-service-smoke'
           $certificateFile = Join-Path $env:RUNNER_TEMP 'ozero-service-smoke.cer'
           $thumbprint = $null
+          function Invoke-InstalledOzeroCommand {
+            param(
+              [Parameter(Mandatory = $true)][string] $ArgumentList,
+              [Parameter(Mandatory = $true)][int] $TimeoutSeconds
+            )
+            $process = Start-Process `
+              -FilePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
+              -ArgumentList $ArgumentList `
+              -PassThru -WindowStyle Hidden
+            if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+              & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null
+              if (-not $process.WaitForExit(15000)) {
+                throw "Installed Ozero command '$ArgumentList' could not be terminated after timeout."
+              }
+              throw "Installed Ozero command '$ArgumentList' exceeded its ${TimeoutSeconds}-second deadline."
+            }
+            $process.Refresh()
+            if ($process.ExitCode -ne 0) {
+              throw "Installed Ozero command '$ArgumentList' exited with code $($process.ExitCode)."
+            }
+          }
           try {
             New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
             Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $smokeRoot -Recurse -Force
@@ -887,24 +908,18 @@ jobs:
               -ExpectedPackageManifestSha256 $manifestHash
             $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
             if ($service.Status -ne 'Running') { throw 'Installed Ozero network service did not reach Running.' }
-            $health = Start-Process `
-              -FilePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
+            Invoke-InstalledOzeroCommand `
               -ArgumentList '--windows-network-service-healthcheck' `
-              -PassThru -Wait -WindowStyle Hidden
-            if ($health.ExitCode -ne 0) { throw "Installed broker health RPC failed with exit code $($health.ExitCode)." }
+              -TimeoutSeconds 30
             if ((Get-Service -Name 'OzeroNetworkBroker').Status -ne 'Running') {
               throw 'Ozero network service stopped after the health RPC.'
             }
             $smokeResultPath = Join-Path $env:RUNNER_TEMP 'ozero-installed-warp-smoke-result.txt'
             Remove-Item -LiteralPath $smokeResultPath -Force -ErrorAction SilentlyContinue
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
-            $installedSmoke = Start-Process `
-              -FilePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
+            Invoke-InstalledOzeroCommand `
               -ArgumentList '--windows-package-smoke' `
-              -PassThru -Wait -WindowStyle Hidden
-            if ($installedSmoke.ExitCode -ne 0) {
-              throw "Installed WARP package smoke exited with code $($installedSmoke.ExitCode)."
-            }
+              -TimeoutSeconds 300
             if (-not (Test-Path -LiteralPath $smokeResultPath -PathType Leaf)) {
               throw 'Installed Windows application did not complete its IPv4-only WARP smoke.'
             }
