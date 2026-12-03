@@ -54,7 +54,15 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("compose-failed", workflow)
         self.assertIn('success_marker="$2"', workflow)
         self.assertIn('failure_marker="$3"', workflow)
-        self.assertIn('bash "$launcher" "$success_marker" "$failure_marker"', workflow)
+        install_step, render_and_later = workflow.split(
+            "      - name: Render installed ByeDPI settings in a constrained viewport",
+            maxsplit=1,
+        )
+        render_step = render_and_later.split("      - name: Stage third-party source directions", maxsplit=1)[0]
+        self.assertIn('printf \'OZERO_INSTALLED_LAUNCHER=%s\\n\' "$launcher" >> "$GITHUB_ENV"', install_step)
+        self.assertIn(': "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"', render_step)
+        self.assertIn('test -x "$OZERO_INSTALLED_LAUNCHER"', render_step)
+        self.assertIn('bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"', render_step)
 
 
 if __name__ == "__main__":
