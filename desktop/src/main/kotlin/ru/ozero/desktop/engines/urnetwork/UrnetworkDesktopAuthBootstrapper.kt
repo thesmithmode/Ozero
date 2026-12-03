@@ -86,7 +86,35 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
     }
 
-    private fun authenticateNetwork(api: Long, walletAuth: JSONObject): String {
+    /** Same order as Android: per-device wallet network first, then a guest network when wallet auth fails. */
+    private fun authenticateNetwork(api: Long, walletAuth: JSONObject): String = try {
+        authenticateWalletNetwork(api, walletAuth)
+    } catch (walletFailure: IllegalStateException) {
+        try {
+            createGuestNetwork(api)
+        } catch (guestFailure: IllegalStateException) {
+            guestFailure.addSuppressed(walletFailure)
+            throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
+        }
+    }
+
+    private fun createGuestNetwork(api: Long): String {
+        val createResult = callAuth { callback ->
+            nativeApi.urnet_api_network_create(
+                api,
+                JSONObject().put("terms", true).put("guest_mode", true).toString(),
+                callback,
+                null,
+            )
+        }
+        val create = JSONObject(createResult)
+        create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork guest network was rejected") }
+        return create.optJSONObject("network")?.optString("by_jwt")
+            ?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork guest network returned no credential")
+    }
+
+    private fun authenticateWalletNetwork(api: Long, walletAuth: JSONObject): String {
         val loginResult = callAuth { callback ->
             nativeApi.urnet_api_auth_login(
                 api,
@@ -165,7 +193,9 @@ internal class UrnetworkDesktopAuthBootstrapper(
             PENDING_CALLBACKS.remove(callback)
             throw IllegalStateException("URnetwork authentication timed out")
         }
-        check(failure.get() == null) { "URnetwork authentication request failed" }
+        check(failure.get() == null) {
+            "URnetwork authentication request failed: ${failure.get().orEmpty().trim().take(MAX_ERROR_DETAIL)}"
+        }
         return result.get()?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("URnetwork authentication returned no response")
     }
@@ -192,9 +222,9 @@ internal class UrnetworkDesktopAuthBootstrapper(
                 Base64.getEncoder().encodeToString(sign())
             }
             return JSONObject()
-                .put("wallet_address", wallet)
-                .put("wallet_message", message)
-                .put("wallet_signature", signature)
+                .put("public_key", wallet)
+                .put("message", message)
+                .put("signature", signature)
                 .put("blockchain", WALLET_BLOCKCHAIN)
         }
 
@@ -272,6 +302,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private companion object {
         val PENDING_CALLBACKS = ConcurrentHashMap.newKeySet<UrnetworkNativeApi.AuthCallback>()
         const val AUTH_TIMEOUT_SECONDS = 30L
+        const val MAX_ERROR_DETAIL = 200
         const val DEVICE_DESCRIPTION = "Ozero Desktop"
         const val DEVICE_SPEC = "desktop-x86_64"
         const val IDENTITY_FILE = "device-keypair.bin"
