@@ -18,7 +18,7 @@ class SingboxTunLeaseTest(unittest.TestCase):
             "version": 1,
             "mode": "singbox-tun",
             "interfaceName": "ozero-sbox",
-            "addresses": ["10.89.0.2/32", "fd89::2/128"],
+            "addresses": ["10.89.0.1/30", "fd89::1/126"],
             "mtu": 1420,
             "parentLeaseId": None,
         }
@@ -28,7 +28,7 @@ class SingboxTunLeaseTest(unittest.TestCase):
         self.assertEqual(helper.validate_singbox_tun_request(request), request)
         for invalid in (
             dict(request, interfaceName="eth0"),
-            dict(request, addresses=["10.89.0.3/32", "fd89::2/128"]),
+            dict(request, addresses=["10.89.0.5/30", "fd89::1/126"]),
             dict(request, mtu=1500),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
@@ -42,7 +42,7 @@ class SingboxTunLeaseTest(unittest.TestCase):
             "mode": "singbox-tun",
             "phase": "active",
             "interfaceName": "ozero-sbox",
-            "addresses": ["10.89.0.2/32", "fd89::2/128"],
+            "addresses": ["10.89.0.1/30", "fd89::1/126"],
             "mtu": 1420,
             "parentUuid": None,
         }
@@ -70,8 +70,8 @@ class SingboxTunLeaseTest(unittest.TestCase):
         ])
         self.assertIn(["link", "set", "dev", "ozero-sbox", "alias", "Ozero sing-box 12345678-1234-4234-8234-123456789abc"], calls)
         self.assertIn(["link", "set", "dev", "ozero-sbox", "mtu", "1420"], calls)
-        self.assertIn(["address", "add", "10.89.0.2/32", "dev", "ozero-sbox"], calls)
-        self.assertIn(["address", "add", "fd89::2/128", "dev", "ozero-sbox"], calls)
+        self.assertIn(["address", "add", "10.89.0.1/30", "dev", "ozero-sbox"], calls)
+        self.assertIn(["address", "add", "fd89::1/126", "dev", "ozero-sbox"], calls)
         self.assertEqual(write_state.call_count, 2)
         self.assertTrue(write_state.call_args_list[0].kwargs["create"])
         self.assertEqual(write_state.call_args_list[1].args[0]["phase"], "active")
@@ -80,7 +80,7 @@ class SingboxTunLeaseTest(unittest.TestCase):
         state = {
             "uuid": "12345678-1234-4234-8234-123456789abc",
             "interfaceName": "ozero-sbox",
-            "addresses": ["10.89.0.2/32", "fd89::2/128"],
+            "addresses": ["10.89.0.1/30", "fd89::1/126"],
             "mtu": 1420,
         }
         plan = dict(state, tunnelRoutes=["0.0.0.0/1"], addresses=state["addresses"])
