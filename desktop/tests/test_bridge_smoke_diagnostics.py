@@ -3,10 +3,11 @@ import ipaddress
 import json
 import socket
 import struct
+import subprocess
+import tempfile
+import unittest
 from io import BytesIO
 from pathlib import Path
-import subprocess
-import unittest
 from unittest import mock
 
 
@@ -21,6 +22,101 @@ WINDOWS_SPEC.loader.exec_module(WINDOWS_SMOKE)
 
 
 class BridgeSmokeDiagnosticsTest(unittest.TestCase):
+    def test_linux_packet_trace_waits_for_capture_worker_readiness(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = None
+
+        def start_capture(command, **kwargs):
+            ready_argument = command.index("--packet-capture-ready-file") + 1
+            Path(command[ready_argument]).touch()
+            return process
+
+        with mock.patch.object(SMOKE.subprocess, "Popen", side_effect=start_capture):
+            trace = SMOKE.start_packet_trace("ozero-peer-ns", "ozero-peer")
+
+        self.assertTrue(trace["ready"])
+        self.assertIs(trace["process"], process)
+        readiness_file = Path(trace["readiness_file"])
+        self.assertTrue(readiness_file.is_file())
+
+        process.poll.return_value = 0
+        process.returncode = 0
+        SMOKE.close_packet_traces([trace])
+        self.assertFalse(readiness_file.exists())
+        self.assertTrue(trace["output"].closed)
+
+    def test_linux_packet_trace_worker_signals_ready_only_after_binding(self):
+        events = []
+        capture = mock.MagicMock()
+        capture.__enter__.return_value = capture
+        capture.bind.side_effect = lambda address: events.append(("bind", address))
+        capture.recvfrom.side_effect = KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory(prefix="ozero-packet-trace-test-") as directory:
+            readiness_file = Path(directory) / "ready"
+            touch_file = Path.touch
+
+            def mark_ready(path):
+                events.append(("ready", str(path)))
+                return touch_file(path)
+
+            with mock.patch.object(SMOKE.socket, "socket", return_value=capture):
+                with mock.patch.object(
+                    SMOKE.Path,
+                    "touch",
+                    new=mark_ready,
+                ):
+                    with self.assertRaises(KeyboardInterrupt):
+                        SMOKE.packet_trace_worker("ozero-peer", str(readiness_file))
+
+            self.assertEqual(
+                [
+                    ("bind", ("ozero-peer", SMOKE.socket.htons(0x0003))),
+                    ("ready", str(readiness_file)),
+                ],
+                events,
+            )
+            self.assertTrue(readiness_file.is_file())
+
+    def test_linux_packet_trace_cli_passes_readiness_file_to_worker(self):
+        readiness_file = "/tmp/ozero-packet-trace-ready-test"
+        with mock.patch.object(
+            SMOKE.sys,
+            "argv",
+            [
+                "smoke_singbox_bridge_fakeip.py",
+                "--packet-capture-interface",
+                "ozero-peer",
+                "--packet-capture-ready-file",
+                readiness_file,
+            ],
+        ):
+            with mock.patch.object(SMOKE, "packet_trace_worker") as worker:
+                SMOKE.main()
+
+        worker.assert_called_once_with("ozero-peer", readiness_file)
+
+    def test_linux_packet_trace_startup_timeout_is_reported_without_leaking_resources(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = -15
+
+        with mock.patch.object(SMOKE.subprocess, "Popen", return_value=process):
+            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 6]):
+                with mock.patch.object(SMOKE.time, "sleep"):
+                    trace = SMOKE.start_packet_trace(None, "ozero-host")
+
+        self.assertFalse(trace["ready"])
+        self.assertIn("did not become ready within 5s", trace["result"])
+        process.terminate.assert_called_once()
+        process.wait.assert_called_once_with(timeout=2)
+
+        readiness_file = Path(trace["readiness_file"])
+        SMOKE.close_packet_traces([trace])
+        self.assertFalse(readiness_file.exists())
+        self.assertTrue(trace["output"].closed)
+
     def test_linux_bridge_packet_trace_identifies_ipv4_and_ipv6_tcp_handshakes(self):
         def frame(source, destination, source_port, destination_port, flags):
             tcp = bytearray(20)
