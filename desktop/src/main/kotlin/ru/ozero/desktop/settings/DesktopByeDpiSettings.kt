@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -184,7 +182,7 @@ fun DesktopByeDpiSettingsEditor(
     var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
     var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
         Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
         OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
