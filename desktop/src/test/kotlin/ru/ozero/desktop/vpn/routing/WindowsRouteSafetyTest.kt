@@ -104,14 +104,44 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
-    fun `WARP Telegram route cannot name a different network interface than its tunnel lease`() {
+    fun `WARP Telegram route may target a different reserved adapter from the policy tunnel`() {
+        val route = WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32")
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            warpTelegramRoutes = listOf(route),
+        )
+
+        assertEquals(listOf(route), plan.warpTelegramRoutes)
+    }
+
+    @Test
+    fun `WARP Telegram route rejects an untrusted target adapter alias`() {
         assertThrows(IllegalArgumentException::class.java) {
             RoutePlan(
                 interfaceName = "ozero123456789",
                 tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
                 bypassRoutes = listOf("198.51.100.2/32"),
                 fwmark = null,
-                warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroOther1234", "149.154.175.50/32")),
+                warpTelegramRoutes = listOf(WarpTelegramRoute("Ethernet", "149.154.175.50/32")),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram routes cannot split one lease across multiple target adapters`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(
+                    WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozeroW87654321", "149.154.175.51/32"),
+                ),
             )
         }
     }

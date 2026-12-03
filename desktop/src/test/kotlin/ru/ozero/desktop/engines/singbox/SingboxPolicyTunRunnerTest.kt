@@ -12,6 +12,7 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class SingboxPolicyTunRunnerTest {
     @Test
@@ -145,6 +146,20 @@ class SingboxPolicyTunRunnerTest {
             val routedConfig = SingboxPolicyTunConfig.parse(routedJson, warp, listOf(warp, tgwss))
 
             assertTrue(routedConfig.warpTelegramRoutes.isNotEmpty())
+            assertEquals(RoutePlan.SINGBOX_LINUX_INTERFACE, routedConfig.interfaceName)
+            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName == warp.interfaceName })
+            assertTrue(routedConfig.warpTelegramRoutes.all { it.interfaceName != routedConfig.interfaceName })
+            assertEquals(
+                routedConfig.warpTelegramRoutes,
+                RoutePlan(
+                    interfaceName = routedConfig.interfaceName,
+                    addresses = routedConfig.addresses,
+                    fwmark = null,
+                    tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                    bypassRoutes = listOf("162.159.192.1/32"),
+                    warpTelegramRoutes = routedConfig.warpTelegramRoutes,
+                ).warpTelegramRoutes,
+            )
         } finally {
             if (previousOsName ==
                 null

@@ -84,14 +84,13 @@ data class RoutePlan(
         }
         require(
             warpTelegramRoutes.size <= 64 &&
-                warpTelegramRoutes.map(WarpTelegramRoute::destinationPrefix).distinct().size == warpTelegramRoutes.size
+                warpTelegramRoutes.map(WarpTelegramRoute::destinationPrefix).distinct().size ==
+                warpTelegramRoutes.size &&
+                warpTelegramRoutes.map(WarpTelegramRoute::interfaceName).distinct().size <= 1
         ) {
             "WARP Telegram route list is invalid"
         }
         warpTelegramRoutes.forEach { route ->
-            require(route.interfaceName == interfaceName) {
-                "WARP Telegram routes must use the owning tunnel interface"
-            }
             require(route.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
                 "WARP Telegram routes require a reserved Ozero adapter"
             }

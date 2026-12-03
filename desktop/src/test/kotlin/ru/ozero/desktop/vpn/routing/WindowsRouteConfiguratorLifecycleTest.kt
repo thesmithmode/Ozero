@@ -93,9 +93,12 @@ class WindowsRouteConfiguratorLifecycleTest {
     }
 
     @Test
-    fun `WARP allowlisted host route and connector selection resolve on the owning tunnel adapter`() {
+    fun `WARP allowlisted host route resolves to its separate owned adapter and is cleaned up`() {
         val endpoint = "149.154.175.50"
-        val backend = FakeBackend()
+        val warpInterface = "ozero-warp"
+        val backend = FakeBackend(
+            bridgeAdapters = mapOf(warpInterface to "BRIDGE|12|$warpInterface|Up|False"),
+        )
         var guardRequest: WindowsEgressGuardRequest? = null
         val configurator = WindowsRouteConfigurator(
             isWindows = { true },
@@ -107,42 +110,58 @@ class WindowsRouteConfiguratorLifecycleTest {
             },
         )
         val routePlan = RoutePlan(
-            interfaceName = "ozero-test",
+            interfaceName = "ozero-policy",
             addresses = listOf("10.64.0.2/32"),
             fwmark = null,
             tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
             bypassRoutes = listOf("203.0.113.8/32"),
-            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-test", "$endpoint/32")),
+            warpTelegramRoutes = listOf(WarpTelegramRoute(warpInterface, "$endpoint/32")),
         )
 
         val lease = configurator.activate(routePlan)
 
         val exactRoute = backend.added.single { it.destinationPrefix == "$endpoint/32" }
-        assertEquals(7, exactRoute.interfaceIndex)
+        assertEquals(12, exactRoute.interfaceIndex)
         assertEquals("0.0.0.0", exactRoute.nextHop)
-        assertEquals(7, guardRequest?.warpTelegramEndpoints?.single()?.interfaceIndex)
+        assertEquals(7, guardRequest?.tunnelInterfaceIndex)
+        assertEquals(12, guardRequest?.warpTelegramEndpoints?.single()?.interfaceIndex)
         assertTrue(
             guardRequest?.ownedRoutes?.any {
-                it.destinationPrefix == "$endpoint/32" && it.interfaceIndex == 7
+                it.destinationPrefix == "$endpoint/32" && it.interfaceIndex == 12
             } == true
         )
         val selected = backend.findRoute(routePlan.interfaceName, endpoint)
-        assertEquals(7, selected.interfaceIndex)
+        assertEquals(7, selected.tunnelIfIndex)
+        assertEquals(12, selected.interfaceIndex)
         assertEquals("$endpoint/32", selected.selectedPrefix)
-        ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
-            routePlan.interfaceName,
-            endpoint,
-            selected,
-        )
-        assertThrows(IllegalArgumentException::class.java) {
-            ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
-                routePlan.interfaceName,
-                endpoint,
-                selected.copy(interfaceIndex = 2, selectedPrefix = "0.0.0.0/0"),
-            )
-        }
         lease.close()
-        assertEquals("$endpoint/32", backend.removed.first().destinationPrefix)
+        val removedWarpRoute = backend.removed.single { it.destinationPrefix == "$endpoint/32" }
+        assertEquals(12, removedWarpRoute.interfaceIndex)
+    }
+
+    @Test
+    fun `WARP route rejects missing or hardware adapter identities before mutating routes`() {
+        val endpoint = "149.154.175.50"
+        val routePlan = RoutePlan(
+            interfaceName = "ozero-policy",
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("203.0.113.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-warp", "$endpoint/32")),
+        )
+        listOf(
+            FakeBackend(),
+            FakeBackend(bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-warp|Up|True")),
+            FakeBackend(bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-other|Up|False")),
+        ).forEach { backend ->
+            val configurator = configurator(backend)
+
+            assertThrows(RouteConfigurationException::class.java) {
+                configurator.activate(routePlan)
+            }
+            assertTrue(backend.added.isEmpty())
+            assertTrue(backend.removed.isEmpty())
+        }
     }
 
     @Test
@@ -174,6 +193,7 @@ class WindowsRouteConfiguratorLifecycleTest {
     private class FakeBackend(
         private val existing: List<RouteEntry> = emptyList(),
         private val upstream: UpstreamRoute = UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+        private val bridgeAdapters: Map<String, String> = emptyMap(),
         private val failAddPrefix: String? = null,
         private val failRemoveOnceFor: String? = null,
     ) : WindowsRouteBackend {
@@ -191,7 +211,7 @@ class WindowsRouteConfiguratorLifecycleTest {
             }
             if (ownedWarpRoute != null) {
                 return UpstreamRoute(
-                    tunnelIfIndex = ownedWarpRoute.interfaceIndex,
+                    tunnelIfIndex = upstream.tunnelIfIndex,
                     interfaceIndex = ownedWarpRoute.interfaceIndex,
                     nextHop = ownedWarpRoute.nextHop,
                     selectedPrefix = ownedWarpRoute.destinationPrefix,
@@ -201,7 +221,7 @@ class WindowsRouteConfiguratorLifecycleTest {
             return upstream
         }
 
-        override fun findBridgeAdapter(interfaceName: String) = ""
+        override fun findBridgeAdapter(interfaceName: String) = bridgeAdapters[interfaceName].orEmpty()
 
         override fun existingRoutes(prefix: String) = existing.filter { it.destinationPrefix == prefix }
 
