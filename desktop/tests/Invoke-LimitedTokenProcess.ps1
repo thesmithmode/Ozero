@@ -1,0 +1,453 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string] $ExecutablePath,
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('--windows-network-service-healthcheck', '--windows-package-smoke')]
+    [string] $ArgumentList,
+    [Parameter(Mandatory = $true)]
+    [ValidateRange(1, 600)]
+    [int] $TimeoutSeconds
+)
+
+$ErrorActionPreference = 'Stop'
+
+$source = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Ozero.Ci
+{
+    public sealed class RestrictedTokenProcess : IDisposable
+    {
+        private const UInt32 TokenAssignPrimary = 0x0001;
+        private const UInt32 TokenDuplicate = 0x0002;
+        private const UInt32 TokenQuery = 0x0008;
+        private const UInt32 DISABLE_MAX_PRIVILEGE = 0x0001;
+        private const UInt32 LUA_TOKEN = 0x0004;
+        private const UInt32 CREATE_SUSPENDED = 0x00000004;
+        private const UInt32 CreateUnicodeEnvironment = 0x00000400;
+        private const UInt32 WaitObject0 = 0x00000000;
+        private const UInt32 WaitTimeout = 0x00000102;
+        private const Int32 ErrorInsufficientBuffer = 122;
+        private const Int32 TokenUserClass = 1;
+        private const Int32 TokenSessionIdClass = 12;
+        private const Int32 TokenElevationClass = 20;
+        private const UInt16 StartfUseShowWindow = 0x0001;
+        private const UInt16 SwHide = 0;
+
+        private readonly IntPtr processHandle;
+        private bool disposed;
+
+        public Int32 Id { get; private set; }
+
+        private RestrictedTokenProcess(IntPtr handle, Int32 id)
+        {
+            processHandle = handle;
+            Id = id;
+        }
+
+        public static RestrictedTokenProcess Start(String executablePath, String arguments)
+        {
+            ValidateExecutable(executablePath, arguments);
+
+            IntPtr parentToken = IntPtr.Zero;
+            IntPtr restrictedToken = IntPtr.Zero;
+            IntPtr childToken = IntPtr.Zero;
+            PROCESS_INFORMATION processInfo = new PROCESS_INFORMATION();
+            Boolean processCreated = false;
+            try
+            {
+                if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary, out parentToken))
+                {
+                    ThrowLastError("Could not open the runner access token");
+                }
+
+                String parentSid = ReadUserSid(parentToken);
+                Int32 parentSession = ReadSessionId(parentToken);
+                UInt32 activeSession = WTSGetActiveConsoleSessionId();
+                if (activeSession == 0xFFFFFFFF || parentSession < 0 || (UInt32)parentSession != activeSession)
+                {
+                    throw new InvalidOperationException("The runner token is not in the active console session");
+                }
+
+                if (!CreateRestrictedToken(
+                    parentToken,
+                    DISABLE_MAX_PRIVILEGE | LUA_TOKEN,
+                    0,
+                    IntPtr.Zero,
+                    0,
+                    IntPtr.Zero,
+                    0,
+                    IntPtr.Zero,
+                    out restrictedToken))
+                {
+                    ThrowLastError("Could not create a limited runner token");
+                }
+
+                VerifyLimitedToken(restrictedToken, parentSid, parentSession, "restricted runner token");
+
+                STARTUPINFO startupInfo = new STARTUPINFO();
+                startupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                startupInfo.lpDesktop = "winsta0\\default";
+                startupInfo.dwFlags = StartfUseShowWindow;
+                startupInfo.wShowWindow = SwHide;
+                StringBuilder commandLine = new StringBuilder("\"" + executablePath + "\" " + arguments);
+                if (!CreateProcessAsUserW(
+                    restrictedToken,
+                    executablePath,
+                    commandLine,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    false,
+                    CREATE_SUSPENDED | CreateUnicodeEnvironment,
+                    IntPtr.Zero,
+                    Path.GetDirectoryName(executablePath),
+                    ref startupInfo,
+                    out processInfo))
+                {
+                    ThrowLastError("Could not start the installed smoke with the limited token");
+                }
+                processCreated = true;
+
+                if (!OpenProcessToken(processInfo.hProcess, TokenQuery, out childToken))
+                {
+                    ThrowLastError("Could not inspect the installed smoke token");
+                }
+                VerifyLimitedToken(childToken, parentSid, parentSession, "installed smoke token");
+
+                if (ResumeThread(processInfo.hThread) == 0xFFFFFFFF)
+                {
+                    ThrowLastError("Could not resume the limited-token smoke process");
+                }
+
+                CloseHandle(processInfo.hThread);
+                processInfo.hThread = IntPtr.Zero;
+                IntPtr process = processInfo.hProcess;
+                processInfo.hProcess = IntPtr.Zero;
+                return new RestrictedTokenProcess(process, processInfo.dwProcessId);
+            }
+            catch
+            {
+                if (processCreated && processInfo.hProcess != IntPtr.Zero)
+                {
+                    TerminateProcess(processInfo.hProcess, 1);
+                }
+                throw;
+            }
+            finally
+            {
+                if (childToken != IntPtr.Zero) CloseHandle(childToken);
+                if (restrictedToken != IntPtr.Zero) CloseHandle(restrictedToken);
+                if (parentToken != IntPtr.Zero) CloseHandle(parentToken);
+                if (processInfo.hThread != IntPtr.Zero) CloseHandle(processInfo.hThread);
+                if (processInfo.hProcess != IntPtr.Zero) CloseHandle(processInfo.hProcess);
+            }
+        }
+
+        public Boolean WaitForExit(Int32 milliseconds)
+        {
+            EnsureNotDisposed();
+            UInt32 result = WaitForSingleObject(processHandle, checked((UInt32)milliseconds));
+            if (result == WaitObject0) return true;
+            if (result == WaitTimeout) return false;
+            ThrowLastError("Could not wait for the installed smoke process");
+            return false;
+        }
+
+        public Int32 ExitCode
+        {
+            get
+            {
+                EnsureNotDisposed();
+                UInt32 code;
+                if (!GetExitCodeProcess(processHandle, out code))
+                {
+                    ThrowLastError("Could not read the installed smoke exit code");
+                }
+                return unchecked((Int32)code);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            CloseHandle(processHandle);
+        }
+
+        private void EnsureNotDisposed()
+        {
+            if (disposed) throw new ObjectDisposedException("RestrictedTokenProcess");
+        }
+
+        private static void ValidateExecutable(String executablePath, String arguments)
+        {
+            String expected = Path.GetFullPath(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "Ozero",
+                "Ozero.exe"));
+            String actual = Path.GetFullPath(executablePath);
+            if (!String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase) || !File.Exists(actual))
+            {
+                throw new InvalidOperationException("The limited-token launch path is not the installed Ozero executable");
+            }
+            if (arguments != "--windows-package-smoke" && arguments != "--windows-network-service-healthcheck")
+            {
+                throw new InvalidOperationException("The limited-token launch argument is not allowlisted");
+            }
+        }
+
+        private static void VerifyLimitedToken(IntPtr token, String expectedSid, Int32 expectedSession, String label)
+        {
+            TOKEN_ELEVATION elevation;
+            UInt32 returned;
+            if (!GetTokenInformation(token, TokenElevationClass, out elevation, (UInt32)Marshal.SizeOf(typeof(TOKEN_ELEVATION)), out returned))
+            {
+                ThrowLastError("Could not verify elevation for the " + label);
+            }
+            if (elevation.TokenIsElevated != 0)
+            {
+                throw new InvalidOperationException("The " + label + " is elevated");
+            }
+            if (!String.Equals(ReadUserSid(token), expectedSid, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("The " + label + " changed the runner user SID");
+            }
+            if (ReadSessionId(token) != expectedSession || (UInt32)expectedSession != WTSGetActiveConsoleSessionId())
+            {
+                throw new InvalidOperationException("The " + label + " is outside the runner console session");
+            }
+            if (IsAdministrator(token))
+            {
+                throw new InvalidOperationException("The " + label + " retains the Administrators group");
+            }
+        }
+
+        private static String ReadUserSid(IntPtr token)
+        {
+            UInt32 required;
+            GetTokenInformation(token, TokenUserClass, IntPtr.Zero, 0, out required);
+            Int32 error = Marshal.GetLastWin32Error();
+            if (error != ErrorInsufficientBuffer || required == 0)
+            {
+                throw new InvalidOperationException("Could not size the access token user SID");
+            }
+            IntPtr buffer = Marshal.AllocHGlobal(checked((Int32)required));
+            try
+            {
+                if (!GetTokenInformation(token, TokenUserClass, buffer, required, out required))
+                {
+                    ThrowLastError("Could not read the access token user SID");
+                }
+                SID_AND_ATTRIBUTES user = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(buffer, typeof(SID_AND_ATTRIBUTES));
+                IntPtr stringSid;
+                if (!ConvertSidToStringSidW(user.Sid, out stringSid))
+                {
+                    ThrowLastError("Could not format the access token user SID");
+                }
+                try
+                {
+                    return Marshal.PtrToStringUni(stringSid);
+                }
+                finally
+                {
+                    LocalFree(stringSid);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        private static Int32 ReadSessionId(IntPtr token)
+        {
+            Int32 session;
+            UInt32 returned;
+            if (!GetTokenInformation(token, TokenSessionIdClass, out session, sizeof(Int32), out returned))
+            {
+                ThrowLastError("Could not read the access token session ID");
+            }
+            return session;
+        }
+
+        private static Boolean IsAdministrator(IntPtr token)
+        {
+            IntPtr adminSid;
+            if (!ConvertStringSidToSidW("S-1-5-32-544", out adminSid))
+            {
+                ThrowLastError("Could not create the Administrators SID");
+            }
+            try
+            {
+                Boolean member;
+                if (!CheckTokenMembership(token, adminSid, out member))
+                {
+                    ThrowLastError("Could not inspect Administrators membership");
+                }
+                return member;
+            }
+            finally
+            {
+                LocalFree(adminSid);
+            }
+        }
+
+        private static void ThrowLastError(String message)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), message);
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO
+        {
+            public Int32 cb;
+            public String lpReserved;
+            public String lpDesktop;
+            public String lpTitle;
+            public Int32 dwX;
+            public Int32 dwY;
+            public Int32 dwXSize;
+            public Int32 dwYSize;
+            public Int32 dwXCountChars;
+            public Int32 dwYCountChars;
+            public Int32 dwFillAttribute;
+            public UInt32 dwFlags;
+            public UInt16 wShowWindow;
+            public UInt16 cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION
+        {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public Int32 dwProcessId;
+            public Int32 dwThreadId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_ELEVATION
+        {
+            public Int32 TokenIsElevated;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public UInt32 Attributes;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern Boolean CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern UInt32 WaitForSingleObject(IntPtr handle, UInt32 milliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern Boolean GetExitCodeProcess(IntPtr process, out UInt32 exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern UInt32 ResumeThread(IntPtr thread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern Boolean TerminateProcess(IntPtr process, UInt32 exitCode);
+
+        [DllImport("kernel32.dll")]
+        private static extern UInt32 WTSGetActiveConsoleSessionId();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean OpenProcessToken(IntPtr process, UInt32 desiredAccess, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean CreateRestrictedToken(
+            IntPtr existingToken,
+            UInt32 flags,
+            UInt32 disableSidCount,
+            IntPtr sidsToDisable,
+            UInt32 deletePrivilegeCount,
+            IntPtr privilegesToDelete,
+            UInt32 restrictedSidCount,
+            IntPtr sidsToRestrict,
+            out IntPtr newToken);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean GetTokenInformation(
+            IntPtr token,
+            Int32 informationClass,
+            out TOKEN_ELEVATION information,
+            UInt32 informationLength,
+            out UInt32 returnLength);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean GetTokenInformation(
+            IntPtr token,
+            Int32 informationClass,
+            out Int32 information,
+            UInt32 informationLength,
+            out UInt32 returnLength);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean GetTokenInformation(
+            IntPtr token,
+            Int32 informationClass,
+            IntPtr information,
+            UInt32 informationLength,
+            out UInt32 returnLength);
+
+        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern Boolean CreateProcessAsUserW(
+            IntPtr token,
+            String applicationName,
+            StringBuilder commandLine,
+            IntPtr processAttributes,
+            IntPtr threadAttributes,
+            Boolean inheritHandles,
+            UInt32 creationFlags,
+            IntPtr environment,
+            String currentDirectory,
+            ref STARTUPINFO startupInfo,
+            out PROCESS_INFORMATION processInformation);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean CheckTokenMembership(IntPtr token, IntPtr sidToCheck, out Boolean isMember);
+
+        [DllImport("advapi32.dll", EntryPoint = "ConvertSidToStringSidW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern Boolean ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+
+        [DllImport("advapi32.dll", EntryPoint = "ConvertStringSidToSidW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern Boolean ConvertStringSidToSidW(String stringSid, out IntPtr sid);
+    }
+}
+'@
+
+Add-Type -TypeDefinition $source -Language CSharp
+$process = [Ozero.Ci.RestrictedTokenProcess]::Start($ExecutablePath, $ArgumentList)
+try {
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null
+        if (-not $process.WaitForExit(15000)) {
+            throw 'The limited-token Ozero smoke process tree did not terminate after taskkill.'
+        }
+        throw "The limited-token Ozero smoke exceeded its $TimeoutSeconds-second deadline."
+    }
+    if ($process.ExitCode -ne 0) {
+        throw "The limited-token Ozero smoke exited with code $($process.ExitCode)."
+    }
+}
+finally {
+    $process.Dispose()
+}
