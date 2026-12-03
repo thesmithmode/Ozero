@@ -201,6 +201,12 @@ internal object WindowsNetworkServiceHost {
                                 request.egressOnly,
                             ).also { tunnelInterfaceName = it }
                             is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(caller, request)
+                            is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
+                                caller, request.leaseId, request.attachmentId, request.plan,
+                            )
+                            is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
+                                caller, request.leaseId, request.attachmentId,
+                            )
                             is WindowsNetworkBrokerProtocol.Request.Stop -> leases.stop(
                                 caller,
                                 request.leaseId,

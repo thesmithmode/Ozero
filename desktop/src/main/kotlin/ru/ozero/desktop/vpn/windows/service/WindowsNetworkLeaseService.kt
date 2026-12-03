@@ -88,8 +88,17 @@ internal class WindowsNetworkLeaseService(
         val plan: RoutePlan,
         val resource: AutoCloseable,
         val warp: Boolean = false,
+        val warpEgressOnly: Boolean = false,
+        var networkJournaled: Boolean = true,
+        var warpTunnelName: String? = null,
+        var policyAttachment: PolicyAttachment? = null,
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
+    )
+    private data class PolicyAttachment(
+        val id: UUID,
+        val plan: RoutePlan,
+        val resource: AutoCloseable,
     )
 
     private var current: Lease? = null
@@ -162,7 +171,10 @@ internal class WindowsNetworkLeaseService(
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         val tunnelName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
         val plan = backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly)
-        require(plan.interfaceName == tunnelName && plan.fwmark == null) {
+        require(
+            plan.interfaceName == tunnelName && plan.fwmark == null &&
+                plan.egressOnly == egressOnly && plan.bypassLan == bypassLan,
+        ) {
             "Windows WARP backend returned a plan outside its service-owned tunnel identity"
         }
         mutationInProgress = true
@@ -174,19 +186,26 @@ internal class WindowsNetworkLeaseService(
             tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName)
             warpJournalWritten = true
             tunnel = backend.install(configIni, tunnelName)
-            journal.persistPending(leaseId, caller.userSid, plan)
-            routeJournalWritten = true
-            routes = configurator.activate(plan)
-            journal.markActive(leaseId)
+            if (!egressOnly) {
+                journal.persistPending(leaseId, caller.userSid, plan)
+                routeJournalWritten = true
+                routes = configurator.activate(plan)
+                journal.markActive(leaseId)
+            }
             tunnelJournal.markWarpActive(leaseId)
             val activeTunnel = checkNotNull(tunnel)
-            val activeRoutes = checkNotNull(routes)
+            val activeRoutes = routes
             val resource = AutoCloseable {
-                // Keep route/WFP protections active if the tunnel service cannot be removed.
                 activeTunnel.close()
-                activeRoutes.close()
+                activeRoutes?.close()
             }
-            current = Lease(leaseId, caller, plan, resource, warp = true)
+            current = Lease(
+                leaseId, caller, plan, resource,
+                warp = true,
+                warpEgressOnly = egressOnly,
+                networkJournaled = routeJournalWritten,
+                warpTunnelName = tunnelName,
+            )
             tunnel = null
             routes = null
             return tunnelName
@@ -238,6 +257,80 @@ internal class WindowsNetworkLeaseService(
                 )
             }
             throw failure
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun attachWarpPolicy(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        attachmentId: UUID,
+        plan: RoutePlan,
+    ) {
+        caller.requireInteractiveLocal()
+        val lease = requireOwnedLease(caller, leaseId)
+        require(lease.warp && lease.warpEgressOnly) { "Policy routes require an active WARP egress lease" }
+        require(lease.warpTunnelName != null && lease.policyAttachment == null) {
+            "A WARP policy route is already attached or the tunnel identity is unavailable"
+        }
+        require(attachmentId != leaseId) { "WARP policy attachment identity must be distinct" }
+        require(plan.fwmark == null && !plan.egressOnly && !plan.externalTunnel) {
+            "WARP policy attachment must be an ordinary Windows policy route plan"
+        }
+        val tunnelName = checkNotNull(lease.warpTunnelName)
+        require(plan.interfaceName != tunnelName) { "Policy tunnel identity must differ from WARP target identity" }
+        val targetAliases = plan.warpTelegramRoutes.map { it.interfaceName }.distinct()
+        require(targetAliases.size == 1 && targetAliases.single() == tunnelName) {
+            "WARP policy routes must target the active service-owned tunnel"
+        }
+        check(!mutationInProgress) { "Windows network lease transition is already in progress" }
+        mutationInProgress = true
+        var resource: AutoCloseable? = null
+        var journaled = false
+        try {
+            journal.persistPending(attachmentId, caller.userSid, plan)
+            journaled = true
+            resource = configurator.activate(plan)
+            journal.markActive(attachmentId)
+            lease.policyAttachment = PolicyAttachment(attachmentId, plan, resource)
+            lease.networkJournaled = true
+            resource = null
+        } catch (failure: Throwable) {
+            val cleanup = resource ?: (failure as? RouteConfigurationException)?.pendingCleanup
+            if (cleanup != null) {
+                try {
+                    cleanup.close()
+                    if (journaled) journal.clear(attachmentId)
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    lease.policyAttachment = PolicyAttachment(attachmentId, plan, cleanup)
+                    lease.networkJournaled = journaled
+                }
+            } else if (journaled) {
+                runCatching { journal.clear(attachmentId) }.onFailure(failure::addSuppressed)
+            }
+            throw failure
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID) {
+        caller.requireInteractiveLocal()
+        val lease = requireOwnedLease(caller, leaseId)
+        val attachment = lease.policyAttachment ?: return
+        require(attachment.id == attachmentId) { "Unknown WARP policy attachment" }
+        check(!mutationInProgress) { "Windows network lease transition is already in progress" }
+        mutationInProgress = true
+        try {
+            closeFlowLeases(lease)
+            attachment.resource.close()
+            journal.clear(attachment.id)
+            lease.policyAttachment = null
+            lease.networkJournaled = false
         } finally {
             mutationInProgress = false
         }
@@ -351,7 +444,13 @@ internal class WindowsNetworkLeaseService(
         try {
             closeFlowLeases(lease)
             lease.resource.close()
-            journal.clear(lease.id)
+            val attachment = lease.policyAttachment
+            attachment?.let {
+                it.resource.close()
+                journal.clear(it.id)
+                lease.policyAttachment = null
+            }
+            if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
@@ -401,7 +500,13 @@ internal class WindowsNetworkLeaseService(
         try {
             closeFlowLeases(lease)
             lease.resource.close()
-            journal.clear(lease.id)
+            val attachment = lease.policyAttachment
+            attachment?.let {
+                it.resource.close()
+                journal.clear(it.id)
+                lease.policyAttachment = null
+            }
+            if (lease.networkJournaled && attachment == null) journal.clear(lease.id)
             if (lease.warp) checkNotNull(warpJournal).clearWarp(lease.id)
             current = null
         } finally {
@@ -441,14 +546,15 @@ internal class WindowsNetworkLeaseService(
     ) {
         caller.requireInteractiveLocal()
         val lease = requireOwnedLease(caller, leaseId)
-        require(lease.plan.warpTelegramRoutes.any { it.interfaceName == interfaceName }) {
+        val policyPlan = lease.policyAttachment?.plan ?: lease.plan
+        require(policyPlan.warpTelegramRoutes.any { it.interfaceName == interfaceName }) {
             "WARP flow interface is outside the active route lease"
         }
         require(interfaceIndex > 0 && localPort in 1..65_535) { "Invalid WARP flow socket identity" }
         val local = RouteInputs.ip(localAddress)
         val remote = RouteInputs.ip(remoteAddress)
         require(local.family == 4 && remote.family == 4) { "WARP Telegram flow must use IPv4" }
-        require(lease.plan.warpTelegramRoutes.any { it.destinationPrefix == "${remote.literal}/32" }) {
+        require(policyPlan.warpTelegramRoutes.any { it.destinationPrefix == "${remote.literal}/32" }) {
             "WARP flow destination is outside the active route lease"
         }
         require(flowId !in lease.flows) { "WARP flow lease ID is already active" }

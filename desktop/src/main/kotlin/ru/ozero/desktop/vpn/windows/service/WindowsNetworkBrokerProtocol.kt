@@ -24,6 +24,8 @@ internal object WindowsNetworkBrokerProtocol {
     private const val RESPONSE = 6
     private const val START_WARP = 7
     private const val START_HEV = 8
+    private const val ATTACH_WARP_POLICY = 9
+    private const val DETACH_WARP_POLICY = 10
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
@@ -68,6 +70,17 @@ internal object WindowsNetworkBrokerProtocol {
             val wintunRingCapacityBytes: Long,
             val startupGraceMillis: Long,
             val routePlan: RoutePlan,
+        ) : Request
+        data class AttachWarpPolicy(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val attachmentId: UUID,
+            val plan: RoutePlan,
+        ) : Request
+        data class DetachWarpPolicy(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val attachmentId: UUID,
         ) : Request
     }
 
@@ -147,6 +160,24 @@ internal object WindowsNetworkBrokerProtocol {
                 out.writeLong(request.startupGraceMillis)
                 writePlan(out, request.routePlan)
             }
+            is Request.AttachWarpPolicy -> {
+                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+                require(!request.plan.egressOnly && !request.plan.externalTunnel && request.plan.warpTelegramRoutes.isNotEmpty()) {
+                    "WARP policy attachment must be an ordinary Windows plan with WARP route targets"
+                }
+                out.writeByte(ATTACH_WARP_POLICY)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                writeUuid(out, request.attachmentId)
+                writePlan(out, request.plan)
+            }
+            is Request.DetachWarpPolicy -> {
+                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+                out.writeByte(DETACH_WARP_POLICY)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                writeUuid(out, request.attachmentId)
+            }
         }
     }
 
@@ -185,6 +216,20 @@ internal object WindowsNetworkBrokerProtocol {
                 readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
                 readPlan(input),
             ).also(::validateHevRequest)
+            ATTACH_WARP_POLICY -> Request.AttachWarpPolicy(
+                readUuid(input), readUuid(input), readUuid(input), readPlan(input),
+            ).also { request ->
+                require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
+                require(!request.plan.egressOnly && !request.plan.externalTunnel) {
+                    "WARP policy attachment must be an ordinary Windows policy route plan"
+                }
+                require(request.plan.warpTelegramRoutes.isNotEmpty()) {
+                    "WARP policy attachment requires WARP route targets"
+                }
+            }
+            DETACH_WARP_POLICY -> Request.DetachWarpPolicy(readUuid(input), readUuid(input), readUuid(input)).also {
+                require(it.attachmentId != it.leaseId) { "WARP attachment identity must be distinct" }
+            }
             else -> throw IllegalArgumentException("Unsupported broker operation")
         }
         require(input.available() == 0) { "Trailing data in broker request" }

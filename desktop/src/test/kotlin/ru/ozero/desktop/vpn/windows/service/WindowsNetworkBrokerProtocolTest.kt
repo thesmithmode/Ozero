@@ -88,6 +88,30 @@ class WindowsNetworkBrokerProtocolTest {
     }
 
     @Test
+    fun `WARP policy attachment protocol binds parent and distinct attachment identities`() {
+        val leaseId = UUID.randomUUID()
+        val attachmentId = UUID.randomUUID()
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+            warpTelegramRoutes = listOf(
+                ru.ozero.desktop.vpn.routing.WarpTelegramRoute("ozero123456789", "149.154.175.50/32"),
+            ),
+        )
+        val attach = WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy(
+            UUID.randomUUID(), leaseId, attachmentId, plan,
+        )
+        assertEquals(attach, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(attach)))
+        val detach = WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy(UUID.randomUUID(), leaseId, attachmentId)
+        assertEquals(detach, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(detach)))
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(attach.copy(attachmentId = leaseId))
+        }
+    }
+
+    @Test
     fun `WARP start accepts only a bounded typed profile and policy`() {
         val request = WindowsNetworkBrokerProtocol.Request.StartWarp(
             UUID.randomUUID(), UUID.randomUUID(),
