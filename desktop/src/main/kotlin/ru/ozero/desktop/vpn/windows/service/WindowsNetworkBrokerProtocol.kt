@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -22,6 +23,7 @@ internal object WindowsNetworkBrokerProtocol {
     private const val HEALTH = 5
     private const val RESPONSE = 6
     private const val START_WARP = 7
+    private const val START_HEV = 8
     private const val MAX_WARP_CONFIG_BYTES = MAX_FRAME_BYTES - 64
 
     sealed interface Request {
@@ -53,6 +55,20 @@ internal object WindowsNetworkBrokerProtocol {
             val bypassLan: Boolean,
             val egressOnly: Boolean,
         ) : Request
+        data class StartHev(
+            override val requestId: UUID,
+            override val leaseId: UUID,
+            val proxyHost: String,
+            val proxyPort: Int,
+            val interfaceName: String,
+            val mtu: Int,
+            val ipv4Address: String,
+            val ipv6Address: String?,
+            val udpMode: Boolean,
+            val wintunRingCapacityBytes: Long,
+            val startupGraceMillis: Long,
+            val routePlan: RoutePlan,
+        ) : Request
     }
 
     data class Response(
@@ -60,6 +76,7 @@ internal object WindowsNetworkBrokerProtocol {
         val ok: Boolean,
         val errorCode: Int = 0,
         val tunnelInterfaceName: String? = null,
+        val processExitCode: Int? = null,
     )
 
     fun encode(request: Request): ByteArray = frame { out ->
@@ -111,6 +128,22 @@ internal object WindowsNetworkBrokerProtocol {
                 out.writeBoolean(request.bypassLan)
                 out.writeBoolean(request.egressOnly)
             }
+            is Request.StartHev -> {
+                validateHevRequest(request)
+                out.writeByte(START_HEV)
+                writeUuid(out, request.requestId)
+                writeUuid(out, request.leaseId)
+                writeString(out, request.proxyHost, 64)
+                out.writeInt(request.proxyPort)
+                writeString(out, request.interfaceName, 64)
+                out.writeInt(request.mtu)
+                writeString(out, request.ipv4Address, 64)
+                writeString(out, request.ipv6Address.orEmpty(), 64)
+                out.writeBoolean(request.udpMode)
+                out.writeLong(request.wintunRingCapacityBytes)
+                out.writeLong(request.startupGraceMillis)
+                writePlan(out, request.routePlan)
+            }
         }
     }
 
@@ -143,6 +176,12 @@ internal object WindowsNetworkBrokerProtocol {
                 require(request.configIni.isNotBlank()) { "WARP profile is empty" }
                 require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
             }
+            START_HEV -> Request.StartHev(
+                readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
+                readString(input, 64), input.readInt(), readString(input, 64),
+                readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
+                readPlan(input),
+            ).also(::validateHevRequest)
             else -> throw IllegalArgumentException("Unsupported broker operation")
         }
         require(input.available() == 0) { "Trailing data in broker request" }
@@ -157,6 +196,8 @@ internal object WindowsNetworkBrokerProtocol {
         out.writeBoolean(response.ok)
         out.writeInt(response.errorCode)
         writeString(out, response.tunnelInterfaceName.orEmpty(), 64)
+        out.writeBoolean(response.processExitCode != null)
+        response.processExitCode?.let(out::writeInt)
     }
 
     fun decodeResponse(bytes: ByteArray): Response {
@@ -170,7 +211,8 @@ internal object WindowsNetworkBrokerProtocol {
         val ok = input.readBoolean()
         val errorCode = input.readInt()
         val tunnelInterfaceName = readString(input, 64).ifEmpty { null }
-        val response = Response(requestId, ok, errorCode, tunnelInterfaceName)
+        val processExitCode = if (input.readBoolean()) input.readInt() else null
+        val response = Response(requestId, ok, errorCode, tunnelInterfaceName, processExitCode)
         require(input.available() == 0) { "Trailing data in broker response" }
         require(response.ok || response.errorCode in 1..255) { "Invalid broker error code" }
         require(!response.ok || response.errorCode == 0) { "Successful response contains an error" }
@@ -178,6 +220,7 @@ internal object WindowsNetworkBrokerProtocol {
             "Invalid WARP tunnel identity in broker response"
         }
         require(response.ok || response.tunnelInterfaceName == null) { "Rejected response contains a tunnel identity" }
+        require(response.ok || response.processExitCode == null) { "Rejected response contains a process status" }
         return response
     }
 
@@ -260,6 +303,30 @@ internal object WindowsNetworkBrokerProtocol {
             bridgeRouteTables = emptyList(),
             warpTelegramRoutes = warpRoutes,
         )
+    }
+
+    private fun validateHevRequest(request: Request.StartHev) {
+        require(request.proxyPort in 1..65_535) { "HEV SOCKS port is invalid" }
+        val proxy = runCatching { RouteInputs.ip(request.proxyHost) }.getOrNull()
+        require(proxy != null && (proxy.family == 4 && proxy.literal.startsWith("127.") || proxy.literal == "::1")) {
+            "HEV SOCKS endpoint must be a numeric loopback address"
+        }
+        require(request.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "HEV interface name is outside the reserved Ozero namespace"
+        }
+        require(request.mtu in 576..9000) { "HEV tunnel MTU is invalid" }
+        require(RouteInputs.ip(request.ipv4Address).family == 4) { "HEV IPv4 address is invalid" }
+        require(request.ipv6Address == null || RouteInputs.ip(request.ipv6Address).family == 6) {
+            "HEV IPv6 address is invalid"
+        }
+        require(request.wintunRingCapacityBytes in 131_072L..67_108_864L &&
+            request.wintunRingCapacityBytes and (request.wintunRingCapacityBytes - 1L) == 0L) {
+            "HEV Wintun ring capacity is invalid"
+        }
+        require(request.startupGraceMillis in 0L..5_000L) { "HEV startup grace is invalid" }
+        require(request.routePlan.fwmark == null && request.routePlan.interfaceName == request.interfaceName) {
+            "HEV route plan must own the same Ozero interface"
+        }
     }
 
     private fun writeStrings(out: DataOutputStream, values: List<String>) {

@@ -17,6 +17,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("MAX_FRAME_BYTES = 64 * 1024", source)
         self.assertIn("data class Start", source)
         self.assertIn("data class StartWarp", source)
+        self.assertIn("data class StartHev", source)
         self.assertIn("data class Stop", source)
         self.assertIn("data class PermitWarpFlow", source)
         self.assertIn("data class ReleaseWarpFlow", source)
@@ -42,7 +43,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
-        self.assertIn("Request.Health -> null", host)
+        self.assertIn("is WindowsNetworkBrokerProtocol.Request.Health -> {", host)
+        self.assertIn("leases.hevExitCode(caller, request.leaseId)", host)
+        self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8"))
+        self.assertNotIn("configurator.activate", host[host.index("Request.Health -> {"):host.index("\n                        }", host.index("Request.Health -> {"))])
         self.assertIn("fun healthCheck()", client)
         self.assertIn("--windows-network-service-healthcheck", main)
 
@@ -89,6 +93,30 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         self.assertIn("Installed WARP smoke left an AmneziaWG tunnel service registered", workflow)
         self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
+        self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
+
+    def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
+        provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
+        backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        job = (SERVICE_SOURCE / "WindowsHevJobProcess.kt").read_text(encoding="utf-8")
+        controller = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/core/DesktopVpnController.kt").read_text(encoding="utf-8")
+        self.assertIn("startHevSession", provider)
+        self.assertNotIn("requireAdministrator", provider)
+        self.assertNotIn("ProcessBuilder", provider)
+        self.assertIn("WindowsHevJobProcess.start", backend)
+        self.assertIn("CREATE_SUSPENDED", job)
+        self.assertIn("AssignProcessToJobObject", job)
+        self.assertIn("JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", job)
+        self.assertLess(job.index("CREATE_SUSPENDED"), job.index("AssignProcessToJobObject"))
+        self.assertLess(job.index("AssignProcessToJobObject"), job.index("ResumeThread"))
+        self.assertIn("destroyForcibly", backend)
+        lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        self.assertLess(lease.index("recoverHevProcesses()"), lease.index("recoverWarpTunnel()"))
+        self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
+        self.assertIn("startedTunnel.ownsRoutePlan", controller)
+        self.assertIn("process-stop", (ROOT / "desktop/src/test/kotlin/ru/ozero/desktop/vpn/windows/service/WindowsNetworkLeaseServiceTest.kt").read_text(encoding="utf-8"))
+        self.assertIn("Request.StartHev", (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8"))
 
     def test_windows_package_workflow_checks_gradle_and_stages_compose_app_image(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -124,6 +152,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("network-lease.bin", uninstall)
         self.assertIn("dns-recovery.bin", uninstall)
         self.assertIn("warp-lease.bin", uninstall)
+        self.assertIn("HevRuntime", uninstall)
         self.assertIn("Refusing to remove service with unrecovered network state", uninstall)
 
 

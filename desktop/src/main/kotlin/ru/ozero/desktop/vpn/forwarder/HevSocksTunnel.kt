@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.forwarder
 
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -66,11 +67,13 @@ interface HevProcessHandle : AutoCloseable {
     fun isAlive(): Boolean
     fun awaitExit(timeoutMillis: Long): Boolean
     fun exitCodeOrNull(): Int?
+    val ownsRoutePlan: Boolean get() = false
     override fun close()
 }
 
 fun interface HevPrivilegedProvider {
     fun start(request: HevPrivilegedStartRequest): HevProcessHandle
+    fun start(request: HevPrivilegedStartRequest, routePlan: RoutePlan): HevProcessHandle = start(request)
 }
 
 class HevSocksTunnel private constructor(
@@ -136,6 +139,7 @@ class HevSocksTunnel private constructor(
             proxySession: ProxyEngineSession,
             provider: HevPrivilegedProvider,
             config: HevSocksTunnelConfig = HevSocksTunnelConfig(),
+            routePlan: RoutePlan? = null,
         ): HevSocksTunnel {
             var process: HevProcessHandle? = null
             try {
@@ -143,7 +147,7 @@ class HevSocksTunnel private constructor(
                 val runtime = HevRuntimeResolver.current()
                 val socketMark = if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) LINUX_SOCKET_MARK else null
                 val request = HevPrivilegedStartRequest(runtime, endpoint, config, socketMark)
-                val started = provider.start(request)
+                val started = routePlan?.let { provider.start(request, it) } ?: provider.start(request)
                 process = started
                 if (started.awaitExit(config.startupGraceMillis)) {
                     throw IOException(

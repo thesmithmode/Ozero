@@ -28,7 +28,8 @@ internal class WindowsNetworkServiceJournal private constructor(
 ) :
     WindowsRecoverableNetworkLeaseJournal,
     WindowsDnsRecoveryJournal,
-    WindowsWarpTunnelJournal {
+    WindowsWarpTunnelJournal,
+    WindowsFailureJournal {
 
     constructor() : this(defaultDirectory(), true)
     internal constructor(directory: Path) : this(directory, false)
@@ -143,7 +144,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         Files.delete(dnsFile)
     }
 
-    fun recordFailure(category: String, failure: Throwable) = synchronized(lock) {
+    override fun recordFailure(category: String, failure: Throwable): Unit = synchronized(lock) {
         require(category.matches(Regex("[A-Z_]{1,32}"))) { "Invalid diagnostic category" }
         val now = System.currentTimeMillis()
         if (now - (diagnosticRateLimit[category] ?: 0L) < DIAGNOSTIC_RATE_LIMIT_MILLIS) return@synchronized
@@ -168,6 +169,7 @@ internal class WindowsNetworkServiceJournal private constructor(
             StandardOpenOption.CREATE,
             StandardOpenOption.APPEND,
         )
+        Unit
     }
 
     private fun renderFailure(category: String, failure: Throwable): String = buildString {
