@@ -38,7 +38,9 @@ fun DesktopEngineChipsRow(
             )
         }
         items(
-            engineOrder.distinct().filter { id -> DesktopEngineOption.entries.any { it.name == id } },
+            (engineOrder + DesktopEngineOption.GFVPN.name)
+                .distinct()
+                .filter { id -> DesktopEngineOption.entries.any { it.name == id } },
             key = { it },
         ) { id ->
             val engine = DesktopEngineOption.entries.first { it.name == id }

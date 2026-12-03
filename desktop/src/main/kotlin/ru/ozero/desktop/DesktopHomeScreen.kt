@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_BLOCKER_UI
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -467,6 +468,11 @@ private fun HomeConnectionControls(
             )
             Text(
                 text = DESKTOP_TGWSS_BLOCKER_UI,
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            Text(
+                text = DESKTOP_GFVPN_BLOCKER_UI,
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )

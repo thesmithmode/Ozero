@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -117,6 +118,23 @@ class DesktopHomeScreenTest {
 
         assertEquals(null, selectedEngine)
     }
+
+    @Test
+    fun `expert home keeps the Android gfVPN engine visible while desktop runtime is unavailable`() =
+        runComposeUiTest {
+            setContent {
+                home(
+                    appMode = DesktopAppMode.EXPERT,
+                    engineAutoPriority = listOf("WARP", "SINGBOX"),
+                )
+            }
+
+            onNodeWithText("gfVPN").performScrollTo().assertIsNotEnabled()
+            onNodeWithText(
+                "gfVPN сейчас доступен только на Android: " +
+                    "desktop runtime системного туннеля для Windows и Linux отсутствует."
+            ).assertIsDisplayed()
+        }
 
     @Test
     fun `auto connect starts when engine is available`() = runComposeUiTest {

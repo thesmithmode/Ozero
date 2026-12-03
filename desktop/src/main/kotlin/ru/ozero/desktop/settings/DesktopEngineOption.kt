@@ -59,3 +59,6 @@ const val DESKTOP_TGWSS_RELEASE_GATE =
 const val DESKTOP_TGWSS_BLOCKER_UI =
     "Telegram WSS отключён: desktop WARP пока не предоставляет SOCKS fallback, а Windows/Linux runtime " +
         "не может безопасно вывести прямые WSS сокеты через underlay."
+
+const val DESKTOP_GFVPN_BLOCKER_UI =
+    "gfVPN сейчас доступен только на Android: desktop runtime системного туннеля для Windows и Linux отсутствует."
