@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.linux
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -289,6 +290,26 @@ class LinuxHelperSessionBrokerTest {
                     .toString(),
             ),
         )
+    }
+
+    @Test
+    fun `diagnostic stream read failures retain sanitized cause and stack`() {
+        val store = DesktopLogStore(tempDir.resolve("diagnostic-stream-failure.log"))
+        val streamFailure = IOException("stderr pipe failed password=diagnostic-secret")
+
+        drainLinuxHelperDiagnostics(
+            object : InputStream() {
+                override fun read(): Int = throw streamFailure
+            },
+        ) { message, failure ->
+            DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+        }
+
+        val log = store.readRecent().joinToString("\n")
+        assertTrue(log.contains("Linux helper diagnostic stream failed"))
+        assertTrue(log.contains("caused by: java.io.IOException: stderr pipe failed password=<redacted>"))
+        assertTrue(log.contains("LinuxHelperSessionBrokerTest"))
+        assertFalse(log.contains("diagnostic-secret"))
     }
 
     @Test
