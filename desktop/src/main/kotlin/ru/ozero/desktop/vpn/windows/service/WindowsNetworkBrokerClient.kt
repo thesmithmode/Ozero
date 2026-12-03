@@ -217,7 +217,6 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 flowClosed.set(true)
             }
         }
-
     }
 
     private class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {

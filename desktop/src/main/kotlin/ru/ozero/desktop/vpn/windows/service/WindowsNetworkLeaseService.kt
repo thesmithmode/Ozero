@@ -173,8 +173,10 @@ internal class WindowsNetworkLeaseService(
         val tunnelName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
         val plan = backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly)
         require(
-            plan.interfaceName == tunnelName && plan.fwmark == null &&
-                plan.egressOnly == egressOnly && plan.bypassLan == bypassLan,
+            plan.interfaceName == tunnelName &&
+                plan.fwmark == null &&
+                plan.egressOnly == egressOnly &&
+                plan.bypassLan == bypassLan,
         ) {
             "Windows WARP backend returned a plan outside its service-owned tunnel identity"
         }
