@@ -14,6 +14,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -202,6 +205,111 @@ internal object DesktopLinuxPackageSmoke {
         } finally {
             client.close()
         }
+        verifyWarpBrokerReadinessTimeoutFinishesConnect(store)
+    }
+
+    internal fun verifyWarpBrokerReadinessTimeoutFinishesConnect(store: DesktopLogStore) {
+        val helperPath = Path.of("/usr/libexec/ozero/ozero-net-helper")
+        val launches = AtomicInteger()
+        val commands = mutableListOf<List<String>>()
+        val client = LinuxHelperSessionBroker.createClient(
+            helperPath = helperPath,
+            startupTimeoutMillis = 100,
+            defaultRequestTimeoutMillis = 1_000,
+            shutdownTimeoutMillis = 1_000,
+            processLauncher = { command ->
+                launches.incrementAndGet()
+                commands += command
+                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
+            },
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
+        val leaseId = newLeaseId()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                val failure = runCatching {
+                    client.start(leaseId, JSONObject().put("version", 1).put("mode", "warp"), 1_000)
+                }.exceptionOrNull() ?: error("The delayed broker unexpectedly became ready")
+                check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
+                    "A broker readiness timeout was not classified as an uncreated WARP lease"
+                }
+                DesktopWarpConnection.StartupOutcome.Failed(failure)
+            }
+        }
+        try {
+            val profileIni = """
+                [Interface]
+                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                Address = 10.64.0.2/32
+                DNS = 1.1.1.1
+
+                [Peer]
+                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                AllowedIPs = 0.0.0.0/0
+                Endpoint = 198.51.100.1:2408
+            """.trimIndent()
+            val profile = when (val result = DesktopWarpProfile.parse(profileIni)) {
+                is DesktopWarpProfileResult.Parsed -> result.profile
+                else -> error("The WARP readiness timeout smoke profile did not parse")
+            }
+            val outcome = connection.connect(profile, "Installed WARP broker readiness timeout")
+                .get(5, TimeUnit.SECONDS)
+            check(outcome == DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete) {
+                "The WARP connection did not finish after the broker failed before readiness"
+            }
+            awaitWarpSmokeSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
+            val failedSnapshot = connection.snapshot()
+            check(failedSnapshot.errorMessage.orEmpty().isNotBlank()) {
+                "The WARP connection did not retain a safe error after the broker readiness timeout"
+            }
+            check(!failedSnapshot.errorMessage.orEmpty().contains("Request dismissed", ignoreCase = true)) {
+                "The WARP UI exposed an internal dismissed-authorization message"
+            }
+            check(failedSnapshot.diagnosticFailure?.message.orEmpty().contains("readiness timed out")) {
+                "The WARP connection did not retain the broker readiness failure"
+            }
+
+            connection.disconnect()
+            awaitWarpSmokeSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
+            }
+            check(launches.get() == 1 && commands.singleOrNull() ==
+                listOf("/usr/bin/pkexec", helperPath.toString(), "session")
+            ) {
+                "Stopping a WARP connect that never acquired a lease initiated another Polkit request"
+            }
+            val log = store.readRecent().joinToString("\n")
+            check(log.contains("Linux helper session broker readiness timed out")) {
+                "The precise broker timeout was not written to the diagnostics journal"
+            }
+            check(log.contains("java.util.concurrent.TimeoutException") &&
+                log.contains("LinuxHelperSessionBrokerClient.ensureReady")
+            ) {
+                "The broker timeout cause and stack trace were not written to the diagnostics journal"
+            }
+            check(!log.contains("Request dismissed", ignoreCase = true)) {
+                "A redundant authorization request was logged after the broker timeout"
+            }
+        } finally {
+            check(connection.stopAndClose()) { "The WARP timeout smoke connection did not close" }
+            runCatching { client.close() }
+        }
+    }
+
+    private fun awaitWarpSmokeSnapshot(
+        connection: DesktopWarpConnection,
+        predicate: (DesktopWarpConnection.Snapshot) -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            if (predicate(connection.snapshot())) return
+            Thread.sleep(10)
+        }
+        error("The installed WARP connection did not finish its expected state transition")
     }
 
     internal fun verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid: Long) {
