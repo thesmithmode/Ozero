@@ -158,6 +158,11 @@ class DesktopLogStore(
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
+        private val STACK_TRACE_METHOD =
+            Regex(
+                "(\\bat )([A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*)" +
+                    "\\.([^()]+)(\\()",
+            )
         private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         private val DIRECTORY_PERMISSIONS = setOf(
             PosixFilePermission.OWNER_READ,
@@ -165,14 +170,24 @@ class DesktopLogStore(
             PosixFilePermission.OWNER_EXECUTE,
         )
 
-        internal fun sanitizeForDisplay(value: String): String = value
-            .replace(CONTROL_CHARACTERS, " ")
-            .replace(USERINFO_URI, "\$1<redacted>@\$2")
-            .replace(PROXY_URI, "<redacted-uri>")
-            .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
-            .replace(BEARER_TOKEN, "Bearer <redacted>")
-            .replace(JWT, "<redacted-token>")
-            .replace(LONG_TOKEN, "<redacted-token>")
+        internal fun sanitizeForDisplay(value: String): String {
+            val safe = value
+                .replace(CONTROL_CHARACTERS, " ")
+                .replace(USERINFO_URI, "\$1<redacted>@\$2")
+                .replace(PROXY_URI, "<redacted-uri>")
+                .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
+                .replace(BEARER_TOKEN, "Bearer <redacted>")
+                .replace(JWT, "<redacted-token>")
+            val stackIdentifierRanges = STACK_TRACE_METHOD.findAll(safe).map { match ->
+                match.groups[2]!!.range.first..match.groups[3]!!.range.last
+            }.toList()
+            return LONG_TOKEN.replace(safe) { token ->
+                val isStackIdentifier = stackIdentifierRanges.any { range ->
+                    token.range.first >= range.first && token.range.last <= range.last
+                }
+                if (isStackIdentifier) token.value else "<redacted-token>"
+            }
+        }
 
         private fun supportsPosixPermissions(): Boolean =
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix")

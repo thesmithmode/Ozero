@@ -34,10 +34,15 @@ internal fun startStandaloneByeDpi(
                     message = failure()?.message ?: "Не удалось запустить ByeDPI.",
                 )
             }
-        } catch (failure: Throwable) {
+        } catch (runtimeFailure: Throwable) {
+            val cleanupComplete = startupCleanupComplete()
             DesktopEngineStartOutcome.Failed(
-                cleanupComplete = startupCleanupComplete(),
-                message = failure.message ?: "Не удалось запустить ByeDPI.",
+                cleanupComplete = cleanupComplete,
+                message = if (cleanupComplete) {
+                    runtimeFailure.message ?: "Не удалось запустить ByeDPI."
+                } else {
+                    failure()?.message ?: runtimeFailure.message ?: "Не удалось запустить ByeDPI."
+                },
             )
         }
     }
