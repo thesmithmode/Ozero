@@ -61,7 +61,7 @@ class WindowsNetworkBrokerProtocolTest {
             WindowsNetworkBrokerProtocol.Response(UUID.randomUUID(), ok = false, errorCode = 7),
         )
         assertFalse(WindowsNetworkBrokerProtocol.decodeResponse(response).ok)
-        val invalid = response.clone().also { it[it.lastIndex - 2] = 0 }
+        val invalid = response.clone().also { it[27] = 0 }
         assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeResponse(invalid) }
         assertTrue(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES <= 64 * 1024)
     }
@@ -116,5 +116,38 @@ class WindowsNetworkBrokerProtocolTest {
             WindowsNetworkBrokerProtocol.Response(id, ok = true, tunnelInterfaceName = "C:\\arbitrary.exe"),
         )
         assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeResponse(invalid) }
+    }
+
+    @Test
+    fun `HEV start protocol contains typed tunnel endpoint and route data only`() {
+        val request = WindowsNetworkBrokerProtocol.Request.StartHev(
+            requestId = UUID.randomUUID(),
+            leaseId = UUID.randomUUID(),
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            interfaceName = "ozero",
+            mtu = 1500,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = "fc00::1",
+            udpMode = true,
+            wintunRingCapacityBytes = 4_194_304,
+            startupGraceMillis = 250,
+            routePlan = RoutePlan(
+                interfaceName = "ozero",
+                fwmark = null,
+                tunnelRoutes = listOf("0.0.0.0/0", "::/0"),
+            ),
+        )
+
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(request.copy(proxyHost = "192.0.2.5"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(request.copy(interfaceName = "../../evil"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(request.copy(routePlan = request.routePlan.copy(interfaceName = "other")))
+        }
     }
 }

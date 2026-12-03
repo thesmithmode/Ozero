@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows.service
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -199,11 +200,12 @@ class WindowsNetworkLeaseServiceTest {
         )
 
         service.recoverBeforeAcceptingClients(
+            recoverHevProcesses = { events += "recover-hev-child" },
             recoverWarpTunnel = { events += "recover-tunnel" },
             recoverNetworkState = { events += "recover-network" },
         )
 
-        assertEquals(listOf("recover-tunnel", "recover-network", "clear-recovered-routes"), events)
+        assertEquals(listOf("recover-hev-child", "recover-tunnel", "recover-network", "clear-recovered-routes"), events)
     }
 
     @Test
@@ -284,6 +286,140 @@ class WindowsNetworkLeaseServiceTest {
         service.stop(caller, id)
 
         assertEquals(listOf("persist", "activate", "active", "cleanup", "clear"), events)
+    }
+
+    @Test
+    fun `HEV broker lease journals starts process activates routes then stops process before routes`() {
+        val events = mutableListOf<String>()
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { events += "journal" }
+            override fun markActive(leaseId: UUID) { events += "active" }
+            override fun clear(leaseId: UUID) { events += "clear" }
+        }
+        val process = object : WindowsHevServiceProcess {
+            override fun isAlive() = true
+            override fun awaitExit(timeoutMillis: Long) = false
+            override fun exitCodeOrNull(): Int? = null
+            override fun close() { events += "process-stop" }
+        }
+        val backend = object : WindowsHevTunnelBackend {
+            override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess {
+                events += "process-start"
+                return process
+            }
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    events += "routes-start"
+                    return AutoCloseable { events += "routes-stop" }
+                }
+            },
+            journal = journal,
+            hevBackend = backend,
+        )
+        val leaseId = UUID.randomUUID()
+        val request = WindowsNetworkBrokerProtocol.Request.StartHev(
+            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
+            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
+            plan.copy(interfaceName = "ozero"),
+        )
+
+        service.startHev(caller, request)
+        service.stop(caller, leaseId)
+
+        assertEquals(listOf("journal", "process-start", "routes-start", "active", "process-stop", "routes-stop", "clear"), events)
+    }
+
+    @Test
+    fun `HEV route startup failure keeps route guard until service process cleanup succeeds`() {
+        val events = mutableListOf<String>()
+        var stopAttempts = 0
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { events += "journal" }
+            override fun markActive(leaseId: UUID) = Unit
+            override fun clear(leaseId: UUID) { events += "journal-clear" }
+        }
+        val backend = WindowsHevTunnelBackend {
+            events += "process-start"
+            object : WindowsHevServiceProcess {
+                override fun isAlive() = true
+                override fun awaitExit(timeoutMillis: Long) = false
+                override fun exitCodeOrNull(): Int? = null
+                override fun close() {
+                    stopAttempts++
+                    events += "process-stop-$stopAttempts"
+                    if (stopAttempts == 1) error("HEV process could not stop")
+                }
+            }
+        }
+        val routeGuard = AutoCloseable { events += "route-guard-stop" }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = throw RouteConfigurationException(
+                    "route activation failed", pendingCleanup = routeGuard,
+                )
+            },
+            journal = journal,
+            hevBackend = backend,
+        )
+        val leaseId = UUID.randomUUID()
+        val request = WindowsNetworkBrokerProtocol.Request.StartHev(
+            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
+            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
+            plan.copy(interfaceName = "ozero"),
+        )
+
+        assertThrows(RouteConfigurationException::class.java) { service.startHev(caller, request) }
+        assertEquals(listOf("journal", "process-start", "process-stop-1"), events)
+        service.stop(caller, leaseId)
+        assertEquals(
+            listOf("journal", "process-start", "process-stop-1", "process-stop-2", "route-guard-stop", "journal-clear"),
+            events,
+        )
+    }
+
+    @Test
+    fun `unexpected HEV native exit records bounded actionable output in service journal`() {
+        val diagnostics = mutableListOf<String>()
+        val journal = object : WindowsNetworkLeaseJournal, WindowsFailureJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+            override fun markActive(leaseId: UUID) = Unit
+            override fun clear(leaseId: UUID) = Unit
+            override fun recordFailure(category: String, failure: Throwable) {
+                diagnostics += "$category:${failure.message}"
+            }
+        }
+        var alive = true
+        val backend = WindowsHevTunnelBackend {
+            object : WindowsHevServiceProcess {
+                override fun isAlive() = alive
+                override fun awaitExit(timeoutMillis: Long) = false
+                override fun exitCodeOrNull(): Int? = if (alive) null else 23
+                override fun diagnosticTail() = "Wintun adapter initialization failed"
+                override fun close() { alive = false }
+            }
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan) = AutoCloseable { }
+            },
+            journal = journal,
+            hevBackend = backend,
+        )
+        val leaseId = UUID.randomUUID()
+        val request = WindowsNetworkBrokerProtocol.Request.StartHev(
+            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
+            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
+            plan.copy(interfaceName = "ozero"),
+        )
+        service.startHev(caller, request)
+        alive = false
+
+        assertEquals(23, service.hevExitCode(caller, leaseId))
+        assertEquals(1, diagnostics.size)
+        assertTrue(diagnostics.single().contains("Wintun adapter initialization failed"))
+        assertTrue(diagnostics.single().contains("23"))
     }
 
     @Test

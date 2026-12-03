@@ -30,6 +30,10 @@ internal interface WindowsNetworkLeaseJournal {
     fun clear(leaseId: UUID)
 }
 
+internal interface WindowsFailureJournal {
+    fun recordFailure(category: String, failure: Throwable)
+}
+
 internal fun interface WindowsWarpFlowLeaseBackend {
     fun permit(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable
 }
@@ -48,6 +52,23 @@ internal interface WindowsWarpTunnelBackend {
     fun recover(tunnelName: String)
 }
 
+internal interface WindowsHevServiceProcess : AutoCloseable {
+    fun isAlive(): Boolean
+    fun awaitExit(timeoutMillis: Long): Boolean
+    fun exitCodeOrNull(): Int?
+    fun diagnosticTail(): String = ""
+}
+
+internal fun interface WindowsHevTunnelBackend {
+    fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess
+    fun recoverBeforeNetworkRestoration() = Unit
+}
+
+internal class WindowsHevStartFailure(
+    val retainedProcess: WindowsHevServiceProcess,
+    cause: Throwable,
+) : IllegalStateException("HEV startup failed and its service process remains owned", cause)
+
 /** Service-owned route lease registry. A single system-wide lease avoids ambiguous overlapping DNS/WFP ownership. */
 internal class WindowsNetworkLeaseService(
     private val configurator: RouteConfigurator,
@@ -57,6 +78,7 @@ internal class WindowsNetworkLeaseService(
     },
     private val warpJournal: WindowsWarpTunnelJournal? = null,
     private val warpBackend: WindowsWarpTunnelBackend? = null,
+    private val hevBackend: WindowsHevTunnelBackend? = null,
 ) {
     private data class FlowLease(val id: UUID, val resource: AutoCloseable)
     private data class Lease(
@@ -65,6 +87,7 @@ internal class WindowsNetworkLeaseService(
         val plan: RoutePlan,
         val resource: AutoCloseable,
         val warp: Boolean = false,
+        val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
     )
 
@@ -220,6 +243,103 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
+    fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
+        caller.requireInteractiveLocal()
+        check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
+        val backend = checkNotNull(hevBackend) { "Windows HEV service backend is unavailable" }
+        require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
+            "HEV route plan must belong to its typed tunnel identity"
+        }
+        mutationInProgress = true
+        var process: WindowsHevServiceProcess? = null
+        var routes: AutoCloseable? = null
+        var journalWritten = false
+        try {
+            journal.persistPending(request.leaseId, caller.userSid, request.routePlan)
+            journalWritten = true
+            process = backend.start(request)
+            check(!process.awaitExit(request.startupGraceMillis)) {
+                "HEV exited during service startup with code ${process.exitCodeOrNull()}"
+            }
+            check(process.isAlive()) { "HEV process did not remain alive after startup" }
+            routes = configurator.activate(request.routePlan)
+            journal.markActive(request.leaseId)
+            val activeProcess = checkNotNull(process)
+            val activeRoutes = checkNotNull(routes)
+            current = Lease(
+                request.leaseId,
+                caller,
+                request.routePlan,
+                AutoCloseable {
+                    activeProcess.close()
+                    activeRoutes.close()
+                },
+                hevProcess = activeProcess,
+            )
+            process = null
+            routes = null
+        } catch (failure: Throwable) {
+            var failedProcess = process ?: (failure as? WindowsHevStartFailure)?.retainedProcess
+            var processStopped = failedProcess == null
+            failedProcess?.let { started ->
+                runCatching(started::close)
+                    .onSuccess { processStopped = true }
+                    .onFailure(failure::addSuppressed)
+            }
+            val routeResource = routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
+            var routesStopped = routeResource == null
+            if (processStopped && routeResource != null) {
+                runCatching(routeResource::close)
+                    .onSuccess { routesStopped = true }
+                    .onFailure(failure::addSuppressed)
+            }
+            if (processStopped && routesStopped && journalWritten) {
+                runCatching { journal.clear(request.leaseId) }.onFailure(failure::addSuppressed)
+            }
+            if (!processStopped || !routesStopped) {
+                val retainedProcess = failedProcess.takeUnless { processStopped }
+                val retainedRoutes = routeResource
+                current = Lease(
+                    request.leaseId,
+                    caller,
+                    request.routePlan,
+                    AutoCloseable {
+                        retainedProcess?.close()
+                        retainedRoutes?.close()
+                    },
+                    hevProcess = retainedProcess,
+                )
+                failedProcess = null
+                process = null
+                routes = null
+            }
+            throw failure
+        } finally {
+            mutationInProgress = false
+        }
+    }
+
+    @Synchronized
+    fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int? {
+        caller.requireInteractiveLocal()
+        val lease = current ?: return null
+        require(lease.owner == caller && lease.id == leaseId) { "HEV status request does not own the active lease" }
+        val process = lease.hevProcess ?: return null
+        val code = process.exitCodeOrNull()
+        if (code != null) {
+            val output = process.diagnosticTail().takeLast(4_096)
+            (journal as? WindowsFailureJournal)?.recordFailure(
+                "HEV_NATIVE",
+                IllegalStateException(
+                    "Service-owned HEV process exited with code $code" +
+                        if (output.isBlank()) "" else "; native output: $output",
+                ),
+            )
+        }
+        return code
+    }
+
+    @Synchronized
     fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
@@ -246,9 +366,23 @@ internal class WindowsNetworkLeaseService(
 
     @Synchronized
     fun recoverBeforeAcceptingClients(recoverWarpTunnel: () -> Unit, recoverNetworkState: () -> Unit) {
+        recoverBeforeAcceptingClients(
+            recoverHevProcesses = {},
+            recoverWarpTunnel = recoverWarpTunnel,
+            recoverNetworkState = recoverNetworkState,
+        )
+    }
+
+    @Synchronized
+    fun recoverBeforeAcceptingClients(
+        recoverHevProcesses: () -> Unit,
+        recoverWarpTunnel: () -> Unit,
+        recoverNetworkState: () -> Unit,
+    ) {
         check(current == null && !mutationInProgress)
         mutationInProgress = true
         try {
+            recoverHevProcesses()
             // Stop service-owned tunnel processes while persistent WFP protections still cover their routes.
             recoverWarpTunnel()
             recoverNetworkState()

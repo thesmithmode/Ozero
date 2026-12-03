@@ -9,9 +9,17 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
+import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
@@ -63,6 +71,22 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         }
     }
 
+    internal fun startHevSession(request: WindowsNetworkBrokerProtocol.Request.StartHev): HevProcessHandle {
+        val connection = PipeConnection.open()
+        try {
+            connection.exchange(request)
+            val lease = BrokerLease(this, connection, request.leaseId)
+            synchronized(this) {
+                check(activeLease == null) { "A Windows network service lease is already connected" }
+                activeLease = lease
+            }
+            return BrokerHevProcessHandle(lease)
+        } catch (failure: Throwable) {
+            connection.close()
+            throw RouteConfigurationException("Windows network service could not start HEV", failure)
+        }
+    }
+
     internal fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
         val lease = activeLease ?: throw IllegalStateException("No Windows route lease is connected to the service")
         return lease.permitWarpTelegramFlow(flow)
@@ -111,9 +135,9 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         }
 
         @Synchronized
-        fun healthCheck() {
+        fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
             check(!closed.get()) { "Windows network service lease is closed" }
-            connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
+            return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
         override fun close() {
@@ -145,6 +169,62 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             fun markClosed() {
                 flowClosed.set(true)
             }
+        }
+    }
+
+    private class BrokerHevProcessHandle(private val lease: BrokerLease) : HevProcessHandle {
+        private val exit = CompletableFuture<Int>()
+        private val poller = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "ozero-windows-hev-status").apply { isDaemon = true }
+        }
+        private val poll: ScheduledFuture<*> = poller.scheduleWithFixedDelay(::pollExit, 250, 250, TimeUnit.MILLISECONDS)
+        override val onExit: CompletionStage<Int> = exit
+        override val ownsRoutePlan: Boolean = true
+
+        private fun pollExit() {
+            if (exit.isDone) return
+            try {
+                val status = lease.healthCheck().processExitCode
+                if (status != null) {
+                    exit.complete(status)
+                    poll.cancel(false)
+                    poller.shutdown()
+                }
+            } catch (failure: Throwable) {
+                exit.completeExceptionally(failure)
+                poll.cancel(false)
+                poller.shutdown()
+            }
+        }
+
+        override fun isAlive(): Boolean = !exit.isDone && lease.healthCheck().processExitCode == null
+
+        override fun awaitExit(timeoutMillis: Long): Boolean {
+            require(timeoutMillis >= 0L)
+            return try {
+                exit.get(timeoutMillis, TimeUnit.MILLISECONDS)
+                true
+            } catch (_: TimeoutException) {
+                false
+            } catch (failure: ExecutionException) {
+                throw IllegalStateException("Windows service HEV status failed", failure.cause)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("Interrupted while waiting for service HEV", interrupted)
+            }
+        }
+
+        override fun exitCodeOrNull(): Int? = if (!exit.isDone) null else try {
+            exit.getNow(null)
+        } catch (failure: java.util.concurrent.CompletionException) {
+            throw IllegalStateException("Windows service HEV status failed", failure.cause)
+        }
+
+        override fun close() {
+            poll.cancel(false)
+            poller.shutdownNow()
+            lease.close()
+            exit.complete(0)
         }
     }
 

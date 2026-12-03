@@ -80,10 +80,18 @@ internal object WindowsNetworkServiceHost {
             val journal = WindowsNetworkServiceJournal()
             val configurator = WindowsRouteConfigurator(journal)
             val warpBackend = WindowsWarpTunnelServiceBackend()
-            val leases = WindowsNetworkLeaseService(configurator, journal, warpJournal = journal, warpBackend = warpBackend)
+            val hevBackend = WindowsHevTunnelServiceBackend { failure -> journal.recordFailure("HEV_NATIVE", failure) }
+            val leases = WindowsNetworkLeaseService(
+                configurator,
+                journal,
+                warpJournal = journal,
+                warpBackend = warpBackend,
+                hevBackend = hevBackend,
+            )
             while (true) {
                 try {
                     leases.recoverBeforeAcceptingClients(
+                        recoverHevProcesses = hevBackend::recoverBeforeNetworkRestoration,
                         recoverWarpTunnel = { journal.recoverWarpTunnel(warpBackend) },
                         recoverNetworkState = configurator::recoverServiceNetworkState,
                     )
@@ -178,7 +186,9 @@ internal object WindowsNetworkServiceHost {
                     val requestBytes = WindowsNetworkBrokerProtocol.readFrame(input)
                     val request = WindowsNetworkBrokerProtocol.decodeRequest(requestBytes)
                     val response = try {
-                        val tunnelInterfaceName = when (request) {
+                        var tunnelInterfaceName: String? = null
+                        var processExitCode: Int? = null
+                        when (request) {
                             is WindowsNetworkBrokerProtocol.Request.Start -> {
                                 leases.start(caller, request.leaseId, request.plan)
                                 null
@@ -189,11 +199,12 @@ internal object WindowsNetworkServiceHost {
                                 request.configIni,
                                 request.bypassLan,
                                 request.egressOnly,
-                            )
+                            ).also { tunnelInterfaceName = it }
+                            is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(caller, request)
                             is WindowsNetworkBrokerProtocol.Request.Stop -> leases.stop(
                                 caller,
                                 request.leaseId,
-                            ).let { null }
+                            )
                             is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
                                 caller,
                                 request.leaseId,
@@ -203,15 +214,22 @@ internal object WindowsNetworkServiceHost {
                                 request.localAddress,
                                 request.localPort,
                                 request.remoteAddress,
-                            ).let { null }
+                            )
                             is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
                                 caller,
                                 request.leaseId,
                                 request.flowId,
-                            ).let { null }
-                            is WindowsNetworkBrokerProtocol.Request.Health -> null
+                            )
+                            is WindowsNetworkBrokerProtocol.Request.Health -> {
+                                processExitCode = leases.hevExitCode(caller, request.leaseId)
+                            }
                         }
-                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true, tunnelInterfaceName = tunnelInterfaceName)
+                        WindowsNetworkBrokerProtocol.Response(
+                            request.requestId,
+                            ok = true,
+                            tunnelInterfaceName = tunnelInterfaceName,
+                            processExitCode = processExitCode,
+                        )
                     } catch (_: SecurityException) {
                         WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
                     } catch (_: IllegalArgumentException) {

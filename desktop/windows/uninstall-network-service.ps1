@@ -22,6 +22,10 @@ foreach ($journal in @('network-lease.bin', 'dns-recovery.bin', 'warp-lease.bin'
         throw "Refusing to remove service with unrecovered network state: $path"
     }
 }
+$hevRuntime = Join-Path $env:ProgramData 'Ozero\HevRuntime'
+if ((Test-Path -LiteralPath $hevRuntime) -and (Get-ChildItem -LiteralPath $hevRuntime -Force)) {
+    throw 'Refusing to remove service with unrecovered HEV runtime state.'
+}
 if ($service) {
     & sc.exe delete OzeroNetworkBroker | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not remove the Ozero network service registration.' }

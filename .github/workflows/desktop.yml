@@ -920,6 +920,10 @@ jobs:
             if ((Test-Path -LiteralPath $warpRuntime) -and (Get-ChildItem -LiteralPath $warpRuntime -Force)) {
               throw 'Installed WARP smoke left service-owned runtime files behind.'
             }
+            $hevRuntime = Join-Path $env:ProgramData 'Ozero/HevRuntime'
+            if ((Test-Path -LiteralPath $hevRuntime) -and (Get-ChildItem -LiteralPath $hevRuntime -Force)) {
+              throw 'Installed HEV smoke left service-owned runtime files behind.'
+            }
           } finally {
             try {
               if ($thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {

@@ -12,7 +12,7 @@
 
 Перед упаковкой workflow подготавливает проверенные native-runtime assets. Локальная упаковка требует те же файлы в `desktop/src/main/resources/native`. Команды упаковки по текущему workflow:
 
-Windows UI блокирует elevated token до запуска Compose и bundled engines. Привилегированные WFP, routes, DNS и WARP tunnel lifecycle выполняет установленный LocalSystem network broker через аутентифицированный named pipe с ограниченным типизированным протоколом; UI остаётся непривилегированным и не запускает WARP runtime напрямую. Установленный Windows package smoke должен подтверждать этот путь. Проверки Windows CI/SCM и native tunnel/route cleanup ещё требуют подтверждения; детали и границы проверки — в [Windows privilege boundary](desktop-windows-privilege.md).
+Windows UI блокирует elevated token до запуска Compose и bundled engines. Привилегированные WFP, routes, DNS, WARP и HEV tunnel lifecycle выполняет установленный LocalSystem network broker через аутентифицированный named pipe с ограниченным типизированным протоколом; UI остаётся непривилегированным и не запускает WARP/HEV runtime напрямую. Установленный Windows package smoke проверяет broker start/stop WARP и HEV из unelevated UI. Проверки Windows CI/SCM, Job Object crash cleanup и native tunnel/route cleanup ещё требуют подтверждения; детали и границы проверки — в [Windows privilege boundary](desktop-windows-privilege.md).
 
 ```bash
 ./gradlew -p desktop packageDistributionForCurrentOS
