@@ -59,6 +59,15 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             with self.subTest(job=required_job):
                 self.assertIn(required_job, workflow)
 
+    def test_desktop_kotlin_coverage_downloads_runtime_required_by_bundled_config_tests(self):
+        workflow = ".github/workflows/desktop.yml"
+        kotlin = job_block(workflow, "desktop-kotlin-coverage")
+
+        self.assertIn("needs: [desktop-coverage-scope, native-linux]", kotlin)
+        self.assertIn("Download Linux sing-box runtime for bundled-config checks", kotlin)
+        self.assertIn("name: native-linux-singbox", kotlin)
+        self.assertIn("path: desktop/src/main/resources/native", kotlin)
+
     def test_network_functional_smokes_run_independently_of_package_builds(self):
         workflow = ".github/workflows/desktop.yml"
         linux_route_preflight = job_block(workflow, "linux-route-preflight")
