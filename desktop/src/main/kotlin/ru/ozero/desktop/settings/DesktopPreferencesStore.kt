@@ -52,7 +52,7 @@ data class DesktopUserPreferences(
     val operaServerAddress: String? = null,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
-    val colorMode: DesktopColorMode = DesktopColorMode.SYSTEM,
+    val colorMode: DesktopColorMode = DesktopColorMode.DARK,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -179,7 +179,7 @@ class DesktopPreferencesStore(
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
-                ?: DesktopColorMode.SYSTEM,
+                ?: DesktopColorMode.DARK,
         )
     }
 
@@ -362,7 +362,7 @@ class DesktopPreferencesStore(
             ?: if (properties.containsKey(KEY_COLOR_MODE)) {
                 throw IOException("Desktop preferences backup has an invalid color mode")
             } else {
-                DesktopColorMode.SYSTEM
+                DesktopColorMode.DARK
             }
 
         val preferences = try {

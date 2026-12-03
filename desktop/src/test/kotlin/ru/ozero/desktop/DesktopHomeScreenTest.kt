@@ -227,10 +227,10 @@ class DesktopHomeScreenTest {
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
                 .assertIsDisplayed()
                 .assertIsNotEnabled()
-            onNodeWithText(
-                "gfVPN сейчас доступен только на Android: " +
-                    "desktop runtime системного туннеля для Windows и Linux отсутствует."
-            ).assertIsDisplayed()
+            // As on Android, home shows no explanatory paragraphs; the reason lives in the engine settings page.
+            onAllNodesWithText("gfVPN сейчас доступен только на Android", substring = true).assertCountEquals(0)
+            onAllNodesWithText("Импортировать JSON-профиль").assertCountEquals(0)
+            onAllNodesWithText("Настроить WARP").assertCountEquals(0)
         }
 
     @Test
@@ -308,7 +308,6 @@ class DesktopHomeScreenTest {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
-                    profileLoaded = false,
                     profileError = null,
                     connectionSnapshot = SingboxDesktopConnection.Snapshot(
                         state = state,
@@ -326,7 +325,6 @@ class DesktopHomeScreenTest {
                         receivedBytes = receivedBytes,
                         sentBytes = sentBytes,
                     ),
-                    warpProfileName = warpProfileName,
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
@@ -339,16 +337,12 @@ class DesktopHomeScreenTest {
                     masqueConfigured = false,
                     masterDnsConfigured = false,
                     onManualEngineSelect = onManualEngineSelect,
-                    onConnectWarp = {},
-                    onDisconnectWarp = {},
-                    onOpenWarpSettings = {},
                     otherSessionActive = false,
                     otherSessionLabel = otherSessionLabel,
                     otherSessionState = otherSessionState,
                     otherSessionOperationPending = otherSessionOperationPending,
                     showCancelConnect = showCancelConnect,
                     onCancelConnect = onCancelConnect,
-                    onImport = {},
                     onConnect = onConnect,
                     onDisconnect = onDisconnect,
                     onDisconnectOther = {},

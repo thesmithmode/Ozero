@@ -32,7 +32,7 @@ import ru.ozero.desktop.settings.DesktopColorMode
 
 @Composable
 internal fun OzeroDesktopTheme(
-    mode: DesktopColorMode = DesktopColorMode.SYSTEM,
+    mode: DesktopColorMode = DesktopColorMode.DARK,
     content: @Composable () -> Unit,
 ) {
     val dark = when (mode) {

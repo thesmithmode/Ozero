@@ -329,7 +329,7 @@ internal object DesktopBackupArchive {
                 colorMode = if (preferencesJson.has("colorMode")) {
                     DesktopColorMode.valueOf(preferencesJson.getString("colorMode"))
                 } else {
-                    DesktopColorMode.SYSTEM
+                    DesktopColorMode.DARK
                 },
             )
         } catch (_: IllegalArgumentException) {

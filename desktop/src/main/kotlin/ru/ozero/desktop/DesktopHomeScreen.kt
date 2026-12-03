@@ -50,8 +50,6 @@ import kotlinx.coroutines.delay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DESKTOP_GFVPN_BLOCKER_UI
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
@@ -63,12 +61,10 @@ import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 @Composable
 internal fun HomePage(
     modifier: Modifier = Modifier,
-    profileLoaded: Boolean,
     profileError: String?,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
     activeProxyEndpoint: SocksEndpoint?,
     warpSnapshot: DesktopWarpConnection.Snapshot,
-    warpProfileName: String?,
     appMode: DesktopAppMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
@@ -81,16 +77,12 @@ internal fun HomePage(
     masqueConfigured: Boolean,
     masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
-    onConnectWarp: () -> Unit,
-    onDisconnectWarp: () -> Unit,
-    onOpenWarpSettings: () -> Unit,
     otherSessionActive: Boolean,
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
     showCancelConnect: Boolean,
     onCancelConnect: () -> Unit,
-    onImport: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onDisconnectOther: () -> Unit,
@@ -154,21 +146,14 @@ internal fun HomePage(
                     },
                     diameter = 204.dp,
                 )
-                DesktopLiveTrafficCard(liveTraffic)
+                if (appMode == DesktopAppMode.EXPERT) DesktopLiveTrafficCard(liveTraffic)
                 if (activeProxyEndpoint != null) {
                     DesktopProxyEndpointCard(activeProxyEndpoint)
                 }
                 HomeConnectionControls(
-                    profileLoaded = profileLoaded,
                     profileError = profileError,
                     connectionError = connectionSnapshot.errorMessage,
-                    importEnabled = idle && !operationPending,
-                    onImport = onImport,
-                    warpProfileName = warpProfileName,
                     warpSnapshot = warpSnapshot,
-                    onConnectWarp = onConnectWarp,
-                    onDisconnectWarp = onDisconnectWarp,
-                    onOpenWarpSettings = onOpenWarpSettings,
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
@@ -216,22 +201,17 @@ internal fun HomePage(
                         diameter = OzeroDesktopTokens.PowerDiscDiameter,
                     )
                 }
-                DesktopLiveTrafficCard(liveTraffic)
-                Spacer(Modifier.height(8.dp))
+                if (appMode == DesktopAppMode.EXPERT) {
+                    DesktopLiveTrafficCard(liveTraffic)
+                    Spacer(Modifier.height(8.dp))
+                }
                 if (activeProxyEndpoint != null) {
                     DesktopProxyEndpointCard(activeProxyEndpoint, Modifier.fillMaxWidth())
                 }
                 HomeConnectionControls(
-                    profileLoaded = profileLoaded,
                     profileError = profileError,
                     connectionError = connectionSnapshot.errorMessage,
-                    importEnabled = idle && !operationPending,
-                    onImport = onImport,
-                    warpProfileName = warpProfileName,
                     warpSnapshot = warpSnapshot,
-                    onConnectWarp = onConnectWarp,
-                    onDisconnectWarp = onDisconnectWarp,
-                    onOpenWarpSettings = onOpenWarpSettings,
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
@@ -466,16 +446,9 @@ private fun DesktopPowerDisc(
 
 @Composable
 private fun HomeConnectionControls(
-    profileLoaded: Boolean,
     profileError: String?,
     connectionError: String?,
-    importEnabled: Boolean,
-    onImport: () -> Unit,
-    warpProfileName: String?,
     warpSnapshot: DesktopWarpConnection.Snapshot,
-    onConnectWarp: () -> Unit,
-    onDisconnectWarp: () -> Unit,
-    onOpenWarpSettings: () -> Unit,
     appMode: DesktopAppMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
@@ -508,42 +481,7 @@ private fun HomeConnectionControls(
                 onSelect = onManualEngineSelect,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text(
-                text = DESKTOP_TGWSS_BLOCKER_UI,
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-            Text(
-                text = DESKTOP_GFVPN_BLOCKER_UI,
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
         }
-        OutlinedButton(
-            onClick = onImport,
-            enabled = importEnabled,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = desktopSurfaceOutlinedButtonColors(),
-            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-        ) {
-            Text(
-                if (profileLoaded) {
-                    "Выбрать другой JSON-профиль"
-                } else {
-                    "Импортировать JSON-профиль"
-                },
-            )
-        }
-        Text(
-            text = if (profileLoaded) {
-                "Профиль sing-box загружен и хранится только в памяти."
-            } else {
-                "Выберите sing-box JSON с SOCKS-входом на 127.0.0.1."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
         profileError?.let { InfoCard(it) }
         connectionError?.let { InfoCard(it) }
         if (showCancelConnect) {
@@ -557,41 +495,6 @@ private fun HomeConnectionControls(
                 Text("Отменить подключение")
             }
         }
-        if (warpProfileName == null) {
-            OutlinedButton(
-                onClick = onOpenWarpSettings,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-            ) {
-                Text("Настроить WARP")
-            }
-        } else {
-            OutlinedButton(
-                onClick = if (warpSnapshot.state == DesktopWarpConnection.State.STOPPED) {
-                    onConnectWarp
-                } else {
-                    onDisconnectWarp
-                },
-                enabled = !warpSnapshot.operationPending,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-            ) {
-                Text(
-                    when {
-                        warpSnapshot.operationPending -> "WARP · обработка…"
-                        warpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
-                            "Отключить WARP · $warpProfileName"
-                        warpSnapshot.state == DesktopWarpConnection.State.FAILED ->
-                            "WARP требует очистки"
-                        else -> "Подключить WARP · $warpProfileName"
-                    },
-                )
-            }
-            warpSnapshot.errorMessage?.let { InfoCard(it) }
-        }
+        warpSnapshot.errorMessage?.let { InfoCard(it) }
     }
 }

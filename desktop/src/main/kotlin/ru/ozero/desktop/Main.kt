@@ -24,12 +24,16 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -2810,12 +2814,10 @@ internal fun OzeroDesktopApp(
                     when (selectedTab) {
                         DesktopTab.Home -> HomePage(
                             modifier = Modifier.weight(1f),
-                            profileLoaded = profile != null,
                             profileError = profileError,
                             connectionSnapshot = connectionSnapshot,
                             activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
                             warpSnapshot = warpConnectionSnapshot,
-                            warpProfileName = warpProfiles.firstOrNull { it.id == selectedWarpProfileId }?.name,
                             appMode = appMode,
                             manualEngineId = userPreferences.manualEngineId,
                             engineAutoPriority = userPreferences.engineAutoPriority,
@@ -2880,50 +2882,6 @@ internal fun OzeroDesktopApp(
                                             "Не удалось сохранить выбранный движок в настройках ПК."
                                     }
                             },
-                            onConnectWarp = {
-                                if (!autoConnectPending &&
-                                    !connectionSnapshot.operationPending &&
-                                    connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                    !fptnSnapshot.operationPending &&
-                                    fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending &&
-                                    byeDpiState == DesktopVpnController.State.STOPPED &&
-                                    !proxyConnectionSnapshot.operationPending &&
-                                    proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-                                    !warpConnectionSnapshot.operationPending &&
-                                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED
-                                ) {
-                                    startDesktopEngine(DesktopEngineOption.WARP.name).whenComplete { result, failure ->
-                                        SwingUtilities.invokeLater {
-                                            warpConnectionSnapshot = warpConnection.snapshot()
-                                            warpProfileError = when {
-                                                failure != null ->
-                                                    failure.message
-                                                        ?: "Не удалось безопасно подключить WARP."
-                                                result is DesktopEngineStartOutcome.Started -> null
-                                                result == DesktopEngineStartOutcome.Cancelled -> null
-                                                result is DesktopEngineStartOutcome.Failed -> result.message
-                                                result == DesktopEngineStartOutcome.Rejected ->
-                                                    "Сначала отключите другой VPN-сеанс."
-                                                else -> "Не удалось подключить WARP."
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    warpProfileError = "Сначала отключите другой VPN-сеанс."
-                                }
-                            },
-                            onDisconnectWarp = {
-                                if (proxyConnectionSnapshot.engineId == "warp") {
-                                    policyRuntime.disconnect()
-                                } else {
-                                    warpConnection.disconnect()
-                                }
-                            },
-                            onOpenWarpSettings = {
-                                selectedTab = DesktopTab.Settings
-                                settingsDestination = SettingsDestination.Warp
-                            },
                             otherSessionActive = autoConnectPending ||
                                 urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
                                 fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
@@ -2987,7 +2945,6 @@ internal fun OzeroDesktopApp(
                                     UrnetworkDesktopConnection.State.STARTING,
                                     UrnetworkDesktopConnection.State.STOPPING,
                                 ),
-                            onImport = importSingboxProfile,
                             onConnect = connectDesktopEngine,
                             onDisconnect = { policyRuntime.disconnect() },
                             liveTraffic = liveTraffic,
@@ -3600,37 +3557,23 @@ internal fun ByeDpiDesktopSettingsScreen(
 
 @Composable
 private fun DesktopHeader(title: String, onBack: () -> Unit) {
+    // Android TopAppBar: a back arrow and a single title.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(
+        IconButton(
             onClick = onBack,
-            modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
-            contentPadding = PaddingValues(0.dp),
-            colors = desktopSurfaceTextButtonColors(),
+            modifier = Modifier.semantics { contentDescription = "Назад" },
         ) {
-            Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
-        }
-        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(
-                text = "Ozero",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
+            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
         }
         Text(
-            text = "PC · PREVIEW",
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroDesktopPalette.Aqua,
+            text = title,
+            modifier = Modifier.padding(start = 12.dp),
+            style = MaterialTheme.typography.titleLarge,
         )
     }
 }
@@ -3843,7 +3786,7 @@ private fun SettingsPage(
         SettingsSectionHeader("Подключение")
         SettingsSubsectionLabel("Режим трафика")
         Text(
-            text = "TUN перехватывает трафик компьютера. Proxy запускает локальный SOCKS5 на этом компьютере; " +
+            text = "TUN перехватывает трафик системы. Proxy запускает локальный SOCKS5 на этом устройстве; " +
                 "после подключения адрес и порт появятся на главном экране для ручной настройки приложений. " +
                 unavailableOnDesktop,
             style = MaterialTheme.typography.bodySmall,
@@ -3962,13 +3905,13 @@ private fun SettingsPage(
             onClick = { onNavigate(SettingsDestination.Backup) },
         )
         SettingsDivider()
-        SettingsNavRow("Язык", "Русский", onClick = { onNavigate(SettingsDestination.Language) })
         // Desktop-only: Android follows the system theme and has no appearance screen.
         SettingsNavRow(
             "Внешний вид",
             "Светлая, тёмная или системная тема",
             onClick = { onNavigate(SettingsDestination.Appearance) },
         )
+        SettingsNavRow("Язык", "Русский", onClick = { onNavigate(SettingsDestination.Language) })
         SettingsDivider()
         OutlinedButton(
             onClick = { onNavigate(SettingsDestination.Logs) },
@@ -4388,7 +4331,7 @@ private fun DesktopDock(
                     }
                     .padding(
                         vertical = OzeroDesktopTokens.DockButtonVerticalPadding * verticalScale,
-                        horizontal = 4.dp,
+                        horizontal = if (adaptiveLabels) 4.dp else 0.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -4409,7 +4352,7 @@ private fun DesktopDock(
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp * verticalScale,
+                            fontSize = (if (adaptiveLabels) 10.5.sp else 10.sp) * verticalScale,
                             lineHeight = 16.sp * verticalScale,
                         ),
                         color = tint,

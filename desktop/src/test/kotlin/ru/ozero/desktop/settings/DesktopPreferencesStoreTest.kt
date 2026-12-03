@@ -27,16 +27,18 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
-    fun `color mode defaults to system and preserves explicit choice`() {
+    fun `color mode defaults to dark like Android and preserves explicit choice`() {
         val settingsFile = temporaryDirectory.resolve("color-mode.properties")
         val store = DesktopPreferencesStore(settingsFile)
 
+        assertEquals(DesktopColorMode.DARK, store.load().colorMode)
+        store.save(DesktopUserPreferences(colorMode = DesktopColorMode.SYSTEM))
         assertEquals(DesktopColorMode.SYSTEM, store.load().colorMode)
         store.save(DesktopUserPreferences(colorMode = DesktopColorMode.LIGHT))
         assertEquals(DesktopColorMode.LIGHT, store.load().colorMode)
 
         Files.writeString(settingsFile, "colorMode=UNKNOWN\n")
-        assertEquals(DesktopColorMode.SYSTEM, store.load().colorMode)
+        assertEquals(DesktopColorMode.DARK, store.load().colorMode)
     }
 
     @Test
