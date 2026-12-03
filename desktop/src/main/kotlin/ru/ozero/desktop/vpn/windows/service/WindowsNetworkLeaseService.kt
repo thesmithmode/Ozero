@@ -98,7 +98,8 @@ internal class WindowsNetworkLeaseService(
     private data class PolicyAttachment(
         val id: UUID,
         val plan: RoutePlan,
-        val resource: AutoCloseable,
+        val resource: AutoCloseable?,
+        val ready: Boolean = true,
     )
 
     private var current: Lease? = null
@@ -300,16 +301,27 @@ internal class WindowsNetworkLeaseService(
         } catch (failure: Throwable) {
             val cleanup = resource ?: (failure as? RouteConfigurationException)?.pendingCleanup
             if (cleanup != null) {
+                var cleanupClosed = false
                 try {
                     cleanup.close()
+                    cleanupClosed = true
                     if (journaled) journal.clear(attachmentId)
                 } catch (cleanupFailure: Throwable) {
                     failure.addSuppressed(cleanupFailure)
-                    lease.policyAttachment = PolicyAttachment(attachmentId, plan, cleanup)
+                    lease.policyAttachment = PolicyAttachment(
+                        attachmentId,
+                        plan,
+                        cleanup.takeUnless { cleanupClosed },
+                        ready = false,
+                    )
                     lease.networkJournaled = journaled
                 }
             } else if (journaled) {
-                runCatching { journal.clear(attachmentId) }.onFailure(failure::addSuppressed)
+                runCatching { journal.clear(attachmentId) }.onFailure { cleanupFailure ->
+                    failure.addSuppressed(cleanupFailure)
+                    lease.policyAttachment = PolicyAttachment(attachmentId, plan, resource = null, ready = false)
+                    lease.networkJournaled = true
+                }
             }
             throw failure
         } finally {
@@ -327,7 +339,7 @@ internal class WindowsNetworkLeaseService(
         mutationInProgress = true
         try {
             closeFlowLeases(lease)
-            attachment.resource.close()
+            attachment.resource?.close()
             journal.clear(attachment.id)
             lease.policyAttachment = null
             lease.networkJournaled = false
@@ -446,7 +458,7 @@ internal class WindowsNetworkLeaseService(
             lease.resource.close()
             val attachment = lease.policyAttachment
             attachment?.let {
-                it.resource.close()
+                it.resource?.close()
                 journal.clear(it.id)
                 lease.policyAttachment = null
             }
@@ -502,7 +514,7 @@ internal class WindowsNetworkLeaseService(
             lease.resource.close()
             val attachment = lease.policyAttachment
             attachment?.let {
-                it.resource.close()
+                it.resource?.close()
                 journal.clear(it.id)
                 lease.policyAttachment = null
             }
@@ -546,7 +558,9 @@ internal class WindowsNetworkLeaseService(
     ) {
         caller.requireInteractiveLocal()
         val lease = requireOwnedLease(caller, leaseId)
-        val policyPlan = lease.policyAttachment?.plan ?: lease.plan
+        val attachment = lease.policyAttachment
+        check(attachment == null || attachment.ready) { "WARP policy attachment cleanup is pending" }
+        val policyPlan = attachment?.plan ?: lease.plan
         require(policyPlan.warpTelegramRoutes.any { it.interfaceName == interfaceName }) {
             "WARP flow interface is outside the active route lease"
         }
