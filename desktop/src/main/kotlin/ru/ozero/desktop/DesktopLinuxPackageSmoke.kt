@@ -6,6 +6,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -212,6 +213,7 @@ internal object DesktopLinuxPackageSmoke {
         val helperPath = Path.of("/usr/libexec/ozero/ozero-net-helper")
         val launches = AtomicInteger()
         val commands = mutableListOf<List<String>>()
+        val process = AtomicReference<Process?>()
         val client = LinuxHelperSessionBroker.createClient(
             helperPath = helperPath,
             startupTimeoutMillis = 100,
@@ -220,24 +222,14 @@ internal object DesktopLinuxPackageSmoke {
             processLauncher = { command ->
                 launches.incrementAndGet()
                 commands += command
-                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
+                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start().also(process::set)
             },
             diagnosticLogger = { message, failure ->
                 DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
             },
         )
-        val leaseId = newLeaseId()
-        val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = { _, _ ->
-                val failure = runCatching {
-                    client.start(leaseId, JSONObject().put("version", 1).put("mode", "warp"), 1_000)
-                }.exceptionOrNull() ?: error("The delayed broker unexpectedly became ready")
-                check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
-                    "A broker readiness timeout was not classified as an uncreated WARP lease"
-                }
-                DesktopWarpConnection.StartupOutcome.Failed(failure)
-            }
-        }
+        val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        val connection = DesktopWarpConnection()
         try {
             val profileIni = """
                 [Interface]
@@ -272,6 +264,9 @@ internal object DesktopLinuxPackageSmoke {
             check(failedSnapshot.diagnosticFailure?.message.orEmpty().contains("readiness timed out")) {
                 "The WARP connection did not retain the broker readiness failure"
             }
+            check(failedSnapshot.diagnosticFailure?.cause?.cause is TimeoutException) {
+                "The WARP startup adapter did not preserve the broker readiness timeout cause"
+            }
 
             connection.disconnect()
             awaitWarpSmokeSnapshot(connection) {
@@ -281,6 +276,9 @@ internal object DesktopLinuxPackageSmoke {
                 listOf("/usr/bin/pkexec", helperPath.toString(), "session")
             ) {
                 "Stopping a WARP connect that never acquired a lease initiated another Polkit request"
+            }
+            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
+                "The timed-out broker process remained alive after the WARP startup adapter failed"
             }
             val log = store.readRecent().joinToString("\n")
             check(log.contains("Linux helper session broker readiness timed out")) {
@@ -297,6 +295,7 @@ internal object DesktopLinuxPackageSmoke {
         } finally {
             check(connection.stopAndClose()) { "The WARP timeout smoke connection did not close" }
             runCatching { client.close() }
+            brokerScope.close()
         }
     }
 
