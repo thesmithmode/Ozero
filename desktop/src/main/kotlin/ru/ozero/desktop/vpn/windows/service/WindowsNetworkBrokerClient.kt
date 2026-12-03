@@ -28,6 +28,17 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     override fun activate(plan: RoutePlan): AutoCloseable {
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
+        val existing = activeLease
+        if (existing != null) {
+            require(existing.warpEgressOnly) { "A policy route cannot attach to this Windows service lease" }
+            require(plan.warpTelegramRoutes.isNotEmpty()) {
+                "Only a WARP policy route plan can attach to the active WARP egress lease"
+            }
+            return existing.attachWarpPolicy(plan)
+        }
+        require(plan.warpTelegramRoutes.isEmpty()) {
+            "WARP route targets require an active typed WARP egress lease"
+        }
         val connection = PipeConnection.open()
         val leaseId = UUID.randomUUID()
         try {
@@ -63,7 +74,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
-            val lease = BrokerLease(this, connection, leaseId)
+            val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly)
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
@@ -115,9 +126,24 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         private val client: WindowsNetworkBrokerClient,
         private val connection: PipeConnection,
         private val leaseId: UUID,
+        val warpEgressOnly: Boolean = false,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
         private val flows = linkedMapOf<UUID, FlowLease>()
+        private var policyAttachment: PolicyAttachment? = null
+
+        @Synchronized
+        fun attachWarpPolicy(plan: RoutePlan): AutoCloseable {
+            check(!closed.get()) { "Windows network service lease is closing" }
+            check(policyAttachment == null) { "A WARP policy route is already attached" }
+            val attachmentId = UUID.randomUUID()
+            connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy(
+                    UUID.randomUUID(), leaseId, attachmentId, plan,
+                ),
+            )
+            return PolicyAttachment(attachmentId).also { policyAttachment = it }
+        }
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
@@ -148,6 +174,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             if (!closed.compareAndSet(false, true)) return
             try {
                 synchronized(this) { flows.values.toList().forEach { it.close() } }
+                synchronized(this) { policyAttachment?.close() }
                 connection.exchange(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
             } finally {
                 client.clearLease(this)
@@ -172,6 +199,22 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             }
             fun markClosed() {
                 flowClosed.set(true)
+            }
+        }
+
+        private inner class PolicyAttachment(private val attachmentId: UUID) : AutoCloseable {
+            private val attachmentClosed = AtomicBoolean(false)
+            override fun close() {
+                if (!attachmentClosed.compareAndSet(false, true)) return
+                synchronized(this@BrokerLease) {
+                    if (policyAttachment !== this) return
+                    connection.exchange(
+                        WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy(
+                            UUID.randomUUID(), leaseId, attachmentId,
+                        ),
+                    )
+                    policyAttachment = null
+                }
             }
         }
     }
