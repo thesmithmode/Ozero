@@ -32,6 +32,9 @@ internal class SingboxPolicyTunConfig private constructor(
         const val MAX_CONFIG_BYTES = 2 * 1024 * 1024
         const val RESOLVE_DNS_TAG = "ozero-policy-dns"
         const val RESOLVE_DNS_ADDRESS = "1.1.1.1"
+        const val ENGINE_DNS_TAG = "ozero-engine-dns"
+        const val FAKEIP_INET4_RANGE = "198.18.0.0/15"
+        const val FAKEIP_INET6_RANGE = "fc00::/18"
         private val POLICY_TAGS = setOf("engine", "direct", "block")
 
         fun build(
@@ -85,24 +88,32 @@ internal class SingboxPolicyTunConfig private constructor(
                 .put(
                     "servers",
                     JSONArray()
-                        .put(JSONObject().put("type", "fakeip").put("tag", "ozero-fakeip"))
+                        .put(
+                            JSONObject()
+                                .put("type", "fakeip")
+                                .put("tag", "ozero-fakeip")
+                                // sing-box 1.12+ rejects a fakeip server without a range.
+                                .put("inet4_range", FAKEIP_INET4_RANGE)
+                                .put("inet6_range", FAKEIP_INET6_RANGE),
+                        )
                 )
                 .put(
                     "rules",
                     JSONArray()
                         .put(JSONObject().put("action", "route").put("server", "ozero-fakeip"))
                 )
-                .put("final", "ozero-fakeip")
-            if (usedBridge) {
-                dns.getJSONArray("servers").put(
-                    JSONObject()
-                        .put("type", "udp")
-                        .put("tag", RESOLVE_DNS_TAG)
-                        .put("server", RESOLVE_DNS_ADDRESS)
-                        .put("server_port", 53)
-                        .put("detour", tagsByEngineId.getValue(activeTarget.engineId))
-                )
-            }
+            // sing-box 1.14 needs a real (non-fakeip) default DNS server and an explicit
+            // domain resolver. Both go through the active engine, never physical egress.
+            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            dns.getJSONArray("servers").put(
+                JSONObject()
+                    .put("type", "udp")
+                    .put("tag", realDnsTag)
+                    .put("server", RESOLVE_DNS_ADDRESS)
+                    .put("server_port", 53)
+                    .put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+            )
+            dns.put("final", realDnsTag)
             val rules = JSONArray()
             if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
             rules.put(
@@ -129,8 +140,6 @@ internal class SingboxPolicyTunConfig private constructor(
                             .put("auto_route", false)
                             .put("strict_route", true)
                             .put("stack", "mixed")
-                            .put("sniff", !usedBridge)
-                            .put("sniff_override_destination", !usedBridge)
                     )
                 )
                 .put(
@@ -144,6 +153,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     JSONObject()
                         .put("find_process", true)
                         .put("auto_detect_interface", true)
+                        .put("default_domain_resolver", realDnsTag)
                         .put(
                             "final",
                             when (policy.defaultAction) {

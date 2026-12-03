@@ -120,7 +120,7 @@ internal class SingboxPolicyTunRunner(
             val deferredTargets = this.targets.filter(PolicyTunTarget::startsAfterProtectedRoutes)
             if (deferredTargets.isEmpty()) {
                 if (config.bridgeRouteTables.isNotEmpty()) {
-                    if (!interfaceProbe.isReady(config.interfaceName)) {
+                    if (!interfaceProbe.isConfigured(config.interfaceName)) {
                         return failStartup("The helper-owned policy TUN interface did not become ready.")
                     }
                     routeLease = routeFactory.activate(config)
@@ -139,7 +139,7 @@ internal class SingboxPolicyTunRunner(
                 }
                 if (routeLease == null) routeLease = routeFactory.activate(config)
             } else {
-                if (!interfaceProbe.isReady(config.interfaceName)) {
+                if (!interfaceProbe.isConfigured(config.interfaceName)) {
                     return failStartup("The helper-owned policy TUN interface did not become ready.")
                 }
                 routeLease = routeFactory.activate(config)
@@ -530,15 +530,48 @@ internal fun interface PolicyTunRouteLeaseFactory {
 }
 
 internal fun interface PolicyTunInterfaceProbe {
+    /** The interface carries traffic: it is up and a TUN reader (sing-box) is attached. */
     fun isReady(interfaceName: String): Boolean
+
+    /**
+     * The helper created and enabled the interface. Before sing-box attaches, a Linux TUN
+     * is administratively up but has no carrier, so [isReady] would still be false.
+     */
+    fun isConfigured(interfaceName: String): Boolean = isReady(interfaceName)
 }
 
 private object PlatformPolicyTunInterfaceProbe : PolicyTunInterfaceProbe {
+    private val linuxSysfs = LinuxSysfsInterfaceState(Path.of("/sys/class/net"))
+
     override fun isReady(interfaceName: String): Boolean = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().any { network ->
             (network.name == interfaceName || network.displayName == interfaceName) && network.isUp
         }
     }.getOrDefault(false)
+
+    override fun isConfigured(interfaceName: String): Boolean =
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            linuxSysfs.isAdministrativelyUp(interfaceName)
+        } else {
+            isReady(interfaceName)
+        }
+}
+
+internal class LinuxSysfsInterfaceState(private val root: Path) {
+    fun isAdministrativelyUp(interfaceName: String): Boolean {
+        if (!LINUX_INTERFACE_NAME.matches(interfaceName)) return false
+        val flags = runCatching { Files.readString(root.resolve(interfaceName).resolve("flags")).trim() }
+            .getOrNull()
+            ?.removePrefix("0x")
+            ?.toLongOrNull(radix = 16)
+            ?: return false
+        return flags and IFF_UP != 0L
+    }
+
+    private companion object {
+        val LINUX_INTERFACE_NAME = Regex("[A-Za-z0-9_.-]{1,15}")
+        const val IFF_UP = 0x1L
+    }
 }
 
 /**

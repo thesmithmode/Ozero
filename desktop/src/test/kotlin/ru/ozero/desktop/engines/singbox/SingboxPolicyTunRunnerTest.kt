@@ -224,7 +224,10 @@ class SingboxPolicyTunRunnerTest {
             .map(rules::getJSONObject)
             .single { it.optJSONArray("domain")?.getString(0) == "example.org" }
 
-        assertFalse(inbound.getBoolean("sniff"))
+        // sing-box 1.13+ rejects legacy inbound sniff fields; bridge mode also has no sniff action.
+        assertFalse(inbound.has("sniff"))
+        assertFalse(inbound.has("sniff_override_destination"))
+        assertTrue((0 until rules.length()).none { rules.getJSONObject(it).optString("action") == "sniff" })
         val sniffedDnsRule = rules.getJSONObject(0)
         assertEquals("hijack-dns", sniffedDnsRule.getString("action"))
         assertEquals("dns", sniffedDnsRule.getJSONArray("protocol").getString(0))
@@ -374,6 +377,81 @@ class SingboxPolicyTunRunnerTest {
             listOf("device.start", "process.start", "process.stop", "device.stop", "target.stop", "engine.close"),
             events,
         )
+    }
+
+    @Test
+    fun `bridge start accepts a helper-owned TUN that is up before sing-box attaches its carrier`() {
+        val events = mutableListOf<String>()
+        val probed = mutableListOf<String>()
+        val runner = SingboxPolicyTunRunner(
+            process = FakeProcess(events),
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.start"
+                AutoCloseable { events += "device.stop" }
+            },
+            routeFactory = PolicyTunRouteLeaseFactory {
+                events += "routes.start"
+                AutoCloseable { events += "routes.stop" }
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = object : PolicyTunInterfaceProbe {
+                override fun isReady(interfaceName: String): Boolean {
+                    probed += "ready"
+                    return events.contains("process.start")
+                }
+
+                override fun isConfigured(interfaceName: String): Boolean {
+                    probed += "configured"
+                    return true
+                }
+            },
+            startupTimeoutMillis = 1_000,
+            pollIntervalMillis = 1,
+        )
+        val bridge = PolicyTunTargetBridge(
+            DesktopPolicyTunBridgeTarget(
+                engineId = "WARP",
+                interfaceName = "ozero-warp0",
+                upstreamHosts = listOf("162.159.192.1"),
+                parentHelperLeaseId = "12345678-1234-4234-8234-123456789abc",
+            ),
+            targetOwner = AutoCloseable { events += "target.stop" },
+            exited = { false },
+            exit = null,
+        )
+
+        val state = runner.start(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), listOf(bridge))
+
+        assertTrue(state is SingboxPolicyTunRunner.State.Active, state.toString())
+        assertEquals("configured", probed.first())
+        assertEquals(listOf("device.start", "routes.start", "process.start"), events)
+        runner.stop()
+    }
+
+    @Test
+    fun `linux sysfs state reports administrative up without requiring carrier`() {
+        val root = java.nio.file.Files.createTempDirectory("ozero-sysfs-")
+        try {
+            fun flags(name: String, value: String) {
+                java.nio.file.Files.createDirectories(root.resolve(name))
+                java.nio.file.Files.writeString(root.resolve(name).resolve("flags"), value)
+            }
+            flags("ozero-sbox", "0x1091\n")
+            flags("ozero-down", "0x1090\n")
+            flags("ozero-bad", "not-hex\n")
+            val state = LinuxSysfsInterfaceState(root)
+
+            assertTrue(state.isAdministrativelyUp("ozero-sbox"))
+            assertFalse(state.isAdministrativelyUp("ozero-down"))
+            assertFalse(state.isAdministrativelyUp("ozero-bad"))
+            assertFalse(state.isAdministrativelyUp("ozero-missing"))
+            assertFalse(state.isAdministrativelyUp("../ozero-sbox"))
+            assertFalse(state.isAdministrativelyUp("x".repeat(16)))
+        } finally {
+            java.nio.file.Files.walk(root).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach(java.nio.file.Files::delete)
+            }
+        }
     }
 
     @Test
