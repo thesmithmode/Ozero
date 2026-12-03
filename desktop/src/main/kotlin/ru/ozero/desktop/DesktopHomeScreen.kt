@@ -53,6 +53,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_BLOCKER_UI
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.desktopEnabledManualEngineChipIds
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -92,6 +94,7 @@ internal fun HomePage(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onDisconnectOther: () -> Unit,
+    liveTraffic: DesktopLiveTraffic = DesktopLiveTraffic.EMPTY,
 ) {
     val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
     val latestOnConnect by rememberUpdatedState(onConnect)
@@ -151,6 +154,7 @@ internal fun HomePage(
                     },
                     diameter = 204.dp,
                 )
+                DesktopLiveTrafficCard(liveTraffic)
                 if (activeProxyEndpoint != null) {
                     DesktopProxyEndpointCard(activeProxyEndpoint)
                 }
@@ -212,6 +216,8 @@ internal fun HomePage(
                         diameter = OzeroDesktopTokens.PowerDiscDiameter,
                     )
                 }
+                DesktopLiveTrafficCard(liveTraffic)
+                Spacer(Modifier.height(8.dp))
                 if (activeProxyEndpoint != null) {
                     DesktopProxyEndpointCard(activeProxyEndpoint, Modifier.fillMaxWidth())
                 }
