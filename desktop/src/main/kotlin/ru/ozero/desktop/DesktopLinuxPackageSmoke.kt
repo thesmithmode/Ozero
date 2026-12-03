@@ -112,9 +112,11 @@ internal object DesktopLinuxPackageSmoke {
             },
         )
         try {
-            client.stop(newLeaseId())
+            val unknownLeaseId = newLeaseId()
+            client.stop(unknownLeaseId)
+            client.stop(unknownLeaseId)
             check(launches.get() == 0) {
-                "Stopping an unknown lease launched the privileged helper"
+                "Repeated Stop for a lease that was never acquired launched the privileged helper"
             }
             check(brokerCommands.isEmpty()) {
                 "Stopping an unknown lease invoked the production broker launcher"
