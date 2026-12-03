@@ -161,7 +161,7 @@ internal object DesktopWindowsPackageSmoke {
 
     private fun routeSnapshot(prefixes: Set<String>): List<String> {
         require(prefixes.isNotEmpty()) { "The installed WARP rollback smoke has no routes to snapshot" }
-        val script = """
+        val routeQuery = """
             ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
             ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
                 Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
@@ -178,18 +178,13 @@ internal object DesktopWindowsPackageSmoke {
             }
             ${'$'}rows | Sort-Object
         """.trimIndent()
-        val script = """
-            ${'$'}serviceNames = ${'$'}env:OZERO_WARP_SERVICE_NAMES -split ';'
-            Get-Service -Name ${'$'}serviceNames -ErrorAction SilentlyContinue |
-                Select-Object -ExpandProperty Name
-        """.trimIndent()
         val process = ProcessBuilder(
             "powershell.exe",
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            script,
+            routeQuery,
         ).redirectErrorStream(true).apply {
             environment()["OZERO_ROUTE_PREFIXES"] = prefixes.sorted().joinToString(";")
         }.start()
@@ -206,13 +201,18 @@ internal object DesktopWindowsPackageSmoke {
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
             "The installed WARP rollback returned an invalid tunnel identity"
         }
+        val serviceQuery = """
+            ${'$'}serviceNames = ${'$'}env:OZERO_WARP_SERVICE_NAMES -split ';'
+            Get-Service -Name ${'$'}serviceNames -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty Name
+        """.trimIndent()
         val process = ProcessBuilder(
             "powershell.exe",
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            script,
+            serviceQuery,
         ).redirectErrorStream(true).apply {
             environment()["OZERO_WARP_SERVICE_NAMES"] = "AmneziaWG\$$tunnelName;WireGuardTunnel\$$tunnelName"
         }.start()
