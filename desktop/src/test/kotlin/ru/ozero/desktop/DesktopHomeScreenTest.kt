@@ -15,13 +15,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -222,8 +223,9 @@ class DesktopHomeScreenTest {
                 )
             }
 
+            onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("GFVPN")
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
-                .performScrollTo()
+                .assertIsDisplayed()
                 .assertIsNotEnabled()
             onNodeWithText(
                 "gfVPN сейчас доступен только на Android: " +

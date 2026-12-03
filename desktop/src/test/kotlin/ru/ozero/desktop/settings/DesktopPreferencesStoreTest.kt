@@ -254,6 +254,7 @@ class DesktopPreferencesStoreTest {
                 autoConnect = true,
                 singboxChainProfileIds = listOf("profile-one", "profile-two"),
                 urNetworkTermsAccepted = true,
+                colorMode = DesktopColorMode.DARK,
             ),
             imported,
         )

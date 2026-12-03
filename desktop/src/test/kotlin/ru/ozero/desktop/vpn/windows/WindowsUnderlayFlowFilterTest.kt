@@ -137,15 +137,24 @@ class WindowsUnderlayFlowFilterTest {
             endpointBlock.conditions.map { it.fieldKey.toString() }.toSet(),
         )
         assertTrue(filters.any { it.label == "block non-tunnel TCP/UDP IPv6 egress" })
-        assertThrows(IllegalArgumentException::class.java) {
-            WindowsEgressGuard.buildFiltersForTest(
-                tunnelInterfaceIndex = 7,
-                permittedEgressInterfaceIndices = emptyList(),
-                bypassEndpoints = emptyList(),
-                protectedNetworks = emptyList(),
-                warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
-                interfaceLuidResolver = { it.toLong() },
-            )
+        WindowsEgressGuard.validateWarpTelegramEndpointsForTest(
+            7,
+            listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
+        )
+        listOf(
+            listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 0)),
+            listOf(
+                WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12),
+                WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12),
+            ),
+            listOf(
+                WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12),
+                WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.51", 13),
+            ),
+        ).forEach { invalidEndpoints ->
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.validateWarpTelegramEndpointsForTest(7, invalidEndpoints)
+            }
         }
     }
 
