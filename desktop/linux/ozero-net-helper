@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import pwd
+import queue
 import re
 import secrets
 import select
@@ -2983,7 +2984,7 @@ def remove_awg_socket(interface_name):
         return
     except OSError:
         raise HelperError("The AmneziaWG UAPI socket is unavailable") from None
-    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o033:
         raise HelperError("The AmneziaWG UAPI socket is not trusted")
     try:
         os.unlink(path)
@@ -3030,7 +3031,7 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
     environment["WG_TUN_FD"] = str(tun_descriptor)
     environment["WG_UAPI_FD"] = str(uapi_listener.fileno())
     try:
-        process = subprocess.Popen(
+        process = launch_parent_bound_process(
             [
                 SETPRIV_PATH,
                 "--reuid=" + str(uid),
@@ -3181,7 +3182,9 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         tun_descriptor = create_warp_tun(interface_name)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(socket_path)
-        os.chmod(socket_path, 0o600)
+        # AmneziaWG runs as the caller and must inotify-watch its UAPI socket, which needs
+        # read permission. Connecting needs write permission, which stays root-only.
+        os.chmod(socket_path, 0o644)
         listener.listen(8)
         os.set_inheritable(tun_descriptor, True)
         process, start_ticks = start_warp_process(uid, gid, interface_name, tun_descriptor, listener)
@@ -3194,7 +3197,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         tun_descriptor = None
         listener.close()
         listener = None
-        if not verify_warp_process_privileges(process.pid, start_ticks, uid, gid):
+        if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("AmneziaWG startup could not be verified")
 
         configure_awg(interface_name, request["profile"], process)
@@ -3449,7 +3452,8 @@ def verify_tunnel_process_privileges(pid, start_ticks, uid, gid, expected_path, 
     if proc_start_ticks(pid) != start_ticks:
         return False
     try:
-        executable = os.path.realpath("/proc/" + str(pid) + "/exe")
+        # realpath() does not fail for an exited process; readlink() does.
+        executable = os.path.realpath(os.readlink("/proc/" + str(pid) + "/exe"))
     except OSError:
         return False
     if executable == SETPRIV_PATH:
@@ -3485,6 +3489,21 @@ def verify_hev_process_privileges(pid, start_ticks, uid, gid):
 def verify_warp_process_privileges(pid, start_ticks, uid, gid):
     return verify_tunnel_process_privileges(pid, start_ticks, uid, gid, AWG_GO_PATH, "AmneziaWG")
 
+def wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event=None):
+    # setpriv execs AmneziaWG asynchronously; /proc shows setpriv until that exec completes.
+    deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
+    while True:
+        if verify_warp_process_privileges(process.pid, start_ticks, uid, gid):
+            return True
+        if process.poll() is not None or STOP_REQUESTED:
+            return False
+        if cancel_event is not None and cancel_event.is_set():
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 def verify_bydpi_process_privileges(pid, start_ticks, uid, gid):
     if proc_start_ticks(pid) != start_ticks:
         return False
@@ -3517,6 +3536,59 @@ def verify_bydpi_process_privileges(pid, start_ticks, uid, gid):
         raise HelperError("The ByeDPI process did not enable no-new-privileges")
     return True
 
+
+
+class ParentBoundProcessLauncher:
+    """Starts runtimes from one helper-lifetime thread.
+
+    setpriv --pdeathsig is tied to the thread that forked the child, not to the helper
+    process. Session start workers exit right after a successful start, which would
+    send SIGTERM to the runtime they had just launched.
+    """
+
+    def __init__(self, popen=None):
+        self._popen = popen
+        self._lock = threading.Lock()
+        self._requests = None
+        self._thread = None
+
+    def launch(self, arguments, **options):
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._requests = queue.SimpleQueue()
+                self._thread = threading.Thread(
+                    target=self._serve,
+                    args=(self._requests,),
+                    name="ozero-runtime-launcher",
+                    daemon=True,
+                )
+                self._thread.start()
+            requests = self._requests
+        done = threading.Event()
+        outcome = {}
+        requests.put((arguments, options, done, outcome))
+        done.wait()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["process"]
+
+    def _serve(self, requests):
+        while True:
+            arguments, options, done, outcome = requests.get()
+            try:
+                popen = self._popen if self._popen is not None else subprocess.Popen
+                outcome["process"] = popen(arguments, **options)
+            except BaseException as failure:
+                outcome["error"] = failure
+            finally:
+                done.set()
+
+
+PARENT_BOUND_PROCESS_LAUNCHER = ParentBoundProcessLauncher()
+
+
+def launch_parent_bound_process(arguments, **options):
+    return PARENT_BOUND_PROCESS_LAUNCHER.launch(arguments, **options)
 
 
 def wait_pidfd(pidfd, timeout_seconds):
@@ -3586,7 +3658,7 @@ def create_bydpi_lease(lease_id, uid, gid, request):
     try:
         if STOP_REQUESTED:
             raise HelperError("ByeDPI startup was interrupted")
-        process = subprocess.Popen(
+        process = launch_parent_bound_process(
             [
                 SETPRIV_PATH,
                 "--reuid=" + str(uid),
@@ -3671,7 +3743,7 @@ def create_hev_lease(lease_id, uid, gid, request):
         path = create_hev_config(lease_id, request)
         if STOP_REQUESTED:
             raise HelperError("HEV startup was interrupted")
-        process = subprocess.Popen(
+        process = launch_parent_bound_process(
             [
                 SETPRIV_PATH,
                 "--reuid=" + str(uid),
