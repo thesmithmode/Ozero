@@ -100,4 +100,36 @@ class DesktopProxyEnginesLiveTest {
             (engine as AutoCloseable).close()
         }
     }
+
+    /**
+     * MasterDNS needs a DNS-tunnel server. Point OZERO_LIVE_MASTERDNS_CONFIG at a client TOML for it and
+     * OZERO_LIVE_MASTERDNS_RESOLVERS at comma-separated resolvers (for example a local MasterDnsVPN server).
+     */
+    @Test
+    @Timeout(180)
+    @EnabledIfEnvironmentVariable(named = "OZERO_LIVE_MASTERDNS_CONFIG", matches = ".+")
+    fun `masterdns carries HTTPS traffic through a DNS tunnel server`() {
+        val configToml = java.io.File(System.getenv("OZERO_LIVE_MASTERDNS_CONFIG")).readText()
+        val resolvers = System.getenv("OZERO_LIVE_MASTERDNS_RESOLVERS").orEmpty()
+            .split(',').map(String::trim).filter(String::isNotEmpty)
+        val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+        try {
+            val session = engine.start(
+                JSONObject()
+                    .put("configToml", configToml)
+                    .put("resolvers", org.json.JSONArray(resolvers))
+                    .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                    .toString(),
+            )
+            try {
+                val trace = traceThrough(session)
+                println("MASTERDNS trace: " + trace.lineSequence().filter { it.startsWith("loc=") }.toList())
+                assertTrue(trace.contains("ip="), "MasterDNS must carry the HTTPS response")
+            } finally {
+                session.close()
+            }
+        } finally {
+            (engine as AutoCloseable).close()
+        }
+    }
 }
