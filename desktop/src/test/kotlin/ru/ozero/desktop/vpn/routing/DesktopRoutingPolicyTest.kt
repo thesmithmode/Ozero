@@ -152,9 +152,9 @@ class DesktopRoutingPolicyTest {
         assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
         assertEquals("real-upstream-dns", compiled.getJSONObject(0).getString("server"))
         assertEquals("warp-bridge", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
+        assertEquals("warp-bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
         assertEquals("warp-bridge", compiled.getJSONObject(2).getString("outbound"))
-        assertEquals("bridge", compiled.getJSONObject(2).getJSONArray("preferred_by").getString(0))
+        assertEquals("warp-bridge", compiled.getJSONObject(2).getJSONArray("preferred_by").getString(0))
         assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
         assertEquals("direct", compiled.getJSONObject(4).getString("outbound"))
     }
@@ -185,7 +185,7 @@ class DesktopRoutingPolicyTest {
 
         assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
         assertEquals("bridge-out", compiled.getJSONObject(1).getString("outbound"))
-        assertEquals("bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
+        assertEquals("bridge-out", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
     }
 
     @Test

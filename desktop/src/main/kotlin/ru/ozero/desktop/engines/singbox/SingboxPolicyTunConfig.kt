@@ -111,7 +111,16 @@ internal class SingboxPolicyTunConfig private constructor(
                     .put("tag", realDnsTag)
                     .put("server", RESOLVE_DNS_ADDRESS)
                     .put("server_port", 53)
-                    .put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                    .apply {
+                        // A Bridge outbound carries only L3 packets and cannot dial DNS sockets;
+                        // pin the resolver socket to the active tunnel interface instead.
+                        val bridgeInterface = activeTarget.interfaceName
+                        if (activeTarget.isBridge && bridgeInterface != null) {
+                            put("bind_interface", bridgeInterface)
+                        } else {
+                            put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                        }
+                    }
             )
             dns.put("final", realDnsTag)
             val rules = JSONArray()
@@ -327,10 +336,16 @@ internal class SingboxPolicyTunConfig private constructor(
                         resolveServer.optString("server") == RESOLVE_DNS_ADDRESS &&
                         resolveServer.optInt("server_port", -1) == 53
                 ) { "The bridge DNS resolver configuration is invalid." }
-                require(
-                    resolveServer.optString("detour") == "engine" &&
-                        resolveServer.optString("detour") != "direct"
-                ) { "Real-DNS resolution must use the active protected engine outbound, never physical direct egress." }
+                val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
+                val protectedResolver = if (activeBridgeInterface != null) {
+                    resolveServer.optString("bind_interface") == activeBridgeInterface &&
+                        !resolveServer.has("detour")
+                } else {
+                    resolveServer.optString("detour") == "engine" && !resolveServer.has("bind_interface")
+                }
+                require(protectedResolver) {
+                    "Real-DNS resolution must use the active protected engine, never physical direct egress."
+                }
             } else {
                 require(
                     (0 until dnsServers.length()).mapNotNull { dnsServers.optJSONObject(it) }
