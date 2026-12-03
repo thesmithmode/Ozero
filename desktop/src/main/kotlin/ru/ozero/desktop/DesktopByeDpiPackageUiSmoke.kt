@@ -17,7 +17,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowExceptionHandler
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.exitApplication
 import androidx.compose.ui.window.rememberWindowState
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -37,7 +36,7 @@ internal fun runByeDpiPackageUiSmoke() {
             }
             CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides failingWindowHandlerFactory) {
                 Window(
-                    onCloseRequest = ::exitApplication,
+                    onCloseRequest = { exitApplication() },
                     title = "Ozero ByeDPI Nested Scroll Smoke",
                     state = rememberWindowState(size = DpSize(540.dp, 340.dp)),
                 ) {

@@ -27,6 +27,8 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("height(300.dp)", smoke)
         self.assertIn('title = "Ozero ByeDPI Nested Scroll Smoke"', smoke)
         self.assertIn("WindowExceptionHandler(::failUiSmoke)", smoke)
+        self.assertNotIn("import androidx.compose.ui.window.exitApplication", smoke)
+        self.assertIn("onCloseRequest = { exitApplication() }", smoke)
         self.assertIn('private const val UI_SMOKE_RENDERED = "rendered"', smoke)
         self.assertIn('private const val UI_SMOKE_COMPOSE_FAILED = "compose-failed"', smoke)
         self.assertIn("OZERO_BYEDPI_UI_SMOKE_RESULT_DIR", smoke)
