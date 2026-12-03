@@ -107,8 +107,11 @@ internal class SingboxPolicyTunRunner(
             val active = targets.first()
             SingboxPolicyTunConfig.parse(configJson, active, targets, bypassLan)
         } catch (failure: IllegalArgumentException) {
-            currentState = State.Failed(failure.message ?: "Invalid sing-box policy TUN configuration.")
-            closeTargetsAfterStartupFailure()
+            currentState = State.Failed(
+                failure.message ?: "Invalid sing-box policy TUN configuration.",
+                failure,
+            )
+            closeTargetsAfterStartupFailure(failure)
             return currentState
         }
         currentState = State.Starting
@@ -167,14 +170,13 @@ internal class SingboxPolicyTunRunner(
             val pendingCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
             if (pendingCleanup != null) routeLease = pendingCleanup
             val routeFailure = routeLease != null
-            currentState = State.Failed(
-                if (routeFailure) {
-                    "Policy TUN startup failed; a protected route or device lease remains until cleanup."
-                } else {
-                    "Policy TUN startup failed (${failure.javaClass.simpleName})."
-                },
-            )
-            if (!routeFailure) cleanupBeforeRoute()
+            val message = if (routeFailure) {
+                "Policy TUN startup failed; a protected route or device lease remains until cleanup."
+            } else {
+                "Policy TUN startup failed (${failure.javaClass.simpleName})."
+            }
+            if (!routeFailure) cleanupBeforeRoute(failure)
+            currentState = State.Failed(message, failure)
             currentState
         }
     }
@@ -182,30 +184,33 @@ internal class SingboxPolicyTunRunner(
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
     fun stop(): State = synchronized(lock) {
         currentState = State.Stopping
-        val stopped = process.stop()
+        val stopped = try {
+            process.stop()
+        } catch (failure: Exception) {
+            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
+        }
         if (stopped !is PolicyTunProcess.State.Stopped) {
-            return@synchronized State.Failed("sing-box did not stop; route protection remains active.")
-                .also { currentState = it }
+            val failure = IllegalStateException(
+                (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop.",
+            )
+            return@synchronized failedState("sing-box did not stop; route protection remains active.", failure)
         }
         try {
             routeLease?.close()
             routeLease = null
-        } catch (_: Exception) {
-            return@synchronized State.Failed("Protected routes could not be released; retry cleanup.")
-                .also { currentState = it }
+        } catch (failure: Exception) {
+            return@synchronized failedState("Protected routes could not be released; retry cleanup.", failure)
         }
         try {
             deviceLease?.close()
             deviceLease = null
-        } catch (_: Exception) {
-            return@synchronized State.Failed("The TUN device lease could not be released; retry cleanup.")
-                .also { currentState = it }
+        } catch (failure: Exception) {
+            return@synchronized failedState("The TUN device lease could not be released; retry cleanup.", failure)
         }
         try {
             closeTargetsInReverse()
-        } catch (_: Exception) {
-            return@synchronized State.Failed("One or more engine targets could not be stopped; retry cleanup.")
-                .also { currentState = it }
+        } catch (failure: Exception) {
+            return@synchronized failedState("One or more engine targets could not be stopped; retry cleanup.", failure)
         }
         currentState = State.Stopped
         currentState
@@ -216,8 +221,8 @@ internal class SingboxPolicyTunRunner(
             closed = true
             try {
                 runtimeOwner?.close()
-            } catch (_: Exception) {
-                currentState = State.Failed("The bundled sing-box runtime could not be removed.")
+            } catch (failure: Exception) {
+                currentState = State.Failed("The bundled sing-box runtime could not be removed.", failure)
             }
         }
     }
@@ -253,42 +258,78 @@ internal class SingboxPolicyTunRunner(
     }
 
     private fun failStartup(reason: String): State {
-        val stopped = process.stop()
+        val failure = IllegalStateException(reason)
+        val stopped = try {
+            process.stop()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason Cleanup is incomplete; retry stop.", failure)
+        }
         if (stopped !is PolicyTunProcess.State.Stopped) {
-            return State.Failed("$reason Cleanup is incomplete; retry stop.").also { currentState = it }
+            val stopFailure = (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop."
+            addSuppressedFailure(failure, IllegalStateException(stopFailure))
+            return failedState("$reason Cleanup is incomplete; retry stop.", failure)
         }
         try {
             routeLease?.close()
             routeLease = null
-        } catch (_: Exception) {
-            return State.Failed("$reason Protected routes could not be released; retry cleanup.").also {
-                currentState =
-                    it
-            }
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason Protected routes could not be released; retry cleanup.", failure)
         }
         try {
             deviceLease?.close()
             deviceLease = null
-        } catch (_: Exception) {
-            return State.Failed("$reason TUN cleanup is incomplete; retry stop.").also { currentState = it }
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason TUN cleanup is incomplete; retry stop.", failure)
         }
         try {
             closeTargetsInReverse()
-        } catch (_: Exception) {
-            return State.Failed("$reason target cleanup is incomplete; retry stop.").also { currentState = it }
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(failure, cleanupFailure)
+            return failedState("$reason target cleanup is incomplete; retry stop.", failure)
         }
-        return State.Failed(reason).also { currentState = it }
+        return failedState(reason, failure)
     }
 
-    private fun cleanupBeforeRoute() {
-        if (process.stop() is PolicyTunProcess.State.Stopped) {
-            runCatching { deviceLease?.close() }.onSuccess { deviceLease = null }
-            if (deviceLease == null) closeTargetsAfterStartupFailure()
+    private fun cleanupBeforeRoute(primaryFailure: Throwable) {
+        val stopped = try {
+            process.stop()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(primaryFailure, cleanupFailure)
+            return
+        }
+        if (stopped !is PolicyTunProcess.State.Stopped) {
+            val reason = (stopped as? PolicyTunProcess.State.Failed)?.failure ?: "sing-box did not stop."
+            addSuppressedFailure(primaryFailure, IllegalStateException(reason))
+            return
+        }
+        try {
+            deviceLease?.close()
+            deviceLease = null
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(primaryFailure, cleanupFailure)
+            return
+        }
+        closeTargetsAfterStartupFailure(primaryFailure)
+    }
+
+    private fun closeTargetsAfterStartupFailure(primaryFailure: Throwable) {
+        try {
+            closeTargetsInReverse()
+        } catch (cleanupFailure: Exception) {
+            addSuppressedFailure(primaryFailure, cleanupFailure)
         }
     }
 
-    private fun closeTargetsAfterStartupFailure() {
-        runCatching { closeTargetsInReverse() }
+    private fun failedState(message: String, failure: Throwable): State.Failed =
+        State.Failed(message, failure).also { currentState = it }
+
+    private fun addSuppressedFailure(primaryFailure: Throwable, cleanupFailure: Throwable) {
+        if (primaryFailure !== cleanupFailure && primaryFailure.suppressed.none { it === cleanupFailure }) {
+            primaryFailure.addSuppressed(cleanupFailure)
+        }
     }
 
     private fun closeTargetsInReverse() {
@@ -304,7 +345,7 @@ internal class SingboxPolicyTunRunner(
         data object Starting : State
         data object Active : State
         data object Stopping : State
-        data class Failed(val message: String) : State
+        data class Failed(val message: String, val failure: Throwable? = null) : State
     }
 
     companion object {

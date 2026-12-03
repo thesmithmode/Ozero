@@ -302,10 +302,9 @@ class SingboxPolicyTunRunnerTest {
             val process = FakeProcess(events, startState)
             val runner = runner(process, events)
 
-            assertEquals(
-                SingboxPolicyTunRunner.State.Failed(expectedMessage),
-                runner.start(validConfig(24000), target(events)),
-            )
+            val failed = runner.start(validConfig(24000), target(events)) as SingboxPolicyTunRunner.State.Failed
+            assertEquals(expectedMessage, failed.message)
+            assertTrue(failed.failure != null)
             assertEquals(
                 listOf("device.start", "process.start", "process.stop", "device.stop", "target.stop", "engine.close"),
                 events,
