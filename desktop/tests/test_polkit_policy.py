@@ -6,7 +6,6 @@ from pathlib import Path
 POLICY_FILE = Path(__file__).resolve().parents[1] / "linux" / "org.ozero.vpn.policy"
 HELPER_FILE = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
 KOTLIN_ROOT = Path(__file__).resolve().parents[1] / "src" / "main" / "kotlin" / "ru" / "ozero" / "desktop"
-BROKER_FILE = KOTLIN_ROOT / "vpn" / "linux" / "LinuxHelperSessionBroker.kt"
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
 ACTION_ID = "org.ozero.vpn.session"
 LAUNCHERS = (
@@ -43,8 +42,6 @@ class PolkitPolicyTest(unittest.TestCase):
         self.assertEqual("auth_self_keep", defaults.findtext("allow_active"))
         self.assertEqual(HELPER_PATH, annotations["org.freedesktop.policykit.exec.path"])
         self.assertEqual("session", annotations["org.freedesktop.policykit.exec.argv1"])
-        broker_source = BROKER_FILE.read_text(encoding="utf-8")
-        self.assertIn('ProcessBuilder(PKEXEC, HELPER, "session").start()', broker_source)
 
     def test_every_engine_uses_the_same_long_lived_broker(self):
         for relative_path in LAUNCHERS:

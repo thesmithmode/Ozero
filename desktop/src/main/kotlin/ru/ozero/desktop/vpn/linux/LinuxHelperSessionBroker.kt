@@ -849,7 +849,6 @@ internal object LinuxHelperSessionBroker {
         }
     }
 
-    /** Uses the trusted executable checks and command construction for the installed broker. */
     internal fun createClient(
         pkexecPath: Path = Path.of(PKEXEC),
         helperPath: Path = Path.of(HELPER),

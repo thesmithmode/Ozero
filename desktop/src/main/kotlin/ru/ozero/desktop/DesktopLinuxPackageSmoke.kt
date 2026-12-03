@@ -20,6 +20,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
@@ -95,12 +96,14 @@ internal object DesktopLinuxPackageSmoke {
         val uid = (Files.getAttribute(java.nio.file.Path.of(System.getProperty("user.home")), "unix:uid") as Number)
             .toLong()
         val launches = AtomicInteger()
-        val client = LinuxHelperSessionBrokerClient(
-            launchBroker = {
+        val brokerCommands = mutableListOf<List<String>>()
+        val client = LinuxHelperSessionBroker.createClient(
+            helperPath = Path.of(helperPath),
+            processLauncher = { command ->
                 launches.incrementAndGet()
+                brokerCommands += command
                 ProcessBuilder("sudo", "-n", "env", "PKEXEC_UID=$uid", helperPath, "session").start()
             },
-            expectedUid = { uid },
             startupTimeoutMillis = 15_000,
             defaultRequestTimeoutMillis = 15_000,
             shutdownTimeoutMillis = 15_000,
@@ -112,6 +115,9 @@ internal object DesktopLinuxPackageSmoke {
             client.stop(newLeaseId())
             check(launches.get() == 0) {
                 "Stopping an unknown lease launched the privileged helper"
+            }
+            check(brokerCommands.isEmpty()) {
+                "Stopping an unknown lease invoked the production broker launcher"
             }
 
             val first = client.start(newLeaseId(), tgwssRequest(uid))
@@ -128,6 +134,9 @@ internal object DesktopLinuxPackageSmoke {
                 "Installed helper did not accept cancellation of a pending TGWSS lease"
             }
             check(launches.get() == 1) { "Network operations launched more than one helper broker" }
+            check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath, "session")) {
+                "The production broker factory did not build the exact installed pkexec session command"
+            }
 
             val rejectedLeaseId = newLeaseId()
             val rejectedStartFailure = runCatching {
