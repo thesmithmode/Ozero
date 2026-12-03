@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
+import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.enginewarp.WarpConfig
 import java.util.UUID
 
@@ -58,19 +59,36 @@ object DesktopWarpRoutePlanFactory {
 
         // Match the 14-character Wintun alias limit enforced by the Windows route backend.
         val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
+        val routePlan = RoutePlan(
+            interfaceName = interfaceName,
+            addresses = addresses,
+            mtu = config.mtu,
+            fwmark = if (linux) REQUIRED_FWMARK else null,
+            tunnelRoutes = routes,
+            bypassRoutes = bypassRoutes,
+            bypassLan = bypassLan,
+            egressOnly = egressOnly,
+        ).let { plan ->
+            if (
+                !linux &&
+                !plan.egressOnly &&
+                !plan.bypassLan &&
+                plan.addresses.any { !it.contains(':') } &&
+                WindowsRouteSafety.isFullIPv4Tunnel(plan)
+            ) {
+                plan.copy(
+                    warpTelegramRoutes = TelegramDestination.underlayAddresses().map { destination ->
+                        WarpTelegramRoute(interfaceName, "$destination/32")
+                    },
+                )
+            } else {
+                plan
+            }
+        }
         return DesktopWarpRoutePlan(
             interfaceName = interfaceName,
             config = resolvedConfig,
-            routePlan = RoutePlan(
-                interfaceName = interfaceName,
-                addresses = addresses,
-                mtu = config.mtu,
-                fwmark = if (linux) REQUIRED_FWMARK else null,
-                tunnelRoutes = routes,
-                bypassRoutes = bypassRoutes,
-                bypassLan = bypassLan,
-                egressOnly = egressOnly,
-            ),
+            routePlan = routePlan,
             upstreamHosts = (listOf(peerHost) + bypassRoutes.map { it.substringBeforeLast('/') }).distinct(),
         )
     }

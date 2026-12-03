@@ -3,6 +3,9 @@ package ru.ozero.desktop.vpn.windows.service
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.util.UUID
@@ -216,6 +219,74 @@ class WindowsNetworkLeaseServiceTest {
         service.stop(caller, leaseId)
 
         assertEquals(listOf("permit", "flow-close", "route-close"), events)
+    }
+
+    @Test
+    fun `Windows IPv4-only WARP plan permits only an allowlisted SOCKS flow through the service`() {
+        val config = when (
+            val parsed = DesktopWarpProfile.parse(
+                """
+                [Interface]
+                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                Address = 10.64.0.2/32
+                DNS = 1.1.1.1
+
+                [Peer]
+                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                AllowedIPs = 0.0.0.0/0
+                Endpoint = 198.51.100.1:2408
+                """.trimIndent(),
+            )
+        ) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile.config
+            else -> error("Test WARP profile must parse")
+        }
+        val plan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
+        val events = mutableListOf<String>()
+        val configurator = object : RouteConfigurator {
+            override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable { events += "route-close" }
+        }
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+            override fun markActive(leaseId: UUID) = Unit
+            override fun clear(leaseId: UUID) = Unit
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator,
+            journal,
+            WindowsWarpFlowLeaseBackend { flow ->
+                events += "permit:${flow.remoteAddress}"
+                AutoCloseable { events += "flow-close" }
+            },
+        )
+        val leaseId = UUID.randomUUID()
+
+        service.start(caller, leaseId, plan)
+        service.permitWarpFlow(
+            caller,
+            leaseId,
+            UUID.randomUUID(),
+            plan.interfaceName,
+            12,
+            "10.64.0.2",
+            50_123,
+            "149.154.175.50",
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            service.permitWarpFlow(
+                caller,
+                leaseId,
+                UUID.randomUUID(),
+                plan.interfaceName,
+                12,
+                "10.64.0.2",
+                50_124,
+                "198.51.100.2",
+            )
+        }
+        service.stop(caller, leaseId)
+
+        assertEquals(listOf("permit:149.154.175.50", "flow-close", "route-close"), events)
     }
 
     @Test

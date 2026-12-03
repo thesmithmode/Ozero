@@ -22,6 +22,28 @@ import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpConnectionStartupAttemptTest {
     @Test
+    fun `Windows IPv4-only full tunnel supports the WARP SOCKS endpoint`() {
+        val config = profile().config.copy(
+            interfaceAddressV6 = "",
+            allowedIps = listOf("0.0.0.0/0"),
+        )
+        val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
+
+        assertTrue(shouldEnableWindowsWarpSocks(routePlan))
+    }
+
+    @Test
+    fun `Windows IPv6-only full tunnel does not expose an IPv4-only WARP SOCKS endpoint`() {
+        val config = profile().config.copy(
+            interfaceAddressV4 = "",
+            allowedIps = listOf("::/0"),
+        )
+        val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
+
+        assertFalse(shouldEnableWindowsWarpSocks(routePlan))
+    }
+
+    @Test
     fun `egress route plan preserves endpoint bypass without owning system routes`() {
         val plan = DesktopWarpRoutePlanFactory.create(profile().config, linux = true, egressOnly = true).routePlan
 

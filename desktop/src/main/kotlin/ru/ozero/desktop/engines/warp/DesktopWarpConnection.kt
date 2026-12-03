@@ -3,6 +3,8 @@ package ru.ozero.desktop.engines.warp
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpSessionProvider
 import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
 import java.util.concurrent.CompletableFuture
@@ -380,10 +382,14 @@ class DesktopWarpConnection : AutoCloseable {
                 upstreamHosts = resolved.upstreamHosts,
                 peerHandshakeConfirmed = active is LinuxWarpSessionProvider.LinuxWarpSession,
                 onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
-                routedSocksAllowed = !egressOnly &&
-                    !bypassLan &&
-                    resolved.routePlan.tunnelRoutes.containsAll(FULL_TUNNEL_ROUTE_SET) &&
-                    resolved.routePlan.addresses.any { it.contains(':') },
+                routedSocksAllowed = if (linux) {
+                    !egressOnly &&
+                        !bypassLan &&
+                        resolved.routePlan.tunnelRoutes.containsAll(FULL_TUNNEL_ROUTE_SET) &&
+                        resolved.routePlan.addresses.any { it.contains(':') }
+                } else {
+                    shouldEnableWindowsWarpSocks(resolved.routePlan)
+                },
             )
         } catch (failure: Throwable) {
             StartupOutcome.Failed(
@@ -587,3 +593,11 @@ class DesktopWarpConnection : AutoCloseable {
         val FULL_TUNNEL_ROUTE_SET = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
     }
 }
+
+internal fun shouldEnableWindowsWarpSocks(routePlan: RoutePlan): Boolean =
+    !routePlan.egressOnly &&
+        !routePlan.bypassLan &&
+        routePlan.addresses.any { !it.contains(':') } &&
+        WindowsRouteSafety.isFullIPv4Tunnel(routePlan) &&
+        routePlan.warpTelegramRoutes.isNotEmpty() &&
+        routePlan.warpTelegramRoutes.all { it.interfaceName == routePlan.interfaceName }
