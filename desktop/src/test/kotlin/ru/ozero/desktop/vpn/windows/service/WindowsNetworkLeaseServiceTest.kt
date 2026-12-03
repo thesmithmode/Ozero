@@ -83,7 +83,10 @@ class WindowsNetworkLeaseServiceTest {
         assertEquals(generatedName, tunnelName)
         service.stop(caller, leaseId)
 
-        assertEquals(listOf("warp-persist:$tunnelName", "warp-install", "warp-active", "warp-stop", "warp-clear"), events)
+        assertEquals(
+            listOf("warp-persist:$tunnelName", "warp-install", "warp-active", "warp-stop", "warp-clear"),
+            events,
+        )
     }
 
     @Test
@@ -125,13 +128,20 @@ class WindowsNetworkLeaseServiceTest {
             override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
                 events += "persist:$leaseId"
             }
-            override fun markActive(leaseId: UUID) { events += "active" }
-            override fun clear(leaseId: UUID) { events += "clear:$leaseId" }
+            override fun markActive(leaseId: UUID) {
+                events += "active"
+            }
+
+            override fun clear(leaseId: UUID) {
+                events += "clear:$leaseId"
+            }
         }
         val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) { }
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
             override fun markWarpActive(leaseId: UUID) { }
-            override fun clearWarp(leaseId: UUID) { events += "warp-clear" }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
             override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
         }
         val backend = object : WindowsWarpTunnelBackend {
@@ -154,7 +164,10 @@ class WindowsNetworkLeaseServiceTest {
         val service = WindowsNetworkLeaseService(
             configurator,
             journal,
-            WindowsWarpFlowLeaseBackend { events += "flow-start"; AutoCloseable { events += "flow-stop" } },
+            WindowsWarpFlowLeaseBackend {
+                events += "flow-start"
+                AutoCloseable { events += "flow-stop" }
+            },
             warpJournal = warpJournal,
             warpBackend = backend,
         )
@@ -172,16 +185,50 @@ class WindowsNetworkLeaseServiceTest {
         )
         assertTrue(generatedTunnel != policyPlan.interfaceName)
         assertThrows(IllegalArgumentException::class.java) {
-            service.attachWarpPolicy(caller, leaseId, UUID.randomUUID(), policyPlan.copy(
-                warpTelegramRoutes = listOf(ru.ozero.desktop.vpn.routing.WarpTelegramRoute("ozeroSpoofed", "149.154.175.50/32")),
-            ))
+            service.attachWarpPolicy(
+                caller,
+                leaseId,
+                UUID.randomUUID(),
+                policyPlan.copy(
+                    warpTelegramRoutes = listOf(
+                        ru.ozero.desktop.vpn.routing.WarpTelegramRoute(
+                            "ozeroSpoofed",
+                            "149.154.175.50/32",
+                        ),
+                    ),
+                ),
+            )
         }
         service.attachWarpPolicy(caller, leaseId, attachmentId, policyPlan)
-        assertThrows(IllegalStateException::class.java) { service.start(caller, UUID.randomUUID(), plan) }
-        service.permitWarpFlow(caller, leaseId, UUID.randomUUID(), generatedTunnel, 17, "10.20.30.40", 50123, "149.154.175.50")
+        assertThrows(IllegalStateException::class.java) {
+            service.start(caller, UUID.randomUUID(), plan)
+        }
+        service.permitWarpFlow(
+            caller,
+            leaseId,
+            UUID.randomUUID(),
+            generatedTunnel,
+            17,
+            "10.20.30.40",
+            50123,
+            "149.154.175.50",
+        )
         service.stop(caller, leaseId)
 
-        assertEquals(listOf("persist:$attachmentId", "route-start", "active", "flow-start", "flow-stop", "warp-stop", "route-stop", "clear:$attachmentId", "warp-clear"), events)
+        assertEquals(
+            listOf(
+                "persist:$attachmentId",
+                "route-start",
+                "active",
+                "flow-start",
+                "flow-stop",
+                "warp-stop",
+                "route-stop",
+                "clear:$attachmentId",
+                "warp-clear",
+            ),
+            events,
+        )
     }
 
     @Test
@@ -206,7 +253,9 @@ class WindowsNetworkLeaseServiceTest {
         val warpJournal = object : WindowsWarpTunnelJournal {
             override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
             override fun markWarpActive(leaseId: UUID) = Unit
-            override fun clearWarp(leaseId: UUID) { events += "warp-clear" }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
             override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
         }
         val backend = object : WindowsWarpTunnelBackend {
@@ -912,16 +961,29 @@ class WindowsNetworkLeaseServiceTest {
             ),
         )
         val journal = object : WindowsNetworkLeaseJournal {
-            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { events += "route-persist" }
-            override fun markActive(leaseId: UUID) { events += "route-active" }
-            override fun clear(leaseId: UUID) { events += "route-clear" }
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "route-persist"
+            }
+
+            override fun markActive(leaseId: UUID) {
+                events += "route-active"
+            }
+
+            override fun clear(leaseId: UUID) {
+                events += "route-clear"
+            }
         }
         val warpJournal = object : WindowsWarpTunnelJournal {
             override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
                 events += "warp-persist"
             }
-            override fun markWarpActive(leaseId: UUID) { events += "warp-active" }
-            override fun clearWarp(leaseId: UUID) { events += "warp-clear" }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active"
+            }
+
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
             override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
         }
         var generatedTunnel = ""
