@@ -4942,8 +4942,8 @@ def validate_broker_stop_owner(lease_id, uid):
         raise HelperError("The route lease belongs to another user")
 
 
-def start_session_lease(lease_id, uid, gid, payload, cancel_event, on_exit):
-    request = validate_session_start_payload(payload, uid)
+def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
+    # SessionBroker already validated the payload; validated requests have another shape.
     mode = request["mode"]
     if cancel_event.is_set() or STOP_REQUESTED:
         raise HelperError("Start cancelled")

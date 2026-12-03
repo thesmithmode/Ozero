@@ -1,7 +1,10 @@
 import importlib.machinery
 import importlib.util
+import contextlib
 from pathlib import Path
+import threading
 import unittest
+from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -56,6 +59,33 @@ class WarpEgressModeTest(unittest.TestCase):
 
         with self.assertRaisesRegex(helper.HelperError, "full IPv4 or IPv6 peer routes"):
             helper.validate_warp_request(request)
+
+    def test_session_start_uses_broker_validated_warp_request_without_revalidating(self):
+        request = warp_egress_request(
+            addresses=["10.64.0.2/32"],
+            allowed_ips="0.0.0.0/0",
+        )
+        validated = helper.validate_session_start_payload(request, 1000)
+        started = []
+
+        with (
+            mock.patch.object(helper, "validate_installation"),
+            mock.patch.object(helper, "validate_warp_runtime"),
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(
+                helper,
+                "start_warp_lease",
+                side_effect=lambda *args: started.append(args[3]) or (object(), None),
+            ),
+            mock.patch.object(helper, "monitor_managed_process", return_value=None),
+            mock.patch.object(helper, "stop_owned_lease"),
+        ):
+            lease = helper.start_session_lease(
+                "lease-a", 1000, 1000, validated, threading.Event(), lambda _exit_code: None,
+            )
+
+        self.assertEqual({"ready": "READY"}, lease.result)
+        self.assertEqual([validated], started)
 
     def test_egress_plan_does_not_install_policy_routes_or_endpoint_bypasses(self):
         plan = helper.validate_routes_request({
