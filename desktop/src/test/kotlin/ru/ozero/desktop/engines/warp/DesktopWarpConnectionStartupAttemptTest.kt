@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
@@ -182,10 +184,60 @@ class DesktopWarpConnectionStartupAttemptTest {
                 Socket("127.0.0.1", activePort).use { }
             }
         }
+        // Windows Telegram WSS needs a published egress target, not just a route lease.
+        // The existing egress-only provider can publish one; the SOCKS server still binds loopback.
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        val connection = DesktopWarpConnection().apply {
+            if (windows) {
+                egressStartupOutcomeProvider = {
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session = session,
+                        interfaceName = "ozero123456789",
+                        upstreamHosts = listOf("warp.example", "198.51.100.1"),
+                        peerHandshakeConfirmed = true,
+                    )
+                }
+            } else {
+                startupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session = session,
+                        routedSocksAllowed = true,
+                    )
+                }
+            }
+        }
+
+        try {
+            val attempt = if (windows) {
+                connection.connectEgressOnly(profile(), "Primary")
+            } else {
+                connection.connect(profile(), "Primary")
+            }
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                attempt.get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) {
+                !it.operationPending &&
+                    it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
+            }
+            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+            val socksPort = config.getInt("warpSocksPort")
+            assertTrue(socksPort in 1..65535)
+            port.set(socksPort)
+            assertTrue(connection.stopAndClose())
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows Telegram WSS refuses without a verified WARP adapter`() {
         val connection = DesktopWarpConnection().apply {
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
-                    session = session,
+                    session = RecordingSession(),
                     routedSocksAllowed = true,
                 )
             }
@@ -200,22 +252,12 @@ class DesktopWarpConnectionStartupAttemptTest {
                 !it.operationPending &&
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
-            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
-                // Windows Telegram WSS requires a verified WARP adapter, which a fake session
-                // cannot provide; the production rule must refuse instead of opening a SOCKS endpoint.
-                val refusal = assertThrows(IllegalStateException::class.java) {
-                    connection.createTelegramWssEngineConfig("{}")
-                }
-                assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
-                port.set(0)
-                assertTrue(connection.stopAndClose())
-                return
+            val refusal = assertThrows(IllegalStateException::class.java) {
+                connection.createTelegramWssEngineConfig("{}")
             }
-            val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
-            port.set(config.getInt("warpSocksPort"))
-            assertTrue(connection.stopAndClose())
+            assertEquals("A verified WARP adapter is required for Telegram WSS on Windows.", refusal.message)
         } finally {
-            connection.stopAndClose()
+            assertTrue(connection.stopAndClose())
         }
     }
 
