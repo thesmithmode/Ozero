@@ -125,6 +125,27 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("AllowedIPs = ::/0", smoke)
         self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
 
+    def test_installed_warp_smoke_uses_distinct_route_and_service_queries(self):
+        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke = smoke_path.read_text(encoding="utf-8")
+        route_query = smoke[
+            smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")
+        ]
+        service_query = smoke[
+            smoke.index("private fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
+        ]
+
+        self.assertIn("val routeQuery", route_query)
+        self.assertIn("Get-NetRoute", route_query)
+        self.assertIn("routeQuery,", route_query)
+        self.assertIn("OZERO_ROUTE_PREFIXES", route_query)
+        self.assertNotIn("OZERO_WARP_SERVICE_NAMES", route_query)
+        self.assertIn("val serviceQuery", service_query)
+        self.assertIn("Get-Service", service_query)
+        self.assertIn("serviceQuery,", service_query)
+        self.assertIn("OZERO_WARP_SERVICE_NAMES", service_query)
+        self.assertNotIn("OZERO_ROUTE_PREFIXES", service_query)
+
     def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
         provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
         backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
