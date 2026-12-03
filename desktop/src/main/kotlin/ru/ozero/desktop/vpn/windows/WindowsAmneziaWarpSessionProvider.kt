@@ -7,7 +7,6 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -404,22 +403,11 @@ class WindowsAmneziaWarpSessionProvider {
     }
 
     private fun runCaptured(executable: Path, vararg arguments: String): String {
-        val process = ProcessBuilder(executable.toString(), *arguments).redirectErrorStream(true).start()
-        val output = ByteArrayOutputStream()
-        process.inputStream.use { input ->
-            val buffer = ByteArray(1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (output.size() < MAX_COMMAND_OUTPUT_BYTES) {
-                    output.write(buffer, 0, minOf(count, MAX_COMMAND_OUTPUT_BYTES - output.size()))
-                }
-            }
-        }
-        if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-            throw IOException("A Windows system command failed.")
-        }
-        return String(output.toByteArray(), StandardCharsets.UTF_8)
+        return BoundedProcessOutput.run(
+            startProcess = { ProcessBuilder(executable.toString(), *arguments).redirectErrorStream(true).start() },
+            timeoutMillis = TimeUnit.SECONDS.toMillis(COMMAND_TIMEOUT_SECONDS),
+            maximumOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
+        )
     }
 
     private fun deleteTree(root: Path) {

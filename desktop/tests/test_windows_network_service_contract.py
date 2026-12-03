@@ -93,12 +93,40 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         self.assertIn("Installed WARP smoke left an AmneziaWG tunnel service registered", workflow)
         self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
-        self.assertIn("WaitForExit($TimeoutSeconds * 1000)", workflow)
-        self.assertIn("WaitForExit(15000)", workflow)
-        self.assertIn("taskkill.exe') /PID $process.Id /T /F", workflow)
+        limited_token_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertIn("WaitForExit($TimeoutSeconds * 1000)", limited_token_helper)
+        self.assertIn("WaitForExit(15000)", limited_token_helper)
+        self.assertIn("taskkill.exe') /PID $process.Id /T /F", limited_token_helper)
         self.assertIn("-TimeoutSeconds 300", workflow)
         self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
         self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
+
+    def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        installed_smoke = workflow[
+            workflow.index("function Invoke-InstalledOzeroCommand"):workflow.index("try {", workflow.index("function Invoke-InstalledOzeroCommand"))
+        ]
+        self.assertIn("Invoke-LimitedTokenProcess.ps1", installed_smoke)
+        self.assertNotIn("Start-Process", installed_smoke)
+        self.assertIn("CreateRestrictedToken", smoke_helper)
+        self.assertIn("LUA_TOKEN", smoke_helper)
+        self.assertIn("DISABLE_MAX_PRIVILEGE", smoke_helper)
+        self.assertIn("TokenElevation", smoke_helper)
+        self.assertIn("TokenUser", smoke_helper)
+        self.assertIn("TokenSessionId", smoke_helper)
+        self.assertIn("WTSGetActiveConsoleSessionId", smoke_helper)
+        self.assertIn("CheckTokenMembership", smoke_helper)
+        self.assertIn("elevation.TokenIsElevated != 0", smoke_helper)
+        self.assertIn("ReadUserSid(token), expectedSid", smoke_helper)
+        self.assertIn("ReadSessionId(token) != expectedSession", smoke_helper)
+        self.assertIn("CreateRestrictedToken(", smoke_helper)
+        self.assertIn("DISABLE_MAX_PRIVILEGE | LUA_TOKEN", smoke_helper)
+        self.assertIn("CreateProcessAsUserW", smoke_helper)
+        self.assertIn("CREATE_SUSPENDED", smoke_helper)
+        self.assertIn("ResumeThread", smoke_helper)
+        self.assertIn("WaitForExit($TimeoutSeconds * 1000)", smoke_helper)
+        self.assertIn("taskkill.exe", smoke_helper)
 
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"

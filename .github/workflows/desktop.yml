@@ -861,21 +861,10 @@ jobs:
               [Parameter(Mandatory = $true)][string] $ArgumentList,
               [Parameter(Mandatory = $true)][int] $TimeoutSeconds
             )
-            $process = Start-Process `
-              -FilePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
+            & (Join-Path $env:GITHUB_WORKSPACE 'desktop/tests/Invoke-LimitedTokenProcess.ps1') `
+              -ExecutablePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
               -ArgumentList $ArgumentList `
-              -PassThru -WindowStyle Hidden
-            if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-              & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null
-              if (-not $process.WaitForExit(15000)) {
-                throw "Installed Ozero command '$ArgumentList' could not be terminated after timeout."
-              }
-              throw "Installed Ozero command '$ArgumentList' exceeded its ${TimeoutSeconds}-second deadline."
-            }
-            $process.Refresh()
-            if ($process.ExitCode -ne 0) {
-              throw "Installed Ozero command '$ArgumentList' exited with code $($process.ExitCode)."
-            }
+              -TimeoutSeconds $TimeoutSeconds
           }
           try {
             New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
