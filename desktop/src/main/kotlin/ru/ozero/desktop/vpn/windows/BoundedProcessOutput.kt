@@ -42,7 +42,11 @@ internal object BoundedProcessOutput {
         try {
             if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 val failure = IOException("Windows system command timed out.")
-                if (!terminate(process)) failure.addSuppressed(IOException("Timed-out Windows command is still running."))
+                if (!terminate(process)) {
+                    failure.addSuppressed(
+                        IOException("Timed-out Windows command is still running."),
+                    )
+                }
                 throw failure
             }
             try {
@@ -63,7 +67,11 @@ internal object BoundedProcessOutput {
             if (exitCode != 0) throw IOException("A Windows system command failed with exit code $exitCode.")
             return String(captured.toByteArray(), StandardCharsets.UTF_8)
         } catch (interrupted: InterruptedException) {
-            if (!terminate(process)) interrupted.addSuppressed(IOException("Interrupted Windows command is still running."))
+            if (!terminate(process)) {
+                interrupted.addSuppressed(
+                    IOException("Interrupted Windows command is still running."),
+                )
+            }
             Thread.currentThread().interrupt()
             throw IOException("Interrupted while waiting for a Windows system command.", interrupted)
         } finally {
