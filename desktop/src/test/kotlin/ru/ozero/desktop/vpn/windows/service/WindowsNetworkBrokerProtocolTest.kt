@@ -98,7 +98,9 @@ class WindowsNetworkBrokerProtocolTest {
         )
         assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsNetworkBrokerProtocol.encode(request.copy(configIni = "x".repeat(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES)))
+            WindowsNetworkBrokerProtocol.encode(
+                request.copy(configIni = "x".repeat(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES)),
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
             WindowsNetworkBrokerProtocol.encode(request.copy(bypassLan = true, egressOnly = true))
@@ -147,7 +149,9 @@ class WindowsNetworkBrokerProtocolTest {
             WindowsNetworkBrokerProtocol.encode(request.copy(interfaceName = "../../evil"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsNetworkBrokerProtocol.encode(request.copy(routePlan = request.routePlan.copy(interfaceName = "other")))
+            WindowsNetworkBrokerProtocol.encode(
+                request.copy(routePlan = request.routePlan.copy(interfaceName = "other")),
+            )
         }
     }
 }

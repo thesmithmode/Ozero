@@ -96,6 +96,27 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
         self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
 
+    def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
+        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke = smoke_path.read_text(encoding="utf-8")
+        self.assertIn("verifyInstalledWarpFailureRollback()", smoke)
+        self.assertIn("val productionStartup = connection.startupOutcomeProvider", smoke)
+        self.assertIn("productionStartup(runtimeProfile, bypassLan)", smoke)
+        self.assertIn("pendingCleanup = outcome.session", smoke)
+        self.assertIn("failureInjectedAfterLease = true", smoke)
+        self.assertIn("check(routesBefore.isEmpty())", smoke)
+        self.assertIn("routesDuringLease != routesBefore", smoke)
+        self.assertIn('it.startsWith("$TUNNEL_ROUTE|")', smoke)
+        self.assertIn("routeSnapshot(prefixes) == routesBefore", smoke)
+        self.assertIn("connection.stopAndClose()", smoke)
+        self.assertIn("warpTunnelServiceExists(tunnelName)", smoke)
+        self.assertIn("Files.exists(warpRuntimeRoot().resolve(tunnelName))", smoke)
+        self.assertIn('private const val TUNNEL_ROUTE = "192.0.2.77/32"', smoke)
+        self.assertIn('private const val PEER_ROUTE = "198.51.100.1/32"', smoke)
+        self.assertNotIn("AllowedIPs = 0.0.0.0/0", smoke)
+        self.assertNotIn("AllowedIPs = ::/0", smoke)
+        self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
+
     def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
         provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
         backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")

@@ -4,8 +4,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
-import kotlinx.coroutines.runBlocking
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
@@ -20,6 +25,7 @@ internal object DesktopWindowsPackageSmoke {
         }
         runBlocking { DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false) }
         WindowsNetworkBrokerClient.shared.healthCheck()
+        verifyInstalledWarpFailureRollback()
         val hevRequest = WindowsNetworkBrokerProtocol.Request.StartHev(
             requestId = UUID.randomUUID(),
             leaseId = UUID.randomUUID(),
@@ -55,4 +61,180 @@ internal object DesktopWindowsPackageSmoke {
         check(resultPath.parent == runnerTemp) { "The Windows package smoke result must stay in the runner directory" }
         Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
     }
+
+    private fun verifyInstalledWarpFailureRollback() {
+        val profile = when (val parsed = DesktopWarpProfile.parse(ROLLBACK_PROFILE)) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile
+            else -> error("The synthetic Windows WARP rollback profile could not be parsed")
+        }
+        val routePlan = DesktopWarpRoutePlanFactory.create(profile.config, linux = false).routePlan
+        check(routePlan.tunnelRoutes == listOf(TUNNEL_ROUTE)) {
+            "The rollback profile must install only its isolated documentation-prefix route"
+        }
+        check(routePlan.bypassRoutes == listOf(PEER_ROUTE)) {
+            "The rollback profile must bypass only its synthetic peer endpoint"
+        }
+        check(!routePlan.egressOnly && !routePlan.bypassLan) {
+            "The rollback profile must exercise the regular WARP route lease"
+        }
+        val prefixes = buildSet {
+            addAll(routePlan.addresses)
+            addAll(routePlan.tunnelRoutes)
+            addAll(routePlan.bypassRoutes)
+            addAll(routePlan.warpTelegramRoutes.map { it.destinationPrefix })
+        }
+        val routesBefore = routeSnapshot(prefixes)
+        check(routesBefore.isEmpty()) {
+            "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
+        }
+        val connection = DesktopWarpConnection()
+        val productionStartup = connection.startupOutcomeProvider
+        val injectedFailure = IllegalStateException("Installed WARP rollback smoke failure")
+        var failureInjectedAfterLease = false
+        var installedTunnelName: String? = null
+        connection.startupOutcomeProvider = { runtimeProfile, bypassLan ->
+            when (val outcome = productionStartup(runtimeProfile, bypassLan)) {
+                is DesktopWarpConnection.StartupOutcome.Failed -> outcome
+                is DesktopWarpConnection.StartupOutcome.Started -> {
+                    val tunnelName = outcome.interfaceName
+                    val verificationFailure = runCatching {
+                        check(tunnelName != null) {
+                            "Installed WARP service did not return its tunnel identity"
+                        }
+                        check(Files.isDirectory(warpRuntimeRoot().resolve(tunnelName))) {
+                            "Installed WARP runtime directory was not created before the injected failure"
+                        }
+                        check(warpTunnelServiceExists(tunnelName)) {
+                            "Installed WARP tunnel service was not registered before the injected failure"
+                        }
+                    }.exceptionOrNull()
+                    if (verificationFailure != null) {
+                        DesktopWarpConnection.StartupOutcome.Failed(
+                            failure = verificationFailure,
+                            pendingCleanup = outcome.session,
+                        )
+                    } else {
+                        installedTunnelName = requireNotNull(tunnelName)
+                        failureInjectedAfterLease = true
+                        DesktopWarpConnection.StartupOutcome.Failed(
+                            failure = injectedFailure,
+                            pendingCleanup = outcome.session,
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
+                .get(120, TimeUnit.SECONDS)
+            check(result == DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
+                "The installed WARP connection did not expose the injected post-lease failure: $result"
+            }
+            check(failureInjectedAfterLease) {
+                "The controlled WARP error was not injected after the installed service lease began"
+            }
+            check(connection.snapshot().diagnosticFailure === injectedFailure) {
+                "The installed WARP connection did not retain the controlled startup failure"
+            }
+            val routesDuringLease = routeSnapshot(prefixes)
+            check(routesDuringLease.any { it.startsWith("$TUNNEL_ROUTE|") }) {
+                "The installed WARP lease did not install its isolated tunnel route"
+            }
+            check(routesDuringLease != routesBefore) {
+                "The installed WARP lease did not change any route in its isolated route set"
+            }
+            check(connection.stopAndClose()) {
+                "The installed WARP connection could not roll back its failed-start lease"
+            }
+            check(connection.snapshot().state == DesktopWarpConnection.State.STOPPED) {
+                "The installed WARP connection did not return to STOPPED after rollback"
+            }
+            check(routeSnapshot(prefixes) == routesBefore) {
+                "The installed WARP rollback did not restore its affected route snapshot exactly"
+            }
+            val tunnelName = requireNotNull(installedTunnelName)
+            check(!warpTunnelServiceExists(tunnelName)) {
+                "The installed WARP rollback left its AmneziaWG tunnel service registered"
+            }
+            check(!Files.exists(warpRuntimeRoot().resolve(tunnelName))) {
+                "The installed WARP rollback left its service-owned runtime directory behind"
+            }
+        } finally {
+            if (!connection.stopAndClose()) {
+                error("The installed WARP rollback smoke could not complete final lease cleanup")
+            }
+        }
+    }
+
+    private fun routeSnapshot(prefixes: Set<String>): List<String> {
+        require(prefixes.isNotEmpty()) { "The installed WARP rollback smoke has no routes to snapshot" }
+        val script = """
+            ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
+            ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
+                Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+                    ForEach-Object {
+                        '{0}|{1}|{2}|{3}|{4}|{5}' -f ${'$'}_.DestinationPrefix, ${'$'}_.InterfaceIndex, ${'$'}_.NextHop, ${'$'}_.RouteMetric, ${'$'}_.Protocol, ${'$'}_.State
+                    }
+            }
+            ${'$'}rows | Sort-Object
+        """.trimIndent()
+        val process = ProcessBuilder(
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ).redirectErrorStream(true).apply {
+            environment()["OZERO_ROUTE_PREFIXES"] = prefixes.sorted().joinToString(";")
+        }.start()
+        if (!process.waitFor(20, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("The installed WARP rollback route snapshot timed out")
+        }
+        val output = process.inputStream.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }
+        check(process.exitValue() == 0) { "The installed WARP rollback route snapshot failed" }
+        return output
+    }
+
+    private fun warpTunnelServiceExists(tunnelName: String): Boolean {
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The installed WARP rollback returned an invalid tunnel identity"
+        }
+        val process = ProcessBuilder(
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-Service -Name (\$env:OZERO_WARP_SERVICE_NAMES -split ';') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name",
+        ).redirectErrorStream(true).apply {
+            environment()["OZERO_WARP_SERVICE_NAMES"] = "AmneziaWG\$$tunnelName;WireGuardTunnel\$$tunnelName"
+        }.start()
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("The installed WARP service snapshot timed out")
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+        check(process.exitValue() == 0) { "The installed WARP service snapshot failed" }
+        return output.isNotEmpty()
+    }
+
+    private fun warpRuntimeRoot(): Path = Path.of(
+        System.getenv("ProgramData") ?: error("ProgramData is unavailable to the installed WARP smoke"),
+    ).resolve("Ozero/WarpRuntime")
+
+    private const val TUNNEL_ROUTE = "192.0.2.77/32"
+    private const val PEER_ROUTE = "198.51.100.1/32"
+    private val ROLLBACK_PROFILE = """
+        [Interface]
+        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+        Address = 192.0.2.9/32
+        DNS = 192.0.2.53
+
+        [Peer]
+        PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+        AllowedIPs = $TUNNEL_ROUTE
+        Endpoint = 198.51.100.1:2408
+    """.trimIndent()
 }
