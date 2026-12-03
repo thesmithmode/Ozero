@@ -329,7 +329,8 @@ fun main() = application {
             val byeDpiStopped = runCatching { byeDpiRuntime.close(); true }.getOrDefault(false)
             val fptnStopped = fptnConnection.stopAndClose()
             val urNetworkStopped = urNetworkConnection.stopAndClose()
-            val allEnginesStopped = singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped && urNetworkStopped
+            val allEnginesStopped =
+                singboxStopped && warpStopped && proxyStopped && byeDpiStopped && fptnStopped && urNetworkStopped
             val historyStopped = runCatching {
                 trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
                 true
