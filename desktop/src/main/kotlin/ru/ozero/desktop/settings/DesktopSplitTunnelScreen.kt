@@ -73,7 +73,7 @@ internal fun DesktopSplitTunnelScreen(
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         SplitTunnelContent(
-            modifier = Modifier.fillMaxWidth().height(300.dp),
+            modifier = Modifier.fillMaxWidth().height(340.dp),
             options = DesktopSplitTunnelSupport.modes.map { it.option },
             selectedModeId = DesktopSplitTunnelSupport.modes
                 .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
