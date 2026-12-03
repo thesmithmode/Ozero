@@ -485,8 +485,9 @@ def main():
                     "auto_detect_interface": True,
                     "find_process": True,
                     "rules": [
+                        {"action": "sniff", "sniffer": ["http", "quic", "dns"]},
                         {"protocol": ["dns"], "action": "hijack-dns"},
-                        {"action": "sniff", "sniffer": ["http", "quic"]},
+                        {"port": [53], "action": "hijack-dns"},
                         *[
                             {**rule["match"], "action": "route", "outbound": rule["action"]}
                             for rule in policy_rules[:2]

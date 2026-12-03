@@ -63,6 +63,7 @@ def build_config(tun_name, bridge_name, egress_interface, table_index, rule_inde
         "route": {
             "rules": [
                 {"protocol": ["dns"], "action": "hijack-dns"},
+                {"port": [53], "action": "hijack-dns"},
                 {"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv4_only"},
                 {"ip_cidr": [FAKE_IPV6_RANGE], "action": "resolve", "server": "hosts", "strategy": "ipv6_only"},
                 {"action": "sniff", "sniffer": ["http", "quic"]},

@@ -86,8 +86,17 @@ internal class SingboxPolicyTunConfig private constructor(
                     .put("detour", tagsByEngineId.getValue(activeTarget.engineId)))
             }
             val rules = JSONArray()
-                .put(JSONObject().put("action", "sniff"))
-                .put(JSONObject().put("action", "hijack-dns"))
+            if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
+            rules.put(
+                JSONObject()
+                    .put("protocol", JSONArray().put("dns"))
+                    .put("action", "hijack-dns")
+            )
+            rules.put(
+                JSONObject()
+                    .put("port", JSONArray().put(53))
+                    .put("action", "hijack-dns")
+            )
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             return JSONObject()
                 .put("dns", dns)
@@ -99,8 +108,8 @@ internal class SingboxPolicyTunConfig private constructor(
                     .put("auto_route", false)
                     .put("strict_route", true)
                     .put("stack", "mixed")
-                    .put("sniff", true)
-                    .put("sniff_override_destination", true)))
+                    .put("sniff", !usedBridge)
+                    .put("sniff_override_destination", !usedBridge)))
                 .put("outbounds", outbounds
                     .put(JSONObject().put("type", "direct").put("tag", "direct"))
                     .put(JSONObject().put("type", "block").put("tag", "block")))

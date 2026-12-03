@@ -11,6 +11,14 @@ FUNCTIONS = {
     for node in SMOKE_TREE.body
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
 }
+BRIDGE_SMOKE_PATH = SMOKE_PATH.with_name("smoke_singbox_bridge_fakeip.py")
+BRIDGE_SMOKE_SOURCE = BRIDGE_SMOKE_PATH.read_text(encoding="utf-8")
+BRIDGE_SMOKE_TREE = ast.parse(BRIDGE_SMOKE_SOURCE)
+BRIDGE_FUNCTIONS = {
+    node.name: ast.get_source_segment(BRIDGE_SMOKE_SOURCE, node)
+    for node in BRIDGE_SMOKE_TREE.body
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+}
 
 
 class SingboxRoutingSmokeContractTest(unittest.TestCase):
@@ -48,6 +56,30 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
             main.index("remove_interface()"),
         )
         self.assertIn("remove_route(owned_routes)", main)
+
+    def test_fakeip_probe_sniffs_dns_before_hijack_with_port_fallback(self):
+        main = FUNCTIONS["main"]
+        sniff_rule = '{"action": "sniff", "sniffer": ["http", "quic", "dns"]}'
+        protocol_rule = '{"protocol": ["dns"], "action": "hijack-dns"}'
+        port_rule = '{"port": [53], "action": "hijack-dns"}'
+
+        self.assertIn(sniff_rule, main)
+        self.assertIn(protocol_rule, main)
+        self.assertIn(port_rule, main)
+        self.assertLess(main.index(sniff_rule), main.index(protocol_rule))
+        self.assertLess(main.index(protocol_rule), main.index(port_rule))
+
+    def test_bridge_fakeip_smoke_has_dns_port_fallback_before_fakeip_resolution(self):
+        config = BRIDGE_FUNCTIONS["build_config"]
+        protocol_rule = '{"protocol": ["dns"], "action": "hijack-dns"}'
+        port_rule = '{"port": [53], "action": "hijack-dns"}'
+        ipv4_resolve_rule = '{"ip_cidr": [FAKE_IPV4_RANGE], "action": "resolve"'
+
+        self.assertIn(protocol_rule, config)
+        self.assertIn(port_rule, config)
+        self.assertIn(ipv4_resolve_rule, config)
+        self.assertLess(config.index(protocol_rule), config.index(port_rule))
+        self.assertLess(config.index(port_rule), config.index(ipv4_resolve_rule))
 
 
 if __name__ == "__main__":
