@@ -426,7 +426,11 @@ internal class SingboxPolicyTunRunner(
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
                 return SingboxPolicyTunRunner(
-                    process = BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable)),
+                    process = if (linux) {
+                        LinuxHelperPolicyTunProcess()
+                    } else {
+                        BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+                    },
                     deviceFactory = deviceFactory,
                     routeFactory = routeFactory,
                     privateDataDirectory = runtime.runtimeDirectory,
