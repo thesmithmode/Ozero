@@ -133,19 +133,19 @@ class MasterDnsDesktopAdapterLifecycleTest {
             },
         )
         val invalidPayloads = listOf(
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\",\"extra\":true}",
-            "{\"configToml\":\"x\",\"configToml\":\"y\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":018000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":2147483648,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"} trailing",
-            "{\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\",\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"executable\":\"${adapterExecutable()}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\",\"extra\":true}",
+            "{\"configToml\":\"x\",\"configToml\":\"y\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":018000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":2147483648,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"} trailing",
+            "{\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
             "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000}",
-            "{\"configToml\":\"x\",\"resolvers\":[1],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\\q\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\u0001\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
-            "{\"configToml\":\"x\\u12ZZ\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${adapterExecutable()}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[1],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\\q\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\u0001\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\\u12ZZ\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
             "{\"configToml\":\"x\\u12",
             "{\"configToml\":\"x\\",
             "not a JSON object",
@@ -189,7 +189,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
               "configToml":"ENCRYPTION_KEY = \"safe\"\nEXTRA = \"a\/b\\c\u0021\"\nlisten_ip = \"0.0.0.0\"\nLISTEN_PORT = 9\nLOCAL_DNS_ENABLED = true\nOZERO_READINESS_HOST = \"invalid\"",
               "resolvers":["1.1.1.1","2001:4860:4860::8888"],
               "socksPort":18000,
-              "executable":"${adapterExecutable()}"
+              "executable":"${jsonEscaped(adapterExecutable().toString())}"
             }
         """.trimIndent()
 
@@ -254,6 +254,8 @@ class MasterDnsDesktopAdapterLifecycleTest {
         resolvers = listOf("1.1.1.1"),
         socksPort = 18_000,
     )
+
+    private fun jsonEscaped(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
     private fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
 
