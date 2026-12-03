@@ -68,7 +68,7 @@ internal class DesktopAutoConnectCoordinator(
                 attempt,
                 Result.Blocked(
                     "",
-                    "The desktop connection attempt could not be scheduled (${failure.javaClass.simpleName}).",
+                    "Не удалось запланировать подключение (${failure.javaClass.simpleName}).",
                 ),
             )
         }
@@ -102,9 +102,9 @@ internal class DesktopAutoConnectCoordinator(
     ): Result {
         val candidates = priority.distinct().filter(eligible)
         if (isCancellationRequested(attempt)) return Result.Cancelled
-        if (candidates.isEmpty()) return Result.Exhausted("No configured desktop engine is available.")
+        if (candidates.isEmpty()) return Result.Exhausted(NO_CONFIGURED_ENGINE)
 
-        var lastFailure = "The desktop engine could not start."
+        var lastFailure = ENGINE_DID_NOT_START
         for ((index, engineId) in candidates.withIndex()) {
             val startFuture = synchronized(lock) {
                 if (attempt.cancellationRequested) {
@@ -123,7 +123,7 @@ internal class DesktopAutoConnectCoordinator(
             if (startFuture is Throwable) {
                 return Result.Blocked(
                     engineId,
-                    "The startup result is unknown; cleanup could not be confirmed (${startFuture.javaClass.simpleName}).",
+                    "Результат запуска неизвестен, очистка не подтверждена (${startFuture.javaClass.simpleName}).",
                 )
             }
 
@@ -133,13 +133,13 @@ internal class DesktopAutoConnectCoordinator(
                 if (!releaseEngineIfActive(attempt)) {
                     return Result.Blocked(
                         engineId,
-                        "The startup result is unknown; cleanup could not be confirmed (${failure.javaClass.simpleName}).",
+                        "Результат запуска неизвестен, очистка не подтверждена (${failure.javaClass.simpleName}).",
                     )
                 }
                 val cause = (failure as? CompletionException)?.cause ?: failure
                 return Result.Blocked(
                     engineId,
-                    "The startup result is unknown; cleanup could not be confirmed (${cause.javaClass.simpleName}).",
+                    "Результат запуска неизвестен, очистка не подтверждена (${cause.javaClass.simpleName}).",
                 )
             }
 
@@ -147,7 +147,7 @@ internal class DesktopAutoConnectCoordinator(
                 DesktopEngineStartOutcome.Started -> return Result.Connected(engineId)
                 DesktopEngineStartOutcome.Rejected -> {
                     if (!releaseEngineIfActive(attempt)) return Result.Cancelled
-                    return Result.Blocked(engineId, "The engine did not start; the desktop session state changed.")
+                    return Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось.")
                 }
                 DesktopEngineStartOutcome.Cancelled -> {
                     releaseEngineIfActive(attempt)
@@ -209,5 +209,12 @@ internal class DesktopAutoConnectCoordinator(
 
     override fun close() {
         worker.shutdownNow()
+    }
+
+    companion object {
+        const val NO_CONFIGURED_ENGINE =
+            "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
+                "либо импортируйте профиль."
+        const val ENGINE_DID_NOT_START = "Протокол не запустился."
     }
 }

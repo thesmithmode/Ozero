@@ -2761,6 +2761,9 @@ internal fun OzeroDesktopApp(
                             "Auto-подключение уже выполняется."
                         else -> "Не удалось подключиться."
                     }
+                    profileError?.let { message ->
+                        recordDesktopEvent(DesktopLogStore.Level.WARN, "Auto", message)
+                    }
                 }
             }
         }

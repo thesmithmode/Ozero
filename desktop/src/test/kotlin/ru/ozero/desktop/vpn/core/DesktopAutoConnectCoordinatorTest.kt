@@ -63,6 +63,34 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
+    fun `no eligible engine reports what to configure without starting anything`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val attempted = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "OPERA"),
+                eligible = { false },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+            ).join()
+
+            assertEquals(emptyList<String>(), attempted)
+            assertEquals(
+                DesktopAutoConnectCoordinator.Result.Exhausted(
+                    "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
+                        "либо импортируйте профиль.",
+                ),
+                result,
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun `manual selection never falls back`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val attempted = mutableListOf<String>()
@@ -109,7 +137,7 @@ class DesktopAutoConnectCoordinatorTest {
             assertEquals(
                 DesktopAutoConnectCoordinator.Result.Blocked(
                     "WARP",
-                    "The startup result is unknown; cleanup could not be confirmed (IllegalStateException).",
+                    "Результат запуска неизвестен, очистка не подтверждена (IllegalStateException).",
                 ),
                 result,
             )
