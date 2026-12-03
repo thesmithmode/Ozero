@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
+import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
@@ -116,6 +116,7 @@ internal fun WarpProfileSettingsScreen(
                 enabled = canDisconnect,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
+                colors = desktopSurfaceOutlinedButtonColors(),
             ) {
                 Text(
                     if (connectionSnapshot.state ==
@@ -205,6 +206,7 @@ internal fun WarpProfileSettingsScreen(
                 enabled = selectedSlot != null && canManageProfiles,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
+                colors = desktopSurfaceOutlinedButtonColors(),
             ) {
                 Text("Создать копию")
             }
@@ -440,7 +442,11 @@ private fun WarpRegistrationProgressCard(
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.align(Alignment.End),
+                colors = desktopSurfaceTextButtonColors(),
+            ) {
                 Text("Отменить генерацию")
             }
         }
@@ -503,9 +509,21 @@ private fun WarpProfileSlotCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                TextButton(enabled = actionsEnabled, onClick = onRename) { Text("Переименовать") }
-                TextButton(enabled = actionsEnabled, onClick = onEdit) { Text("Изменить") }
-                TextButton(enabled = actionsEnabled, onClick = onDelete) { Text("Удалить") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onRename,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Переименовать") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onEdit,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Изменить") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onDelete,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Удалить") }
             }
         }
     }

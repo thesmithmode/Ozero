@@ -52,6 +52,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
 private val ENGINE_ORDER =
@@ -216,7 +217,11 @@ private fun EngineFilterRow(
                 colors = FilterChipDefaults.filterChipColors(),
             )
         }
-        if (selected.isNotEmpty()) TextButton(onClick = onClear) { Text("Сбросить фильтры") }
+        if (selected.isNotEmpty()) {
+            TextButton(onClick = onClear, colors = desktopSurfaceTextButtonColors()) {
+                Text("Сбросить фильтры")
+            }
+        }
     }
 }
 
@@ -396,7 +401,7 @@ private fun SessionsHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onToggle) {
+        TextButton(onClick = onToggle, colors = desktopSurfaceTextButtonColors()) {
             Text(
                 "${if (expanded) "⌃" else "⌄"} История сессий" +
                     "${if (sessions.isNotEmpty()) " (${sessions.size})" else ""}",
@@ -407,7 +412,9 @@ private fun SessionsHeader(
                 if (sessions.isNotEmpty()) {
                     TextButton(onClick = {
                         showClearConfirm = true
-                    }) { Text("Очистить", color = OzeroDesktopPalette.StateDanger) }
+                    }, colors = desktopSurfaceTextButtonColors()) {
+                        Text("Очистить", color = OzeroDesktopPalette.StateDanger)
+                    }
                 }
                 SessionSortMenu(sort, onSortSelect)
             }
@@ -435,7 +442,9 @@ private fun SessionsHeader(
 private fun SessionSortMenu(current: DesktopSessionSort, onSelect: (DesktopSessionSort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("↕ Сортировка") }
+        TextButton(onClick = { expanded = true }, colors = desktopSurfaceTextButtonColors()) {
+            Text("↕ Сортировка")
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DesktopSessionSort.entries.forEach { sort ->
                 DropdownMenuItem(
@@ -485,7 +494,9 @@ private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
                     )
                 }
             }
-            TextButton(onClick = onDelete) { Text("×", color = OzeroDesktopPalette.StateDanger) }
+            TextButton(onClick = onDelete, colors = desktopSurfaceTextButtonColors()) {
+                Text("×", color = OzeroDesktopPalette.StateDanger)
+            }
         }
     }
 }
