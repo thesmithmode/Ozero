@@ -265,6 +265,136 @@ class WindowsNetworkLeaseServiceTest {
     }
 
     @Test
+    fun `failed policy journal clear after detach blocks flows and retries without reclosing routes`() {
+        val fixture = policyCleanupFixture()
+
+        assertThrows(IllegalStateException::class.java) {
+            fixture.service.detachWarpPolicy(caller, fixture.leaseId, fixture.attachmentId)
+        }
+        assertThrows(IllegalStateException::class.java) { fixture.permitFlow() }
+        assertEquals(0, fixture.flowAttempts())
+
+        fixture.service.detachWarpPolicy(caller, fixture.leaseId, fixture.attachmentId)
+        fixture.service.stop(caller, fixture.leaseId)
+
+        assertEquals(1, fixture.routeCloseAttempts())
+        assertEquals(2, fixture.clearAttempts())
+    }
+
+    @Test
+    fun `failed policy journal clear during stop blocks flows and retries without reclosing routes`() {
+        val fixture = policyCleanupFixture()
+
+        assertThrows(IllegalStateException::class.java) { fixture.service.stop(caller, fixture.leaseId) }
+        assertThrows(IllegalStateException::class.java) { fixture.permitFlow() }
+        assertEquals(0, fixture.flowAttempts())
+
+        fixture.service.stop(caller, fixture.leaseId)
+
+        assertEquals(1, fixture.routeCloseAttempts())
+        assertEquals(2, fixture.clearAttempts())
+    }
+
+    private data class PolicyCleanupFixture(
+        val service: WindowsNetworkLeaseService,
+        val leaseId: UUID,
+        val attachmentId: UUID,
+        private val closeAttempts: () -> Int,
+        private val journalClearAttempts: () -> Int,
+        private val flowPermitAttempts: () -> Int,
+        private val tryPermit: () -> Unit,
+    ) {
+        fun routeCloseAttempts() = closeAttempts()
+        fun clearAttempts() = journalClearAttempts()
+        fun flowAttempts() = flowPermitAttempts()
+        fun permitFlow() = tryPermit()
+    }
+
+    private fun policyCleanupFixture(): PolicyCleanupFixture {
+        val events = mutableListOf<String>()
+        var generatedTunnel = ""
+        var routeCloseAttempts = 0
+        var journalClearAttempts = 0
+        var flowPermitAttempts = 0
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+            override fun markActive(leaseId: UUID) = Unit
+            override fun clear(leaseId: UUID) {
+                journalClearAttempts++
+                if (journalClearAttempts == 1) error("transient journal clear failure")
+            }
+        }
+        val warpJournal = object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+            override fun markWarpActive(leaseId: UUID) = Unit
+            override fun clearWarp(leaseId: UUID) = Unit
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+        val warpBackend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ): RoutePlan {
+                generatedTunnel = tunnelName
+                return plan.copy(
+                    interfaceName = tunnelName,
+                    tunnelRoutes = emptyList(),
+                    warpTelegramRoutes = emptyList(),
+                    egressOnly = true,
+                )
+            }
+            override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "warp-close" }
+            override fun recover(tunnelName: String) = Unit
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan) = AutoCloseable { routeCloseAttempts++ }
+            },
+            journal = journal,
+            flowBackend = WindowsWarpFlowLeaseBackend {
+                flowPermitAttempts++
+                AutoCloseable { }
+            },
+            warpJournal = warpJournal,
+            warpBackend = warpBackend,
+        )
+        val leaseId = UUID.randomUUID()
+        val attachmentId = UUID.randomUUID()
+        service.startWarp(caller, leaseId, "profile", bypassLan = false, egressOnly = true)
+        service.attachWarpPolicy(
+            caller,
+            leaseId,
+            attachmentId,
+            plan.copy(
+                warpTelegramRoutes = listOf(
+                    ru.ozero.desktop.vpn.routing.WarpTelegramRoute(generatedTunnel, "149.154.175.50/32"),
+                ),
+            ),
+        )
+        return PolicyCleanupFixture(
+            service,
+            leaseId,
+            attachmentId,
+            { routeCloseAttempts },
+            { journalClearAttempts },
+            { flowPermitAttempts },
+        ) {
+            service.permitWarpFlow(
+                caller,
+                leaseId,
+                UUID.randomUUID(),
+                generatedTunnel,
+                17,
+                "10.20.30.40",
+                50_123,
+                "149.154.175.50",
+            )
+        }
+    }
+
+    @Test
     fun `WARP cleanup failure retains the owned lease for retry and rejects another caller`() {
         val events = mutableListOf<String>()
         val networkJournal = object : WindowsNetworkLeaseJournal {
