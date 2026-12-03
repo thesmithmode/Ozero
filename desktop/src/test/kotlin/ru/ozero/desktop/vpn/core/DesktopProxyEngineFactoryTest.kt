@@ -1,18 +1,21 @@
 package ru.ozero.desktop.vpn.core
 
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_RELEASE_GATE
-import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopProxyEngineFactoryTest {
+    private fun proxyWorkspaces(): Set<Path> =
+        Files.list(Path.of(System.getProperty("java.io.tmpdir"))).use { paths ->
+            paths.filter { it.fileName.toString().startsWith("ozero-desktop-proxy-") }.toList().toSet()
+        }
+
     @Test
-    fun `lists the verified bundled proxy adapters`() {
+    fun `factory exposes only the packaged proxy engines`() {
         assertEquals(
             setOf(
                 DesktopProxyEngineFactory.MASQUE_ID,
@@ -21,39 +24,42 @@ class DesktopProxyEngineFactoryTest {
             ),
             DesktopProxyEngineFactory.supportedEngineIds(),
         )
+        assertThrows(IllegalArgumentException::class.java) { DesktopProxyEngineFactory.create("WARP") }
     }
 
     @Test
-    fun `rejects an engine without a verified proxy lifecycle`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            DesktopProxyEngineFactory.create("tgwss")
+    fun `masque registration requires explicit terms acceptance`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyEngineFactory.registerMasque(acceptedTerms = false)
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            DesktopProxyEngineFactory.create("gfvpn")
+        assertEquals("Cloudflare terms must be accepted explicitly", failure.message)
+    }
+
+    @Test
+    fun `every engine either extracts its staged runtime or fails without leaking a workspace`() {
+        val before = proxyWorkspaces()
+        for (engineId in DesktopProxyEngineFactory.supportedEngineIds()) {
+            val engine = try {
+                DesktopProxyEngineFactory.create(engineId)
+            } catch (missing: IOException) {
+                assertTrue(
+                    missing.message == "A required desktop proxy runtime is missing from the package." ||
+                        missing.message == "A required desktop proxy runtime is empty.",
+                    missing.message,
+                )
+                assertEquals(before, proxyWorkspaces(), "$engineId must remove its workspace after a failure")
+                continue
+            }
+            val created = proxyWorkspaces() - before
+            assertEquals(1, created.size, "$engineId must stage into one private workspace")
+            if (engineId == DesktopProxyEngineFactory.MASTER_DNS_ID) {
+                assertThrows(IllegalArgumentException::class.java) { engine.start("{\"unexpected\":true}") }
+                assertThrows(IllegalArgumentException::class.java) {
+                    engine.start("{\"configToml\":1,\"resolvers\":[],\"socksPort\":1080}")
+                }
+            }
+            (engine as AutoCloseable).close()
+            assertEquals(before, proxyWorkspaces(), "$engineId must delete its workspace on close")
         }
-    }
-
-    @Test
-    fun `TGWSS remains visible but cannot be selected until its routing APIs exist`() {
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
-        assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertFalse(DesktopEngineOption.TGWSS.name in DesktopProxyEngineFactory.supportedEngineIds())
-        assertEquals(
-            "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route.",
-            DESKTOP_TGWSS_RELEASE_GATE,
-        )
-    }
-
-    @Test
-    fun `URnetwork is selectable after its desktop host adapter is available`() {
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.URNETWORK })
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.GFVPN })
-        assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
-        assertTrue(DesktopEngineOption.URNETWORK.name in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertTrue(DesktopEngineOption.GFVPN.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
-        assertTrue(DesktopEngineOption.URNETWORK.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
-        assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
-        assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
     }
 }
