@@ -308,6 +308,14 @@ private fun startByeDpiSingboxChainWithOutcome(
     }
 }
 
+fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))) {
+        runByeDpiPackageUiSmoke()
+    } else {
+        main()
+    }
+}
+
 fun main() = application {
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
@@ -2618,7 +2626,7 @@ private fun OzeroDesktopApp(
 }
 
 @Composable
-private fun ByeDpiDesktopSettingsScreen(
+internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
     available: Boolean,
     unavailableReason: String,

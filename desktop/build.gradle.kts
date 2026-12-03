@@ -34,6 +34,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
 
 dependencies {
     implementation(compose.desktop.currentOs)
+    implementation(libs.coroutines.swing)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 
@@ -48,6 +49,7 @@ dependencies {
     testImplementation(libs.bundles.junit5)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
+    testImplementation(compose.desktop.uiTestJUnit4)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
