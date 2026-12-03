@@ -836,6 +836,21 @@ internal object LinuxHelperSessionBroker {
     fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
         client?.cancelPendingStartsAsync(modes, timeoutMillis) ?: false
 
+    internal fun installClientForPackageSmoke(smokeClient: LinuxHelperSessionBrokerClient): AutoCloseable {
+        synchronized(lock) {
+            check(client == null) { "A Linux helper session is already active during package smoke" }
+            client = smokeClient
+        }
+        return AutoCloseable {
+            synchronized(lock) {
+                check(client == null || client === smokeClient) {
+                    "The Linux helper session changed while package smoke was running"
+                }
+                client = null
+            }
+        }
+    }
+
     private fun getClient(): LinuxHelperSessionBrokerClient = synchronized(lock) {
         client ?: createClient().also { broker ->
             client = broker
