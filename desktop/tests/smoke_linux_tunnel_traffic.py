@@ -4,6 +4,7 @@
 import argparse
 import ctypes
 import http.server
+import json
 import os
 import select
 import signal
@@ -251,9 +252,17 @@ def remove_test_route(ip, prefix):
         )
     else:
         family = "-6" if ":" in prefix else "-4"
-        run([ip, family, "route", "del", prefix, "dev", INTERFACE])
-        remaining = run([ip, family, "route", "show", "exact", prefix], check=False)
-        if remaining.returncode != 0 or remaining.stdout.strip():
+        run([ip, family, "route", "del", prefix, "dev", INTERFACE], check=False)
+        remaining = run([ip, "-j", family, "route", "show", "exact", prefix], check=False)
+        if remaining.returncode != 0:
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be verified")
+        try:
+            routes = json.loads(remaining.stdout)
+        except json.JSONDecodeError as failure:
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be parsed") from failure
+        if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be parsed")
+        if any(route.get("dev") == INTERFACE for route in routes):
             raise RuntimeError("A test IPv4 or IPv6 route could not be removed")
 
 
