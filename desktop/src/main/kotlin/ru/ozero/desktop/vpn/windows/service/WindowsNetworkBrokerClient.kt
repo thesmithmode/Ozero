@@ -47,7 +47,11 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
     }
 
     /** Starts WARP through the installed system service; no local process or elevation path exists here. */
-    internal fun startWarpSession(configIni: String, bypassLan: Boolean, egressOnly: Boolean): WindowsWarpBrokerSession {
+    internal fun startWarpSession(
+        configIni: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+    ): WindowsWarpBrokerSession {
         val connection = PipeConnection.open()
         val leaseId = UUID.randomUUID()
         try {
@@ -177,7 +181,12 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         private val poller = Executors.newSingleThreadScheduledExecutor { task ->
             Thread(task, "ozero-windows-hev-status").apply { isDaemon = true }
         }
-        private val poll: ScheduledFuture<*> = poller.scheduleWithFixedDelay(::pollExit, 250, 250, TimeUnit.MILLISECONDS)
+        private val poll: ScheduledFuture<*> = poller.scheduleWithFixedDelay(
+            ::pollExit,
+            250,
+            250,
+            TimeUnit.MILLISECONDS,
+        )
         override val onExit: CompletionStage<Int> = exit
         override val ownsRoutePlan: Boolean = true
 
@@ -214,10 +223,13 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             }
         }
 
-        override fun exitCodeOrNull(): Int? = if (!exit.isDone) null else try {
-            exit.getNow(null)
-        } catch (failure: java.util.concurrent.CompletionException) {
-            throw IllegalStateException("Windows service HEV status failed", failure.cause)
+        override fun exitCodeOrNull(): Int? {
+            if (!exit.isDone) return null
+            return try {
+                exit.getNow(null)
+            } catch (failure: java.util.concurrent.CompletionException) {
+                throw IllegalStateException("Windows service HEV status failed", failure.cause)
+            }
         }
 
         override fun close() {

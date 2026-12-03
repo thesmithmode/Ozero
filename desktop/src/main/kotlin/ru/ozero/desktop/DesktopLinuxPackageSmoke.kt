@@ -272,8 +272,9 @@ internal object DesktopLinuxPackageSmoke {
             awaitWarpSmokeSnapshot(connection) {
                 !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
             }
-            check(launches.get() == 1 && commands.singleOrNull() ==
-                listOf("/usr/bin/pkexec", helperPath.toString(), "session")
+            check(
+                launches.get() == 1 && commands.singleOrNull() ==
+                    listOf("/usr/bin/pkexec", helperPath.toString(), "session"),
             ) {
                 "Stopping a WARP connect that never acquired a lease initiated another Polkit request"
             }
@@ -284,8 +285,9 @@ internal object DesktopLinuxPackageSmoke {
             check(log.contains("Linux helper session broker readiness timed out")) {
                 "The precise broker timeout was not written to the diagnostics journal"
             }
-            check(log.contains("java.util.concurrent.TimeoutException") &&
-                log.contains("LinuxHelperSessionBrokerClient.ensureReady")
+            check(
+                log.contains("java.util.concurrent.TimeoutException") &&
+                    log.contains("LinuxHelperSessionBrokerClient.ensureReady"),
             ) {
                 "The broker timeout cause and stack trace were not written to the diagnostics journal"
             }

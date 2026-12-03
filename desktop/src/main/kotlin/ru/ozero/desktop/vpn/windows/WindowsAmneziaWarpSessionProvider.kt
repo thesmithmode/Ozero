@@ -24,7 +24,9 @@ class WindowsAmneziaWarpSessionProvider {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "The official AmneziaWG service provider can run only on Windows."
         }
-        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "The service-owned WARP tunnel name is invalid." }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The service-owned WARP tunnel name is invalid."
+        }
         require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
             "The WARP runtime profile exceeds its size limit."
         }
@@ -47,7 +49,10 @@ class WindowsAmneziaWarpSessionProvider {
             Files.write(directory.resolve(EXE_FILE), binary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             Files.write(directory.resolve(WINTUN_FILE), wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             val externalRoutingConfig = withRoutingTableDisabled(configIni)
-            val encryptedConfig = protectForMachine(externalRoutingConfig.toByteArray(StandardCharsets.UTF_8), tunnelName)
+            val encryptedConfig = protectForMachine(
+                externalRoutingConfig.toByteArray(StandardCharsets.UTF_8),
+                tunnelName,
+            )
             val configPath = directory.resolve("$tunnelName.conf.dpapi")
             try {
                 Files.write(configPath, encryptedConfig, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
@@ -57,7 +62,12 @@ class WindowsAmneziaWarpSessionProvider {
             installAttempted = true
             requireSecureDirectory(root)
             requireSecureDirectory(directory)
-            runCommand(directory.resolve(EXE_FILE), directory, "/installtunnelservice", configPath.toAbsolutePath().toString())
+            runCommand(
+                directory.resolve(EXE_FILE),
+                directory,
+                "/installtunnelservice",
+                configPath.toAbsolutePath().toString(),
+            )
             return WindowsAmneziaWarpSession(tunnelName)
         } catch (failure: Throwable) {
             if (installAttempted) {
@@ -77,10 +87,14 @@ class WindowsAmneziaWarpSessionProvider {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "The official AmneziaWG service provider can run only on Windows."
         }
-        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "The service-owned WARP tunnel name is invalid." }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The service-owned WARP tunnel name is invalid."
+        }
         val root = serviceRuntimeRoot(create = false)
         val directory = root.resolve(tunnelName)
-        require(directory.normalize().parent == root.normalize()) { "The Windows WARP runtime escaped its fixed service directory." }
+        require(directory.normalize().parent == root.normalize()) {
+            "The Windows WARP runtime escaped its fixed service directory."
+        }
         val executable = directory.resolve(EXE_FILE)
         val serviceNames = tunnelServiceNames(tunnelName).mapNotNull { name ->
             queryWindowsServiceBinaryPath(name)?.let { name to it }
@@ -263,7 +277,9 @@ class WindowsAmneziaWarpSessionProvider {
         } else {
             command.substringBefore(' ')
         }
-        return runCatching { Path.of(executable).toAbsolutePath().normalize() == expectedExecutable.toAbsolutePath().normalize() }
+        return runCatching {
+            Path.of(executable).toAbsolutePath().normalize() == expectedExecutable.toAbsolutePath().normalize()
+        }
             .getOrDefault(false)
     }
 
@@ -469,13 +485,21 @@ class WindowsAmneziaWarpSessionProvider {
 
     private class ServiceConfig(memory: Memory) : Structure(memory) {
         @JvmField var serviceType: Int = 0
+
         @JvmField var startType: Int = 0
+
         @JvmField var errorControl: Int = 0
+
         @JvmField var binaryPath: Pointer? = null
+
         @JvmField var loadOrderGroup: Pointer? = null
+
         @JvmField var tagId: Int = 0
+
         @JvmField var dependencies: Pointer? = null
+
         @JvmField var serviceStartName: Pointer? = null
+
         @JvmField var displayName: Pointer? = null
 
         override fun getFieldOrder(): List<String> = listOf(

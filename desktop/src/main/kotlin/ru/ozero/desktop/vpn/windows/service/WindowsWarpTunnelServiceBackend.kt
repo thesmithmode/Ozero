@@ -16,8 +16,12 @@ internal class WindowsWarpTunnelServiceBackend(
         bypassLan: Boolean,
         egressOnly: Boolean,
     ): RoutePlan {
-        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid service-owned WARP tunnel identity" }
-        require(configIni.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) { "WARP profile exceeds service limits" }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "Invalid service-owned WARP tunnel identity"
+        }
+        require(configIni.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
+            "WARP profile exceeds service limits"
+        }
         val config = WarpConfParser.parse(configIni).getOrNull()
             ?: throw IllegalArgumentException("The WARP profile is invalid")
         return DesktopWarpRoutePlanFactory.create(
@@ -30,7 +34,9 @@ internal class WindowsWarpTunnelServiceBackend(
     }
 
     override fun install(configIni: String, tunnelName: String): AutoCloseable {
-        require(configIni.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) { "WARP profile exceeds service limits" }
+        require(configIni.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
+            "WARP profile exceeds service limits"
+        }
         val config = WarpConfParser.parse(configIni).getOrNull()
             ?: throw IllegalArgumentException("The WARP profile is invalid")
         return provider.installServiceTunnel(WarpIniBuilder.build(config), tunnelName)
