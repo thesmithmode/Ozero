@@ -138,6 +138,8 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DesktopSpeedHistory
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
@@ -610,6 +612,8 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
+    val liveTrafficHistory = remember { DesktopSpeedHistory() }
+    var liveTraffic by remember { mutableStateOf(DesktopLiveTraffic.EMPTY) }
     var trafficStatsStartAttempted by remember { mutableStateOf(false) }
     var lastTrafficCheckpointAt by remember { mutableStateOf(0L) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
@@ -1610,6 +1614,14 @@ internal fun OzeroDesktopApp(
                 }.onFailure {
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
+            }
+            // WARP is the only desktop engine that exposes live byte counters; others keep the chart at zero.
+            val liveReceived = nextWarpConnectionSnapshot.receivedBytes
+            val liveSent = nextWarpConnectionSnapshot.sentBytes
+            if (warpActive && liveReceived != null && liveSent != null) {
+                liveTraffic = liveTrafficHistory.record(nowMs, liveReceived, liveSent)
+            } else if (!warpSessionOpen && liveTraffic !== DesktopLiveTraffic.EMPTY) {
+                liveTraffic = liveTrafficHistory.reset()
             }
             val currentTrafficSessionId = activeTrafficSessionId
             if (currentTrafficSessionId != null && warpSessionOpen) {
@@ -2978,6 +2990,7 @@ internal fun OzeroDesktopApp(
                             onImport = importSingboxProfile,
                             onConnect = connectDesktopEngine,
                             onDisconnect = { policyRuntime.disconnect() },
+                            liveTraffic = liveTraffic,
                             onDisconnectOther = {
                                 if (proxyConnectionSnapshot.engineId in setOf("urnetwork", "warp")) {
                                     policyRuntime.disconnect()
