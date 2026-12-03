@@ -49,6 +49,7 @@ dependencies {
     testImplementation(libs.bundles.junit5)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
+    testImplementation(compose.desktop.uiTestJUnit4)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
