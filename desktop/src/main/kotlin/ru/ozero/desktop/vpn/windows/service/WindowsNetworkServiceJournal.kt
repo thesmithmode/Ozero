@@ -27,12 +27,14 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val enforceWindowsAcl: Boolean,
 ) :
     WindowsRecoverableNetworkLeaseJournal,
-    WindowsDnsRecoveryJournal {
+    WindowsDnsRecoveryJournal,
+    WindowsWarpTunnelJournal {
 
     constructor() : this(defaultDirectory(), true)
     internal constructor(directory: Path) : this(directory, false)
 
     private val leaseFile = directory.resolve("network-lease.bin")
+    private val warpLeaseFile = directory.resolve("warp-lease.bin")
     private val dnsFile = directory.resolve("dns-recovery.bin")
     private val diagnosticFile = directory.resolve("service-diagnostics.log")
     private val previousDiagnosticFile = directory.resolve("service-diagnostics.previous.log")
@@ -74,6 +76,46 @@ internal class WindowsNetworkServiceJournal private constructor(
     override fun clearRecovered(): Unit = synchronized(lock) {
         Files.deleteIfExists(leaseFile)
         Unit
+    }
+
+    override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = synchronized(lock) {
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid service-owned WARP tunnel identity" }
+        require(!Files.exists(warpLeaseFile)) { "Unrecovered Windows WARP tunnel journal already exists" }
+        writeAtomically(warpLeaseFile) { out ->
+            out.writeInt(WARP_LEASE_MAGIC)
+            out.writeByte(PENDING)
+            out.writeUTF(ownerSid)
+            out.writeLong(leaseId.mostSignificantBits)
+            out.writeLong(leaseId.leastSignificantBits)
+            out.writeUTF(tunnelName)
+        }
+    }
+
+    override fun markWarpActive(leaseId: UUID) = synchronized(lock) {
+        val record = readWarpLease() ?: error("Windows WARP tunnel journal disappeared before activation")
+        require(record.leaseId == leaseId) { "Windows WARP tunnel journal identity changed" }
+        writeAtomically(warpLeaseFile) { out ->
+            out.writeInt(WARP_LEASE_MAGIC)
+            out.writeByte(ACTIVE)
+            out.writeUTF(record.ownerSid)
+            out.writeLong(record.leaseId.mostSignificantBits)
+            out.writeLong(record.leaseId.leastSignificantBits)
+            out.writeUTF(record.tunnelName)
+        }
+    }
+
+    override fun clearWarp(leaseId: UUID) = synchronized(lock) {
+        val record = readWarpLease() ?: return@synchronized
+        require(record.leaseId == leaseId) { "Cannot clear a different Windows WARP tunnel journal" }
+        Files.delete(warpLeaseFile)
+    }
+
+    override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = synchronized(lock) {
+        val record = readWarpLease() ?: return@synchronized
+        // Uninstall uses only the service-owned identity; private profile material is not journaled.
+        backend.recover(record.tunnelName)
+        Files.delete(warpLeaseFile)
     }
 
     override fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot) = synchronized(lock) {
@@ -163,6 +205,21 @@ internal class WindowsNetworkServiceJournal private constructor(
         .replace(Regex("[\\r\\n\\t]+"), " ")
 
     private data class LeaseRecord(val ownerSid: String, val leaseId: UUID, val payload: ByteArray)
+    private data class WarpLeaseRecord(val ownerSid: String, val leaseId: UUID, val tunnelName: String)
+
+    private fun readWarpLease(): WarpLeaseRecord? {
+        if (!Files.exists(warpLeaseFile)) return null
+        val input = DataInputStream(ByteArrayInputStream(readBounded(warpLeaseFile)))
+        require(input.readInt() == WARP_LEASE_MAGIC) { "Invalid Windows WARP tunnel journal" }
+        require(input.readUnsignedByte() in PENDING..ACTIVE) { "Invalid Windows WARP tunnel journal state" }
+        val ownerSid = input.readUTF()
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows WARP owner SID" }
+        val leaseId = UUID(input.readLong(), input.readLong())
+        val tunnelName = input.readUTF()
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid Windows WARP tunnel identity" }
+        require(input.available() == 0) { "Trailing data in Windows WARP tunnel journal" }
+        return WarpLeaseRecord(ownerSid, leaseId, tunnelName)
+    }
 
     private fun readLease(): LeaseRecord? {
         if (!Files.exists(leaseFile)) return null
@@ -300,6 +357,7 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     companion object {
         private const val LEASE_MAGIC = 0x4f5a4c31
+        private const val WARP_LEASE_MAGIC = 0x4f5a5731
         private const val DNS_MAGIC = 0x4f5a4431
         private const val PENDING = 1
         private const val ACTIVE = 2

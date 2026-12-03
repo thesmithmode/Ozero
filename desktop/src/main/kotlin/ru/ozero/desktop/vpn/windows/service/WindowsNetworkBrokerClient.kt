@@ -38,6 +38,31 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         }
     }
 
+    /** Starts WARP through the installed system service; no local process or elevation path exists here. */
+    internal fun startWarpSession(configIni: String, bypassLan: Boolean, egressOnly: Boolean): WindowsWarpBrokerSession {
+        val connection = PipeConnection.open()
+        val leaseId = UUID.randomUUID()
+        try {
+            val response = connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.StartWarp(
+                    UUID.randomUUID(), leaseId, configIni, bypassLan, egressOnly,
+                ),
+            )
+            val interfaceName = requireNotNull(response.tunnelInterfaceName) {
+                "Windows network service did not return the WARP tunnel identity"
+            }
+            val lease = BrokerLease(this, connection, leaseId)
+            synchronized(this) {
+                check(activeLease == null) { "A Windows network service lease is already connected" }
+                activeLease = lease
+            }
+            return WindowsWarpBrokerSession(interfaceName, lease)
+        } catch (failure: Throwable) {
+            connection.close()
+            throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
+        }
+    }
+
     internal fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
         val lease = activeLease ?: throw IllegalStateException("No Windows route lease is connected to the service")
         return lease.permitWarpTelegramFlow(flow)
@@ -140,7 +165,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         private val output = DataOutputStream(HandleOutputStream(handle, api))
 
         @Synchronized
-        fun exchange(request: WindowsNetworkBrokerProtocol.Request) {
+        fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
             WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
             val response = WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.readFrame(input))
             require(response.requestId == request.requestId) {
@@ -149,6 +174,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             if (!response.ok) {
                 throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
             }
+            return response
         }
 
         override fun close() {
@@ -187,6 +213,13 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 }
             }
         }
+    }
+
+    internal class WindowsWarpBrokerSession(
+        val interfaceName: String,
+        private val lease: AutoCloseable,
+    ) : AutoCloseable {
+        override fun close() = lease.close()
     }
 
     private class Api {

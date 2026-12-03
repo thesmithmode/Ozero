@@ -18,6 +18,7 @@ object DesktopWarpRoutePlanFactory {
         linux: Boolean,
         bypassLan: Boolean = false,
         egressOnly: Boolean = false,
+        interfaceName: String = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9),
     ): DesktopWarpRoutePlan {
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
@@ -58,7 +59,9 @@ object DesktopWarpRoutePlanFactory {
         require(routes.isNotEmpty() || egressOnly) { "The WARP profile has no allowed routes." }
 
         // Match the 14-character Wintun alias limit enforced by the Windows route backend.
-        val interfaceName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
+        require(interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+            "The Windows WARP tunnel name is invalid."
+        }
         val routePlan = RoutePlan(
             interfaceName = interfaceName,
             addresses = addresses,

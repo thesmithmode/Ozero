@@ -347,7 +347,7 @@ fun main(args: Array<String>) {
         showBlockedMessage = {
             JOptionPane.showMessageDialog(
                 null,
-                "Ozero cannot run elevated. Close this instance and launch normally, without Run as administrator. Windows VPN system changes are not yet isolated in a privileged service.",
+                "Ozero cannot run elevated. Close this instance and launch normally, without Run as administrator. Windows VPN system changes are handled by the installed Ozero network service.",
                 "Ozero",
                 JOptionPane.WARNING_MESSAGE,
             )
@@ -3552,7 +3552,7 @@ private fun DesktopHeader(title: String, onBack: () -> Unit) {
             onClick = onBack,
             modifier = Modifier.size(40.dp).semantics { contentDescription = "Назад" },
             contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.textButtonColors(contentColor = OzeroDesktopPalette.Text),
+            colors = desktopSurfaceTextButtonColors(),
         ) {
             Text("‹", fontSize = 30.sp, lineHeight = 30.sp)
         }

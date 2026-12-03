@@ -119,10 +119,10 @@ class WindowsUnderlayFlowFilterTest {
             permittedEgressInterfaceIndices = emptyList(),
             bypassEndpoints = emptyList(),
             protectedNetworks = emptyList(),
-            warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
+            warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 7)),
             interfaceLuidResolver = { it.toLong() },
         )
-        val endpointBlock = filters.single { it.label == "block unleased Telegram TCP on WARP interface 12" }
+        val endpointBlock = filters.single { it.label == "block unleased Telegram TCP on WARP interface 7" }
 
         assertEquals("09e61aea-d214-46e2-9b21-b26b0b2f28c8", endpointBlock.layer.toString())
         assertEquals(0x1001, endpointBlock.action)
@@ -137,6 +137,16 @@ class WindowsUnderlayFlowFilterTest {
             endpointBlock.conditions.map { it.fieldKey.toString() }.toSet(),
         )
         assertTrue(filters.any { it.label == "block non-tunnel TCP/UDP IPv6 egress" })
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.buildFiltersForTest(
+                tunnelInterfaceIndex = 7,
+                permittedEgressInterfaceIndices = emptyList(),
+                bypassEndpoints = emptyList(),
+                protectedNetworks = emptyList(),
+                warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
+                interfaceLuidResolver = { it.toLong() },
+            )
+        }
     }
 
     private fun flow(

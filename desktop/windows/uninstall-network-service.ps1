@@ -16,7 +16,7 @@ if ($service -and $service.Status -ne 'Stopped') {
     (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
 }
 $dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
-foreach ($journal in @('network-lease.bin', 'dns-recovery.bin')) {
+foreach ($journal in @('network-lease.bin', 'dns-recovery.bin', 'warp-lease.bin')) {
     $path = Join-Path $dataDir $journal
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to remove service with unrecovered network state: $path"

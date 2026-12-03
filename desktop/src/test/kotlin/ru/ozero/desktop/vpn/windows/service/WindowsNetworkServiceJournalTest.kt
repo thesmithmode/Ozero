@@ -10,11 +10,49 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
 import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
 import java.nio.file.Path
+import java.nio.file.Files
 import java.util.UUID
 
 class WindowsNetworkServiceJournalTest {
     @TempDir
     lateinit var temp: Path
+
+    @Test
+    fun `WARP write-ahead journal stores only service identity and recovers before deleting it`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val leaseId = UUID.randomUUID()
+        val tunnelName = "ozero123456789"
+        journal.persistWarpPending(leaseId, "S-1-5-21-1-2-3-1001", tunnelName)
+        val bytes = Files.readAllBytes(temp.resolve("warp-lease.bin"))
+        assertFalse(bytes.toString(Charsets.ISO_8859_1).contains("PrivateKey"))
+        assertThrows(IllegalArgumentException::class.java) { journal.persistWarpPending(UUID.randomUUID(), "S-1-5-21-1-2-3-1001", "arbitrary.exe") }
+        journal.markWarpActive(leaseId)
+        val recovered = mutableListOf<String>()
+        val backend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(configIni: String, tunnelName: String, bypassLan: Boolean, egressOnly: Boolean): RoutePlan = error("not used")
+            override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
+            override fun recover(tunnelName: String) { recovered += tunnelName }
+        }
+
+        journal.recoverWarpTunnel(backend)
+
+        assertEquals(listOf(tunnelName), recovered)
+        assertFalse(Files.exists(temp.resolve("warp-lease.bin")))
+    }
+
+    @Test
+    fun `failed WARP recovery retains write-ahead journal for retry`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        journal.persistWarpPending(UUID.randomUUID(), "S-1-5-21-1-2-3-1001", "ozero123456789")
+        val backend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(configIni: String, tunnelName: String, bypassLan: Boolean, egressOnly: Boolean): RoutePlan = error("not used")
+            override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
+            override fun recover(tunnelName: String) { error("SCM cleanup failed") }
+        }
+
+        assertThrows(IllegalStateException::class.java) { journal.recoverWarpTunnel(backend) }
+        assertTrue(Files.exists(temp.resolve("warp-lease.bin")))
+    }
 
     @Test
     fun `lease intent is durable and only cleared after recovery`() {

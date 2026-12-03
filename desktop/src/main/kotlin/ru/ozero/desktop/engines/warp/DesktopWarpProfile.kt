@@ -6,8 +6,7 @@ import ru.ozero.enginewarp.WarpIniBuilder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import com.sun.jna.Function
-import com.sun.jna.NativeLibrary
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 sealed interface DesktopWarpProfileResult {
     data class Parsed(val profile: DesktopWarpProfile) : DesktopWarpProfileResult
@@ -132,18 +131,12 @@ object DesktopWarpSupport {
         ) {
             add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
         }
-        if (!isWindowsAdministrator()) add("The privileged Windows VPN service is not installed")
+        if (!runCatching { WindowsNetworkBrokerClient.shared.healthCheck() }.isSuccess) {
+            add("The privileged Windows VPN service is not installed or unavailable")
+        }
     }
 
     private fun hasResource(path: String): Boolean =
         DesktopWarpProfile::class.java.getResourceAsStream(path)?.use { it.read() >= 0 } == true
 
-    private fun isWindowsAdministrator(): Boolean = runCatching {
-        val library = NativeLibrary.getInstance("shell32")
-        try {
-            library.getFunction("IsUserAnAdmin", Function.ALT_CONVENTION).invokeInt(emptyArray()) != 0
-        } finally {
-            library.dispose()
-        }
-    }.getOrDefault(false)
 }

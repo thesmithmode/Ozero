@@ -11,7 +11,11 @@ internal object DesktopWindowsPackageSmoke {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows package smoke is available only on Windows"
         }
+        check(WindowsElevationGate.currentStatus() == WindowsElevationStatus.UNELEVATED) {
+            "Installed Windows package smoke must run with an unelevated UI token"
+        }
         runBlocking { DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false) }
+        ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck()
         val runnerTemp = System.getenv("RUNNER_TEMP")
             ?.let { Path.of(it).toAbsolutePath().normalize() }
             ?: error("The Windows package smoke runner directory is not configured")

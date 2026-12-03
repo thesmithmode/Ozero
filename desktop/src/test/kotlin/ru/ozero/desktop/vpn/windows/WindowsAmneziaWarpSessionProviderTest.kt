@@ -4,22 +4,24 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.vpn.routing.RoutePlan
+import java.nio.file.Path
 
 class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
 
     @Test
-    fun `egress-only session leaves route ownership with the policy supervisor`() {
-        val plan = RoutePlan(
-            interfaceName = "ozero123456789",
-            tunnelRoutes = emptyList(),
-            bypassRoutes = listOf("198.51.100.1/32"),
-            fwmark = null,
-            egressOnly = true,
-        )
+    fun `service recovery only removes tunnel service owned by its protected runtime binary`() {
+        val ownedBinary = Path.of("/ProgramData/Ozero/WarpRuntime/ozero123456789/amneziawg.exe")
 
-        assertFalse(shouldActivateWindowsWarpRouteLease(plan))
+        assertTrue(provider.isOwnedServiceBinary("\"$ownedBinary\" /tunnelservice", ownedBinary))
+        assertTrue(provider.isOwnedServiceBinary("$ownedBinary /tunnelservice", ownedBinary))
+        assertFalse(
+            provider.isOwnedServiceBinary(
+                "\"/Temp/attacker/amneziawg.exe\" /tunnelservice",
+                ownedBinary,
+            ),
+        )
+        assertFalse(provider.isOwnedServiceBinary("\"$ownedBinary.evil\" /tunnelservice", ownedBinary))
     }
 
     @Test

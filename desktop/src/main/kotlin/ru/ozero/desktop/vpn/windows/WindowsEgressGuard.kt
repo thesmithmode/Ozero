@@ -344,8 +344,8 @@ internal object WindowsEgressGuard {
             require(TelegramDestination.resolve(address.literal, 443) != null) {
                 "WARP Telegram endpoint is outside the allowlist"
             }
-            require(endpoint.interfaceIndex > 0 && endpoint.interfaceIndex != tunnelInterfaceIndex) {
-                "WARP Telegram endpoint must use a separate adapter"
+            require(endpoint.interfaceIndex == tunnelInterfaceIndex) {
+                "WARP Telegram endpoint route must use the owning WARP tunnel interface"
             }
             "${address.literal}:${endpoint.interfaceIndex}"
         }

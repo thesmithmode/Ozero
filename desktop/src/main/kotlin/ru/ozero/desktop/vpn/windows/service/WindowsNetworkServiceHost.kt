@@ -79,10 +79,14 @@ internal object WindowsNetworkServiceHost {
             serviceStatus(SERVICE_START_PENDING, 0, 30_000)
             val journal = WindowsNetworkServiceJournal()
             val configurator = WindowsRouteConfigurator(journal)
-            val leases = WindowsNetworkLeaseService(configurator, journal)
+            val warpBackend = WindowsWarpTunnelServiceBackend()
+            val leases = WindowsNetworkLeaseService(configurator, journal, warpJournal = journal, warpBackend = warpBackend)
             while (true) {
                 try {
-                    leases.recoverBeforeAcceptingClients(configurator::recoverServiceNetworkState)
+                    leases.recoverBeforeAcceptingClients(
+                        recoverWarpTunnel = { journal.recoverWarpTunnel(warpBackend) },
+                        recoverNetworkState = configurator::recoverServiceNetworkState,
+                    )
                     break
                 } catch (failure: Throwable) {
                     // Fail closed: never create the pipe until persisted network state is recovered.
@@ -174,16 +178,22 @@ internal object WindowsNetworkServiceHost {
                     val requestBytes = WindowsNetworkBrokerProtocol.readFrame(input)
                     val request = WindowsNetworkBrokerProtocol.decodeRequest(requestBytes)
                     val response = try {
-                        when (request) {
-                            is WindowsNetworkBrokerProtocol.Request.Start -> leases.start(
+                        val tunnelInterfaceName = when (request) {
+                            is WindowsNetworkBrokerProtocol.Request.Start -> {
+                                leases.start(caller, request.leaseId, request.plan)
+                                null
+                            }
+                            is WindowsNetworkBrokerProtocol.Request.StartWarp -> leases.startWarp(
                                 caller,
                                 request.leaseId,
-                                request.plan,
+                                request.configIni,
+                                request.bypassLan,
+                                request.egressOnly,
                             )
                             is WindowsNetworkBrokerProtocol.Request.Stop -> leases.stop(
                                 caller,
                                 request.leaseId,
-                            )
+                            ).let { null }
                             is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
                                 caller,
                                 request.leaseId,
@@ -193,15 +203,15 @@ internal object WindowsNetworkServiceHost {
                                 request.localAddress,
                                 request.localPort,
                                 request.remoteAddress,
-                            )
+                            ).let { null }
                             is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
                                 caller,
                                 request.leaseId,
                                 request.flowId,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.Health -> Unit
+                            ).let { null }
+                            is WindowsNetworkBrokerProtocol.Request.Health -> null
                         }
-                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true, tunnelInterfaceName = tunnelInterfaceName)
                     } catch (_: SecurityException) {
                         WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
                     } catch (_: IllegalArgumentException) {

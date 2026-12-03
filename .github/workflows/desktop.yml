@@ -798,7 +798,9 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
-          # Git Bash/MSYS rewrites `/c` unless path conversion is disabled.
+          # Git Bash/MSYS rewrites `/c` as a POSIX path unless conversion is disabled.
+          # That can make cmd.exe open an empty interactive shell and return success
+          # without ever invoking Gradle.
           $env:MSYS_NO_PATHCONV = '1'
           bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' --console=plain 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
@@ -909,6 +911,14 @@ jobs:
             $smokeResult = Get-Content -LiteralPath $smokeResultPath -Raw
             if ($smokeResult -ne 'OZERO_WINDOWS_PACKAGE_SMOKE_OK') {
               throw 'Installed Windows application returned an unexpected WARP smoke result.'
+            }
+            $tunnelServices = Get-Service | Where-Object {
+              $_.Name -like 'AmneziaWG$ozero*' -or $_.Name -like 'WireGuardTunnel$ozero*'
+            }
+            if ($tunnelServices) { throw 'Installed WARP smoke left an AmneziaWG tunnel service registered.' }
+            $warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'
+            if ((Test-Path -LiteralPath $warpRuntime) -and (Get-ChildItem -LiteralPath $warpRuntime -Force)) {
+              throw 'Installed WARP smoke left service-owned runtime files behind.'
             }
           } finally {
             try {

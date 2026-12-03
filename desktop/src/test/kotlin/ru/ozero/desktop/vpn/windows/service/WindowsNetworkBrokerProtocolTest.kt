@@ -61,7 +61,7 @@ class WindowsNetworkBrokerProtocolTest {
             WindowsNetworkBrokerProtocol.Response(UUID.randomUUID(), ok = false, errorCode = 7),
         )
         assertFalse(WindowsNetworkBrokerProtocol.decodeResponse(response).ok)
-        val invalid = response.clone().also { it[it.lastIndex] = 0 }
+        val invalid = response.clone().also { it[it.lastIndex - 2] = 0 }
         assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeResponse(invalid) }
         assertTrue(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES <= 64 * 1024)
     }
@@ -85,5 +85,36 @@ class WindowsNetworkBrokerProtocolTest {
     fun `health RPC is an empty typed read only request`() {
         val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID())
         assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+    }
+
+    @Test
+    fun `WARP start accepts only a bounded typed profile and policy`() {
+        val request = WindowsNetworkBrokerProtocol.Request.StartWarp(
+            UUID.randomUUID(), UUID.randomUUID(),
+            "[Interface]\nPrivateKey = redacted\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1\n" +
+                "[Peer]\nPublicKey = redacted\nEndpoint = 198.51.100.3:2408\nAllowedIPs = 0.0.0.0/0\n",
+            bypassLan = false,
+            egressOnly = false,
+        )
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(WindowsNetworkBrokerProtocol.encode(request)))
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(request.copy(configIni = "x".repeat(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.encode(request.copy(bypassLan = true, egressOnly = true))
+        }
+    }
+
+    @Test
+    fun `successful WARP start response returns only Ozero tunnel identity`() {
+        val id = UUID.randomUUID()
+        val valid = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Response(id, ok = true, tunnelInterfaceName = "ozero123456789"),
+        )
+        assertEquals("ozero123456789", WindowsNetworkBrokerProtocol.decodeResponse(valid).tunnelInterfaceName)
+        val invalid = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Response(id, ok = true, tunnelInterfaceName = "C:\\arbitrary.exe"),
+        )
+        assertThrows(IllegalArgumentException::class.java) { WindowsNetworkBrokerProtocol.decodeResponse(invalid) }
     }
 }
