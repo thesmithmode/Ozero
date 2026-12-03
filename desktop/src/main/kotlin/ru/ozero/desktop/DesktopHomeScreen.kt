@@ -318,7 +318,26 @@ private fun HomeDesktopConnectionStatus(
 internal fun desktopWarpHomeStatus(snapshot: DesktopWarpConnection.Snapshot): String {
     val profile = snapshot.activeProfileName?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
     val peerStatus = if (snapshot.peerHandshakeConfirmed) "Узел отвечает" else "Ожидание ответа узла"
-    return "WARP$profile · $peerStatus"
+    val traffic = listOfNotNull(
+        snapshot.receivedBytes?.takeIf { it >= 0 }?.let { "↓ ${desktopHumanReadableBytes(it)}" },
+        snapshot.sentBytes?.takeIf { it >= 0 }?.let { "↑ ${desktopHumanReadableBytes(it)}" },
+    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")?.let { " · $it" }.orEmpty()
+    return "WARP$profile · $peerStatus$traffic"
+}
+
+private fun desktopHumanReadableBytes(bytes: Long): String {
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit++
+    }
+    return if (unit == 0) {
+        "$bytes ${units[unit]}"
+    } else {
+        java.lang.String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+    }
 }
 
 @Composable

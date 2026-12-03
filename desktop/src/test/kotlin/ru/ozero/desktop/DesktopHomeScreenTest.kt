@@ -144,6 +144,23 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `active WARP shows received and sent totals when desktop counters are available`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+                peerHandshakeConfirmed = true,
+                receivedBytes = 1536,
+                sentBytes = 2048,
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Узел отвечает · ↓ 1.5 KB · ↑ 2.0 KB").assertIsDisplayed()
+    }
+
+    @Test
     fun `other engine shutdown shows disconnecting while its operation is pending`() = runComposeUiTest {
         setContent {
             home(
@@ -272,6 +289,8 @@ class DesktopHomeScreenTest {
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
         peerHandshakeConfirmed: Boolean = false,
+        receivedBytes: Long? = null,
+        sentBytes: Long? = null,
         onAutoConnectHandled: () -> Unit = {},
         onAutoConnectUnavailable: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
@@ -297,8 +316,8 @@ class DesktopHomeScreenTest {
                         errorMessage = null,
                         activeProfileName = warpProfileName,
                         peerHandshakeConfirmed = peerHandshakeConfirmed,
-                        receivedBytes = null,
-                        sentBytes = null,
+                        receivedBytes = receivedBytes,
+                        sentBytes = sentBytes,
                     ),
                     warpProfileName = warpProfileName,
                     appMode = appMode,
