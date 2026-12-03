@@ -273,8 +273,8 @@ internal object DesktopLinuxPackageSmoke {
                 !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
             }
             check(
-                launches.get() == 1 && commands.singleOrNull() ==
-                    listOf("/usr/bin/pkexec", helperPath.toString(), "session"),
+                launches.get() == 1 &&
+                    commands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath.toString(), "session"),
             ) {
                 "Stopping a WARP connect that never acquired a lease initiated another Polkit request"
             }

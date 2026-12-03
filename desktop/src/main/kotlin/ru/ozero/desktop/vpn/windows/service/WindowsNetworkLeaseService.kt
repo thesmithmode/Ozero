@@ -48,8 +48,8 @@ internal interface WindowsWarpTunnelJournal {
 internal interface WindowsWarpTunnelBackend {
     fun validateAndBuildPlan(configIni: String, tunnelName: String, bypassLan: Boolean, egressOnly: Boolean): RoutePlan
     fun install(configIni: String, tunnelName: String): AutoCloseable
-    /** Idempotently removes only the tunnel whose name and runtime directory are service generated. */
 
+    /** Idempotently removes only the tunnel whose name and runtime directory are service generated. */
     fun recover(tunnelName: String)
 }
 
