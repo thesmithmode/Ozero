@@ -155,6 +155,8 @@ class WarpRoutedSocksServerTest {
                 server.close()
                 assertEquals(-1, input.read())
             }
+            // The upstream echo thread observes the relay close asynchronously.
+            upstreamThread.join(5_000)
             assertFalse(upstreamThread.isAlive)
         }
     }
