@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -220,7 +222,9 @@ class DesktopHomeScreenTest {
                 )
             }
 
-            onNodeWithText("gfVPN").performScrollTo().assertIsNotEnabled()
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
+                .performScrollTo()
+                .assertIsNotEnabled()
             onNodeWithText(
                 "gfVPN сейчас доступен только на Android: " +
                     "desktop runtime системного туннеля для Windows и Linux отсутствует."

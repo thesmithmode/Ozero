@@ -719,7 +719,9 @@ internal class LinuxHelperSessionBrokerClient(
                     failBroker(cleanupFailure)
                     throw cleanupFailure
                 }
-                if (launched.exitValue() != 0) {
+                val helperNeverRan = (failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true &&
+                    !readyReceived
+                if (launched.exitValue() != 0 && !helperNeverRan) {
                     val cleanupFailure = LinuxHelperBrokerException(
                         "Linux helper reported failed lease cleanup during shutdown",
                     )
