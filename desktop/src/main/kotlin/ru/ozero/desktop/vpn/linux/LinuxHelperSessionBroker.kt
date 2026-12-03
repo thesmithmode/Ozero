@@ -292,8 +292,10 @@ internal class LinuxHelperSessionBrokerClient(
             val anotherUncancelledStartIsWaiting = leases.values.any { state ->
                 state.startPending && !state.startRequestSent && !state.stopped && state.cancellationFailure == null
             }
-            val shouldAbortStartup = !readyReceived && cancelledBeforeRequest.isNotEmpty() &&
-                !anotherUncancelledStartIsWaiting
+            val shouldAbortStartup =
+                !readyReceived &&
+                    cancelledBeforeRequest.isNotEmpty() &&
+                    !anotherUncancelledStartIsWaiting
             val startupFailure = if (shouldAbortStartup) {
                 val original = requireNotNull(cancelledBeforeRequest.first().cancellationFailure)
                 LinuxHelperBrokerException(

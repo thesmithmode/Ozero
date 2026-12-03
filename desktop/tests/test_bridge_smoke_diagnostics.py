@@ -217,14 +217,14 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ipv6.*priority is already in use"):
                 SMOKE.assert_bridge_slots_unused(20300, 18000)
 
-    def test_linux_fakeip_route_query_waits_for_rules_on_the_bridge_tun(self):
+    def test_linux_fakeip_route_query_accepts_observed_iproute2_bridge_host_rules(self):
         ipv4_rules = json.dumps([
             {"priority": 18000, "iif": "bridge-test", "table": 20300},
-            {"priority": 18001, "dst": "10.254.254.2", "table": "main"},
+            {"dst": "192.0.2.1", "priority": 18001, "table": "main"},
         ])
         ipv6_rules = json.dumps([
             {"priority": 18000, "iif": "bridge-test", "table": 20300},
-            {"priority": 18001, "dst": "fd42:4242::2", "table": "main"},
+            {"dst": "2001:db8::1", "priority": 18001, "table": "main"},
         ])
         empty = subprocess.CompletedProcess([], 0, "[]", "")
         routes = subprocess.CompletedProcess([], 0, '[{"dst":"default","dev":"ozero-peer"}]', "")
@@ -249,19 +249,35 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
 
         self.assertEqual(8, run.call_count)
 
-    def test_linux_fakeip_host_rule_matches_exact_ipv4_and_ipv6_peer_addresses(self):
-        self.assertTrue(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV4}, SMOKE.PEER_IPV4, 4))
-        self.assertTrue(SMOKE.is_host_rule_destination({"dst": f"{SMOKE.PEER_IPV4}/32"}, SMOKE.PEER_IPV4, 4))
-        self.assertTrue(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV6}, SMOKE.PEER_IPV6, 6))
-        self.assertTrue(SMOKE.is_host_rule_destination({"dst": f"{SMOKE.PEER_IPV6}/128"}, SMOKE.PEER_IPV6, 6))
+    def test_linux_fakeip_host_rule_matches_exact_ipv4_and_ipv6_bridge_destinations(self):
+        self.assertTrue(
+            SMOKE.is_host_rule_destination({"dst": SMOKE.BRIDGE_HOST_IPV4}, SMOKE.BRIDGE_HOST_IPV4, 4)
+        )
+        self.assertTrue(
+            SMOKE.is_host_rule_destination(
+                {"dst": f"{SMOKE.BRIDGE_HOST_IPV4}/32"}, SMOKE.BRIDGE_HOST_IPV4, 4
+            )
+        )
+        self.assertTrue(
+            SMOKE.is_host_rule_destination({"dst": SMOKE.BRIDGE_HOST_IPV6}, SMOKE.BRIDGE_HOST_IPV6, 6)
+        )
+        self.assertTrue(
+            SMOKE.is_host_rule_destination(
+                {"dst": f"{SMOKE.BRIDGE_HOST_IPV6}/128"}, SMOKE.BRIDGE_HOST_IPV6, 6
+            )
+        )
 
     def test_linux_fakeip_host_rule_rejects_wrong_address_family_or_prefix(self):
-        self.assertFalse(SMOKE.is_host_rule_destination({"dst": "10.254.254.3"}, SMOKE.PEER_IPV4, 4))
-        self.assertFalse(SMOKE.is_host_rule_destination({"dst": "10.254.254.0/24"}, SMOKE.PEER_IPV4, 4))
-        self.assertFalse(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV6}, SMOKE.PEER_IPV4, 4))
+        self.assertFalse(SMOKE.is_host_rule_destination({"dst": SMOKE.PEER_IPV4}, SMOKE.BRIDGE_HOST_IPV4, 4))
         self.assertFalse(
             SMOKE.is_host_rule_destination(
-                {"dst": SMOKE.PEER_IPV4, "dstlen": 24}, SMOKE.PEER_IPV4, 4
+                {"dst": f"{SMOKE.BRIDGE_HOST_IPV4}/24"}, SMOKE.BRIDGE_HOST_IPV4, 4
+            )
+        )
+        self.assertFalse(SMOKE.is_host_rule_destination({"dst": SMOKE.BRIDGE_HOST_IPV6}, SMOKE.BRIDGE_HOST_IPV4, 4))
+        self.assertFalse(
+            SMOKE.is_host_rule_destination(
+                {"dst": SMOKE.BRIDGE_HOST_IPV4, "dstlen": 24}, SMOKE.BRIDGE_HOST_IPV4, 4
             )
         )
 

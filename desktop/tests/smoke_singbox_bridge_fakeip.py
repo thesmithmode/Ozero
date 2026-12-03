@@ -31,6 +31,8 @@ PEER_IPV4 = "10.254.254.2"
 HOST_IPV4 = "10.254.254.1"
 PEER_IPV6 = "fd42:4242::2"
 HOST_IPV6 = "fd42:4242::1"
+BRIDGE_HOST_IPV4 = "192.0.2.1"
+BRIDGE_HOST_IPV6 = "2001:db8::1"
 TUN_IPV4 = "172.20.0.1/30"
 TUN_IPV6 = "fd42:4243::1/126"
 MARKER4 = b"ozero-bridge-fakeip-ipv4"
@@ -439,8 +441,8 @@ def wait_for_bridge_rules_and_tables(bridge_tun_name, table_index, rule_index, p
             )
         ready = True
         for family, label, address_family, destination in (
-            ("-4", "ipv4", 4, PEER_IPV4),
-            ("-6", "ipv6", 6, PEER_IPV6),
+            ("-4", "ipv4", 4, BRIDGE_HOST_IPV4),
+            ("-6", "ipv6", 6, BRIDGE_HOST_IPV6),
         ):
             rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
             if rules_result.returncode != 0:
