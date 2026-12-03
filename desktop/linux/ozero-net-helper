@@ -353,7 +353,8 @@ def validate_installed_executable(path):
     except OSError:
         raise HelperError("A required system component is unavailable") from None
     if stat.S_ISLNK(info.st_mode):
-        if info.st_uid != 0 or info.st_mode & 0o022:
+        # Linux ignores symlink permission bits (always 0777); trust comes from the owner and the target.
+        if info.st_uid != 0:
             raise HelperError("A required system component is not trusted")
         resolved = os.path.realpath(path)
         if not resolved.startswith("/usr/"):
@@ -375,7 +376,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
     else:
         validate_root_directory("/usr/sbin")
     validate_installed_file(HELPER_PATH, executable=True)
-    validate_installed_file(IP_PATH, executable=True)
+    validate_installed_executable(IP_PATH)
     if require_hev:
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
