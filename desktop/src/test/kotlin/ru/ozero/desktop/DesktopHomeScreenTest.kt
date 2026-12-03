@@ -144,6 +144,34 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `other engine shutdown shows disconnecting while its operation is pending`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.STOPPING,
+                otherSessionOperationPending = true,
+            )
+        }
+
+        onNodeWithText("Отключение…").assertIsDisplayed()
+        onNodeWithText("WARP").assertIsDisplayed()
+    }
+
+    @Test
+    fun `other engine startup keeps connecting status while its operation is pending`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.STARTING,
+                otherSessionOperationPending = true,
+            )
+        }
+
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("WARP").assertIsDisplayed()
+    }
+
+    @Test
     fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
         setContent {
@@ -240,6 +268,7 @@ class DesktopHomeScreenTest {
         showCancelConnect: Boolean = false,
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        otherSessionOperationPending: Boolean = false,
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
         peerHandshakeConfirmed: Boolean = false,
@@ -290,7 +319,7 @@ class DesktopHomeScreenTest {
                     otherSessionActive = false,
                     otherSessionLabel = otherSessionLabel,
                     otherSessionState = otherSessionState,
-                    otherSessionOperationPending = false,
+                    otherSessionOperationPending = otherSessionOperationPending,
                     showCancelConnect = showCancelConnect,
                     onCancelConnect = onCancelConnect,
                     onImport = {},

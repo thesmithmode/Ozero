@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -97,7 +98,7 @@ internal fun SingboxProfileSettingsScreen(
             enabled = canImport,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+            colors = desktopSurfaceOutlinedButtonColors(),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
