@@ -22,7 +22,7 @@ import uuid
 
 HELPER = Path("/usr/libexec/ozero/ozero-net-helper")
 IP = Path("/usr/sbin/ip")
-HOST = "kws1.web.telegram.org"
+HOSTS = ("kws1.web.telegram.org", "pluto.web.telegram.org", "pluto-1.web.telegram.org")
 PORT = 443
 SOCKS_USERNAME = b"ozero-tgwss"
 MAX_RESPONSE_BYTES = 16_384
@@ -217,13 +217,13 @@ def connect_via_socks(port, token, address):
     return connection
 
 
-def perform_websocket_upgrade(connection):
-    tls = ssl.create_default_context().wrap_socket(connection, server_hostname=HOST)
+def perform_websocket_upgrade(connection, host):
+    tls = ssl.create_default_context().wrap_socket(connection, server_hostname=host)
     try:
         key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
         request = (
             f"GET /apiws HTTP/1.1\r\n"
-            f"Host: {HOST}\r\n"
+            f"Host: {host}\r\n"
             "Origin: https://web.telegram.org\r\n"
             "Connection: Upgrade\r\n"
             "Upgrade: websocket\r\n"
@@ -261,6 +261,24 @@ def validate_websocket_response(response, key):
     if normalized.get("sec-websocket-protocol", "").lower() != "binary":
         raise RuntimeError("Telegram WebSocket upgrade did not negotiate the binary protocol")
     return status
+
+
+def resolve_endpoints(hosts):
+    endpoints = []
+    failures = []
+    for host in hosts:
+        try:
+            addresses = sorted({
+                item[4][0]
+                for item in socket.getaddrinfo(host, PORT, family=socket.AF_INET, type=socket.SOCK_STREAM)
+            })
+        except OSError as failure:
+            failures.append(host + ": " + type(failure).__name__)
+            continue
+        endpoints.extend((host, address) for address in addresses)
+    if not endpoints:
+        raise RuntimeError("Could not resolve a Telegram TGWSS endpoint: " + "; ".join(failures))
+    return endpoints
 
 
 def parse_helper_ready(result):
@@ -387,23 +405,20 @@ def main():
 
     process, port, token, lease_id = start_helper(arguments.owner_uid)
     try:
-        addresses = sorted(
-            {
-                item[4][0]
-                for item in socket.getaddrinfo(HOST, PORT, family=socket.AF_INET, type=socket.SOCK_STREAM)
-            }
-        )
+        endpoints = resolve_endpoints(HOSTS)
+        addresses = sorted({address for _, address in endpoints})
         with DifferentialRouteGate(addresses) as route_gate:
-            failures = []
             for address in addresses:
+                route_gate.assert_unmarked_connect_blocked(address)
+            failures = []
+            for host, address in endpoints:
                 connection = None
                 try:
                     connection = connect_via_socks(port, token, address)
-                    status = perform_websocket_upgrade(connection)
-                    route_gate.assert_unmarked_connect_blocked(address)
+                    status = perform_websocket_upgrade(connection, host)
                     print(
-                        "Marked Telegram WSS succeeded while unmarked egress was blocked via "
-                        + address + ": " + status
+                        "Marked Telegram WSS succeeded while unmarked egress was blocked for "
+                        + host + " (" + address + "): " + status
                     )
                     break
                 except Exception as error:

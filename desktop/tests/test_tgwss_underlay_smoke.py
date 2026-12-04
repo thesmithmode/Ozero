@@ -7,11 +7,44 @@ from smoke_tgwss_underlay import (
     DifferentialRouteGate,
     connect_via_socks,
     parse_helper_ready,
+    resolve_endpoints,
     validate_websocket_response,
 )
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_resolves_documented_aliases_to_distinct_tls_host_endpoints(self):
+        records = {
+            "kws1.web.telegram.org": "149.154.174.100",
+            "pluto.web.telegram.org": "149.154.175.209",
+            "pluto-1.web.telegram.org": "149.154.175.209",
+        }
+
+        def resolve(host, _port, **_kwargs):
+            return [(None, None, None, None, (records[host], 443))]
+
+        with mock.patch("smoke_tgwss_underlay.socket.getaddrinfo", side_effect=resolve):
+            self.assertEqual(resolve_endpoints(tuple(records)), [
+                ("kws1.web.telegram.org", "149.154.174.100"),
+                ("pluto.web.telegram.org", "149.154.175.209"),
+                ("pluto-1.web.telegram.org", "149.154.175.209"),
+            ])
+
+    def test_endpoint_resolution_uses_available_aliases_and_fails_if_all_dns_fails(self):
+        def partial_resolution(host, _port, **_kwargs):
+            if host == "kws1.web.telegram.org":
+                raise OSError("temporary resolver failure")
+            return [(None, None, None, None, ("149.154.175.209", 443))]
+
+        with mock.patch("smoke_tgwss_underlay.socket.getaddrinfo", side_effect=partial_resolution):
+            self.assertEqual(resolve_endpoints(("kws1.web.telegram.org", "pluto.web.telegram.org")), [
+                ("pluto.web.telegram.org", "149.154.175.209")
+            ])
+
+        with mock.patch("smoke_tgwss_underlay.socket.getaddrinfo", side_effect=OSError("DNS unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "Could not resolve a Telegram TGWSS endpoint"):
+                resolve_endpoints(("kws1.web.telegram.org", "pluto.web.telegram.org"))
+
     def test_socks_connect_error_reports_endpoint_and_reply_code(self):
         connection = mock.MagicMock()
         connection.recv.side_effect = [b"\x05\x02", b"\x01\x00", b"\x05\x05\x00\x01"]
