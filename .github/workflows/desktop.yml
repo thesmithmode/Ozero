@@ -1081,6 +1081,19 @@ jobs:
             throw 'Gradle wrapper returned success without reporting a successful Windows build.'
           }
           $distribution = 'desktop/build/compose/binaries/main/app'
+          if (Test-Path -LiteralPath $distribution -PathType Container) {
+            $distributionRoot = (Resolve-Path -LiteralPath $distribution).Path
+            $appImageEntries = @(Get-ChildItem -LiteralPath $distribution -Force -Recurse -ErrorAction Stop)
+            foreach ($entry in $appImageEntries | Select-Object -First 100) {
+              $relativePath = $entry.FullName.Substring($distributionRoot.Length).TrimStart([char[]]@('\', '/'))
+              Write-Output "Compose Windows app image entry: $relativePath"
+            }
+            foreach ($launcher in Get-ChildItem -LiteralPath $distribution -Filter 'Ozero.exe' -File -Recurse) {
+              Write-Output "Compose Windows app image launcher: $($launcher.FullName.Substring($distributionRoot.Length).TrimStart([char[]]@('\', '/')))"
+            }
+          } else {
+            Write-Output 'Compose Windows app image output directory is missing.'
+          }
           foreach ($required in @('Ozero.exe', 'app')) {
             if (-not (Test-Path -LiteralPath (Join-Path $distribution $required))) {
               throw "Compose Windows app image is missing required output: $required"
