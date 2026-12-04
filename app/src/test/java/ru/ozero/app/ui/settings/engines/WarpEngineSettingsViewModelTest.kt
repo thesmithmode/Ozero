@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -52,6 +53,7 @@ class WarpEngineSettingsViewModelTest {
         auto = FakeAutoConfig()
         importer = FakeFileImporter()
         vm = WarpEngineSettingsViewModel(store, auto, importer)
+        vm.ioDispatcher = dispatcher
     }
 
     @AfterEach
@@ -261,9 +263,82 @@ class WarpEngineSettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(id1, vm.uiState.value.activeSlotId)
         vm.onSetActive(id2)
+        assertEquals(id2, vm.uiState.value.activeSlotId)
         advanceUntilIdle()
         assertEquals(id2, vm.uiState.value.activeSlotId)
         assertEquals(id2, store.setActiveCalls.lastOrNull())
+    }
+
+    @Test
+    fun `onSetActive immediately updates UI and serializes rapid selections`() = runTest {
+        val id1 = store.addSlot("A", SAMPLE)
+        val id2 = store.addSlot("B", SAMPLE.copy(privateKey = "p2"))
+        advanceUntilIdle()
+        val firstStarted = CompletableDeferred<Unit>()
+        val finishFirst = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val finishSecond = CompletableDeferred<Unit>()
+        store.beforeSetActive = { id ->
+            when (id) {
+                id2 -> {
+                    firstStarted.complete(Unit)
+                    finishFirst.await()
+                }
+                id1 -> {
+                    secondStarted.complete(Unit)
+                    finishSecond.await()
+                }
+            }
+        }
+
+        vm.onSetActive(id2)
+        assertEquals(id2, vm.uiState.value.activeSlotId)
+        runCurrent()
+        firstStarted.await()
+
+        vm.onSetActive(id1)
+        assertEquals(id1, vm.uiState.value.activeSlotId)
+        finishFirst.complete(Unit)
+        runCurrent()
+        secondStarted.await()
+        assertEquals(id1, vm.uiState.value.activeSlotId)
+
+        finishSecond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(id1, store.slots().first().first { it.isActive }.id)
+        assertEquals(listOf(id2, id1), store.setActiveCalls)
+        assertEquals(id1, vm.uiState.value.activeSlotId)
+    }
+
+    @Test
+    fun `onSetActive skips stale queued selection requests`() = runTest {
+        val id1 = store.addSlot("A", SAMPLE)
+        val id2 = store.addSlot("B", SAMPLE.copy(privateKey = "p2"))
+        advanceUntilIdle()
+
+        vm.onSetActive(id2)
+        vm.onSetActive(id1)
+        assertEquals(id1, vm.uiState.value.activeSlotId)
+        advanceUntilIdle()
+
+        assertEquals(listOf(id1), store.setActiveCalls)
+        assertEquals(id1, store.slots().first().first { it.isActive }.id)
+    }
+
+    @Test
+    fun `onSetActive restores persisted selection and reports write failure`() = runTest {
+        val id1 = store.addSlot("A", SAMPLE)
+        val id2 = store.addSlot("B", SAMPLE.copy(privateKey = "p2"))
+        advanceUntilIdle()
+        store.setActiveFailure = IOException("write failed")
+
+        vm.onSetActive(id2)
+        assertEquals(id2, vm.uiState.value.activeSlotId)
+        advanceUntilIdle()
+
+        assertEquals(id1, vm.uiState.value.activeSlotId)
+        assertEquals(R.string.warp_selection_save_failed, vm.uiState.value.errorMessageRes)
     }
 
     @Test
@@ -332,6 +407,76 @@ class WarpEngineSettingsViewModelTest {
         assertEquals(id, call.first)
         assertEquals("New", call.second)
         assertEquals("9.9.9.9:2408", call.third.peerEndpoint)
+    }
+
+    @Test
+    fun `onSaveEdit показывает прогресс пока сохранение ожидает хранилище`() = runTest {
+        val id = store.addSlot("Old", SAMPLE)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        val updateStarted = CompletableDeferred<Unit>()
+        val finishUpdate = CompletableDeferred<Unit>()
+        store.beforeUpdateSlot = {
+            updateStarted.complete(Unit)
+            finishUpdate.await()
+        }
+
+        vm.onSaveEdit()
+        assertTrue(vm.uiState.value.isSavingEdit)
+        runCurrent()
+        updateStarted.await()
+        assertTrue(vm.uiState.value.isSavingEdit)
+        vm.onEditCancel()
+        assertNotNull(vm.uiState.value.editDraft)
+
+        finishUpdate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isSavingEdit)
+        assertNull(vm.uiState.value.editDraft)
+    }
+
+    @Test
+    fun `onSaveEdit keeps edits made while the submitted snapshot is being saved`() = runTest {
+        val id = store.addSlot("Old", SAMPLE)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        val submittedDraft = vm.uiState.value.editDraft!!
+        val updateStarted = CompletableDeferred<Unit>()
+        val finishUpdate = CompletableDeferred<Unit>()
+        store.beforeUpdateSlot = {
+            updateStarted.complete(Unit)
+            finishUpdate.await()
+        }
+
+        vm.onSaveEdit()
+        runCurrent()
+        updateStarted.await()
+        val newerDraft = submittedDraft.copy(name = "Changed while saving")
+        vm.onEditDraftChange(newerDraft)
+        finishUpdate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("Old", store.lastUpdateCall?.second)
+        assertEquals(newerDraft, vm.uiState.value.editDraft)
+        assertFalse(vm.uiState.value.isSavingEdit)
+    }
+
+    @Test
+    fun `onSaveEdit сохраняет черновик и сообщает об ошибке записи`() = runTest {
+        val id = store.addSlot("Old", SAMPLE)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        val draft = vm.uiState.value.editDraft!!.copy(name = "Changed")
+        vm.onEditDraftChange(draft)
+        store.updateSlotFailure = IOException("write failed")
+
+        vm.onSaveEdit()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isSavingEdit)
+        assertEquals(draft, vm.uiState.value.editDraft)
+        assertEquals(R.string.warp_save_failed, vm.uiState.value.errorMessageRes)
     }
 
     @Test
@@ -568,9 +713,13 @@ class WarpEngineSettingsViewModelTest {
     private open class FakeWarpStore : WarpConfigSlotStore {
         private val slotsFlow = MutableStateFlow<List<WarpConfigSlot>>(emptyList())
         val setActiveCalls = mutableListOf<String>()
+        var beforeSetActive: suspend (String) -> Unit = {}
+        var setActiveFailure: Exception? = null
         var lastUpdateCall: Triple<String, String, WarpConfig>? = null
         var lastUpdateRawIni: String? = null
         var lastUpdateEndpointList: List<String>? = null
+        var beforeUpdateSlot: suspend () -> Unit = {}
+        var updateSlotFailure: Exception? = null
         private var idCounter = 0
 
         fun slotCount() = slotsFlow.value.size
@@ -614,6 +763,8 @@ class WarpEngineSettingsViewModelTest {
 
         override suspend fun setActive(id: String) {
             setActiveCalls.add(id)
+            beforeSetActive(id)
+            setActiveFailure?.let { throw it }
             slotsFlow.value = slotsFlow.value.map { it.copy(isActive = it.id == id) }
         }
 
@@ -628,6 +779,8 @@ class WarpEngineSettingsViewModelTest {
             rawIni: String?,
             endpointList: List<String>,
         ) {
+            beforeUpdateSlot()
+            updateSlotFailure?.let { throw it }
             lastUpdateCall = Triple(id, name, config)
             lastUpdateRawIni = rawIni
             lastUpdateEndpointList = endpointList

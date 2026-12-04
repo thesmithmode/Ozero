@@ -30,6 +30,7 @@ data class WarpSettingsUiState(
     val isRegistering: Boolean = false,
     val errorMessage: String? = null,
     val errorMessageRes: Int? = null,
+    val isSavingEdit: Boolean = false,
     val progressMirror: String? = null,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,

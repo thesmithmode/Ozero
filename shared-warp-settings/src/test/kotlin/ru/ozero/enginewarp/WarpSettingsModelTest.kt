@@ -110,6 +110,7 @@ class WarpSettingsModelTest {
         assertTrue(state.isRegistering)
         assertEquals("error", state.errorMessage)
         assertEquals(7, state.errorMessageRes)
+        assertFalse(state.isSavingEdit)
         assertEquals("mirror", state.progressMirror)
         assertEquals(1, state.progressCurrent)
         assertEquals(2, state.progressTotal)
