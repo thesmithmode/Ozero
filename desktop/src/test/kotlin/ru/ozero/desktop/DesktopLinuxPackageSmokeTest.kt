@@ -64,6 +64,28 @@ class DesktopLinuxPackageSmokeTest {
     }
 
     @Test
+    fun `route validation smoke waits for both the rejection and its persisted remote stack`() {
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf("ERROR [Helper] Route plan schema is invalid"),
+            ),
+        )
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf("ERROR [Helper] at ozero.helper.validate_routes_request(ozero-net-helper:577)"),
+            ),
+        )
+        assertTrue(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf(
+                    "ERROR [Helper] Route plan schema is invalid",
+                    "ERROR [Helper] at ozero.helper.validate_routes_request(ozero-net-helper:577)",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `authorization denied start and repeated stop never relaunch helper`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
