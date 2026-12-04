@@ -237,6 +237,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
+                if (requestGeneration != activeSelectionGeneration) return@launch
                 val recoveredSlots = try {
                     withContext(ioDispatcher) { store.slots().first() }
                 } catch (ce: CancellationException) {
@@ -244,11 +245,8 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 } catch (_: Exception) {
                     null
                 }
+                if (requestGeneration != activeSelectionGeneration) return@launch
                 if (recoveredSlots != null) persistedSlots = recoveredSlots
-                if (requestGeneration != activeSelectionGeneration) {
-                    publishSlots()
-                    return@launch
-                }
                 pendingActiveSlotId = null
                 publishSlots()
                 _uiState.update {
