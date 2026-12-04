@@ -18,4 +18,12 @@ class TelegramDestinationTest {
             assertNull(TelegramDestination.resolve(address, 5223))
         }
     }
+
+    @Test
+    fun `kws1 web endpoint address is classified as Telegram DC1`() {
+        val destination = TelegramDestination.resolve("149.154.174.100", 443)
+
+        assertEquals(TelegramDestination(1, false), destination)
+        assertEquals("kws1.web.telegram.org", destination?.host)
+    }
 }
