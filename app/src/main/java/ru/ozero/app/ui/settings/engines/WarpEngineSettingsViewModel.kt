@@ -244,7 +244,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 throw CancellationException(ce.message).also { it.initCause(ce) }
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                rollbackActiveSelection(requestGeneration)
+                rollbackActiveSelection(id, requestGeneration)
                 return@withLock
             }
 
@@ -254,7 +254,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    private suspend fun rollbackActiveSelection(requestGeneration: Long) {
+    private suspend fun rollbackActiveSelection(id: String, requestGeneration: Long) {
         if (requestGeneration != activeSelectionGeneration) return
         val recoveredSlots = try {
             withContext(ioDispatcher) { store.slots().first() }
@@ -265,7 +265,14 @@ class WarpEngineSettingsViewModel @Inject constructor(
             null
         }
         if (requestGeneration != activeSelectionGeneration) return
-        if (recoveredSlots != null) persistedSlots = recoveredSlots
+        if (recoveredSlots != null) {
+            persistedSlots = recoveredSlots
+            if (recoveredSlots.any { it.id == id && it.isActive }) {
+                pendingActiveSlotId = null
+                publishSlots()
+                return
+            }
+        }
         pendingActiveSlotId = null
         publishSlots()
         _uiState.update {
