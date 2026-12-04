@@ -159,6 +159,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("Exercise installed Windows network service lifecycle", windows_package)
         self.assertIn("Verify installed Debian helper rollback", linux_package)
         self.assertIn("--windows-package-smoke", windows_package)
+        self.assertIn('smoke_log="$RUNNER_TEMP/ozero-deb-package-smoke.log"', linux_package)
+        self.assertIn('exit "$smoke_status"', linux_package)
+        self.assertIn("grep -Fqx 'OZERO_LINUX_PACKAGE_SMOKE_OK' \"$smoke_log\"", linux_package)
 
         for job, block, package, native in (
             ("linux-routing-smokes", linux_routing, linux_package, "linux"),
