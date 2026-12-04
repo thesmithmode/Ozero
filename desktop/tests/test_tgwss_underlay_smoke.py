@@ -1,10 +1,61 @@
 import base64
+import subprocess
 import unittest
+from unittest import mock
 
-from smoke_tgwss_underlay import parse_helper_ready, validate_websocket_response
+from smoke_tgwss_underlay import DifferentialRouteGate, parse_helper_ready, validate_websocket_response
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_temporary_route_table_accepts_only_an_exact_absent_fib(self):
+        absent = subprocess.CompletedProcess(
+            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"
+        )
+        with mock.patch("smoke_tgwss_underlay.iproute", return_value=absent):
+            self.assertTrue(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
+
+    def test_temporary_route_table_skips_occupied_tables(self):
+        occupied = subprocess.CompletedProcess(["ip"], 0, "default via 192.0.2.1\n", "")
+        with mock.patch("smoke_tgwss_underlay.iproute", return_value=occupied):
+            self.assertFalse(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
+
+    def test_temporary_route_table_fails_closed_on_other_errors(self):
+        failure = subprocess.CompletedProcess(["ip"], 2, "", "Error: permission denied.\n")
+        with mock.patch("smoke_tgwss_underlay.iproute", return_value=failure):
+            with self.assertRaisesRegex(RuntimeError, "Could not inspect temporary route table"):
+                DifferentialRouteGate._route_table_is_empty_or_absent(44739)
+
+    def test_route_gate_cleanup_accepts_an_exactly_absent_table_after_removing_owned_routes(self):
+        gate = object.__new__(DifferentialRouteGate)
+        gate.table = 44739
+        gate.rule_entries = []
+        gate.route_entries = []
+        gate.closed = False
+        rule_snapshot = subprocess.CompletedProcess(["ip"], 0, "", "")
+        absent_table = subprocess.CompletedProcess(
+            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"
+        )
+
+        with mock.patch(
+            "smoke_tgwss_underlay.iproute", side_effect=[rule_snapshot, absent_table]
+        ):
+            gate.close()
+
+    def test_route_gate_cleanup_fails_when_table_cannot_be_inspected(self):
+        gate = object.__new__(DifferentialRouteGate)
+        gate.table = 44739
+        gate.rule_entries = []
+        gate.route_entries = []
+        gate.closed = False
+        rule_snapshot = subprocess.CompletedProcess(["ip"], 0, "", "")
+        failed_table = subprocess.CompletedProcess(["ip"], 1, "", "Error: permission denied.\n")
+
+        with mock.patch(
+            "smoke_tgwss_underlay.iproute", side_effect=[rule_snapshot, failed_table]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Could not clean the temporary Telegram route gate"):
+                gate.close()
+
     def test_valid_readiness_returns_a_32_byte_session_token(self):
         expected = bytes(range(32))
         encoded = base64.urlsafe_b64encode(expected).decode("ascii").rstrip("=")

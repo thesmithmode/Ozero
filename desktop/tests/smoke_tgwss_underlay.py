@@ -62,10 +62,24 @@ class DifferentialRouteGate:
             table = 40_000 + secrets.randbelow(20_000)
             if f"lookup {table}" in rules or f"table {table}" in rules:
                 continue
-            existing = iproute("route", "show", "table", str(table))
-            if existing.returncode == 0 and not existing.stdout.strip():
+            if self._route_table_is_empty_or_absent(table):
                 return table
         raise RuntimeError("Could not find an unused temporary route table")
+
+    @staticmethod
+    def _route_table_is_empty_or_absent(table):
+        existing = iproute("route", "show", "table", str(table), check=False)
+        if existing.returncode == 0:
+            return not existing.stdout.strip()
+        if (
+            existing.returncode == 2
+            and not existing.stdout.strip()
+            and existing.stderr.strip() == "Error: ipv4: FIB table does not exist."
+        ):
+            return True
+        raise RuntimeError(
+            "Could not inspect temporary route table: " + existing.stderr.strip()[:240]
+        )
 
     def _choose_priorities(self, count):
         used = set()
@@ -147,13 +161,17 @@ class DifferentialRouteGate:
             for line in remaining_rules.splitlines()
             if line.partition(":")[0].strip().isdigit()
         }
-        remaining_routes = iproute("route", "show", "table", str(self.table)).stdout
+        try:
+            table_is_empty = self._route_table_is_empty_or_absent(self.table)
+        except Exception as failure:
+            failures.append("temporary route-table inspection failed: " + str(failure))
+        else:
+            if not table_is_empty:
+                failures.append("temporary route-table entries remain")
         if owned_priorities & remaining_priorities:
             failures.append("temporary policy rule priorities remain")
         if f"lookup {self.table}" in remaining_rules or f"table {self.table}" in remaining_rules:
             failures.append("temporary policy rule remains")
-        if remaining_routes.strip():
-            failures.append("temporary route-table entries remain")
         if failures:
             raise RuntimeError("Could not clean the temporary Telegram route gate: " + "; ".join(failures))
 
