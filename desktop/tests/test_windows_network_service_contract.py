@@ -213,6 +213,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("if ($gradleExit -ne 0)", workflow)
         self.assertIn("^BUILD SUCCESSFUL in ", workflow)
         self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app'", workflow)
+        self.assertIn("Get-ChildItem -LiteralPath $distribution -Force -Recurse", workflow)
         self.assertIn('if (name == "packageDistributionForCurrentOS") {\n        finalizedBy("createDistributable")', build)
         self.assertIn("desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt", workflow)
         self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app'", workflow)
