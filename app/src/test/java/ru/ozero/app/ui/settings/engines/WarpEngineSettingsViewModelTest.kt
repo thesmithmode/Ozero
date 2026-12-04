@@ -6,7 +6,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -339,6 +341,23 @@ class WarpEngineSettingsViewModelTest {
 
         assertEquals(id1, vm.uiState.value.activeSlotId)
         assertEquals(R.string.warp_selection_save_failed, vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun `onSetActive treats failed confirmation as success when retry finds selected slot`() = runTest {
+        val id1 = store.addSlot("A", SAMPLE)
+        val id2 = store.addSlot("B", SAMPLE.copy(privateKey = "p2"))
+        advanceUntilIdle()
+        store.nextSlotsReadFailure = IOException("confirmation read failed")
+
+        vm.onSetActive(id2)
+        assertEquals(id2, vm.uiState.value.activeSlotId)
+        advanceUntilIdle()
+
+        assertEquals(1, store.slotsReadFailures)
+        assertEquals(id2, store.slots().first().first { it.isActive }.id)
+        assertEquals(id2, vm.uiState.value.activeSlotId)
+        assertNull(vm.uiState.value.errorMessageRes)
     }
 
     @Test
@@ -715,6 +734,8 @@ class WarpEngineSettingsViewModelTest {
         val setActiveCalls = mutableListOf<String>()
         var beforeSetActive: suspend (String) -> Unit = {}
         var setActiveFailure: Exception? = null
+        var nextSlotsReadFailure: Exception? = null
+        var slotsReadFailures = 0
         var lastUpdateCall: Triple<String, String, WarpConfig>? = null
         var lastUpdateRawIni: String? = null
         var lastUpdateEndpointList: List<String>? = null
@@ -724,7 +745,14 @@ class WarpEngineSettingsViewModelTest {
 
         fun slotCount() = slotsFlow.value.size
 
-        override fun slots(): Flow<List<WarpConfigSlot>> = slotsFlow
+        override fun slots(): Flow<List<WarpConfigSlot>> = flow {
+            nextSlotsReadFailure?.let { failure ->
+                nextSlotsReadFailure = null
+                slotsReadFailures++
+                throw failure
+            }
+            emitAll(slotsFlow)
+        }
 
         override fun activeSlot() = slotsFlow.map { list -> list.firstOrNull { it.isActive } }
 
