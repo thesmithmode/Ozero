@@ -9,7 +9,7 @@ from smoke_tgwss_underlay import DifferentialRouteGate, parse_helper_ready, vali
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
     def test_temporary_route_table_accepts_only_an_exact_absent_fib(self):
         absent = subprocess.CompletedProcess(
-            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"
+            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\n"
         )
         with mock.patch("smoke_tgwss_underlay.iproute", return_value=absent):
             self.assertTrue(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
@@ -20,10 +20,19 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
             self.assertFalse(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
 
     def test_temporary_route_table_fails_closed_on_other_errors(self):
-        failure = subprocess.CompletedProcess(["ip"], 2, "", "Error: permission denied.\n")
-        with mock.patch("smoke_tgwss_underlay.iproute", return_value=failure):
-            with self.assertRaisesRegex(RuntimeError, "Could not inspect temporary route table"):
-                DifferentialRouteGate._route_table_is_empty_or_absent(44739)
+        failures = (
+            subprocess.CompletedProcess(["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"),
+            subprocess.CompletedProcess(["ip"], 2, "", "Error: permission denied.\n"),
+            subprocess.CompletedProcess(
+                ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\nUnexpected\n"
+            ),
+        )
+        for failure in failures:
+            with self.subTest(stderr=failure.stderr), mock.patch(
+                "smoke_tgwss_underlay.iproute", return_value=failure
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Could not inspect temporary route table"):
+                    DifferentialRouteGate._route_table_is_empty_or_absent(44739)
 
     def test_route_gate_cleanup_accepts_an_exactly_absent_table_after_removing_owned_routes(self):
         gate = object.__new__(DifferentialRouteGate)
@@ -33,7 +42,7 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         gate.closed = False
         rule_snapshot = subprocess.CompletedProcess(["ip"], 0, "", "")
         absent_table = subprocess.CompletedProcess(
-            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"
+            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\n"
         )
 
         with mock.patch(

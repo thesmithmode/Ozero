@@ -26,6 +26,7 @@ HOST = "kws1.web.telegram.org"
 PORT = 443
 SOCKS_USERNAME = b"ozero-tgwss"
 MAX_RESPONSE_BYTES = 16_384
+MISSING_ROUTE_TABLE_STDERR = "Error: ipv4: FIB table does not exist.\nDump terminated\n"
 
 
 def iproute(*arguments, check=True):
@@ -74,7 +75,7 @@ class DifferentialRouteGate:
         if (
             existing.returncode == 2
             and not existing.stdout.strip()
-            and existing.stderr.strip() == "Error: ipv4: FIB table does not exist."
+            and existing.stderr == MISSING_ROUTE_TABLE_STDERR
         ):
             return True
         raise RuntimeError(
