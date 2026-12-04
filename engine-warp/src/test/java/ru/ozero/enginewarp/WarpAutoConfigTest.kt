@@ -11,9 +11,11 @@ import kotlin.test.assertTrue
 
 class WarpAutoConfigTest {
 
+    private val samplePrivateKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
     private val sampleConf = """
         [Interface]
-        PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        PrivateKey = $samplePrivateKey
         Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
         DNS = 1.1.1.1, 2606:4700:4700::1111
         MTU = 1280
@@ -34,7 +36,7 @@ class WarpAutoConfigTest {
 
         assertTrue(result.isSuccess, "expected success, got ${result.exceptionOrNull()?.message}")
         val cfg = result.getOrThrow().config
-        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
+        assertEquals(samplePrivateKey, cfg.privateKey)
         assertEquals(
             "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
             cfg.peerPublicKey,
@@ -224,7 +226,7 @@ class WarpAutoConfigTest {
 
         assertTrue(result.isSuccess, "configBase64 ответ обязан декодироваться")
         val cfg = result.getOrThrow().config
-        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
+        assertEquals(samplePrivateKey, cfg.privateKey)
         assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", cfg.peerPublicKey)
         assertEquals("engage.cloudflareclient.com:4500", cfg.peerEndpoint)
     }
@@ -233,7 +235,7 @@ class WarpAutoConfigTest {
     fun `register парсит AWG параметры когда присутствуют в conf`() = runTest {
         val awgConf = """
             [Interface]
-            PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+            PrivateKey = $samplePrivateKey
             Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
             DNS = 1.1.1.1, 2606:4700:4700::1111
             MTU = 1280
@@ -511,7 +513,7 @@ class WarpAutoConfigTest {
         assertEquals(9, cfg.awgParams.junkPacketCount, "amQuick сохраняет AWG для bypass ТСПУ")
         assertEquals(999L, cfg.awgParams.initPacketMagicHeader)
         assertEquals(
-            "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+            samplePrivateKey,
             cfg.privateKey,
         )
     }

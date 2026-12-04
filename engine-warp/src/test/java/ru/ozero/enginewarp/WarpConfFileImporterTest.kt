@@ -12,10 +12,11 @@ import kotlin.test.assertTrue
 class WarpConfFileImporterTest {
 
     private val importer = WarpConfFileImporter()
+    private val fixturePrivateKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 
     private val validConf = """
         [Interface]
-        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+        PrivateKey = $fixturePrivateKey
         Address = 172.16.0.2, 2606:4700:110:8439:7020:74f6:eca1:6dab
         DNS = 1.1.1.1, 2606:4700:4700::1111
         MTU = 1280
@@ -42,7 +43,7 @@ class WarpConfFileImporterTest {
         val result = importer.import(stream)
         assertTrue(result.isSuccess)
         val imported = result.getOrThrow()
-        assertEquals("BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=", imported.config.privateKey)
+        assertEquals(fixturePrivateKey, imported.config.privateKey)
         assertEquals("engage.cloudflareclient.com:4500", imported.config.peerEndpoint)
         assertEquals(validConf, imported.rawIni)
     }

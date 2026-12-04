@@ -603,7 +603,7 @@ private fun WarpTextField(
 }
 
 @Composable
-private fun WarpScreenContent(
+internal fun WarpScreenContent(
     state: WarpSettingsUiState,
     cooldownRemainingMs: Long,
     modifier: Modifier = Modifier,
