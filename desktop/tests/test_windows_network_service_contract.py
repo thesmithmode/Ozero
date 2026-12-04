@@ -257,11 +257,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         )[0]
         tree_grant = "& icacls.exe $InstallDirectory /inheritance:r /grant:r `"
         self.assertIn(tree_grant, acl_setup)
-        inheritable_rights = "'*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-32-545:(OI)(CI)(RX)' /T /C"
+        inheritable_rights = "'*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-4:(OI)(CI)(RX)' /T /C"
         self.assertIn(inheritable_rights, acl_setup)
         direct_tree_grant = "& icacls.exe $InstallDirectory /grant:r `"
         self.assertIn(direct_tree_grant, acl_setup)
-        direct_rights = "'*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-32-545:(RX)' /T /C"
+        direct_rights = "'*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-4:(RX)' /T /C"
         self.assertIn(direct_rights, acl_setup)
         self.assertLess(
             acl_setup.index("/setowner '*S-1-5-18'"),
