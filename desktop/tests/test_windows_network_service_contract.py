@@ -104,9 +104,14 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        signing_setup = workflow[
+            workflow.index("$signedFiles = @("):workflow.index("New-PackageManifest.ps1")
+        ]
         installed_smoke = workflow[
             workflow.index("function Invoke-InstalledOzeroCommand"):workflow.index("try {", workflow.index("function Invoke-InstalledOzeroCommand"))
         ]
+        self.assertIn("if ($item.IsReadOnly) { $item.IsReadOnly = $false }", signing_setup)
+        self.assertLess(signing_setup.index("$item.IsReadOnly = $false"), signing_setup.index("Set-AuthenticodeSignature"))
         self.assertIn("Invoke-LimitedTokenProcess.ps1", installed_smoke)
         self.assertNotIn("Start-Process", installed_smoke)
         self.assertIn("CreateRestrictedToken", smoke_helper)
