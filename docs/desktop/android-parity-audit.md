@@ -8,13 +8,13 @@ Baseline: `PC` at `b8753481` (2026-12-04). This audit records user-visible and e
 
 Android gates the app through a persisted first-run onboarding flow with SIMPLE/EXPERT mode and language selection (`app/src/main/java/ru/ozero/app/ui/onboarding/OnboardingScreen.kt`, `OnboardingViewModel.kt`, `FirstRunBootstrap.kt`, `ui/launcher/OnboardingGate.kt`). Desktop starts directly in its pages (`desktop/src/main/kotlin/ru/ozero/desktop/Main.kt`) and has no equivalent first-run gate.
 
-Implementation: add persisted first-run state and a welcome flow before home, with mode and language choices. Preserve existing settings for upgrades. Verify fresh install, completed onboarding, and saved choices across restart.
+Implemented on `pc/android-parity-audit` (`19b1bdb2`): a persisted first-run gate with SIMPLE/EXPERT mode selection. Existing installations are treated as first run once, and the selected mode remains editable in Settings. Desktop still has Russian only; onboarding reports that limitation instead of offering a nonfunctional language selector. Automated Gradle verification is pending because this workspace cannot download Gradle 8.9 from `services.gradle.org`.
 
 ### Expert home connection details
 
 Android expert home presents tunnel health, external IP/country/exit-node details, kill-switch state, and traffic mode (`app/src/main/java/ru/ozero/app/ui/MainScreen.kt`, especially `ExpertMainState` and `ExpertMainContent`). Desktop home currently displays connection state, proxy endpoint and live traffic, but omits those status details (`desktop/src/main/kotlin/ru/ozero/desktop/DesktopHomeScreen.kt`, `HomeConnectionControls`).
 
-Implementation: expose available health, kill-switch and egress-IP state through desktop home state; render refreshable IP/exit information and degraded/kill-switch indicators. Confirm which traffic-mode concepts apply to desktop before adding a mode label; do not imply Android TUN/proxy modes where desktop exposes split routing instead. Verify loading, success, error, degraded, active kill-switch, and refresh behavior.
+Implemented on `pc/android-parity-audit` (`19b1bdb2`): Expert home now summarizes the configured LAN routing policy for engines using system routing, without implying per-app routing. Health, kill-switch and egress-IP reporting remain open; the desktop connection snapshots inspected so far do not expose those states to the home UI.
 
 ## Capability discrepancy to resolve
 
