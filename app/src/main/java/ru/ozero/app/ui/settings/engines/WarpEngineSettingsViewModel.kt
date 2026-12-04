@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.app.R
 import ru.ozero.enginescore.PersistentLoggers
@@ -48,6 +51,12 @@ class WarpEngineSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(WarpSettingsUiState())
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
+    private val activeSelectionMutex = Mutex()
+    private var persistedSlots: List<WarpConfigSlot> = emptyList()
+    private var pendingActiveSlotId: String? = null
+    private var activeSelectionGeneration = 0L
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
     init {
         viewModelScope.launch {
             runCatching { store.migrateIfNeeded() }
@@ -55,10 +64,8 @@ class WarpEngineSettingsViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(errorMessage = t.message ?: "migration failed")
                 }
             store.slots().collect { slots ->
-                _uiState.value = _uiState.value.copy(
-                    slots = slots,
-                    activeSlotId = slots.firstOrNull { it.isActive }?.id,
-                )
+                persistedSlots = slots
+                publishSlots()
             }
         }
     }
@@ -196,8 +203,74 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     fun onSetActive(id: String) {
+        val currentState = _uiState.value
+        if (currentState.activeSlotId == id || currentState.slots.none { it.id == id }) return
+
+        val requestGeneration = ++activeSelectionGeneration
+        pendingActiveSlotId = id
+        _uiState.update { state ->
+            state.copy(
+                slots = state.slots.map { it.copy(isActive = it.id == id) },
+                activeSlotId = id,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
         viewModelScope.launch {
-            store.setActive(id)
+            try {
+                val latestSlots = activeSelectionMutex.withLock {
+                    if (requestGeneration != activeSelectionGeneration) {
+                        null
+                    } else {
+                        withContext(ioDispatcher) {
+                            store.setActive(id)
+                            store.slots().first()
+                        }
+                    }
+                } ?: return@launch
+
+                persistedSlots = latestSlots
+                if (requestGeneration == activeSelectionGeneration) {
+                    pendingActiveSlotId = null
+                }
+                publishSlots()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                val recoveredSlots = try {
+                    withContext(ioDispatcher) { store.slots().first() }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    null
+                }
+                if (recoveredSlots != null) persistedSlots = recoveredSlots
+                if (requestGeneration != activeSelectionGeneration) {
+                    publishSlots()
+                    return@launch
+                }
+                pendingActiveSlotId = null
+                publishSlots()
+                _uiState.update {
+                    it.copy(errorMessage = null, errorMessageRes = R.string.warp_selection_save_failed)
+                }
+            }
+        }
+    }
+
+    private fun publishSlots() {
+        val optimisticActiveId = pendingActiveSlotId
+            ?.takeIf { id -> persistedSlots.any { it.id == id } }
+        val visibleSlots = if (optimisticActiveId == null) {
+            persistedSlots
+        } else {
+            persistedSlots.map { it.copy(isActive = it.id == optimisticActiveId) }
+        }
+        _uiState.update { state ->
+            state.copy(
+                slots = visibleSlots,
+                activeSlotId = visibleSlots.firstOrNull { it.isActive }?.id,
+            )
         }
     }
 
@@ -219,6 +292,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     fun onSaveEdit() {
+        if (_uiState.value.isSavingEdit) return
         val draft = _uiState.value.editDraft ?: return
         if (!hasRequiredFields(draft)) {
             _uiState.value = _uiState.value.copy(
@@ -228,41 +302,57 @@ class WarpEngineSettingsViewModel @Inject constructor(
             return
         }
         val existingSlot = _uiState.value.slots.firstOrNull { it.id == draft.slotId }
-        val existingConfig = existingSlot?.config
-        val basAwg = existingConfig?.awgParams ?: AwgParams()
-        val config = draft.toWarpConfig(basAwg).copy(
-            accountLicense = existingConfig?.accountLicense ?: "",
-            allowedIps = existingConfig?.allowedIps ?: WarpConfig.DEFAULT_ALLOWED_IPS,
-        )
-        val slotId = draft.slotId
-        val name = draft.name.trim().ifBlank { "WARP" }
-        val rawIni = existingSlot?.rawIniOverride?.let {
-            runCatching { WarpIniBuilder.build(config, it) }.getOrElse { WarpIniBuilder.build(config) }
-        }
-        val endpointList = if (existingConfig?.peerEndpoint?.trim() == config.peerEndpoint.trim()) {
-            existingSlot?.endpointList ?: emptyList()
-        } else {
-            listOf(config.peerEndpoint)
+        _uiState.update {
+            it.copy(
+                isSavingEdit = true,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
         }
         viewModelScope.launch {
-            runCatching { store.updateSlot(slotId, name, config, rawIni, endpointList) }
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(
-                        editDraft = null,
+            try {
+                withContext(ioDispatcher) {
+                    val existingConfig = existingSlot?.config
+                    val config = draft.toWarpConfig(existingConfig?.awgParams ?: AwgParams()).copy(
+                        accountLicense = existingConfig?.accountLicense ?: "",
+                        allowedIps = existingConfig?.allowedIps ?: WarpConfig.DEFAULT_ALLOWED_IPS,
+                    )
+                    val name = draft.name.trim().ifBlank { "WARP" }
+                    val rawIni = existingSlot?.rawIniOverride?.let {
+                        runCatching { WarpIniBuilder.build(config, it) }
+                            .getOrElse { WarpIniBuilder.build(config) }
+                    }
+                    val endpointList = if (existingConfig?.peerEndpoint?.trim() == config.peerEndpoint.trim()) {
+                        existingSlot?.endpointList ?: emptyList()
+                    } else {
+                        listOf(config.peerEndpoint)
+                    }
+                    store.updateSlot(draft.slotId, name, config, rawIni, endpointList)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        editDraft = state.editDraft?.takeUnless { it == draft },
+                        isSavingEdit = false,
                         errorMessage = null,
                         errorMessageRes = null,
                     )
                 }
-                .onFailure { t ->
-                    _uiState.value = _uiState.value.copy(
-                        errorMessage = t.message ?: "save failed",
-                        errorMessageRes = null,
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSavingEdit = false,
+                        errorMessage = null,
+                        errorMessageRes = R.string.warp_save_failed,
                     )
                 }
+            }
         }
     }
 
     fun onEditCancel() {
+        if (_uiState.value.isSavingEdit) return
         _uiState.value = _uiState.value.copy(editDraft = null)
     }
 

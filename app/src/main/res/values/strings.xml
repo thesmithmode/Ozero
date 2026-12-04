@@ -352,6 +352,9 @@
     <string name="warp_edit_required_fields">PrivateKey, Endpoint, PublicKey (Peer), Address обязательны</string>
     <string name="warp_edit_title">Редактировать конфиг</string>
     <string name="warp_edit_save">Сохранить</string>
+    <string name="warp_saving">Сохранение…</string>
+    <string name="warp_save_failed">Не удалось сохранить конфигурацию WARP. Попробуйте ещё раз.</string>
+    <string name="warp_selection_save_failed">Не удалось переключить конфигурацию WARP. Попробуйте ещё раз.</string>
     <string name="warp_field_name">Название</string>
     <string name="warp_field_private_key">PrivateKey</string>
     <string name="warp_field_public_key">PublicKey</string>

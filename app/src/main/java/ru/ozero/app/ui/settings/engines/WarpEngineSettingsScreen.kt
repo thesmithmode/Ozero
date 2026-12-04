@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,11 +87,12 @@ fun WarpEngineSettingsScreen(
     val cooldownRemainingMs by viewModel.cooldownRemainingMs.collectAsStateWithLifecycle()
 
     if (state.editDraft != null) {
-        BackHandler { viewModel.onEditCancel() }
+        BackHandler { if (!state.isSavingEdit) viewModel.onEditCancel() }
         val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
         WarpEditScreen(
             draft = state.editDraft!!,
             errorMessage = resolvedError,
+            isSaving = state.isSavingEdit,
             onDraftChange = viewModel::onEditDraftChange,
             onSave = viewModel::onSaveEdit,
             onCancel = viewModel::onEditCancel,
@@ -260,6 +262,7 @@ private const val IMPORT_OVERLAY_ICON_DP = 96
 private fun WarpEditScreen(
     draft: WarpEditDraft,
     errorMessage: String?,
+    isSaving: Boolean,
     onDraftChange: (WarpEditDraft) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
@@ -269,13 +272,28 @@ private fun WarpEditScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.warp_edit_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onCancel) {
+                    IconButton(onClick = onCancel, enabled = !isSaving) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     }
                 },
                 actions = {
-                    TextButton(onClick = onSave) {
-                        Text(stringResource(R.string.warp_edit_save))
+                    TextButton(
+                        onClick = onSave,
+                        enabled = !isSaving,
+                        modifier = Modifier.testTag("warp_edit_save_button"),
+                    ) {
+                        if (isSaving) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.size(8.dp))
+                                Text(stringResource(R.string.warp_saving))
+                            }
+                        } else {
+                            Text(stringResource(R.string.warp_edit_save))
+                        }
                     }
                 },
             )
@@ -768,13 +786,11 @@ private fun WarpActionRow(
                 onCancelGenerate = onCancelGenerate,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(
+            WarpImportActionButton(
                 onClick = onImportFile,
                 enabled = !isRegistering,
                 modifier = Modifier.weight(1f).testTag("warp_import_button"),
-            ) {
-                Text(stringResource(R.string.warp_import_file))
-            }
+            )
         }
     }
 }
@@ -829,14 +845,32 @@ private fun EmptyConfigCard(
                 ) {
                     Text(stringResource(R.string.warp_generate))
                 }
-                OutlinedButton(
+                WarpImportActionButton(
                     onClick = onImportFile,
+                    enabled = !isRegistering,
                     modifier = Modifier.fillMaxWidth().testTag("warp_import_button_empty"),
-                ) {
-                    Text(stringResource(R.string.warp_import_file))
-                }
+                )
             }
         }
+    }
+}
+
+@Composable
+internal fun WarpImportActionButton(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = OzeroPalette.Bg2,
+            contentColor = OzeroPalette.StateConnected,
+        ),
+        modifier = modifier,
+    ) {
+        Text(stringResource(R.string.warp_import_file))
     }
 }
 

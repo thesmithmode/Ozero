@@ -384,6 +384,9 @@
     <string name="warp_edit_required_fields">PrivateKey, Endpoint, PublicKey (Peer), Address son obligatorios</string>
     <string name="warp_edit_title">Editar configuración</string>
     <string name="warp_edit_save">Guardar</string>
+    <string name="warp_saving">Guardando…</string>
+    <string name="warp_save_failed">No se pudo guardar la configuración de WARP. Inténtalo de nuevo.</string>
+    <string name="warp_selection_save_failed">No se pudo cambiar la configuración de WARP. Inténtalo de nuevo.</string>
     <string name="warp_field_name">Nombre</string>
     <string name="warp_field_private_key">PrivateKey</string>
     <string name="warp_field_public_key">PublicKey</string>
