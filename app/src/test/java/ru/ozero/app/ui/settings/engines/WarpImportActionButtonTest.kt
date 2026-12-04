@@ -1,9 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,11 +25,10 @@ class WarpImportActionButtonTest {
     @Test
     fun importButtonHasFilledPaletteAndRemainsClickable() {
         var clickCount = 0
-        var observedContainerColor = Color.Unspecified
+        assertEquals(OzeroPalette.Bg2, warpImportActionContainerColor)
+        assertEquals(OzeroPalette.StateConnected, warpImportActionContentColor)
         composeRule.setContent {
             OzeroTheme {
-                val containerColor = warpImportActionButtonColors().containerColor(enabled = true).value
-                SideEffect { observedContainerColor = containerColor }
                 WarpImportActionButton(
                     onClick = { clickCount++ },
                     enabled = true,
@@ -42,7 +39,6 @@ class WarpImportActionButtonTest {
 
         val button = composeRule.onNodeWithTag(IMPORT_BUTTON_TAG)
         button.assertIsEnabled()
-        composeRule.runOnIdle { assertEquals(OzeroPalette.Bg2, observedContainerColor) }
 
         button.performClick()
         composeRule.runOnIdle { assertEquals(1, clickCount) }
