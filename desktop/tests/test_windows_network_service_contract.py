@@ -207,11 +207,13 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
 
     def test_windows_package_workflow_checks_gradle_and_stages_compose_app_image(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        build = (ROOT / "desktop/build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn("$env:MSYS_NO_PATHCONV = '1'", workflow)
         self.assertIn("cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS", workflow)
         self.assertIn("if ($gradleExit -ne 0)", workflow)
         self.assertIn("^BUILD SUCCESSFUL in ", workflow)
         self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app'", workflow)
+        self.assertIn('if (name == "packageDistributionForCurrentOS") {\n        finalizedBy("createDistributable")', build)
         self.assertIn("desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt", workflow)
         self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app'", workflow)
         self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)

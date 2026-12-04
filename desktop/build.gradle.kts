@@ -253,8 +253,8 @@ tasks.matching {
     it.name in setOf("packageDistributionForCurrentOS", "packageDeb", "packageExe")
 }.configureEach {
     dependsOn(verifyDesktopRuntimeResources)
-    if (name in setOf("packageDistributionForCurrentOS", "packageExe")) {
-        dependsOn("createDistributable")
+    if (name == "packageDistributionForCurrentOS") {
+        finalizedBy("createDistributable")
     }
 }
 
