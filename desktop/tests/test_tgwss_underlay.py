@@ -420,10 +420,10 @@ class TgwssUnderlayTest(unittest.TestCase):
             create_socket.assert_not_called()
 
     def test_socks_connect_accepts_only_allowlisted_telegram_ips_and_ports(self):
-        ip = socket.inet_aton("149.154.167.50")
+        ip = socket.inet_aton("149.154.174.100")
         request = b"\x05\x01\x00\x01" + ip + struct.pack("!H", 443)
         connection = RequestSocket(request)
-        self.assertEqual(helper.tgwss_socks_destination(connection), ("149.154.167.50", 443))
+        self.assertEqual(helper.tgwss_socks_destination(connection), ("149.154.174.100", 443))
 
         request = b"\x05\x01\x00\x01" + socket.inet_aton("1.1.1.1") + struct.pack("!H", 443)
         with self.assertRaises(helper.HelperError):
