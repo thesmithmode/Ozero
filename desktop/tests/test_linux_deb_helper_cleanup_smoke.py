@@ -2,6 +2,7 @@ import importlib.util
 from contextlib import ExitStack
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest import mock
 
@@ -132,6 +133,45 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
 
             self.assertTrue(release.exists())
             self.assertTrue(process.stdin.closed)
+
+    @mock.patch.object(smoke.subprocess, "run")
+    def test_route_table_query_accepts_only_exact_missing_fib_table_response(self, run):
+        for family, diagnostic in smoke.MISSING_ROUTE_TABLE_STDERR.items():
+            for stdout in smoke.MISSING_ROUTE_TABLE_STDOUT:
+                with self.subTest(family=family, stdout=stdout):
+                    run.return_value = subprocess.CompletedProcess([], 2, stdout, diagnostic)
+
+                    self.assertEqual([], smoke.route_table_routes("test-netns", family, smoke.ROUTE_TABLE))
+
+                    self.assertEqual(
+                        [
+                            smoke.IP,
+                            "netns",
+                            "exec",
+                            "test-netns",
+                            smoke.IP,
+                            "-j",
+                            family,
+                            "route",
+                            "show",
+                            "table",
+                            str(smoke.ROUTE_TABLE),
+                        ],
+                        run.call_args.args[0],
+                    )
+
+        rejected = (
+            (1, b"", smoke.MISSING_ROUTE_TABLE_STDERR["-4"]),
+            (2, b"", b"Error: ipv4: FIB table does not exist.\\nUnexpected\\n"),
+            (2, b"[]", smoke.MISSING_ROUTE_TABLE_STDERR["-4"]),
+            (2, b"invalid", smoke.MISSING_ROUTE_TABLE_STDERR["-4"]),
+        )
+        for response in rejected:
+            with self.subTest(response=response):
+                run.return_value = subprocess.CompletedProcess([], *response)
+
+                with self.assertRaisesRegex(RuntimeError, "route-table query failed"):
+                    smoke.route_table_routes("test-netns", "-4", smoke.ROUTE_TABLE)
 
     @mock.patch.object(smoke.subprocess, "run")
     def test_interface_absence_accepts_only_stat_enoent(self, run):

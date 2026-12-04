@@ -29,6 +29,11 @@ ROUTE_CONFLICT_MESSAGE = (
 BROKER_CLEANUP_TIMEOUT_SECONDS = 120
 BROKER_REQUEST_TIMEOUT_SECONDS = 60
 IPC_BARRIER_TIMEOUT_SECONDS = 15
+MISSING_ROUTE_TABLE_STDERR = {
+    "-4": b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+    "-6": b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
+}
+MISSING_ROUTE_TABLE_STDOUT = {b"", b"[", b"[]\n"}
 
 
 class BrokerProcess:
@@ -93,11 +98,36 @@ def run_ip(namespace, *arguments):
     return result.stdout.strip()
 
 
+def route_table_routes(namespace, family, table):
+    command = [IP, "netns", "exec", namespace, IP, "-j", family, "route", "show", "table", str(table)]
+    result = subprocess.run(
+        command,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if result.returncode == 0:
+        try:
+            routes = json.loads(result.stdout or b"[]")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise RuntimeError("Isolated route-table query returned invalid JSON") from None
+        if not isinstance(routes, list):
+            raise RuntimeError("Isolated route-table query returned invalid JSON")
+        return routes
+    if (
+        result.returncode == 2
+        and result.stderr == MISSING_ROUTE_TABLE_STDERR.get(family)
+        and result.stdout in MISSING_ROUTE_TABLE_STDOUT
+    ):
+        return []
+    raise RuntimeError("Isolated route-table query failed")
+
+
 def assert_network_state(namespace, *, clean):
     routes = []
     for family in ("-4", "-6"):
-        output = run_ip(namespace, "-j", family, "route", "show", "table", str(ROUTE_TABLE))
-        routes.extend(json.loads(output or "[]"))
+        routes.extend(route_table_routes(namespace, family, ROUTE_TABLE))
         rules = json.loads(run_ip(namespace, "-j", family, "rule", "show"))
         reserved = [
             rule for rule in rules
@@ -120,7 +150,7 @@ def network_policy_state(namespace):
             "foreignRoutes": json.loads(
                 run_ip(namespace, "-j", family, "route", "show", "table", str(FOREIGN_ROUTE_TABLE))
             ),
-            "ozeroRoutes": json.loads(run_ip(namespace, "-j", family, "route", "show", "table", str(ROUTE_TABLE))),
+            "ozeroRoutes": route_table_routes(namespace, family, ROUTE_TABLE),
         }
         for family in ("-4", "-6")
     }
