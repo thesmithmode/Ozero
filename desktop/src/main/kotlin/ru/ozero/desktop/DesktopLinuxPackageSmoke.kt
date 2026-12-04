@@ -109,6 +109,10 @@ internal object DesktopLinuxPackageSmoke {
         return DesktopLogStore.sanitizeForDisplay(details).take(6_000)
     }
 
+    internal fun hasRouteValidationDiagnostic(logEntries: List<String>): Boolean =
+        logEntries.any { it.contains("Route plan schema is invalid") } &&
+            logEntries.any { it.contains("validate_routes_request") }
+
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
         val helperPath = "/usr/libexec/ozero/ozero-net-helper"
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
@@ -203,9 +207,7 @@ internal object DesktopLinuxPackageSmoke {
             val routeValidationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             logEntries = store.readRecent()
             while (System.nanoTime() < routeValidationDeadline &&
-                logEntries.none {
-                    it.contains("Route plan schema is invalid")
-                }
+                !hasRouteValidationDiagnostic(logEntries)
             ) {
                 Thread.sleep(25)
                 logEntries = store.readRecent()
