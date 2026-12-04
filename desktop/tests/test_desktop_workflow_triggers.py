@@ -119,7 +119,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertNotIn(step, windows_functional)
                 self.assertNotIn(step, windows_package)
         self.assertIn(
-            "smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe",
+            "smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll",
             windows_routing,
         )
         self.assertIn(

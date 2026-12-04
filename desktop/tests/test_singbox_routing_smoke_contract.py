@@ -49,6 +49,23 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         )
         self.assertIn("remove_route(owned_routes)", main)
 
+    def test_windows_tun_address_is_configured_before_singbox_process_discovery(self):
+        main = FUNCTIONS["main"]
+        setup = main.index("create_windows_tun_adapter(args.wintun, owned_addresses)")
+        launch = main.index("subprocess.Popen(")
+
+        self.assertIn("WintunCreateAdapter", FUNCTIONS["create_windows_tun_adapter"])
+        self.assertIn("ensure_windows_tun_address(owned_addresses)", FUNCTIONS["create_windows_tun_adapter"])
+        self.assertLess(setup, launch)
+        self.assertIn("--wintun is required for the Windows sing-box routing smoke", main)
+
+    def test_windows_routing_workflow_supplies_the_pinned_wintun_runtime(self):
+        workflow = Path(__file__).parents[2] / ".github/workflows/desktop.yml"
+        contents = workflow.read_text(encoding="utf-8")
+        windows_routing = contents.split("  windows-routing-smokes:\n", 1)[1].split("  windows-functional-smokes:\n", 1)[0]
+
+        self.assertIn("--wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll", windows_routing)
+
     def test_fakeip_probe_hijacks_sniffed_dns_and_port_53(self):
         main = FUNCTIONS["main"]
 

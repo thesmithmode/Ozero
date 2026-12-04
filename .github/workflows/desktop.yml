@@ -960,7 +960,7 @@ jobs:
           merge-multiple: true
       - name: Verify real sing-box process, domain, IP, and priority routing
         timeout-minutes: 5
-        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
+        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
       - name: Verify Windows Bridge traffic reaches and returns from isolated Wintun peer
         timeout-minutes: 5
         run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll

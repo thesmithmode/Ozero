@@ -147,6 +147,32 @@ def ensure_windows_tun_address(owned_addresses):
         owned_addresses.append((TUN_IPV4_ADDRESS, TUN_IPV4_PREFIX_LENGTH, interface_index))
 
 
+def create_windows_tun_adapter(wintun_path, owned_addresses):
+    api = ctypes.WinDLL(wintun_path, use_last_error=True)
+    api.WintunCreateAdapter.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p]
+    api.WintunCreateAdapter.restype = ctypes.c_void_p
+    api.WintunCloseAdapter.argtypes = [ctypes.c_void_p]
+    adapter_handle = api.WintunCreateAdapter(INTERFACE, "Ozero sing-box routing smoke", None)
+    if not adapter_handle:
+        raise ctypes.WinError(ctypes.get_last_error(), "WintunCreateAdapter failed")
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = powershell(
+                f"if (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue) {{ exit 0 }}; exit 1",
+                check=False,
+            )
+            if result.returncode == 0:
+                ensure_windows_tun_address(owned_addresses)
+                return
+            time.sleep(0.2)
+        raise RuntimeError("The pre-created smoke Wintun adapter did not become visible")
+    finally:
+        # Closing this handle leaves the uniquely named PnP adapter in place for
+        # sing-box to reopen; remove_interface owns its later removal.
+        api.WintunCloseAdapter(adapter_handle)
+
+
 def install_route(owned_routes, owned_addresses):
     if os.name == "nt":
         ensure_windows_tun_address(owned_addresses)
@@ -422,10 +448,13 @@ def main():
     global INTERFACE
     parser = argparse.ArgumentParser()
     parser.add_argument("--singbox", required=True)
+    parser.add_argument("--wintun")
     args = parser.parse_args()
     if os.name == "nt":
         if not ctypes.windll.shell32.IsUserAnAdmin():
             raise SystemExit("Run the sing-box routing smoke test with administrator rights")
+        if not args.wintun:
+            raise SystemExit("--wintun is required for the Windows sing-box routing smoke")
     elif os.geteuid() != 0:
         raise SystemExit("Run the sing-box routing smoke test as root")
 
@@ -536,7 +565,11 @@ def main():
                 assert_route_unused()
                 run([singbox, "check", "-c", config_path])
                 interface_may_exist = True
-                if os.name != "nt":
+                if os.name == "nt":
+                    # Process lookup snapshots local interfaces during sing-box
+                    # startup. Match production by assigning the TUN address first.
+                    create_windows_tun_adapter(args.wintun, owned_addresses)
+                else:
                     # Ozero's helper owns and configures the Linux TUN before
                     # sing-box starts. Recreate that startup order so its
                     # process searcher sees the TUN address during discovery.
