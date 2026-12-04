@@ -183,6 +183,10 @@ class WindowsNetworkBrokerProtocolTest {
 
     @Test
     fun `HEV start protocol transports bounded SOCKS authentication without exposing it in diagnostics`() {
+        assertThrows(IllegalArgumentException::class.java) { SocksCredentials("sdk\nuser", "secret") }
+        assertThrows(IllegalArgumentException::class.java) {
+            SocksCredentials("u".repeat(256), "secret")
+        }
         val request = WindowsNetworkBrokerProtocol.Request.StartHev(
             requestId = UUID.randomUUID(),
             leaseId = UUID.randomUUID(),
