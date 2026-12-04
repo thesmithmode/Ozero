@@ -28,4 +28,16 @@ class DesktopSplitTunnelSupportTest {
         assertTrue(DesktopSplitTunnelSupport.apiBlocker.contains("Linux"))
         assertTrue(DesktopSplitTunnelSupport.apiBlocker.contains("Windows Filtering Platform"))
     }
+
+    @Test
+    fun `desktop home summary names the current LAN routing policy without claiming per app modes`() {
+        assertEquals(
+            "Обход локальной сети выключен для движков с системной маршрутизацией.",
+            desktopSplitTunnelModeSummary(DesktopSplitTunnelMode.ALL),
+        )
+        assertEquals(
+            "Обход локальной сети включён для движков с системной маршрутизацией.",
+            desktopSplitTunnelModeSummary(DesktopSplitTunnelMode.BYPASS_LAN),
+        )
+    }
 }
