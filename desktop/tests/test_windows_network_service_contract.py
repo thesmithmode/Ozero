@@ -255,10 +255,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         acl_setup = verifier.split("function Set-OzeroInstallAcl", maxsplit=1)[1].split(
             "function Set-OzeroServiceDataAcl", maxsplit=1
         )[0]
-        self.assertIn("/grant:r '*S-1-5-32-545:(RX)'", acl_setup)
+        direct_tree_grant = "& icacls.exe $InstallDirectory /grant:r /T /C `"
+        self.assertIn(direct_tree_grant, acl_setup)
+        self.assertIn("'*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-32-545:(RX)'", acl_setup)
         self.assertLess(
             acl_setup.index("/setowner '*S-1-5-18'"),
-            acl_setup.index("/grant:r '*S-1-5-32-545:(RX)'"),
+            acl_setup.index(direct_tree_grant),
         )
 
 
