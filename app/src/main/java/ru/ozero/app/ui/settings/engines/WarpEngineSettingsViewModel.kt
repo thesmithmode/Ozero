@@ -7,7 +7,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -226,42 +228,48 @@ class WarpEngineSettingsViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            try {
-                slotMutationMutex.withLock {
-                    if (requestGeneration != activeSelectionGeneration) {
-                        return@withLock
-                    }
-                    try {
-                        val latestSlots = withContext(ioDispatcher) {
-                            store.setActive(id)
-                            store.slots().first()
-                        }
-                        persistedSlots = latestSlots
-                        if (requestGeneration == activeSelectionGeneration) pendingActiveSlotId = null
-                        publishSlots()
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        if (requestGeneration != activeSelectionGeneration) return@withLock
-                        val recoveredSlots = try {
-                            withContext(ioDispatcher) { store.slots().first() }
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (requestGeneration != activeSelectionGeneration) return@withLock
-                        if (recoveredSlots != null) persistedSlots = recoveredSlots
-                        pendingActiveSlotId = null
-                        publishSlots()
-                        _uiState.update {
-                            it.copy(errorMessage = null, errorMessageRes = R.string.warp_selection_save_failed)
-                        }
-                    }
+            persistActiveSelection(id, requestGeneration)
+        }
+    }
+
+    private suspend fun persistActiveSelection(id: String, requestGeneration: Long) {
+        slotMutationMutex.withLock {
+            if (requestGeneration != activeSelectionGeneration) return@withLock
+            val latestSlots = try {
+                withContext(ioDispatcher) {
+                    store.setActive(id)
+                    store.slots().first()
                 }
             } catch (ce: CancellationException) {
-                throw ce
+                throw CancellationException(ce.message).also { it.initCause(ce) }
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                rollbackActiveSelection(requestGeneration)
+                return@withLock
             }
+
+            persistedSlots = latestSlots
+            if (requestGeneration == activeSelectionGeneration) pendingActiveSlotId = null
+            publishSlots()
+        }
+    }
+
+    private suspend fun rollbackActiveSelection(requestGeneration: Long) {
+        if (requestGeneration != activeSelectionGeneration) return
+        val recoveredSlots = try {
+            withContext(ioDispatcher) { store.slots().first() }
+        } catch (ce: CancellationException) {
+            throw CancellationException(ce.message).also { it.initCause(ce) }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        if (requestGeneration != activeSelectionGeneration) return
+        if (recoveredSlots != null) persistedSlots = recoveredSlots
+        pendingActiveSlotId = null
+        publishSlots()
+        _uiState.update {
+            it.copy(errorMessage = null, errorMessageRes = R.string.warp_selection_save_failed)
         }
     }
 
