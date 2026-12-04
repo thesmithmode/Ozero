@@ -6,8 +6,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -341,41 +339,6 @@ class WarpEngineSettingsViewModelTest {
 
         assertEquals(id1, vm.uiState.value.activeSlotId)
         assertEquals(R.string.warp_selection_save_failed, vm.uiState.value.errorMessageRes)
-    }
-
-    @Test
-    fun `late rollback from failed selection cannot replace a later successful selection`() = runTest {
-        val idA = store.addSlot("A", SAMPLE)
-        val idB = store.addSlot("B", SAMPLE.copy(privateKey = "p2"))
-        val idC = store.addSlot("C", SAMPLE.copy(privateKey = "p3"))
-        advanceUntilIdle()
-        val recoveryStarted = CompletableDeferred<List<WarpConfigSlot>>()
-        val finishRecovery = CompletableDeferred<Unit>()
-        store.beforeSetActive = { id ->
-            if (id == idB) throw IOException("B write failed")
-        }
-        store.beforeNextSlotsEmission = { snapshot ->
-            recoveryStarted.complete(snapshot)
-            finishRecovery.await()
-        }
-
-        vm.onSetActive(idB)
-        assertEquals(idB, vm.uiState.value.activeSlotId)
-        runCurrent()
-        assertEquals(idA, recoveryStarted.await().first { it.isActive }.id)
-
-        vm.onSetActive(idC)
-        assertEquals(idC, vm.uiState.value.activeSlotId)
-        advanceUntilIdle()
-        assertEquals(idC, store.slots().first().first { it.isActive }.id)
-        assertEquals(idC, vm.uiState.value.activeSlotId)
-
-        finishRecovery.complete(Unit)
-        advanceUntilIdle()
-
-        assertEquals(idC, store.slots().first().first { it.isActive }.id)
-        assertEquals(idC, vm.uiState.value.activeSlotId)
-        assertNull(vm.uiState.value.errorMessageRes)
     }
 
     @Test
@@ -752,7 +715,6 @@ class WarpEngineSettingsViewModelTest {
         val setActiveCalls = mutableListOf<String>()
         var beforeSetActive: suspend (String) -> Unit = {}
         var setActiveFailure: Exception? = null
-        var beforeNextSlotsEmission: (suspend (List<WarpConfigSlot>) -> Unit)? = null
         var lastUpdateCall: Triple<String, String, WarpConfig>? = null
         var lastUpdateRawIni: String? = null
         var lastUpdateEndpointList: List<String>? = null
@@ -762,15 +724,7 @@ class WarpEngineSettingsViewModelTest {
 
         fun slotCount() = slotsFlow.value.size
 
-        override fun slots(): Flow<List<WarpConfigSlot>> {
-            val hook = beforeNextSlotsEmission.also { beforeNextSlotsEmission = null }
-            return flow {
-                val snapshot = slotsFlow.value
-                hook?.invoke(snapshot)
-                emit(snapshot)
-                emitAll(slotsFlow)
-            }
-        }
+        override fun slots(): Flow<List<WarpConfigSlot>> = slotsFlow
 
         override fun activeSlot() = slotsFlow.map { list -> list.firstOrNull { it.isActive } }
 

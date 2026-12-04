@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -864,15 +865,19 @@ internal fun WarpImportActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = OzeroPalette.Bg2,
-            contentColor = OzeroPalette.StateConnected,
-        ),
+        colors = warpImportActionButtonColors(),
         modifier = modifier,
     ) {
         Text(stringResource(R.string.warp_import_file))
     }
 }
+
+@Composable
+internal fun warpImportActionButtonColors(): ButtonColors =
+    ButtonDefaults.buttonColors(
+        containerColor = OzeroPalette.Bg2,
+        contentColor = OzeroPalette.StateConnected,
+    )
 
 private fun formatCooldown(ms: Long): String {
     val s = ms / 1000
