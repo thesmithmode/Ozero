@@ -1141,6 +1141,8 @@ jobs:
           $smokeRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-service-smoke'
           $certificateFile = Join-Path $env:RUNNER_TEMP 'ozero-service-smoke.cer'
           $thumbprint = $null
+          $primaryFailure = $null
+          $cleanupFailure = $null
           function Invoke-InstalledOzeroCommand {
             param(
               [Parameter(Mandatory = $true)][string] $ArgumentList,
@@ -1215,10 +1217,16 @@ jobs:
             if ((Test-Path -LiteralPath $hevRuntime) -and (Get-ChildItem -LiteralPath $hevRuntime -Force)) {
               throw 'Installed HEV smoke left service-owned runtime files behind.'
             }
+          } catch {
+            $primaryFailure = $_
           } finally {
             try {
               if ($thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
-                & (Join-Path $smokeRoot 'uninstall-network-service.ps1') -ExpectedThumbprint $thumbprint
+                try {
+                  & (Join-Path $smokeRoot 'uninstall-network-service.ps1') -ExpectedThumbprint $thumbprint
+                } catch {
+                  $cleanupFailure = $_
+                }
               }
             } finally {
               if ($thumbprint) {
@@ -1230,6 +1238,20 @@ jobs:
               Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
               Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
             }
+          }
+          if ($primaryFailure) {
+            $primaryMessage = ($primaryFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+            Write-Host "::error title=Windows installed lifecycle primary failure::$primaryMessage"
+            if ($cleanupFailure) {
+              $cleanupMessage = ($cleanupFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+              Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
+            }
+            throw $primaryFailure
+          }
+          if ($cleanupFailure) {
+            $cleanupMessage = ($cleanupFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+            Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
+            throw $cleanupFailure
           }
       - name: Upload desktop unit test reports
         if: always()
