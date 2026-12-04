@@ -212,11 +212,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS", workflow)
         self.assertIn("if ($gradleExit -ne 0)", workflow)
         self.assertIn("^BUILD SUCCESSFUL in ", workflow)
-        self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app'", workflow)
+        self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertIn("Get-ChildItem -LiteralPath $distribution -Force -Recurse", workflow)
         self.assertIn('if (name == "packageDistributionForCurrentOS") {\n        finalizedBy("createDistributable")', build)
-        self.assertIn("desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt", workflow)
-        self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app'", workflow)
+        self.assertEqual(workflow.count("desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"), 2)
+        self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)
 
     def test_admin_scripts_pin_signed_binary_and_block_uninstall_with_recovery_state(self):
