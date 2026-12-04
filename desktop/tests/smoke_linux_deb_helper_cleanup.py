@@ -147,9 +147,7 @@ def network_policy_state(namespace):
     return {
         family: {
             "rules": json.loads(run_ip(namespace, "-j", family, "rule", "show")),
-            "foreignRoutes": json.loads(
-                run_ip(namespace, "-j", family, "route", "show", "table", str(FOREIGN_ROUTE_TABLE))
-            ),
+            "foreignRoutes": route_table_routes(namespace, family, FOREIGN_ROUTE_TABLE),
             "ozeroRoutes": route_table_routes(namespace, family, ROUTE_TABLE),
         }
         for family in ("-4", "-6")
