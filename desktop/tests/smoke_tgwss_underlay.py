@@ -207,7 +207,9 @@ def connect_via_socks(port, token, address):
     connection.sendall(b"\x05\x01\x00\x01" + socket.inet_aton(address) + struct.pack("!H", PORT))
     response = read_exact(connection, 4)
     if response[:2] != b"\x05\x00":
-        raise RuntimeError("TGWSS helper could not connect to the Telegram endpoint")
+        raise RuntimeError(
+            "TGWSS helper rejected endpoint " + address + " with SOCKS reply " + str(response[1])
+        )
     address_size = {1: 4, 4: 16}.get(response[3])
     if address_size is None:
         raise RuntimeError("TGWSS helper returned an invalid connect response")
@@ -392,7 +394,7 @@ def main():
             }
         )
         with DifferentialRouteGate(addresses) as route_gate:
-            failure = None
+            failures = []
             for address in addresses:
                 connection = None
                 try:
@@ -405,12 +407,14 @@ def main():
                     )
                     break
                 except Exception as error:
-                    failure = error
+                    failures.append(str(address) + ": " + str(error))
                 finally:
                     if connection is not None:
                         connection.close()
             else:
-                raise RuntimeError("No marked Telegram endpoint completed a verified WSS upgrade: " + str(failure))
+                raise RuntimeError(
+                    "No marked Telegram endpoint completed a verified WSS upgrade: " + "; ".join(failures)
+                )
     finally:
         token[:] = b"\x00" * len(token)
         stop_helper(process, lease_id)

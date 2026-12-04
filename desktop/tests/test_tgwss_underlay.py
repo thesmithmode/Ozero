@@ -1,3 +1,4 @@
+import errno
 import importlib.machinery
 import importlib.util
 from pathlib import Path
@@ -61,6 +62,19 @@ class FakeUpstreamSocket:
 
 
 class TgwssUnderlayTest(unittest.TestCase):
+    def test_socks_connect_errors_map_to_specific_protocol_replies(self):
+        cases = (
+            (helper.HelperError("destination denied"), 2),
+            (OSError(errno.ENETUNREACH, "network unreachable"), 3),
+            (OSError(errno.EHOSTUNREACH, "host unreachable"), 4),
+            (OSError(errno.ECONNREFUSED, "connection refused"), 5),
+            (OSError(errno.ETIMEDOUT, "connection timed out"), 6),
+            (OSError(errno.EPERM, "operation not permitted"), 1),
+        )
+        for failure, expected_code in cases:
+            with self.subTest(failure=failure):
+                self.assertEqual(helper.tgwss_socks_reply_code(failure), expected_code)
+
     def test_exact_missing_json_route_table_responses_are_empty_ipv4_ipv6(self):
         canonical_stdout = (b"", b"[", b"[]\n")
         for family, label in (("-4", "ipv4"), ("-6", "ipv6")):

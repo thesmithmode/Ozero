@@ -4255,10 +4255,11 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         with upstream_lock:
             connections.add(client)
         relay_tgwss_socks_stream(client, upstream, closing)
-    except (HelperError, OSError, UnicodeDecodeError, ValueError):
+    except (HelperError, OSError, UnicodeDecodeError, ValueError) as failure:
         if not connected:
             with contextlib.suppress(OSError):
-                client.sendall(b"\x05\x01\x00\x01\x00\x00\x00\x00\x00\x00")
+                reply_code = tgwss_socks_reply_code(failure)
+                client.sendall(bytes((5, reply_code, 0, 1, 0, 0, 0, 0, 0, 0)))
     finally:
         with upstream_lock:
             connections.discard(client)
@@ -4269,6 +4270,19 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
         if upstream is not None:
             with contextlib.suppress(OSError):
                 upstream.close()
+
+
+def tgwss_socks_reply_code(failure):
+    if isinstance(failure, HelperError):
+        return 2
+    if isinstance(failure, OSError):
+        return {
+            errno.ENETUNREACH: 3,
+            errno.EHOSTUNREACH: 4,
+            errno.ECONNREFUSED: 5,
+            errno.ETIMEDOUT: 6,
+        }.get(failure.errno, 1)
+    return 1
 
 
 def relay_tgwss_socks_stream(client, upstream, closing):

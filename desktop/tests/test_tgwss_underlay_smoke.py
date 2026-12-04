@@ -3,10 +3,22 @@ import subprocess
 import unittest
 from unittest import mock
 
-from smoke_tgwss_underlay import DifferentialRouteGate, parse_helper_ready, validate_websocket_response
+from smoke_tgwss_underlay import (
+    DifferentialRouteGate,
+    connect_via_socks,
+    parse_helper_ready,
+    validate_websocket_response,
+)
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_socks_connect_error_reports_endpoint_and_reply_code(self):
+        connection = mock.MagicMock()
+        connection.recv.side_effect = [b"\x05\x02", b"\x01\x00", b"\x05\x05\x00\x01"]
+        with mock.patch("smoke_tgwss_underlay.socket.create_connection", return_value=connection):
+            with self.assertRaisesRegex(RuntimeError, r"149\.154\.174\.100 with SOCKS reply 5"):
+                connect_via_socks(43210, bytearray(b"A" * 32), "149.154.174.100")
+
     def test_temporary_route_table_accepts_only_an_exact_absent_fib(self):
         absent = subprocess.CompletedProcess(
             ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\n"
