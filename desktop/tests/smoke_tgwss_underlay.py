@@ -25,6 +25,8 @@ IP = Path("/usr/sbin/ip")
 HOSTS = ("kws1.web.telegram.org", "pluto.web.telegram.org", "pluto-1.web.telegram.org")
 PORT = 443
 SOCKS_USERNAME = b"ozero-tgwss"
+SO_MARK = 36
+SOCKET_MARK = 438
 MAX_RESPONSE_BYTES = 16_384
 MISSING_ROUTE_TABLE_STDERR = "Error: ipv4: FIB table does not exist.\nDump terminated\n"
 
@@ -215,6 +217,19 @@ def connect_via_socks(port, token, address):
         raise RuntimeError("TGWSS helper returned an invalid connect response")
     read_exact(connection, address_size + 2)
     return connection
+
+
+def probe_marked_tcp(address):
+    """Diagnose the kernel marked-TCP path independently of SOCKS and TLS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, SO_MARK, SOCKET_MARK)
+        probe.settimeout(10)
+        try:
+            probe.connect((address, PORT))
+        except OSError as failure:
+            code = "errno=" + str(failure.errno) if failure.errno is not None else "no errno"
+            return type(failure).__name__ + " (" + code + ")"
+    return "TCP connected"
 
 
 def perform_websocket_upgrade(connection, host):
@@ -410,6 +425,10 @@ def main():
         with DifferentialRouteGate(addresses) as route_gate:
             for address in addresses:
                 route_gate.assert_unmarked_connect_blocked(address)
+            marked_tcp = {}
+            for address in addresses:
+                marked_tcp[address] = probe_marked_tcp(address)
+                print("Marked TCP preflight to " + address + ": " + marked_tcp[address])
             failures = []
             for host, address in endpoints:
                 connection = None
@@ -422,7 +441,10 @@ def main():
                     )
                     break
                 except Exception as error:
-                    failures.append(str(address) + ": " + str(error))
+                    failures.append(
+                        host + " (" + str(address) + "): " + str(error)
+                        + "; marked TCP preflight: " + marked_tcp[address]
+                    )
                 finally:
                     if connection is not None:
                         connection.close()
