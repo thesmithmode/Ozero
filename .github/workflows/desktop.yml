@@ -1086,7 +1086,7 @@ jobs:
           if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
             throw 'Gradle wrapper returned success without reporting a successful Windows build.'
           }
-          $distribution = 'desktop/build/compose/binaries/main/app'
+          $distribution = 'desktop/build/compose/binaries/main/app/Ozero'
           if (Test-Path -LiteralPath $distribution -PathType Container) {
             $distributionRoot = (Resolve-Path -LiteralPath $distribution).Path
             $appImageEntries = @(Get-ChildItem -LiteralPath $distribution -Force -Recurse -ErrorAction Stop)
@@ -1109,12 +1109,12 @@ jobs:
           if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
-        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt'
+        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt'
       - name: Stage installed Windows network service package
         shell: pwsh
         run: |
           & 'desktop/windows/Stage-ServicePackage.ps1' `
-            -DistributionRoot 'desktop/build/compose/binaries/main/app' `
+            -DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero' `
             -OutputRoot 'desktop/build/windows-service-package'
           $package = 'desktop/build/windows-service-package'
           foreach ($required in @(
@@ -1245,7 +1245,7 @@ jobs:
           name: ozero-windows-exe
           path: |
             desktop/build/compose/binaries/main/exe/*.exe
-            desktop/build/compose/binaries/main/app/THIRD-PARTY-SOURCE.txt
+            desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
       - name: Upload installable Windows service package tree
