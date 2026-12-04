@@ -250,6 +250,17 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("HevRuntime", uninstall)
         self.assertIn("Refusing to remove service with unrecovered network state", uninstall)
 
+    def test_installed_runtime_root_is_traversable_by_the_limited_ui_user(self):
+        verifier = PACKAGE_MODULE.read_text(encoding="utf-8")
+        acl_setup = verifier.split("function Set-OzeroInstallAcl", maxsplit=1)[1].split(
+            "function Set-OzeroServiceDataAcl", maxsplit=1
+        )[0]
+        self.assertIn("/grant:r '*S-1-5-32-545:(RX)'", acl_setup)
+        self.assertLess(
+            acl_setup.index("/setowner '*S-1-5-18'"),
+            acl_setup.index("/grant:r '*S-1-5-32-545:(RX)'"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
