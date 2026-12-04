@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -41,6 +43,7 @@ internal object DesktopLinuxPackageSmoke {
             withContext(Dispatchers.Main) { Unit }
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = true)
             val directory = Files.createTempDirectory("ozero-package-smoke-")
+            val store = DesktopLogStore(directory.resolve("desktop.log"))
             val failure = IllegalStateException("token=package-smoke-secret")
             val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
             try {
@@ -69,7 +72,6 @@ internal object DesktopLinuxPackageSmoke {
                     }
                 }
 
-                val store = DesktopLogStore(directory.resolve("desktop.log"))
                 DesktopApplicationExceptionLogging.record(
                     store,
                     "Unhandled desktop runtime failure: ${outcome.message}",
@@ -84,12 +86,27 @@ internal object DesktopLinuxPackageSmoke {
                 check(entries.none { it.contains("package-smoke-secret") })
 
                 if (installedPackageSmoke) installedHelperSmoke(store)
+            } catch (failure: Throwable) {
+                val logEntries = runCatching { store.readRecent() }.getOrDefault(emptyList())
+                System.err.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
+                throw failure
             } finally {
                 runtime.close()
                 directory.toFile().deleteRecursively()
             }
         }
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
+    }
+
+    internal fun failureDiagnostic(failure: Throwable, logEntries: List<String>): String {
+        val trace = StringWriter().also { writer -> failure.printStackTrace(PrintWriter(writer)) }.toString()
+        val details = buildString {
+            append(failure.javaClass.name)
+            failure.message?.let { append(": ").append(it) }
+            if (logEntries.isNotEmpty()) append("\n").append(logEntries.takeLast(48).joinToString("\n"))
+            append("\n").append(trace)
+        }
+        return DesktopLogStore.sanitizeForDisplay(details).take(6_000)
     }
 
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
