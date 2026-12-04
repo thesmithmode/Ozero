@@ -51,7 +51,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(WarpSettingsUiState())
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
-    private val activeSelectionMutex = Mutex()
+    private val slotMutationMutex = Mutex()
     private var persistedSlots: List<WarpConfigSlot> = emptyList()
     private var pendingActiveSlotId: String? = null
     private var activeSelectionGeneration = 0L
@@ -117,8 +117,12 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 })
                 result.fold(
                     onSuccess = { registered ->
-                        val generatedName = buildNextWarpSlotName(store.slots().first())
-                        runCatching { store.addSlot(generatedName, registered.config, registered.rawIni) }
+                        runCatching {
+                            slotMutationMutex.withLock {
+                                val generatedName = buildNextWarpSlotName(store.slots().first())
+                                store.addSlot(generatedName, registered.config, registered.rawIni)
+                            }
+                        }
                             .onFailure { PersistentLoggers.warn(TAG, "generated addSlot failed: ${it.message}") }
                         _uiState.value = _uiState.value.copy(
                             isRegistering = false,
@@ -154,13 +158,18 @@ class WarpEngineSettingsViewModel @Inject constructor(
 
     fun onImportFile(stream: InputStream, displayName: String? = null) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { fileImporter.import(stream) }
+            val result = withContext(ioDispatcher) { fileImporter.import(stream) }
             result.fold(
                 onSuccess = { imported ->
-                    val name = importedSlotName(displayName, store.slots().first())
-                    runCatching { store.addSlot(name, imported.config, imported.rawIni) }
-                        .onSuccess { id ->
+                    runCatching {
+                        slotMutationMutex.withLock {
+                            val name = importedSlotName(displayName, store.slots().first())
+                            val id = store.addSlot(name, imported.config, imported.rawIni)
                             store.setActive(id)
+                            id
+                        }
+                    }
+                        .onSuccess {
                             _uiState.value = _uiState.value.copy(
                                 errorMessage = null,
                                 errorMessageRes = null,
@@ -218,40 +227,40 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
-                val latestSlots = activeSelectionMutex.withLock {
+                slotMutationMutex.withLock {
                     if (requestGeneration != activeSelectionGeneration) {
-                        null
-                    } else {
-                        withContext(ioDispatcher) {
+                        return@withLock
+                    }
+                    try {
+                        val latestSlots = withContext(ioDispatcher) {
                             store.setActive(id)
                             store.slots().first()
                         }
+                        persistedSlots = latestSlots
+                        if (requestGeneration == activeSelectionGeneration) pendingActiveSlotId = null
+                        publishSlots()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        if (requestGeneration != activeSelectionGeneration) return@withLock
+                        val recoveredSlots = try {
+                            withContext(ioDispatcher) { store.slots().first() }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (requestGeneration != activeSelectionGeneration) return@withLock
+                        if (recoveredSlots != null) persistedSlots = recoveredSlots
+                        pendingActiveSlotId = null
+                        publishSlots()
+                        _uiState.update {
+                            it.copy(errorMessage = null, errorMessageRes = R.string.warp_selection_save_failed)
+                        }
                     }
-                } ?: return@launch
-
-                persistedSlots = latestSlots
-                if (requestGeneration == activeSelectionGeneration) {
-                    pendingActiveSlotId = null
                 }
-                publishSlots()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                if (requestGeneration != activeSelectionGeneration) return@launch
-                val recoveredSlots = try {
-                    withContext(ioDispatcher) { store.slots().first() }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    null
-                }
-                if (requestGeneration != activeSelectionGeneration) return@launch
-                if (recoveredSlots != null) persistedSlots = recoveredSlots
-                pendingActiveSlotId = null
-                publishSlots()
-                _uiState.update {
-                    it.copy(errorMessage = null, errorMessageRes = R.string.warp_selection_save_failed)
-                }
             }
         }
     }
@@ -274,7 +283,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
 
     fun onDeleteSlot(id: String) {
         viewModelScope.launch {
-            store.delete(id)
+            slotMutationMutex.withLock { store.delete(id) }
         }
     }
 
@@ -325,7 +334,9 @@ class WarpEngineSettingsViewModel @Inject constructor(
                     } else {
                         listOf(config.peerEndpoint)
                     }
-                    store.updateSlot(draft.slotId, name, config, rawIni, endpointList)
+                    slotMutationMutex.withLock {
+                        store.updateSlot(draft.slotId, name, config, rawIni, endpointList)
+                    }
                 }
                 _uiState.update { state ->
                     state.copy(
