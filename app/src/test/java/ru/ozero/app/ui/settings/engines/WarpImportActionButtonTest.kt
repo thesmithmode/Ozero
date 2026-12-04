@@ -64,7 +64,7 @@ class WarpImportActionButtonTest {
                     ),
                 ),
                 activeSlotId = "warp-test-slot",
-            ),
+            )
         }
         assertImportButton(CONFIGURED_SCREEN_IMPORT_BUTTON_TAG)
         composeRule.runOnIdle { assertEquals(2, clickCount) }
