@@ -299,9 +299,15 @@ jobs:
         if: matrix.component == 'warp'
         with:
           go-version: '1.25.0'
-      - name: Install AmneziaWG Linux compiler tools
+      - name: Verify AmneziaWG Linux compiler tools
         if: matrix.component == 'warp'
-        run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y build-essential
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in gcc g++ make; do
+            command -v "$tool"
+          done
+          gcc --version | head -n 1
       - name: Fingerprint Linux build tools
         id: toolchain
         shell: bash
