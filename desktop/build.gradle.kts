@@ -272,7 +272,7 @@ compose.desktop {
     application {
         mainClass = "ru.ozero.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Exe, TargetFormat.Deb)
+            targetFormats(TargetFormat.Exe, TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
             description = "Ozero VPN desktop client"
