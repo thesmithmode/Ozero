@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -153,6 +154,7 @@ import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.DesktopFirstRunStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -368,6 +370,11 @@ private fun OzeroDesktopApp(
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     var appMode by remember { mutableStateOf(loadDesktopAppMode()) }
+    val firstRunStore = remember { runCatching { DesktopFirstRunStore() }.getOrNull() }
+    var firstRunComplete by remember(firstRunStore) {
+        mutableStateOf(firstRunStore?.let { runCatching { it.isComplete() }.getOrDefault(false) } ?: false)
+    }
+    var firstRunError by remember { mutableStateOf<String?>(null) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
@@ -2133,7 +2140,8 @@ private fun OzeroDesktopApp(
                                 masterDnsConfig.resolvers.isNotEmpty(),
                             selectedEngineAvailable = userPreferences.manualEngineId?.let(desktopEngineAvailable)
                                 ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
-                            autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
+                            autoConnectAtLaunch = firstRunComplete && autoConnectAtLaunch && !autoConnectStartupHandled,
+                            splitTunnelMode = userPreferences.splitTunnelMode,
                             onAutoConnectHandled = { autoConnectStartupHandled = true },
                             onAutoConnectUnavailable = {
                                 autoStartError = "Автоподключение не выполнено: настройте выбранный движок и его профиль."
@@ -2612,6 +2620,31 @@ private fun OzeroDesktopApp(
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
                 }
+                if (!firstRunComplete) {
+                    DesktopFirstRunOnboarding(
+                        currentMode = appMode,
+                        errorMessage = firstRunError,
+                        onModeSelected = { selectedMode ->
+                            appMode = selectedMode
+                            saveDesktopAppMode(selectedMode)
+                        },
+                        onComplete = {
+                            val store = firstRunStore
+                            if (store == null) {
+                                firstRunError = "Не удалось открыть хранилище первого запуска. Перезапустите приложение и попробуйте снова."
+                            } else {
+                                runCatching { store.markComplete() }
+                                    .onSuccess {
+                                        firstRunError = null
+                                        firstRunComplete = true
+                                    }
+                                    .onFailure {
+                                        firstRunError = "Не удалось сохранить выбор. Проверьте права пользователя и повторите попытку."
+                                    }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -2736,6 +2769,7 @@ private fun HomePage(
     engineAutoPriority: List<String>,
     selectedEngineAvailable: Boolean,
     autoConnectAtLaunch: Boolean,
+    splitTunnelMode: DesktopSplitTunnelMode,
     onAutoConnectHandled: () -> Unit,
     onAutoConnectUnavailable: () -> Unit,
     operaConfigured: Boolean,
@@ -2822,6 +2856,7 @@ private fun HomePage(
                     onDisconnectWarp = onDisconnectWarp,
                     onOpenWarpSettings = onOpenWarpSettings,
                     appMode = appMode,
+                    splitTunnelMode = splitTunnelMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
@@ -2872,6 +2907,7 @@ private fun HomePage(
                     onDisconnectWarp = onDisconnectWarp,
                     onOpenWarpSettings = onOpenWarpSettings,
                     appMode = appMode,
+                    splitTunnelMode = splitTunnelMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
                     operaConfigured = operaConfigured,
@@ -3050,6 +3086,7 @@ private fun HomeConnectionControls(
     onDisconnectWarp: () -> Unit,
     onOpenWarpSettings: () -> Unit,
     appMode: DesktopAppMode,
+    splitTunnelMode: DesktopSplitTunnelMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     operaConfigured: Boolean,
@@ -3063,6 +3100,19 @@ private fun HomeConnectionControls(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (appMode == DesktopAppMode.EXPERT) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            ) {
+                Text(
+                    text = desktopSplitTunnelModeSummary(splitTunnelMode),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
             DesktopEngineChipsRow(
                 selectedEngineId = manualEngineId,
                 engineOrder = engineAutoPriority + listOf("OPERA", "URNETWORK", "TGWSS"),
@@ -3457,6 +3507,68 @@ private fun DesktopAppModeSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopFirstRunOnboarding(
+    currentMode: DesktopAppMode,
+    errorMessage: String?,
+    onModeSelected: (DesktopAppMode) -> Unit,
+    onComplete: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize().clickable(onClick = {}),
+        color = OzeroDesktopPalette.Bg0,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = "Добро пожаловать в Ozero",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Выберите удобный вид интерфейса. Этот выбор можно изменить в настройках.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = OzeroDesktopPalette.Text2,
+                )
+                DesktopAppModeSection(currentMode = currentMode, onSelect = onModeSelected)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+                    border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Язык интерфейса", style = MaterialTheme.typography.titleSmall)
+                        Text("Русский", style = MaterialTheme.typography.bodyLarge, color = OzeroDesktopPalette.Aqua)
+                        Text(
+                            "На Windows и Linux пока доступен только русский язык.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                }
+                errorMessage?.let { InfoCard(it) }
+                Button(onClick = onComplete, modifier = Modifier.fillMaxWidth()) {
+                    Text("Продолжить")
                 }
             }
         }
