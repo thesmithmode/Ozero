@@ -387,5 +387,4 @@ class WarpEngineSettingsEditViewModelTest {
 
         assertEquals(WarpConfig.DEFAULT_DOH_PROVIDER, vm.selectedDoHProvider.value)
     }
-
 }
