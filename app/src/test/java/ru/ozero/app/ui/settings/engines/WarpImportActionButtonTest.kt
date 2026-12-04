@@ -1,6 +1,9 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,17 +30,30 @@ class WarpImportActionButtonTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun importButtonRendersFilledPaletteInEmptyAndConfiguredScreensAndRemainsClickable() {
+    fun importButtonUsesFilledPaletteAndRemainsClickableInBothScreenStates() {
         var clickCount = 0
+        var state by mutableStateOf(WarpSettingsUiState())
         assertEquals(OzeroPalette.Bg2, warpImportActionContainerColor)
         assertEquals(OzeroPalette.StateConnected, warpImportActionContentColor)
-        assertImportButton(
-            state = WarpSettingsUiState(),
-            tag = EMPTY_SCREEN_IMPORT_BUTTON_TAG,
-            onImport = { clickCount++ },
-        )
+        composeRule.setContent {
+            OzeroTheme {
+                WarpScreenContent(
+                    state = state,
+                    cooldownRemainingMs = 0,
+                    onGenerate = {},
+                    onCancelGenerate = {},
+                    onImportFile = { clickCount++ },
+                    onSetActive = {},
+                    onStartEdit = {},
+                    onDeleteSlot = {},
+                    modifier = Modifier.testTag(SCREEN_CONTENT_TAG),
+                )
+            }
+        }
+
+        assertImportButton(EMPTY_SCREEN_IMPORT_BUTTON_TAG)
         composeRule.runOnIdle { assertEquals(1, clickCount) }
-        assertImportButton(
+        composeRule.runOnIdle {
             state = WarpSettingsUiState(
                 slots = listOf(
                     WarpConfigSlot(
@@ -49,33 +65,12 @@ class WarpImportActionButtonTest {
                 ),
                 activeSlotId = "warp-test-slot",
             ),
-            tag = CONFIGURED_SCREEN_IMPORT_BUTTON_TAG,
-            onImport = { clickCount++ },
-        )
+        }
+        assertImportButton(CONFIGURED_SCREEN_IMPORT_BUTTON_TAG)
         composeRule.runOnIdle { assertEquals(2, clickCount) }
     }
 
-    private fun assertImportButton(
-        state: WarpSettingsUiState,
-        tag: String,
-        onImport: () -> Unit,
-    ) {
-        composeRule.setContent {
-            OzeroTheme {
-                WarpScreenContent(
-                    state = state,
-                    cooldownRemainingMs = 0,
-                    onGenerate = {},
-                    onCancelGenerate = {},
-                    onImportFile = onImport,
-                    onSetActive = {},
-                    onStartEdit = {},
-                    onDeleteSlot = {},
-                    modifier = Modifier.testTag(SCREEN_CONTENT_TAG),
-                )
-            }
-        }
-
+    private fun assertImportButton(tag: String) {
         val button = composeRule.onNodeWithTag(tag)
         button.assertIsDisplayed().assertIsEnabled()
         button.performClick()
