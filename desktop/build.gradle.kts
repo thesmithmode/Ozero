@@ -253,6 +253,9 @@ tasks.matching {
     it.name in setOf("packageDistributionForCurrentOS", "packageDeb", "packageExe")
 }.configureEach {
     dependsOn(verifyDesktopRuntimeResources)
+    if (name in setOf("packageDistributionForCurrentOS", "packageExe")) {
+        dependsOn("createDistributable")
+    }
 }
 
 val desktopRunPackageVersion = providers.environmentVariable("GITHUB_RUN_NUMBER").map { runNumber ->
@@ -272,7 +275,7 @@ compose.desktop {
     application {
         mainClass = "ru.ozero.desktop.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.Exe, TargetFormat.Deb, TargetFormat.AppImage)
+            targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
             description = "Ozero VPN desktop client"
