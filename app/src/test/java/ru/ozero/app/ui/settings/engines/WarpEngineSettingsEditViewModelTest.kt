@@ -271,7 +271,11 @@ class WarpEngineSettingsEditViewModelTest {
         val restrictedAllowedIps = listOf("192.0.2.0/24", "2001:db8::/32")
         val rawIni = "[Interface]\nPrivateKey = priv\n\n[Peer]\n" +
             "PublicKey = peer\nAllowedIPs = 192.0.2.0/24, 2001:db8::/32\n"
-        val id = store.addSlot("S", WarpEngineSettingsViewModelTest.SAMPLE.copy(allowedIps = restrictedAllowedIps), rawIni)
+        val id = store.addSlot(
+            "S",
+            WarpEngineSettingsViewModelTest.SAMPLE.copy(allowedIps = restrictedAllowedIps),
+            rawIni,
+        )
         advanceUntilIdle()
         vm.onStartEdit(id)
         vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "Renamed"))
