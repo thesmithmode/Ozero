@@ -27,6 +27,7 @@ internal data class TelegramDestination(val dc: Int, val media: Boolean) {
             "149.154.175.54" to TelegramDestination(1, false),
             "149.154.175.52" to TelegramDestination(1, true),
             "149.154.174.100" to TelegramDestination(1, false),
+            "149.154.175.209" to TelegramDestination(1, false),
             "149.154.167.41" to TelegramDestination(2, false),
             "149.154.167.50" to TelegramDestination(2, false),
             "149.154.167.51" to TelegramDestination(2, false),
