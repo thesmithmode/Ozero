@@ -1,7 +1,8 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -15,7 +16,7 @@ import java.util.UUID
 internal object WindowsNetworkBrokerProtocol {
     const val MAX_FRAME_BYTES = 64 * 1024
     private const val MAGIC = 0x4f5a4e42 // OZNB
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val START = 1
     private const val STOP = 2
     private const val PERMIT_WARP_FLOW = 3
@@ -62,6 +63,7 @@ internal object WindowsNetworkBrokerProtocol {
             override val leaseId: UUID,
             val proxyHost: String,
             val proxyPort: Int,
+            val socksCredentials: SocksCredentials? = null,
             val interfaceName: String,
             val mtu: Int,
             val ipv4Address: String,
@@ -151,6 +153,11 @@ internal object WindowsNetworkBrokerProtocol {
                 writeUuid(out, request.leaseId)
                 writeString(out, request.proxyHost, 64)
                 out.writeInt(request.proxyPort)
+                out.writeBoolean(request.socksCredentials != null)
+                request.socksCredentials?.let { credentials ->
+                    writeString(out, credentials.username, 255)
+                    writeString(out, credentials.password, 255)
+                }
                 writeString(out, request.interfaceName, 64)
                 out.writeInt(request.mtu)
                 writeString(out, request.ipv4Address, 64)
@@ -216,6 +223,7 @@ internal object WindowsNetworkBrokerProtocol {
             }
             START_HEV -> Request.StartHev(
                 readUuid(input), readUuid(input), readString(input, 64), input.readInt(),
+                if (input.readBoolean()) SocksCredentials(readString(input, 255), readString(input, 255)) else null,
                 readString(input, 64), input.readInt(), readString(input, 64),
                 readString(input, 64).ifEmpty { null }, input.readBoolean(), input.readLong(), input.readLong(),
                 readPlan(input),

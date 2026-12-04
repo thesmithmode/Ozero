@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.forwarder
 
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
 import java.net.Inet6Address
@@ -52,6 +53,7 @@ data class HevPrivilegedStartRequest internal constructor(
     val proxyEndpoint: SocksEndpoint,
     val tunnel: HevSocksTunnelConfig,
     val socketMark: Int?,
+    val socksCredentials: SocksCredentials? = null,
 ) {
     init {
         require(runtime.version == "2.20.0")
@@ -147,7 +149,13 @@ class HevSocksTunnel private constructor(
                 val endpoint = normalizeLoopbackEndpoint(proxySession)
                 val runtime = HevRuntimeResolver.current()
                 val socketMark = if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) LINUX_SOCKET_MARK else null
-                val request = HevPrivilegedStartRequest(runtime, endpoint, config, socketMark)
+                val request = HevPrivilegedStartRequest(
+                    runtime = runtime,
+                    proxyEndpoint = endpoint,
+                    tunnel = config,
+                    socketMark = socketMark,
+                    socksCredentials = proxySession.socksCredentials,
+                )
                 val started = routePlan?.let { provider.start(request, it) } ?: provider.start(request)
                 process = started
                 if (started.awaitExit(config.startupGraceMillis)) {

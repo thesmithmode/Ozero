@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
@@ -178,5 +179,28 @@ class WindowsNetworkBrokerProtocolTest {
                 request.copy(routePlan = request.routePlan.copy(interfaceName = "other")),
             )
         }
+    }
+
+    @Test
+    fun `HEV start protocol transports bounded SOCKS authentication without exposing it in diagnostics`() {
+        val request = WindowsNetworkBrokerProtocol.Request.StartHev(
+            requestId = UUID.randomUUID(),
+            leaseId = UUID.randomUUID(),
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            socksCredentials = SocksCredentials("sdk-user", "sdk-secret"),
+            interfaceName = "ozero",
+            mtu = 1500,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = null,
+            udpMode = false,
+            wintunRingCapacityBytes = 4_194_304,
+            startupGraceMillis = 250,
+            routePlan = RoutePlan(interfaceName = "ozero", fwmark = null),
+        )
+
+        val encoded = WindowsNetworkBrokerProtocol.encode(request)
+        assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(encoded))
+        assertFalse(request.toString().contains("sdk-secret"))
     }
 }

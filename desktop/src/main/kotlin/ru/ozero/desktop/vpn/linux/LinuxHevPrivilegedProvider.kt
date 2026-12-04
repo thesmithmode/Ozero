@@ -79,6 +79,12 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
             .put("mtu", request.tunnel.mtu)
             .put("udpMode", request.tunnel.udpMode.yamlValue)
             .put("fwmark", request.socketMark)
+            .apply {
+                request.socksCredentials?.let { credentials ->
+                    put("socksUsername", credentials.username)
+                    put("socksPassword", credentials.password)
+                }
+            }
             .toString()
 
     private fun isLoopbackIpv4(value: String): Boolean {

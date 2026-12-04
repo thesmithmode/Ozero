@@ -802,7 +802,11 @@ def parse_hev_request(value):
         "udpMode",
         "fwmark",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    credential_fields = {"socksUsername", "socksPassword"}
+    if not isinstance(value, dict) or frozenset(value) not in {
+        frozenset(fields),
+        frozenset(fields | credential_fields),
+    }:
         raise HelperError("HEV request schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "hev":
         raise HelperError("HEV request version or mode is unsupported")
@@ -846,7 +850,24 @@ def parse_hev_request(value):
         raise HelperError("The HEV UDP mode is invalid")
     if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
         raise HelperError("The HEV fwmark is unsupported")
-    return {
+    username = value.get("socksUsername")
+    password = value.get("socksPassword")
+    if (username is None) != (password is None):
+        raise HelperError("HEV SOCKS authentication is incomplete")
+    if username is not None:
+        for credential in (username, password):
+            if not isinstance(credential, str) or not credential:
+                raise HelperError("HEV SOCKS authentication is invalid")
+            try:
+                encoded_credential = credential.encode("utf-8")
+            except UnicodeEncodeError:
+                raise HelperError("HEV SOCKS authentication is invalid") from None
+            if len(encoded_credential) > 255 or any(
+                ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
+                for char in credential
+            ):
+                raise HelperError("HEV SOCKS authentication is invalid")
+    request = {
         "version": PLAN_VERSION,
         "mode": "hev",
         "runtimeVersion": HEV_VERSION,
@@ -861,6 +882,10 @@ def parse_hev_request(value):
         "udpMode": udp_mode,
         "fwmark": FWMARK,
     }
+    if username is not None:
+        request["socksUsername"] = username
+        request["socksPassword"] = password
+    return request
 
 
 BYEDPI_SHORT_OPTIONS = {
@@ -3331,6 +3356,13 @@ def build_hev_config(request):
     ]
     if request["ipv6Address"] is not None:
         lines.append("  ipv6: " + yaml_scalar(request["ipv6Address"]))
+    if "socksUsername" in request:
+        lines.extend(
+            [
+                "  username: " + yaml_scalar(request["socksUsername"]),
+                "  password: " + yaml_scalar(request["socksPassword"]),
+            ]
+        )
     lines.extend(
         [
             "  icmp: 'off'",
@@ -3363,20 +3395,20 @@ def ensure_hev_config_directory():
     validate_root_directory(HEV_CONFIG_DIRECTORY, 0o711)
 
 
-def create_hev_config(lease_id, request):
+def create_hev_config(lease_id, request, uid, gid):
     ensure_hev_config_directory()
     path = config_path(lease_id)
     data = build_hev_config(request)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(path, flags, 0o444)
+        descriptor = os.open(path, flags, 0o400)
     except OSError:
         raise HelperError("The HEV runtime configuration could not be created") from None
     try:
         write_all(descriptor, data)
         os.fsync(descriptor)
-        os.fchown(descriptor, 0, 0)
-        os.fchmod(descriptor, 0o444)
+        os.fchown(descriptor, uid, gid)
+        os.fchmod(descriptor, 0o400)
     except OSError:
         os.close(descriptor)
         try:
@@ -3394,7 +3426,7 @@ def create_hev_config(lease_id, request):
     return path
 
 
-def remove_hev_config(lease_id):
+def remove_hev_config(lease_id, uid):
     validate_root_directory(HEV_CONFIG_DIRECTORY, 0o711)
     path = config_path(lease_id)
     try:
@@ -3405,8 +3437,8 @@ def remove_hev_config(lease_id):
         raise HelperError("The HEV runtime configuration is unavailable") from None
     if (
         not stat.S_ISREG(info.st_mode)
-        or info.st_uid != 0
-        or stat.S_IMODE(info.st_mode) != 0o444
+        or info.st_uid != uid
+        or stat.S_IMODE(info.st_mode) != 0o400
         or info.st_nlink != 1
     ):
         raise HelperError("The HEV runtime configuration is not trusted")
@@ -3749,7 +3781,7 @@ def create_hev_lease(lease_id, uid, gid, request):
     write_state(state, create=True)
     process = None
     try:
-        path = create_hev_config(lease_id, request)
+        path = create_hev_config(lease_id, request, uid, gid)
         if STOP_REQUESTED:
             raise HelperError("HEV startup was interrupted")
         process = launch_parent_bound_process(
@@ -3787,7 +3819,7 @@ def create_hev_lease(lease_id, uid, gid, request):
         if process is not None:
             terminate_started_process(process)
         try:
-            remove_hev_config(lease_id)
+            remove_hev_config(lease_id, uid)
         except HelperError:
             pass
         try:
@@ -3799,7 +3831,7 @@ def create_hev_lease(lease_id, uid, gid, request):
         if process is not None:
             terminate_started_process(process)
         try:
-            remove_hev_config(lease_id)
+            remove_hev_config(lease_id, uid)
         except HelperError:
             pass
         try:
@@ -3918,7 +3950,7 @@ def stop_lease(lease_id, uid):
                 rollback_routes(dependent)
         except HelperError:
             route_cleanup_failed = True
-    remove_hev_config(lease_id)
+    remove_hev_config(lease_id, uid)
     remove_state(lease_id)
     if route_cleanup_failed:
         raise HelperError("HEV stopped, but a dependent route lease could not be fully removed")
@@ -3941,7 +3973,7 @@ def cleanup_failed_hev_for_route(route_state, uid):
     ):
         return
     terminate_owned_process(hev_state)
-    remove_hev_config(hev_uuid)
+    remove_hev_config(hev_uuid, hev_state["uid"])
     remove_state(hev_uuid)
 
 

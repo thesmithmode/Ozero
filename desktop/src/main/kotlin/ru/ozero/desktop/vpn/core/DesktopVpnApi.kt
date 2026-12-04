@@ -47,6 +47,7 @@ class ProxyEngineSession(
     val host: String,
     val port: Int,
     val onExit: CompletionStage<Int>? = null,
+    val socksCredentials: SocksCredentials? = null,
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()
@@ -70,6 +71,28 @@ class ProxyEngineSession(
     }
 
     fun isAlive(): Boolean = !processExited.get()
+}
+
+class SocksCredentials(val username: String, val password: String) {
+    init {
+        require(isValidValue(username)) { "Invalid SOCKS username" }
+        require(isValidValue(password)) { "Invalid SOCKS password" }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is SocksCredentials && username == other.username && password == other.password
+
+    override fun hashCode(): Int = 31 * username.hashCode() + password.hashCode()
+
+    override fun toString(): String = "SocksCredentials(<redacted>)"
+
+    private fun isValidValue(value: String): Boolean =
+        value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= MAX_CREDENTIAL_BYTES &&
+            value.codePoints().noneMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 }
+
+    private companion object {
+        const val MAX_CREDENTIAL_BYTES = 255
+    }
 }
 
 /** Starts and stops an engine that exposes a local SOCKS proxy. */
