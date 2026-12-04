@@ -51,6 +51,19 @@ class DesktopLinuxPackageSmokeTest {
     }
 
     @Test
+    fun `installed package smoke failure diagnostic includes redacted local log and stack`() {
+        val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(
+            IllegalStateException("token=smoke-private-value"),
+            listOf("ERROR [Helper] authorization=smoke-private-value", "ERROR [Helper] Route table 20280 was occupied"),
+        )
+
+        assertTrue(diagnostic.contains("IllegalStateException"))
+        assertTrue(diagnostic.contains("Route table 20280 was occupied"))
+        assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
+        assertFalse(diagnostic.contains("smoke-private-value"))
+    }
+
+    @Test
     fun `authorization denied start and repeated stop never relaunch helper`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
