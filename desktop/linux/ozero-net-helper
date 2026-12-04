@@ -4275,6 +4275,8 @@ def relay_tgwss_socks_connection(client, token, socket_mark, closing, connection
 def tgwss_socks_reply_code(failure):
     if isinstance(failure, HelperError):
         return 2
+    if isinstance(failure, TimeoutError):
+        return 6
     if isinstance(failure, OSError):
         return {
             errno.ENETUNREACH: 3,

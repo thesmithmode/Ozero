@@ -69,6 +69,7 @@ class TgwssUnderlayTest(unittest.TestCase):
             (OSError(errno.EHOSTUNREACH, "host unreachable"), 4),
             (OSError(errno.ECONNREFUSED, "connection refused"), 5),
             (OSError(errno.ETIMEDOUT, "connection timed out"), 6),
+            (socket.timeout("socket timed out"), 6),
             (OSError(errno.EPERM, "operation not permitted"), 1),
         )
         for failure, expected_code in cases:
