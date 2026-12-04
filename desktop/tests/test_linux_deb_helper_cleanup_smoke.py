@@ -137,28 +137,29 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
     @mock.patch.object(smoke.subprocess, "run")
     def test_route_table_query_accepts_only_exact_missing_fib_table_response(self, run):
         for family, diagnostic in smoke.MISSING_ROUTE_TABLE_STDERR.items():
-            for stdout in smoke.MISSING_ROUTE_TABLE_STDOUT:
-                with self.subTest(family=family, stdout=stdout):
-                    run.return_value = subprocess.CompletedProcess([], 2, stdout, diagnostic)
+            for table in (smoke.ROUTE_TABLE, smoke.FOREIGN_ROUTE_TABLE):
+                for stdout in smoke.MISSING_ROUTE_TABLE_STDOUT:
+                    with self.subTest(family=family, table=table, stdout=stdout):
+                        run.return_value = subprocess.CompletedProcess([], 2, stdout, diagnostic)
 
-                    self.assertEqual([], smoke.route_table_routes("test-netns", family, smoke.ROUTE_TABLE))
+                        self.assertEqual([], smoke.route_table_routes("test-netns", family, table))
 
-                    self.assertEqual(
-                        [
-                            smoke.IP,
-                            "netns",
-                            "exec",
-                            "test-netns",
-                            smoke.IP,
-                            "-j",
-                            family,
-                            "route",
-                            "show",
-                            "table",
-                            str(smoke.ROUTE_TABLE),
-                        ],
-                        run.call_args.args[0],
-                    )
+                        self.assertEqual(
+                            [
+                                smoke.IP,
+                                "netns",
+                                "exec",
+                                "test-netns",
+                                smoke.IP,
+                                "-j",
+                                family,
+                                "route",
+                                "show",
+                                "table",
+                                str(table),
+                            ],
+                            run.call_args.args[0],
+                        )
 
         rejected = (
             (1, b"", smoke.MISSING_ROUTE_TABLE_STDERR["-4"]),
@@ -172,6 +173,28 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
 
                 with self.assertRaisesRegex(RuntimeError, "route-table query failed"):
                     smoke.route_table_routes("test-netns", "-4", smoke.ROUTE_TABLE)
+
+    @mock.patch.object(smoke, "route_table_routes")
+    @mock.patch.object(smoke, "run_ip", return_value="[]")
+    def test_conflict_snapshot_covers_foreign_and_ozero_routes_for_both_families(
+        self,
+        run_ip,
+        route_table_routes,
+    ):
+        route_table_routes.side_effect = lambda _namespace, _family, table: [{"table": table}]
+
+        state = smoke.network_policy_state("test-netns")
+
+        self.assertEqual({"-4", "-6"}, set(state))
+        self.assertEqual(
+            [
+                ("test-netns", family, table)
+                for family in ("-4", "-6")
+                for table in (smoke.FOREIGN_ROUTE_TABLE, smoke.ROUTE_TABLE)
+            ],
+            [call.args for call in route_table_routes.call_args_list],
+        )
+        self.assertEqual(2, run_ip.call_count)
 
     @mock.patch.object(smoke.subprocess, "run")
     def test_interface_absence_accepts_only_stat_enoent(self, run):
