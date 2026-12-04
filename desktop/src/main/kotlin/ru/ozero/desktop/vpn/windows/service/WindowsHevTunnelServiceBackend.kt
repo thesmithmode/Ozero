@@ -149,9 +149,13 @@ internal class WindowsHevTunnelServiceBackend(
         append("  address: ").append(yamlQuote(request.proxyHost)).append('\n')
         append("  port: ").append(request.proxyPort).append('\n')
         append("  udp: ").append(if (request.udpMode) "udp" else "tcp").append('\n')
+        request.socksCredentials?.let { credentials ->
+            append("  username: ").append(yamlQuote(credentials.username)).append('\n')
+            append("  password: ").append(yamlQuote(credentials.password)).append('\n')
+        }
     }
 
-    private fun yamlQuote(value: String): String = "\"$value\""
+    private fun yamlQuote(value: String): String = "'${value.replace("'", "''")}'"
 
     private fun serviceRuntimeRoot(create: Boolean): Path {
         val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))

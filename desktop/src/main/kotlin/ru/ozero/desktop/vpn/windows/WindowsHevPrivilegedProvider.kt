@@ -31,6 +31,7 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
                 leaseId = UUID.randomUUID(),
                 proxyHost = request.proxyEndpoint.host,
                 proxyPort = request.proxyEndpoint.port,
+                socksCredentials = request.socksCredentials,
                 interfaceName = request.tunnel.interfaceName,
                 mtu = request.tunnel.mtu,
                 ipv4Address = request.tunnel.ipv4Address,
