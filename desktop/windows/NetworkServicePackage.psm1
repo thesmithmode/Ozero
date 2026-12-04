@@ -48,13 +48,13 @@ function Test-OzeroPackage {
 
 function Set-OzeroInstallAcl {
     param([Parameter(Mandatory = $true)][string]$InstallDirectory)
-    & icacls.exe $InstallDirectory /inheritance:r /T /C /grant:r `
-        '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-32-545:(OI)(CI)(RX)' | Out-Null
+    & icacls.exe $InstallDirectory /inheritance:r /grant:r `
+        '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-32-545:(OI)(CI)(RX)' /T /C | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not secure the installed Ozero runtime tree.' }
     & icacls.exe $InstallDirectory /setowner '*S-1-5-18' /T /C | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not set the installed Ozero runtime owner.' }
-    & icacls.exe $InstallDirectory /grant:r /T /C `
-        '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-32-545:(RX)' | Out-Null
+    & icacls.exe $InstallDirectory /grant:r `
+        '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' '*S-1-5-32-545:(RX)' /T /C | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant direct access throughout the installed Ozero runtime tree.' }
 }
 
