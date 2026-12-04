@@ -7,12 +7,36 @@ from smoke_tgwss_underlay import (
     DifferentialRouteGate,
     connect_via_socks,
     parse_helper_ready,
+    probe_marked_tcp,
     resolve_endpoints,
     validate_websocket_response,
 )
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_marked_tcp_preflight_sets_the_production_mark_before_connect(self):
+        events = []
+        probe = mock.MagicMock()
+        socket_context = mock.MagicMock()
+        socket_context.__enter__.return_value = probe
+        probe.setsockopt.side_effect = lambda *args: events.append(("setsockopt", *args))
+        probe.connect.side_effect = lambda *args: events.append(("connect", *args))
+
+        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
+            self.assertEqual(probe_marked_tcp("149.154.175.209"), "TCP connected")
+
+        self.assertEqual(events[0], ("setsockopt", mock.ANY, 36, 438))
+        self.assertEqual(events[1], ("connect", ("149.154.175.209", 443)))
+
+    def test_marked_tcp_preflight_reports_the_connect_timeout_stage(self):
+        probe = mock.MagicMock()
+        socket_context = mock.MagicMock()
+        socket_context.__enter__.return_value = probe
+        probe.connect.side_effect = TimeoutError()
+
+        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
+            self.assertEqual(probe_marked_tcp("149.154.175.209"), "TimeoutError (no errno)")
+
     def test_resolves_documented_aliases_to_distinct_tls_host_endpoints(self):
         records = {
             "kws1.web.telegram.org": "149.154.174.100",
