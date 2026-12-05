@@ -27,6 +27,49 @@ permissions:
   contents: read
 
 jobs:
+  desktop-linux-helper-tests:
+    name: Desktop Linux helper tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Run desktop network helper tests
+        id: desktop-helper-tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s desktop/tests -p 'test_*.py' 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
+      - name: Summarize desktop network helper test failures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          log_path = Path("${{ runner.temp }}") / "desktop-network-helper-tests.log"
+          if "${{ steps.desktop-helper-tests.outcome }}" == "failure" and log_path.is_file():
+              lines = log_path.read_text(errors="replace").splitlines()
+              tail = [line.strip() for line in lines if line.strip()][-32:]
+              if tail:
+                  value = "\n".join(tail)
+                  value = re.sub(r"https?://[^\s]+", "<url>", value)
+                  value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+                  value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
+                  value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+                  value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print("::error title=Desktop network helper test failure::" + value[:6000])
+          PY
   linux-route-preflight:
     name: Linux route safety
     runs-on: ubuntu-22.04
@@ -43,13 +86,166 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12.16'
-      - name: Verify Desktop CI trigger and SHA contracts
-        run: python -m unittest discover -s desktop/tests -p 'test_desktop_ci_process.py'
-      - name: Run Linux route preflight unit tests
-        run: python -m unittest discover -s desktop/tests -p 'test_split_tunnel_routes.py'
       - name: Verify Linux RPDB preflight in an isolated namespace
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
+  desktop-coverage-scope:
+    name: Decide whether desktop production sources changed
+    runs-on: ubuntu-22.04
+    outputs:
+      required: ${{ steps.scope.outputs.required }}
+      enforce: ${{ steps.scope.outputs.enforce }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - name: Identify Kotlin coverage scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          enforce=false
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$EVENT_NAME" == "workflow_call" ]]; then
+            enforce=true
+          fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$EVENT_NAME" == "workflow_call" ]]; then
+            required=true
+          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+            changed_paths="$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")"
+            required="$(printf '%s\n' "$changed_paths" | python3 desktop/scripts/coverage_scope.py)"
+          elif [[ -z "$PUSH_BEFORE_SHA" || "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
+            required=true
+          else
+            changed_paths="$(git diff --name-only "$PUSH_BEFORE_SHA" "$HEAD_SHA")"
+            required="$(printf '%s\n' "$changed_paths" | python3 desktop/scripts/coverage_scope.py)"
+          fi
+          echo "enforce=$enforce" >> "$GITHUB_OUTPUT"
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+
+  desktop-kotlin-coverage:
+    name: Desktop Kotlin tests, lint, and coverage report
+    needs: [desktop-coverage-scope, native-linux]
+    if: needs.desktop-coverage-scope.outputs.required == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Download Linux sing-box runtime for bundled-config checks
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: native-linux-singbox
+          path: desktop/src/main/resources/native
+      - name: Run desktop tests and lint; enforce coverage on the final gate
+        id: desktop-coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          tasks=(test :shared-routing-ui:jvmTest ktlintCheck jacocoTestReport)
+          if [[ "${{ needs.desktop-coverage-scope.outputs.enforce }}" == "true" ]]; then
+            tasks+=(jacocoTestCoverageVerification)
+          fi
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Summarize desktop Kotlin test and coverage results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          def safe_text(value):
+              value = re.sub(r"https?://[^\s]+", "<url>", value)
+              value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+              value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
+              value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          log_path = Path("${{ runner.temp }}") / "desktop-kotlin-coverage.log"
+          patterns = ("e: ", "FAILURE:", "Execution failed for task", "Could not resolve ", "Could not GET ", "What went wrong:", "Caused by:")
+          selected = []
+          if log_path.is_file():
+              lines = log_path.read_text(errors="replace").splitlines()
+              selected = [line.strip() for line in lines if any(token in line for token in patterns)]
+              for line in selected[-12:]:
+                  print("::error title=Desktop Kotlin coverage diagnostic::" + safe_text(line[:700]))
+              if not selected:
+                  tail = [line.strip() for line in lines if line.strip()][-24:]
+                  if tail:
+                      print("::error title=Desktop Kotlin coverage log tail::" + safe_text("\n".join(tail)[:6000]))
+
+          test_reports = list(Path("desktop/build/test-results/test").glob("TEST-*.xml"))
+          test_reports += list(Path("shared-routing-ui/build/test-results/jvmTest").glob("TEST-*.xml"))
+          failures = []
+          for report in test_reports:
+              try:
+                  root = ET.parse(report).getroot()
+              except (ET.ParseError, OSError):
+                  continue
+              for case in root.iter("testcase"):
+                  for result in (case.find("failure"), case.find("error")):
+                      if result is not None:
+                          name = case.get("classname", "") + "." + case.get("name", "")
+                          message = (result.get("message", "") or (result.text or "")).splitlines()[0][:400]
+                          failures.append(safe_text(name + ": " + message))
+          for failure in failures[:12]:
+              print("::error title=Desktop Kotlin test failure::" + failure)
+
+          report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
+          if report.is_file():
+              try:
+                  counters = {node.get("type"): node for node in ET.parse(report).getroot().findall("counter")}
+                  def ratio(kind):
+                      counter = counters.get(kind)
+                      if counter is None:
+                          return "missing"
+                      covered = int(counter.get("covered", "0"))
+                      missed = int(counter.get("missed", "0"))
+                      total = covered + missed
+                      return f"{covered / total:.4%}" if total else "no data"
+                  print(f"::notice title=Desktop Kotlin coverage totals::LINE={ratio('LINE')} BRANCH={ratio('BRANCH')}")
+              except (ET.ParseError, OSError, ValueError):
+                  print("::warning title=Desktop Kotlin coverage totals::JaCoCo XML could not be parsed.")
+          elif "${{ steps.desktop-coverage.outcome }}" == "failure":
+              print("::warning title=Desktop Kotlin coverage totals::Gradle failed before creating the JaCoCo XML report.")
+          PY
+      - name: Upload desktop Kotlin coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-kotlin-coverage
+          path: |
+            desktop/build/reports/jacoco/test/html/**
+            desktop/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   native-linux:
     name: Linux native — ${{ matrix.component }}
@@ -103,9 +299,15 @@ jobs:
         if: matrix.component == 'warp'
         with:
           go-version: '1.25.0'
-      - name: Install AmneziaWG Linux compiler tools
+      - name: Verify AmneziaWG Linux compiler tools
         if: matrix.component == 'warp'
-        run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y build-essential
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in gcc g++ make; do
+            command -v "$tool"
+          done
+          gcc --version | head -n 1
       - name: Fingerprint Linux build tools
         id: toolchain
         shell: bash
@@ -213,6 +415,9 @@ jobs:
           - component: warp
             toolchain: go-1.25.14-windows-2022
             timeout: 40
+          - component: tgwss-underlay
+            toolchain: go-1.25.14-windows-2022
+            timeout: 20
           - component: masque
             toolchain: checksum-locked-windows-2022
             timeout: 20
@@ -247,9 +452,12 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp'
+        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay'
         with:
           go-version: '1.25.14'
+      - name: Verify Windows TGWSS helper endpoint and socket setup contracts
+        if: matrix.component == 'tgwss-underlay'
+        run: python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
       - name: Install NASM for BoringSSL
         if: matrix.component == 'fptn'
         shell: pwsh
@@ -326,6 +534,10 @@ jobs:
       - name: Stage HEV Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target windows-x86_64
+      - name: Build Windows TGWSS underlay helper
+        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'tgwss-underlay'
+        shell: pwsh
+        run: .\desktop\scripts\native\tgwss-underlay\build-windows.ps1
       - name: Build AmneziaWG Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'warp'
         shell: pwsh
@@ -375,10 +587,109 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux-routing-smokes:
+    name: Linux routing smokes
+    runs-on: ubuntu-22.04
+    needs: [native-linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Download Linux native runtimes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          pattern: native-linux-*
+          path: desktop/src/main/resources/native
+          merge-multiple: true
+      - name: Verify Linux executables and restore execute permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for executable in \
+            desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel \
+            desktop/src/main/resources/native/warp/linux-x86_64/amneziawg-go \
+            desktop/src/main/resources/native/warp/linux-x86_64/awg \
+            desktop/src/main/resources/native/singbox/linux-x86_64/sing-box \
+            desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi \
+            desktop/src/main/resources/native/masterdns/linux-x86_64/masterdnsvpn-client \
+            desktop/src/main/resources/native/opera/linux-x86_64/opera-proxy \
+            desktop/src/main/resources/native/masque/linux-x86_64/usque \
+            desktop/src/main/resources/native/fptn/linux-x86_64/fptn-desktop-host; do
+            test -s "$executable"
+            chmod 0755 "$executable"
+          done
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify FakeIP Bridge routing and domain priority through isolated Linux peer
+        timeout-minutes: 10
+        run: sudo python desktop/tests/smoke_singbox_bridge_fakeip.py --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify Telegram WARP target route isolation and cleanup
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
+
+  linux-functional-smokes:
+    name: Linux functional traffic smokes
+    runs-on: ubuntu-22.04
+    needs: [native-linux]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Download Linux native runtimes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          pattern: native-linux-*
+          path: desktop/src/main/resources/native
+          merge-multiple: true
+      - name: Verify Linux executables and restore execute permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for executable in \
+            desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel \
+            desktop/src/main/resources/native/warp/linux-x86_64/amneziawg-go \
+            desktop/src/main/resources/native/warp/linux-x86_64/awg \
+            desktop/src/main/resources/native/singbox/linux-x86_64/sing-box \
+            desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi \
+            desktop/src/main/resources/native/masterdns/linux-x86_64/masterdnsvpn-client \
+            desktop/src/main/resources/native/opera/linux-x86_64/opera-proxy \
+            desktop/src/main/resources/native/masque/linux-x86_64/usque \
+            desktop/src/main/resources/native/fptn/linux-x86_64/fptn-desktop-host; do
+            test -s "$executable"
+            chmod 0755 "$executable"
+          done
+      - name: Verify native ByeDPI and sing-box chain traffic
+        timeout-minutes: 5
+        run: sudo python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
+      - name: Verify real Linux TUN traffic through HEV
+        timeout-minutes: 10
+        run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
+
   linux-deb:
     name: linux-deb
     runs-on: ubuntu-22.04
-    needs: native-linux
+    needs: [native-linux]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -433,18 +744,10 @@ jobs:
             test -s "$executable"
             chmod 0755 "$executable"
           done
-      - name: Run Linux network helper tests
-        run: python -m unittest discover -s desktop/tests -p 'test_*.py'
-      - name: Verify native ByeDPI and sing-box chain traffic
-        timeout-minutes: 5
-        run: sudo python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi --singbox desktop/src/main/resources/native/singbox/linux-x86_64/sing-box
-      - name: Verify real Linux TUN traffic through HEV
-        timeout-minutes: 10
-        run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
       - name: Run desktop unit tests and build Debian package
-        run: ./gradlew -p desktop test packageDistributionForCurrentOS
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Install Debian package and verify its launcher opens
@@ -492,6 +795,38 @@ jobs:
           sudo test -w "$applications_directory"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
+          helper=/usr/libexec/ozero/ozero-net-helper
+          policy=/usr/share/polkit-1/actions/org.ozero.vpn.policy
+          test -x "$helper"
+          cmp -s desktop/linux/ozero-net-helper "$helper"
+          test "$(stat -c '%U:%G:%a' "$helper")" = root:root:755
+          grep -Fqx "$package_name: $helper" < <(dpkg-query -S "$helper")
+          test -f "$policy"
+          test "$(stat -c '%U:%G:%a' "$policy")" = root:root:644
+          grep -Fqx "$package_name: $policy" < <(dpkg-query -S "$policy")
+          cmp -s desktop/linux/org.ozero.vpn.policy "$policy"
+          smoke_log="$RUNNER_TEMP/ozero-deb-package-smoke.log"
+          if xvfb-run -a "$launcher" --linux-package-smoke >"$smoke_log" 2>&1; then
+            cat "$smoke_log"
+          else
+            smoke_status=$?
+            python3 - "$smoke_log" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          value = "\n".join(lines[-80:])
+          value = re.sub(r"https?://[^\s]+", "<url>", value)
+          value = re.sub(r"(?i)(password|token|secret|private[-_ ]?key|authorization)(=|:)\s*\S+", r"\1\2<redacted>", value)
+          value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "<aws-key-redacted>", value)
+          value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
+          value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Linux Debian launcher smoke failed::" + value[:6000])
+          PY
+            exit "$smoke_status"
+          fi
+          grep -Fqx 'OZERO_LINUX_PACKAGE_SMOKE_OK' "$smoke_log"
           printf 'OZERO_INSTALLED_LAUNCHER=%s\n' "$launcher" >> "$GITHUB_ENV"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
             "$1" &
@@ -506,6 +841,9 @@ jobs:
             echo "::error::Ozero exited before opening its main window"
             exit 1
           ' bash "$launcher"
+      - name: Verify installed Debian helper rollback in an isolated network namespace
+        timeout-minutes: 8
+        run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
       - name: Render installed ByeDPI settings in a constrained viewport
         timeout-minutes: 2
         shell: bash
@@ -582,11 +920,61 @@ jobs:
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verify Telegram WSS underlay against the live service
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_uid="$(id -u)"
+          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
+          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
+            if [[ -z "$diagnostic" ]]; then
+              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
+            fi
+            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
+            exit "$status"
+          fi
 
-  windows-exe:
-    name: windows-exe
+  windows-routing-smokes:
+    name: Windows routing smokes
     runs-on: windows-2022
-    needs: native-windows
+    needs: [native-windows]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Download Windows native runtimes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          pattern: native-windows-*
+          path: desktop/src/main/resources/native
+          merge-multiple: true
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
+      - name: Verify Windows Bridge traffic reaches and returns from isolated Wintun peer
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
+
+  windows-functional-smokes:
+    name: Windows functional traffic smokes
+    runs-on: windows-2022
+    needs: [native-windows]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -620,6 +1008,54 @@ jobs:
       - name: Verify real Windows Wintun traffic through HEV
         timeout-minutes: 10
         run: python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/windows-x86_64/hev-socks5-tunnel.exe
+      - name: Verify live Windows Telegram WSS underlay and exact WFP kill-switch
+        timeout-minutes: 8
+        env:
+          OZERO_WINDOWS_TGWSS_INTEGRATION: '1'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-tgwss-windows-live-test.log'
+          bash .github/scripts/gradle-retry.sh cmd.exe /c gradlew.bat -p desktop test --tests ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest --project-prop 'kotlin.compiler.execution.strategy=in-process' 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows TGWSS live test failure::$escaped"
+            exit $gradleExit
+          }
+
+  windows-exe:
+    name: windows-exe
+    runs-on: windows-2022
+    needs: [native-windows]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Download Windows native runtimes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          pattern: native-windows-*
+          path: desktop/src/main/resources/native
+          merge-multiple: true
       - name: Configure release installer version
         if: inputs.package-version != ''
         shell: bash
@@ -631,10 +1067,230 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "OZERO_DESKTOP_PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run desktop unit tests and build Windows executable
-        run: .\gradlew.bat -p desktop test packageDistributionForCurrentOS
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
+          # Git Bash/MSYS rewrites `/c` as a POSIX path unless conversion is disabled.
+          # That can make cmd.exe open an empty interactive shell and return success
+          # without ever invoking Gradle.
+          $env:MSYS_NO_PATHCONV = '1'
+          bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS --project-prop 'kotlin.compiler.execution.strategy=in-process' --console=plain 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows Gradle failure::$escaped"
+            exit $gradleExit
+          }
+          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
+            throw 'Gradle wrapper returned success without reporting a successful Windows build.'
+          }
+          $distribution = 'desktop/build/compose/binaries/main/app/Ozero'
+          if (Test-Path -LiteralPath $distribution -PathType Container) {
+            $distributionRoot = (Resolve-Path -LiteralPath $distribution).Path
+            $appImageEntries = @(Get-ChildItem -LiteralPath $distribution -Force -Recurse -ErrorAction Stop)
+            foreach ($entry in $appImageEntries | Select-Object -First 100) {
+              $relativePath = $entry.FullName.Substring($distributionRoot.Length).TrimStart([char[]]@('\', '/'))
+              Write-Output "Compose Windows app image entry: $relativePath"
+            }
+            foreach ($launcher in Get-ChildItem -LiteralPath $distribution -Filter 'Ozero.exe' -File -Recurse) {
+              Write-Output "Compose Windows app image launcher: $($launcher.FullName.Substring($distributionRoot.Length).TrimStart([char[]]@('\', '/')))"
+            }
+          } else {
+            Write-Output 'Compose Windows app image output directory is missing.'
+          }
+          foreach ($required in @('Ozero.exe', 'app')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $distribution $required))) {
+              throw "Compose Windows app image is missing required output: $required"
+            }
+          }
+          $installers = @(Get-ChildItem -LiteralPath 'desktop/build/compose/binaries/main/exe' -Filter '*.exe' -File -ErrorAction Stop)
+          if ($installers.Count -eq 0) { throw 'Compose did not produce a Windows EXE installer.' }
       - name: Stage third-party source directions with Windows executable
         shell: pwsh
-        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt'
+        run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination 'desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt'
+      - name: Stage installed Windows network service package
+        shell: pwsh
+        run: |
+          & 'desktop/windows/Stage-ServicePackage.ps1' `
+            -DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero' `
+            -OutputRoot 'desktop/build/windows-service-package'
+          $package = 'desktop/build/windows-service-package'
+          foreach ($required in @(
+            'package/Ozero.exe',
+            'package/app',
+            'package/package.sha256',
+            'install-network-service.ps1',
+            'update-network-service.ps1',
+            'uninstall-network-service.ps1',
+            'NetworkServicePackage.psm1'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $package $required))) {
+              throw "Windows service package is missing required content: $required"
+            }
+          }
+      - name: Verify Windows network service packaging contract
+        shell: pwsh
+        run: python -m unittest desktop.tests.test_windows_network_service_contract -v
+      - name: Exercise installed Windows network service lifecycle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = (Resolve-Path 'desktop/build/windows-service-package').Path
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-service-smoke'
+          $certificateFile = Join-Path $env:RUNNER_TEMP 'ozero-service-smoke.cer'
+          $userTempDirectory = Join-Path $env:LOCALAPPDATA 'Temp'
+          $thumbprint = $null
+          $primaryFailure = $null
+          $cleanupFailure = $null
+          $healthcheckStagePath = $null
+          $diagnosticArtifactRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-health-rpc-diagnostics'
+          New-Item -ItemType Directory -Force -Path $diagnosticArtifactRoot | Out-Null
+          function Invoke-InstalledOzeroCommand {
+            param(
+              [Parameter(Mandatory = $true)][string] $ArgumentList,
+              [Parameter(Mandatory = $true)][int] $TimeoutSeconds
+            )
+            & (Join-Path $env:GITHUB_WORKSPACE 'desktop/tests/Invoke-LimitedTokenProcess.ps1') `
+              -ExecutablePath (Join-Path $env:ProgramFiles 'Ozero/Ozero.exe') `
+              -ArgumentList $ArgumentList `
+              -TimeoutSeconds $TimeoutSeconds
+          }
+          try {
+            New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+            Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $smokeRoot -Recurse -Force
+            $certificate = New-SelfSignedCertificate `
+              -Subject 'CN=Ozero Windows Service CI Smoke' `
+              -CertStoreLocation 'Cert:\LocalMachine\My' `
+              -Type CodeSigningCert `
+              -KeyAlgorithm RSA `
+              -KeyLength 2048 `
+              -NotAfter (Get-Date).AddDays(2)
+            $thumbprint = $certificate.Thumbprint
+            Export-Certificate -Cert $certificate -FilePath $certificateFile | Out-Null
+            Import-Certificate -FilePath $certificateFile -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+            $signedFiles = @(
+              (Join-Path $smokeRoot 'package/Ozero.exe'),
+              (Join-Path $smokeRoot 'install-network-service.ps1'),
+              (Join-Path $smokeRoot 'update-network-service.ps1'),
+              (Join-Path $smokeRoot 'uninstall-network-service.ps1'),
+              (Join-Path $smokeRoot 'NetworkServicePackage.psm1')
+            )
+            foreach ($path in $signedFiles) {
+              $item = Get-Item -LiteralPath $path -Force
+              if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+              $signature = Set-AuthenticodeSignature -FilePath $path -Certificate $certificate -HashAlgorithm SHA256
+              if ($signature.Status -ne 'Valid') { throw "Could not sign service smoke package file: $path" }
+            }
+            & 'desktop/windows/New-PackageManifest.ps1' -PackageRoot (Join-Path $smokeRoot 'package')
+            $manifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $smokeRoot 'package/package.sha256')).Hash
+            & (Join-Path $smokeRoot 'install-network-service.ps1') `
+              -ExpectedThumbprint $thumbprint `
+              -ExpectedPackageManifestSha256 $manifestHash
+            $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
+            if ($service.Status -ne 'Running') { throw 'Installed Ozero network service did not reach Running.' }
+            New-Item -ItemType Directory -Path $userTempDirectory -Force | Out-Null
+            $healthcheckStagePath = Join-Path $userTempDirectory 'ozero-healthcheck-stages.txt'
+            Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType File -Path $healthcheckStagePath | Out-Null
+            $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
+            try {
+              Invoke-InstalledOzeroCommand `
+                -ArgumentList '--windows-network-service-healthcheck' `
+                -TimeoutSeconds 30
+            } finally {
+              Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
+            }
+            if ((Get-Service -Name 'OzeroNetworkBroker').Status -ne 'Running') {
+              throw 'Ozero network service stopped after the health RPC.'
+            }
+            $smokeResultPath = Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'
+            Remove-Item -LiteralPath $smokeResultPath -Force -ErrorAction SilentlyContinue
+            $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
+            Invoke-InstalledOzeroCommand `
+              -ArgumentList '--windows-package-smoke' `
+              -TimeoutSeconds 300
+            if (-not (Test-Path -LiteralPath $smokeResultPath -PathType Leaf)) {
+              throw 'Installed Windows application did not complete its IPv4-only WARP smoke.'
+            }
+            $smokeResult = Get-Content -LiteralPath $smokeResultPath -Raw
+            if ($smokeResult -ne 'OZERO_WINDOWS_PACKAGE_SMOKE_OK') {
+              throw 'Installed Windows application returned an unexpected WARP smoke result.'
+            }
+            $tunnelServices = Get-Service | Where-Object {
+              $_.Name -like 'AmneziaWG$ozero*' -or $_.Name -like 'WireGuardTunnel$ozero*'
+            }
+            if ($tunnelServices) { throw 'Installed WARP smoke left an AmneziaWG tunnel service registered.' }
+            $warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'
+            if ((Test-Path -LiteralPath $warpRuntime) -and (Get-ChildItem -LiteralPath $warpRuntime -Force)) {
+              throw 'Installed WARP smoke left service-owned runtime files behind.'
+            }
+            $hevRuntime = Join-Path $env:ProgramData 'Ozero/HevRuntime'
+            if ((Test-Path -LiteralPath $hevRuntime) -and (Get-ChildItem -LiteralPath $hevRuntime -Force)) {
+              throw 'Installed HEV smoke left service-owned runtime files behind.'
+            }
+          } catch {
+            $primaryFailure = $_
+          } finally {
+            try {
+              if ($healthcheckStagePath -and (Test-Path -LiteralPath $healthcheckStagePath -PathType Leaf)) {
+                $clientTraceDestination = Join-Path $diagnosticArtifactRoot 'client.trace'
+                Copy-Item -LiteralPath $healthcheckStagePath -Destination $clientTraceDestination -Force
+              }
+              $serviceTracePath = Join-Path $env:ProgramData 'Ozero/NetworkService/health-rpc.trace'
+              if (Test-Path -LiteralPath $serviceTracePath -PathType Leaf) {
+                $serviceTraceDestination = Join-Path $diagnosticArtifactRoot 'service.trace'
+                Copy-Item -LiteralPath $serviceTracePath -Destination $serviceTraceDestination -Force
+              }
+            } catch {
+              Write-Warning "Could not preserve Windows health RPC diagnostics: $($_.Exception.GetType().Name)"
+            }
+            try {
+              if ($thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
+                try {
+                  & (Join-Path $smokeRoot 'uninstall-network-service.ps1') -ExpectedThumbprint $thumbprint
+                } catch {
+                  $cleanupFailure = $_
+                }
+              }
+            } finally {
+              if ($thumbprint) {
+                Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$thumbprint" -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint" -Force -ErrorAction SilentlyContinue
+              }
+              Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue
+              if ($healthcheckStagePath) {
+                Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
+              }
+              Remove-Item -LiteralPath (Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt') -Force -ErrorAction SilentlyContinue
+              Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
+              Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          if ($primaryFailure) {
+            $primaryMessage = ($primaryFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+            Write-Host "::error title=Windows installed lifecycle primary failure::$primaryMessage"
+            if ($cleanupFailure) {
+              $cleanupMessage = ($cleanupFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+              Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
+            }
+            throw $primaryFailure
+          }
+          if ($cleanupFailure) {
+            $cleanupMessage = ($cleanupFailure.Exception.Message -replace '[\r\n]+', ' ').Trim()
+            Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
+            throw $cleanupFailure
+          }
+      - name: Upload Windows health RPC diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: windows-health-rpc-diagnostics
+          path: ${{ runner.temp }}/ozero-windows-health-rpc-diagnostics/**
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload desktop unit test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -651,6 +1307,14 @@ jobs:
           name: ozero-windows-exe
           path: |
             desktop/build/compose/binaries/main/exe/*.exe
-            desktop/build/compose/binaries/main/exe/THIRD-PARTY-SOURCE.txt
+            desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload installable Windows service package tree
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: ozero-windows-service-package-unsigned
+          path: desktop/build/windows-service-package/**
           if-no-files-found: error
           retention-days: 7

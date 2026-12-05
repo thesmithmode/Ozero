@@ -1,0 +1,427 @@
+import pathlib
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SERVICE_SOURCE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/service"
+INSTALLER = ROOT / "desktop/windows/install-network-service.ps1"
+UPDATER = ROOT / "desktop/windows/update-network-service.ps1"
+UNINSTALLER = ROOT / "desktop/windows/uninstall-network-service.ps1"
+PACKAGE_MODULE = ROOT / "desktop/windows/NetworkServicePackage.psm1"
+PACKAGE_STAGER = ROOT / "desktop/windows/Stage-ServicePackage.ps1"
+
+
+class WindowsNetworkServiceContractTest(unittest.TestCase):
+    def test_pipe_protocol_is_typed_bounded_and_has_no_command_fields(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
+        self.assertIn("MAX_FRAME_BYTES = 64 * 1024", source)
+        self.assertIn("data class Start", source)
+        self.assertIn("data class StartWarp", source)
+        self.assertIn("data class StartHev", source)
+        self.assertIn("data class Stop", source)
+        self.assertIn("data class PermitWarpFlow", source)
+        self.assertIn("data class ReleaseWarpFlow", source)
+        self.assertIn("readPlan(input)", source)
+        self.assertNotIn("powershell", source.lower())
+        self.assertNotIn("commandLine", source)
+        self.assertNotIn("executablePath", source)
+        self.assertIn("configIni", source)
+        self.assertIn("tunnelInterfaceName", source)
+
+    def test_service_authenticates_interactive_local_installed_client(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        self.assertIn("PIPE_REJECT_REMOTE_CLIENTS", source)
+        self.assertIn("ImpersonateNamedPipeClient", source)
+        self.assertIn("CheckTokenMembership", source)
+        self.assertIn("ProcessIdToSessionId", source)
+        self.assertIn("verifyInstalledUiProcess", source)
+        self.assertIn("WTSGetActiveConsoleSessionId", source)
+        self.assertIn("allowedCaller.userSid", source)
+        self.assertNotIn("A;;GA;;;IU", source)
+
+    def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        accept = source[source.index("private fun awaitPipeClient"):source.index("private fun activeConsoleCaller")]
+        self.assertIn("PIPE_NOWAIT", source)
+        self.assertIn("while (!stopRequested.get())", accept)
+        self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
+        self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
+        self.assertIn("SetNamedPipeHandleState", source)
+        stop_check = source.index("if (!awaitPipeClient(pipe) || stopRequested.get()) return")
+        restore_mode = source.index("SetNamedPipeHandleState")
+        authenticate = source.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)")
+        self.assertLess(stop_check, restore_mode)
+        self.assertLess(restore_mode, authenticate)
+
+    def test_installer_reports_timed_out_transition_and_actual_service_binary(self):
+        module = PACKAGE_MODULE.read_text(encoding="utf-8")
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        uninstaller = UNINSTALLER.read_text(encoding="utf-8")
+        self.assertNotRegex(module, r"\b[0-9]+_[0-9]+\b")
+        self.assertIn("Win32_Service", module)
+        self.assertIn("Win32_Process", module)
+        self.assertIn("ProcessId = $service.ProcessId", module)
+        self.assertIn("ImagePath = $service.PathName", module)
+        self.assertIn("ProcessImagePath = if ($process) { $process.ExecutablePath }", module)
+        self.assertIn("Service transition $initialStatus -> $ExpectedStatus timed out", module)
+        self.assertIn("OzeroNetworkBroker is configured with", module)
+        self.assertIn("function Stop-OzeroService", module)
+        self.assertIn("jcmd.exe", module)
+        self.assertIn("WaitForExit(10000)", module)
+        self.assertIn("service-diagnostics.log", module)
+        self.assertIn("startup-stage.txt", module)
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
+        self.assertIn('"HEV_RECOVERY_BEGIN"', host)
+        self.assertIn('"WARP_RECOVERY_BEGIN"', host)
+        self.assertIn('"NETWORK_RECOVERY_BEGIN"', host)
+        self.assertIn("requireProtectedPath(startupStageFile)", journal)
+        self.assertIn("Wait-OzeroServiceTransition", installer)
+        self.assertIn("-ExpectedImagePath $serviceExe", installer)
+        self.assertIn("-TimeoutSeconds 60", installer)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
+        self.assertIn("Wait-OzeroServiceTransition", updater)
+        self.assertIn("-ExpectedImagePath (Join-Path $target 'Ozero.exe')", updater)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
+
+    def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
+        main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
+        self.assertIn("is WindowsNetworkBrokerProtocol.Request.Health -> {", host)
+        self.assertIn("leases.hevExitCode(caller, request.leaseId)", host)
+        self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8"))
+        self.assertNotIn("configurator.activate", host[host.index("Request.Health -> {"):host.index("\n                        }", host.index("Request.Health -> {"))])
+        self.assertIn("fun healthCheck()", client)
+        self.assertIn("--windows-network-service-healthcheck", main)
+
+    def test_journal_precedes_mutation_and_has_dns_restore_path(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
+        self.assertLess(source.index("journal.persistPending"), source.index("configurator.activate"))
+        self.assertIn("override fun recover(backend: WindowsDnsBackend)", journal)
+        self.assertIn("ATOMIC_MOVE", journal)
+        self.assertIn("clearAfterRestore", journal)
+        self.assertIn("GetFileAttributesW", journal)
+        self.assertIn("AclFileAttributeView", journal)
+        self.assertIn("recordFailure", journal)
+
+    def test_warp_runtime_is_service_owned_and_recoverable_without_profile_secret(self):
+        lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
+        backend = (SERVICE_SOURCE / "WindowsWarpTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
+        provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsAmneziaWarpSessionProvider.kt").read_text(encoding="utf-8")
+        self.assertLess(lease.index("tunnelJournal.persistWarpPending"), lease.index("backend.install(configIni, tunnelName)"))
+        self.assertIn("backend.recover(record.tunnelName)", journal)
+        self.assertIn("tunnelName: String", backend)
+        self.assertIn("startWarpSession", connection)
+        self.assertNotIn("WindowsAmneziaWarpSessionProvider", connection)
+        self.assertIn('resolve("WarpRuntime")', provider)
+        self.assertIn('"/installtunnelservice"', provider)
+        self.assertIn('"/uninstalltunnelservice"', provider)
+        self.assertIn("fun recoverServiceTunnel", provider)
+        self.assertNotIn("fun start(configIni", provider)
+        self.assertNotIn("requireAdministrator", provider)
+        self.assertIn("secureServiceDirectory(appRoot, create)", provider)
+        self.assertIn("secureServiceDirectory(root, create)", provider)
+        self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
+        self.assertIn('"/reset"', provider)
+        self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
+
+    def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):
+        backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        acl_start = backend.index("private fun restrictDirectoryAcl")
+        acl_end = backend.index("private fun requireSecureDirectory")
+        acl = backend[acl_start:acl_end]
+        self.assertIn('"Could not reset HEV service runtime ACL", "/reset"', acl)
+        self.assertIn('"/inheritance:r"', acl)
+        self.assertIn('"/grant:r"', acl)
+        self.assertIn('"*S-1-5-18:(OI)(CI)F"', acl)
+        self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', acl)
+        self.assertIn('"HEV service runtime ACL verification failed", "/verify"', acl)
+        reset_call = acl.index('"/reset"')
+        inheritance_call = acl.index('"/inheritance:r"')
+        self.assertNotIn('"/reset"', acl[inheritance_call:])
+        self.assertLess(reset_call, inheritance_call)
+
+    def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
+        self.assertIn("WindowsElevationStatus.UNELEVATED", smoke)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", connection)
+        self.assertIn("OZERO_WINDOWS_PACKAGE_SMOKE_OK", smoke)
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("Installed WARP smoke left an AmneziaWG tunnel service registered", workflow)
+        self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
+        limited_token_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertIn("WaitForExit($TimeoutSeconds * 1000)", limited_token_helper)
+        self.assertIn('RecordStage("process-created pid=" + processInfo.dwProcessId)', limited_token_helper)
+        self.assertIn('RecordStage("process-resumed")', limited_token_helper)
+        self.assertIn('RecordStage("process-wait-timeout")', limited_token_helper)
+        self.assertIn("WaitForExit(15000)", limited_token_helper)
+        self.assertIn("taskkill.exe') /PID $process.Id /T /F", limited_token_helper)
+        self.assertIn("-TimeoutSeconds 300", workflow)
+        main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
+        self.assertIn('recordWindowsHealthcheckStage("main-entered")', main)
+        self.assertIn('recordWindowsHealthcheckStage("health-rpc-entered")', main)
+        self.assertIn('recordWindowsHealthcheckStage("health-rpc-returned")', main)
+        self.assertIn("$env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath", workflow)
+        self.assertIn("$userTempDirectory = Join-Path $env:LOCALAPPDATA 'Temp'", workflow)
+        self.assertIn("Join-Path $userTempDirectory 'ozero-healthcheck-stages.txt'", workflow)
+        self.assertIn("Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'", workflow)
+        self.assertIn("-TimeoutSeconds 30", workflow)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
+        self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
+
+    def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        signing_setup = workflow[
+            workflow.index("$signedFiles = @("):workflow.index("New-PackageManifest.ps1")
+        ]
+        installed_smoke = workflow[
+            workflow.index("function Invoke-InstalledOzeroCommand"):workflow.index("try {", workflow.index("function Invoke-InstalledOzeroCommand"))
+        ]
+        self.assertIn("if ($item.IsReadOnly) { $item.IsReadOnly = $false }", signing_setup)
+        self.assertLess(signing_setup.index("$item.IsReadOnly = $false"), signing_setup.index("Set-AuthenticodeSignature"))
+        self.assertIn("Invoke-LimitedTokenProcess.ps1", installed_smoke)
+        self.assertNotIn("Start-Process", installed_smoke)
+        self.assertIn("CreateRestrictedToken", smoke_helper)
+        self.assertIn("LUA_TOKEN", smoke_helper)
+        self.assertIn("DISABLE_MAX_PRIVILEGE", smoke_helper)
+        self.assertIn("TokenElevation", smoke_helper)
+        self.assertIn("TokenUser", smoke_helper)
+        self.assertIn("TokenSessionId", smoke_helper)
+        self.assertIn("WTSGetActiveConsoleSessionId", smoke_helper)
+        self.assertIn("CheckTokenMembership", smoke_helper)
+        self.assertIn("elevation.TokenIsElevated != 0", smoke_helper)
+        self.assertIn("ReadUserSid(token), expectedSid", smoke_helper)
+        self.assertIn("ReadSessionId(token) != expectedSession", smoke_helper)
+        administrator_check = smoke_helper[
+            smoke_helper.index("private static Boolean IsAdministrator"):
+            smoke_helper.index("private static void ThrowLastError")
+        ]
+        self.assertIn("DuplicateToken(token, SecurityImpersonation, out impersonationToken)", administrator_check)
+        self.assertIn("CheckTokenMembership(impersonationToken, adminSid, out member)", administrator_check)
+        self.assertIn("CloseHandle(impersonationToken)", administrator_check)
+        self.assertIn("OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken)", smoke_helper)
+        self.assertIn("CreateRestrictedToken(", smoke_helper)
+        self.assertIn("DISABLE_MAX_PRIVILEGE | LUA_TOKEN", smoke_helper)
+        self.assertIn("CreateProcessAsUserW", smoke_helper)
+        self.assertIn("CREATE_SUSPENDED", smoke_helper)
+        self.assertIn("ResumeThread", smoke_helper)
+        self.assertIn("$userTempDirectory = Join-Path $localAppData 'Temp'", smoke_helper)
+        self.assertIn("$env:TEMP = $userTempDirectory", smoke_helper)
+        self.assertIn("$env:TMP = $userTempDirectory", smoke_helper)
+        self.assertIn("$env:TMPDIR = $userTempDirectory", smoke_helper)
+        self.assertIn("$env:TEMP = $previousTemp", smoke_helper)
+        self.assertIn("WaitForExit($TimeoutSeconds * 1000)", smoke_helper)
+        self.assertIn("taskkill.exe", smoke_helper)
+
+    def test_limited_token_helper_can_run_twice_in_one_powershell_session(self):
+        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertRegex(
+            smoke_helper,
+            r"if \(\$null -eq \('Ozero\.Ci\.RestrictedTokenProcess' -as \[type\]\)\)\s*\{\s*"
+            r"Add-Type -TypeDefinition \$source -Language CSharp\s*\}",
+        )
+        self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
+
+    def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
+        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke = smoke_path.read_text(encoding="utf-8")
+        self.assertIn("verifyInstalledWarpFailureRollback()", smoke)
+        self.assertIn("val productionStartup = connection.startupOutcomeProvider", smoke)
+        self.assertIn("productionStartup(runtimeProfile, bypassLan)", smoke)
+        self.assertIn("pendingCleanup = outcome.session", smoke)
+        self.assertIn("failureInjectedAfterLease = true", smoke)
+        self.assertIn("check(routesBefore.isEmpty())", smoke)
+        self.assertIn("routesDuringLease != routesBefore", smoke)
+        self.assertIn('it.startsWith("$TUNNEL_ROUTE|")', smoke)
+        self.assertIn("routeSnapshot(prefixes) == routesBefore", smoke)
+        self.assertIn("connection.stopAndClose()", smoke)
+        self.assertIn("warpTunnelServiceExists(tunnelName)", smoke)
+        self.assertNotIn("Files.isDirectory(warpRuntimeRoot()", smoke)
+        self.assertNotIn("Files.exists(warpRuntimeRoot()", smoke)
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("$warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'", workflow)
+        self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
+        self.assertIn('private const val TUNNEL_ROUTE = "192.0.2.77/32"', smoke)
+        self.assertIn('private const val PEER_ROUTE = "198.51.100.1/32"', smoke)
+        self.assertNotIn("AllowedIPs = 0.0.0.0/0", smoke)
+        self.assertNotIn("AllowedIPs = ::/0", smoke)
+        self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
+
+    def test_installed_warp_smoke_uses_distinct_route_and_service_queries(self):
+        smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        smoke = smoke_path.read_text(encoding="utf-8")
+        route_query = smoke[
+            smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")
+        ]
+        service_query = smoke[
+            smoke.index("private fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
+        ]
+
+        self.assertIn("val routeQuery", route_query)
+        self.assertIn("Get-NetRoute", route_query)
+        self.assertIn("routeQuery,", route_query)
+        self.assertIn("OZERO_ROUTE_PREFIXES", route_query)
+        self.assertNotIn("OZERO_WARP_SERVICE_NAMES", route_query)
+        self.assertIn("val serviceQuery", service_query)
+        self.assertIn("Get-Service", service_query)
+        self.assertIn("serviceQuery,", service_query)
+        self.assertIn("OZERO_WARP_SERVICE_NAMES", service_query)
+        self.assertNotIn("OZERO_ROUTE_PREFIXES", service_query)
+
+    def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
+        provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
+        backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        job = (SERVICE_SOURCE / "WindowsHevJobProcess.kt").read_text(encoding="utf-8")
+        controller = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/core/DesktopVpnController.kt").read_text(encoding="utf-8")
+        self.assertIn("startHevSession", provider)
+        self.assertNotIn("requireAdministrator", provider)
+        self.assertNotIn("ProcessBuilder", provider)
+        self.assertIn("WindowsHevJobProcess.start", backend)
+        self.assertIn("CREATE_SUSPENDED", job)
+        self.assertIn("AssignProcessToJobObject", job)
+        self.assertIn("JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", job)
+        self.assertLess(job.index("CREATE_SUSPENDED"), job.index("AssignProcessToJobObject"))
+        self.assertLess(job.index("AssignProcessToJobObject"), job.index("ResumeThread"))
+        self.assertIn("destroyForcibly", backend)
+        lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        self.assertLess(lease.index("recoverHevProcesses()"), lease.index("recoverWarpTunnel()"))
+        self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
+        self.assertIn("startedTunnel.ownsRoutePlan", controller)
+        self.assertIn("process-stop", (ROOT / "desktop/src/test/kotlin/ru/ozero/desktop/vpn/windows/service/WindowsNetworkLeaseServiceTest.kt").read_text(encoding="utf-8"))
+        self.assertIn("Request.StartHev", (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8"))
+
+    def test_windows_package_workflow_checks_gradle_and_stages_compose_app_image(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        build = (ROOT / "desktop/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("$env:MSYS_NO_PATHCONV = '1'", workflow)
+        self.assertIn("cmd.exe /d /c gradlew.bat -p desktop test packageDistributionForCurrentOS", workflow)
+        self.assertIn("if ($gradleExit -ne 0)", workflow)
+        self.assertIn("^BUILD SUCCESSFUL in ", workflow)
+        self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
+        self.assertIn("Get-ChildItem -LiteralPath $distribution -Force -Recurse", workflow)
+        self.assertIn('if (name == "packageDistributionForCurrentOS") {\n        finalizedBy("createDistributable")', build)
+        self.assertEqual(workflow.count("desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"), 2)
+        self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
+        self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)
+
+    def test_admin_scripts_pin_signed_binary_and_block_uninstall_with_recovery_state(self):
+        for path in (INSTALLER, UPDATER):
+            contents = path.read_text(encoding="utf-8")
+            self.assertIn("ExpectedThumbprint", contents)
+            self.assertIn("ExpectedPackageManifestSha256", contents)
+            self.assertIn("Test-OzeroPackage", contents)
+            self.assertIn("OzeroNetworkBroker", contents)
+            self.assertLess(contents.index("Assert-PinnedSignature"), contents.index("Import-Module"))
+        if path == INSTALLER:
+            self.assertIn("sc.exe sdset", contents)
+            self.assertIn("BA", contents)
+        verifier = PACKAGE_MODULE.read_text(encoding="utf-8")
+        self.assertIn("Get-AuthenticodeSignature", verifier)
+        self.assertIn("Get-FileHash", verifier)
+        self.assertIn("Set-OzeroInstallAcl", verifier)
+        stage = PACKAGE_STAGER.read_text(encoding="utf-8")
+        self.assertIn("app runtime tree", stage)
+        self.assertIn("New-PackageManifest.ps1", stage)
+        uninstall = UNINSTALLER.read_text(encoding="utf-8")
+        self.assertIn("Get-AuthenticodeSignature", uninstall)
+        self.assertIn("network-lease.bin", uninstall)
+        self.assertIn("dns-recovery.bin", uninstall)
+        self.assertIn("warp-lease.bin", uninstall)
+        self.assertIn("HevRuntime", uninstall)
+        self.assertIn("Refusing to remove service with unrecovered network state", uninstall)
+
+    def test_installed_runtime_root_is_traversable_by_the_limited_ui_user(self):
+        verifier = PACKAGE_MODULE.read_text(encoding="utf-8")
+        acl_setup = verifier.split("function Set-OzeroInstallAcl", maxsplit=1)[1].split(
+            "function Set-OzeroServiceDataAcl", maxsplit=1
+        )[0]
+        tree_grant = "& icacls.exe $InstallDirectory /grant:r `"
+        self.assertIn(tree_grant, acl_setup)
+        inheritable_rights = "'*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-4:(OI)(CI)(RX)' /T /C"
+        self.assertIn(inheritable_rights, acl_setup)
+        inheritance_reset = "& icacls.exe $InstallDirectory /inheritance:r | Out-Null"
+        self.assertIn(inheritance_reset, acl_setup)
+        self.assertLess(acl_setup.index(tree_grant), acl_setup.index(inheritance_reset))
+        self.assertLess(
+            acl_setup.index(inheritance_reset),
+            acl_setup.index("/setowner '*S-1-5-18'"),
+        )
+
+
+    def test_health_rpc_diagnostics_correlate_client_and_service_and_survive_timeout(self):
+        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
+        main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+
+        self.assertIn("request=$requestId clientPid=$clientProcessId client:$stage", main)
+        self.assertIn('"wait-pipe-entered"', client)
+        self.assertIn('"request-write-complete"', client)
+        self.assertIn('"response-read-entered"', client)
+        self.assertIn('"health-request-decoded"', host)
+        self.assertIn('"pipe-create-entered"', host)
+        self.assertIn('"blocking-mode-reset-entered"', host)
+        self.assertIn('namedPipeClientProcessId(pipe)', host)
+        self.assertIn('"client-process-identified"', host)
+        self.assertIn('"request-handler-entered"', host)
+        self.assertIn('"response-flush-complete"', host)
+        self.assertIn('requestId=${requestId ?: "-"}', journal)
+        self.assertIn("require(stage in HEALTH_RPC_STAGES)", journal)
+        self.assertIn("MAX_HEALTH_RPC_TRACE_BYTES = 64 * 1024L", journal)
+        trace_writer = journal[journal.index("fun recordHealthRpcTrace"):journal.index("fun recordStartupStage")]
+        self.assertNotIn("failure.message", trace_writer)
+        self.assertNotIn("requestBytes", trace_writer)
+        trace = workflow[
+            workflow.index("if ($healthcheckStagePath -and (Test-Path"):
+            workflow.index("if ($thumbprint -and (Get-Service")
+        ]
+        self.assertIn("Copy-Item", trace)
+        self.assertIn("health-rpc.trace", trace)
+        self.assertIn("name: Upload Windows health RPC diagnostics", workflow)
+        self.assertIn("if: always()", workflow)
+        self.assertIn("-TimeoutSeconds 30", workflow)
+
+
+
+    def test_health_rpc_diagnostics_correlate_client_and_service_and_survive_timeout(self):
+        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
+        main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+
+        self.assertIn("request=$requestId clientPid=$clientProcessId client:$stage", main)
+        self.assertIn('"wait-pipe-entered"', client)
+        self.assertIn('"request-write-complete"', client)
+        self.assertIn('"response-read-entered"', client)
+        self.assertIn('"health-request-decoded"', host)
+        self.assertIn('"pipe-create-entered"', host)
+        self.assertIn('"blocking-mode-reset-entered"', host)
+        self.assertIn('namedPipeClientProcessId(pipe)', host)
+        self.assertIn('"client-process-identified"', host)
+        self.assertIn('"request-handler-entered"', host)
+        self.assertIn('"response-flush-complete"', host)
+        self.assertIn('requestId=${requestId ?: "-"}', journal)
+        self.assertIn("require(stage in HEALTH_RPC_STAGES)", journal)
+        trace = workflow[
+            workflow.index("if ($healthcheckStagePath -and (Test-Path"):
+            workflow.index("if ($thumbprint -and (Get-Service")
+        ]
+        self.assertIn("Copy-Item", trace)
+        self.assertIn("health-rpc.trace", trace)
+        self.assertIn("name: Upload Windows health RPC diagnostics", workflow)
+        self.assertIn("if: always()", workflow)
+        self.assertIn("-TimeoutSeconds 30", workflow)
+
+if __name__ == "__main__":
+    unittest.main()
+

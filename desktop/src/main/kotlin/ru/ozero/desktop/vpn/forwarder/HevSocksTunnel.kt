@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.forwarder
 
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -66,11 +67,13 @@ interface HevProcessHandle : AutoCloseable {
     fun isAlive(): Boolean
     fun awaitExit(timeoutMillis: Long): Boolean
     fun exitCodeOrNull(): Int?
+    val ownsRoutePlan: Boolean get() = false
     override fun close()
 }
 
 fun interface HevPrivilegedProvider {
     fun start(request: HevPrivilegedStartRequest): HevProcessHandle
+    fun start(request: HevPrivilegedStartRequest, routePlan: RoutePlan): HevProcessHandle = start(request)
 }
 
 class HevSocksTunnel private constructor(
@@ -85,6 +88,7 @@ class HevSocksTunnel private constructor(
     private var proxyReleased = false
 
     val interfaceName: String get() = config.interfaceName
+    val ownsRoutePlan: Boolean get() = process.ownsRoutePlan
     val processExit: CompletionStage<Int> get() = process.onExit
     val engineExit: CompletionStage<Int>? get() = proxySession.onExit
 
@@ -136,6 +140,7 @@ class HevSocksTunnel private constructor(
             proxySession: ProxyEngineSession,
             provider: HevPrivilegedProvider,
             config: HevSocksTunnelConfig = HevSocksTunnelConfig(),
+            routePlan: RoutePlan? = null,
         ): HevSocksTunnel {
             var process: HevProcessHandle? = null
             try {
@@ -143,10 +148,12 @@ class HevSocksTunnel private constructor(
                 val runtime = HevRuntimeResolver.current()
                 val socketMark = if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) LINUX_SOCKET_MARK else null
                 val request = HevPrivilegedStartRequest(runtime, endpoint, config, socketMark)
-                val started = provider.start(request)
+                val started = routePlan?.let { provider.start(request, it) } ?: provider.start(request)
                 process = started
                 if (started.awaitExit(config.startupGraceMillis)) {
-                    throw IOException("Privileged HEV provider exited during startup with code " + started.exitCodeOrNull())
+                    throw IOException(
+                        "Privileged HEV provider exited during startup with code " + started.exitCodeOrNull()
+                    )
                 }
                 if (!started.isAlive()) throw IOException("Privileged HEV provider did not keep HEV running")
                 return HevSocksTunnel(config, endpoint, socketMark, started, proxySession)
@@ -161,9 +168,10 @@ class HevSocksTunnel private constructor(
             val host = when {
                 session.host.equals("localhost", ignoreCase = true) -> "127.0.0.1"
                 isIpv4Literal(session.host) && session.host.substringBefore('.') == "127" -> session.host
-                isIpv6Literal(session.host) && runCatching {
-                    (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
-                }.getOrDefault(false) -> "::1"
+                isIpv6Literal(session.host) &&
+                    runCatching {
+                        (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
+                    }.getOrDefault(false) -> "::1"
                 else -> throw IllegalArgumentException("HEV requires a local SOCKS endpoint on 127.0.0.0/8 or ::1")
             }
             return SocksEndpoint(host, session.port)
@@ -173,9 +181,10 @@ class HevSocksTunnel private constructor(
 
 private fun isIpv4Literal(value: String): Boolean {
     val octets = value.split('.')
-    return octets.size == 4 && octets.all { octet ->
-        octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
-    }
+    return octets.size == 4 &&
+        octets.all { octet ->
+            octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
+        }
 }
 
 private fun isIpv6Literal(value: String): Boolean {

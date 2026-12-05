@@ -51,16 +51,19 @@ class HevWindowsCleanupTest(unittest.TestCase):
     def test_removal_error_is_accepted_only_when_adapter_is_confirmed_absent(self):
         removal = subprocess.CompletedProcess(args=[], returncode=5, stdout="", stderr="")
         absent = subprocess.CompletedProcess(args=[], returncode=0, stdout="SMOKE_ADAPTER_ABSENT\n", stderr="")
+        device_absent = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="SMOKE_DEVICE_ABSENT\n", stderr=""
+        )
 
-        with mock.patch.object(SMOKE, "run", side_effect=[removal, absent]):
+        with mock.patch.object(SMOKE, "run", side_effect=[removal, absent, device_absent]):
             SMOKE.remove_windows_adapter("ROOT\\NET\\0001")
 
     def test_removal_error_fails_if_adapter_remains_and_redacts_instance_id(self):
         removal = subprocess.CompletedProcess(args=[], returncode=5, stdout="", stderr="")
         present = subprocess.CompletedProcess(args=[], returncode=0, stdout="SMOKE_ADAPTER_PRESENT\n", stderr="")
 
-        with mock.patch.object(SMOKE, "run", side_effect=[removal, present]):
-            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 11]):
+        with mock.patch.object(SMOKE, "run", side_effect=[removal, present, present]):
+            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 21]):
                 with mock.patch.object(SMOKE.time, "sleep"):
                     with self.assertRaises(RuntimeError) as failure:
                         SMOKE.remove_windows_adapter("ROOT\\NET\\0001")
@@ -68,6 +71,17 @@ class HevWindowsCleanupTest(unittest.TestCase):
         self.assertIn("PnP removal exit 5", str(failure.exception))
         self.assertIn("adapter remains", str(failure.exception))
         self.assertNotIn("ROOT\\NET\\0001", str(failure.exception))
+
+    def test_removal_fails_if_adapter_is_absent_but_pnp_device_remains(self):
+        removal = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        absent = subprocess.CompletedProcess(args=[], returncode=0, stdout="SMOKE_ADAPTER_ABSENT\n", stderr="")
+        present = subprocess.CompletedProcess(args=[], returncode=0, stdout="SMOKE_DEVICE_PRESENT\n", stderr="")
+
+        with mock.patch.object(SMOKE, "run", side_effect=[removal, absent, present]):
+            with mock.patch.object(SMOKE.time, "monotonic", side_effect=[0, 0, 21]):
+                with mock.patch.object(SMOKE.time, "sleep"):
+                    with self.assertRaisesRegex(RuntimeError, "adapter remains"):
+                        SMOKE.remove_windows_adapter("ROOT\\NET\\0001")
 
 
 if __name__ == "__main__":

@@ -31,13 +31,13 @@
 - WARP использует `RealWarpSdkBridge` → `RemoteAwgRuntime` → `WarpEngineService` в процессе `:engine_warp`. Библиотеки `libam*.so` загружаются в этом процессе.
 - ByeDPI загружает закреплённый JNI-бинарник; native-владелец закрывает listening socket, остановка использует отдельный управляющий дескриптор и не освобождает guard до завершения владельца.
 - URnetwork использует `RealUrnetworkSdkBridge` и SDK `DeviceLocal`/`IoLoop` для передачи пакетов через TUN. Самостоятельный `userwireguard.aar` не входит в текущий app release pipeline. Consumer VPN маршрутизирует собственный трафик, а отдельный [relay-координатор](../app/src/main/java/ru/ozero/app/relay/UrnetworkRelayCoordinator.kt) поддерживает фоновую передачу при подключении другого движка. Relay прекращается при отключении туннеля; при выборе URnetwork второй экземпляр не запускается. Выплаты не гарантируются локальным состоянием VPN.
-- На desktop URnetwork остаётся недоступен: модель профиля и валидатор bootstrap не реализуют host session, OS tunnel, socket routing или cleanup. Требования к включению описаны в [контракте desktop runtime](desktop-urnetwork.md).
+- Desktop URnetwork использует отдельный host runtime, SDK packet bridge и системный TUN; ограничения проверки живой удалённой службы и платформенной маршрутизации описаны в [документе desktop runtime](desktop-urnetwork.md).
 - sing-box использует runtime-модуль `singbox-process`, libbox и сервис в процессе `:engine_singbox`. URnetwork и sing-box используют общую подготовку `go.Seq`; классы `go/*` удаляются из дублирующих SDK-артефактов.
 - FPTN использует Kotlin-обвязку HTTPS/WebSocket и JNI-библиотеку `libfptn_native_lib.so`.
 - MasterDNS запускает нативный клиент как subprocess.
 - Opera Proxy запускает закреплённый ARM64 subprocess с локальным TCP SOCKS5. Для TUN используется libbox в отдельном процессе `:engine_opera_tun`: DNS через DoH и Opera, TCP через Opera, прочий UDP отклоняется.
 - MASQUE запускает отдельный usque subprocess с SOCKS5, H2/H3 и проверкой трафика; профиль хранится зашифрованным.
-- Telegram WSS использует TLS WebSocket для известных TCP-адресов Telegram DC и WARP SOCKS для остальных TCP/UDP; смена транспорта после передачи MTProto-заголовка не переигрывает уже начатую сессию.
+- На Android Telegram WSS использует TLS WebSocket для известных TCP-адресов Telegram DC и WARP SOCKS для остальных TCP/UDP; смена транспорта после передачи MTProto-заголовка не переигрывает уже начатую сессию.
 - gfVPN загружает проверенный встроенный runtime в отдельном процессе с UID приложения (не sandbox), использует авторизованный SOCKS и собственный TUN-адаптер. На API 29+ отдельный HEV с mapdns выдаёт синтетические адреса `198.19.0.0/16`, которые остаются внутри TUN при обходе LAN; на API 24–28 используется прежний HEV. IPv6 и proxy-only не поддерживаются. Проверка готовности включает дескриптор, native-состояние и SOCKS, но не заменяет проверку трафика внешнего UID.
 
 Изоляция WARP нужна для совместимости Go runtimes. Native-библиотеки WARP загружаются лениво в процессе `:engine_warp`; порядок загрузки и остановки определяется [WarpEngineService](../app/src/main/java/ru/ozero/app/warp/WarpEngineService.kt) и [RealWarpSdkBridge](../engine-warp/src/main/java/ru/ozero/enginewarp/RealWarpSdkBridge.kt).
@@ -49,6 +49,12 @@
 Kill-switch и IPv6 routing принадлежат общей VPN-логике; их поведение зависит от режима, настроек и поддержки транспорта. Fail-closed и отсутствие обхода туннеля требуют проверки при изменениях маршрутизации и lifecycle.
 
 Обновления APK устанавливаются вручную; приложение не содержит встроенной проверки или установки APK. Подписки sing-box загружаются через отдельный HTTP/TLS pipeline. При сетевой ошибке возможна одна резервная попытка через SOCKS5 на loopback-порту активного движка с тем же TLS-клиентом. При отсутствии SOCKS-порта, переключении движка, ошибке сертификата, HTTP-ошибке или явном insecure retry резервный маршрут не используется. Маршрутизация TUN и kill-switch не изменяются.
+
+## Desktop-приложение
+
+Desktop-клиент собирается из отдельного Gradle root в `desktop/` и не входит в Android application module graph. Общий редактор split-tunnel находится в `shared-routing-ui`, включается только в desktop build и не подключён Android source sets. Desktop routing policy компилируется в sing-box 1.14.6; proxy engines подключаются через SOCKS outbound, а WARP, FPTN и URnetwork могут выступать native TUN targets. Настройки и владелец маршрутов остаются в desktop runtime.
+
+Telegram WSS для desktop пока закрыт release gate: текущий транспорт не имеет подтверждённого общего владельца WARP SOCKS и physical underlay с упорядоченной очисткой на Linux и Windows. Проверки Linux underlay и isolated Windows Bridge подтверждают отдельные data paths, но не полный TGWSS routing lifecycle или удалённый WARP egress.
 
 ## Где проверять изменения
 

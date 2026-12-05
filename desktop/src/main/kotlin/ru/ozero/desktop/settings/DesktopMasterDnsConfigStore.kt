@@ -48,9 +48,13 @@ class DesktopMasterDnsConfigStore(
         } catch (_: Exception) {
             throw IOException("MasterDNS config file is invalid")
         }
-        if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.optInt("version", -1) != FORMAT_VERSION ||
-            root.opt("configToml") !is String || root.opt("resolvers") !is JSONArray
-        ) throw IOException("MasterDNS config file has an unsupported format")
+        if (root.keys().asSequence().toSet() != ROOT_FIELDS ||
+            root.optInt("version", -1) != FORMAT_VERSION ||
+            root.opt("configToml") !is String ||
+            root.opt("resolvers") !is JSONArray
+        ) {
+            throw IOException("MasterDNS config file has an unsupported format")
+        }
         val toml = root.getString("configToml")
         if (toml.toByteArray(Charsets.UTF_8).size > MAX_TOML_BYTES) {
             throw IOException("MasterDNS config is too large")
@@ -112,7 +116,9 @@ class DesktopMasterDnsConfigStore(
     private fun validateRegularFile() {
         if (Files.exists(configFile, LinkOption.NOFOLLOW_LINKS) &&
             (!Files.isRegularFile(configFile, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(configFile))
-        ) throw IOException("MasterDNS config path is not a regular file")
+        ) {
+            throw IOException("MasterDNS config path is not a regular file")
+        }
     }
 
     private fun createPrivateTempFile(): Path = if (supportsPosixPermissions()) {
@@ -152,8 +158,6 @@ class DesktopMasterDnsConfigStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
-        private val RESOLVER = Regex("[A-Za-z0-9._:-]{1,253}")
-
         private fun defaultMasterDnsConfigFile(): Path {
             val osName = System.getProperty("os.name", "").lowercase()
             val home = System.getProperty("user.home")

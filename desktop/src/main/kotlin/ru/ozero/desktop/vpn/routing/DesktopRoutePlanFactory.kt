@@ -16,12 +16,14 @@ object DesktopRoutePlanFactory {
         }
         val tunnelRoutes = if (bypassLan) {
             DesktopLanRoutePolicy.tunnelRoutes(tunnelConfig.ipv6Address != null)
-        } else buildList {
-            add("0.0.0.0/1")
-            add("128.0.0.0/1")
-            if (tunnelConfig.ipv6Address != null) {
-                add("::/1")
-                add("8000::/1")
+        } else {
+            buildList {
+                add("0.0.0.0/1")
+                add("128.0.0.0/1")
+                if (tunnelConfig.ipv6Address != null) {
+                    add("::/1")
+                    add("8000::/1")
+                }
             }
         }
         val addresses = buildList {

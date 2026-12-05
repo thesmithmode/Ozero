@@ -1,0 +1,483 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Function
+import com.sun.jna.NativeLibrary
+import com.sun.jna.WString
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
+import ru.ozero.desktop.vpn.routing.WindowsDnsRecoveryJournal
+import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclFileAttributeView
+import java.time.Instant
+import java.util.Locale
+import java.util.UUID
+
+/** Fixed ProgramData journals. Directory ACLs are installed by the elevated package scripts. */
+internal class WindowsNetworkServiceJournal private constructor(
+    private val directory: Path,
+    private val enforceWindowsAcl: Boolean,
+) :
+    WindowsRecoverableNetworkLeaseJournal,
+    WindowsDnsRecoveryJournal,
+    WindowsWarpTunnelJournal,
+    WindowsFailureJournal {
+
+    constructor() : this(defaultDirectory(), true)
+    internal constructor(directory: Path) : this(directory, false)
+
+    private val leaseFile = directory.resolve("network-lease.bin")
+    private val warpLeaseFile = directory.resolve("warp-lease.bin")
+    private val dnsFile = directory.resolve("dns-recovery.bin")
+    private val diagnosticFile = directory.resolve("service-diagnostics.log")
+    private val previousDiagnosticFile = directory.resolve("service-diagnostics.previous.log")
+    private val startupStageFile = directory.resolve("startup-stage.txt")
+    private val healthRpcTraceFile = directory.resolve("health-rpc.trace")
+    private val lock = Any()
+    private val diagnosticRateLimit = mutableMapOf<String, Long>()
+
+    override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = synchronized(lock) {
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
+        require(!Files.exists(leaseFile)) { "Unrecovered Windows lease journal already exists" }
+        val request = WindowsNetworkBrokerProtocol.Request.Start(UUID.randomUUID(), leaseId, plan)
+        val payload = WindowsNetworkBrokerProtocol.encode(request)
+        writeAtomically(leaseFile) { out ->
+            out.writeInt(LEASE_MAGIC)
+            out.writeByte(PENDING)
+            out.writeUTF(ownerSid)
+            out.writeInt(payload.size)
+            out.write(payload)
+        }
+    }
+
+    override fun markActive(leaseId: UUID) = synchronized(lock) {
+        val record = readLease() ?: error("Windows lease journal disappeared before activation")
+        require(record.leaseId == leaseId) { "Windows lease journal identity changed" }
+        writeAtomically(leaseFile) { out ->
+            out.writeInt(LEASE_MAGIC)
+            out.writeByte(ACTIVE)
+            out.writeUTF(record.ownerSid)
+            out.writeInt(record.payload.size)
+            out.write(record.payload)
+        }
+    }
+
+    override fun clear(leaseId: UUID) = synchronized(lock) {
+        val record = readLease() ?: return@synchronized
+        require(record.leaseId == leaseId) { "Cannot clear a different Windows lease journal" }
+        Files.delete(leaseFile)
+    }
+
+    override fun clearRecovered(): Unit = synchronized(lock) {
+        Files.deleteIfExists(leaseFile)
+        Unit
+    }
+
+    override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = synchronized(lock) {
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid service-owned WARP tunnel identity" }
+        require(!Files.exists(warpLeaseFile)) { "Unrecovered Windows WARP tunnel journal already exists" }
+        writeAtomically(warpLeaseFile) { out ->
+            out.writeInt(WARP_LEASE_MAGIC)
+            out.writeByte(PENDING)
+            out.writeUTF(ownerSid)
+            out.writeLong(leaseId.mostSignificantBits)
+            out.writeLong(leaseId.leastSignificantBits)
+            out.writeUTF(tunnelName)
+        }
+    }
+
+    override fun markWarpActive(leaseId: UUID) = synchronized(lock) {
+        val record = readWarpLease() ?: error("Windows WARP tunnel journal disappeared before activation")
+        require(record.leaseId == leaseId) { "Windows WARP tunnel journal identity changed" }
+        writeAtomically(warpLeaseFile) { out ->
+            out.writeInt(WARP_LEASE_MAGIC)
+            out.writeByte(ACTIVE)
+            out.writeUTF(record.ownerSid)
+            out.writeLong(record.leaseId.mostSignificantBits)
+            out.writeLong(record.leaseId.leastSignificantBits)
+            out.writeUTF(record.tunnelName)
+        }
+    }
+
+    override fun clearWarp(leaseId: UUID) = synchronized(lock) {
+        val record = readWarpLease() ?: return@synchronized
+        require(record.leaseId == leaseId) { "Cannot clear a different Windows WARP tunnel journal" }
+        Files.delete(warpLeaseFile)
+    }
+
+    override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = synchronized(lock) {
+        val record = readWarpLease() ?: return@synchronized
+        // Uninstall uses only the service-owned identity; private profile material is not journaled.
+        backend.recover(record.tunnelName)
+        Files.delete(warpLeaseFile)
+    }
+
+    override fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot) = synchronized(lock) {
+        require(interfaceIndex > 0) { "Invalid DNS interface index" }
+        writeAtomically(dnsFile) { out ->
+            out.writeInt(DNS_MAGIC)
+            out.writeInt(interfaceIndex)
+            writeList(out, snapshot.ipv4)
+            writeList(out, snapshot.ipv6)
+        }
+    }
+
+    override fun clearAfterRestore(interfaceIndex: Int) = synchronized(lock) {
+        val record = readDns() ?: return@synchronized
+        require(record.first == interfaceIndex) { "DNS recovery interface identity changed" }
+        Files.delete(dnsFile)
+    }
+
+    override fun recover(backend: WindowsDnsBackend) = synchronized(lock) {
+        val (interfaceIndex, snapshot) = readDns() ?: return@synchronized
+        backend.set(interfaceIndex, snapshot.ipv4, snapshot.ipv6)
+        check(backend.snapshot(interfaceIndex) == snapshot) {
+            "Windows DNS recovery did not restore the journaled settings exactly"
+        }
+        Files.delete(dnsFile)
+    }
+
+    override fun recordFailure(category: String, failure: Throwable): Unit = synchronized(lock) {
+        require(category.matches(Regex("[A-Z_]{1,32}"))) { "Invalid diagnostic category" }
+        val now = System.currentTimeMillis()
+        if (now - (diagnosticRateLimit[category] ?: 0L) < DIAGNOSTIC_RATE_LIMIT_MILLIS) return@synchronized
+        diagnosticRateLimit[category] = now
+        appendDiagnostic(renderFailure(category, failure).take(MAX_DIAGNOSTIC_RECORD_CHARS))
+        Unit
+    }
+
+    /** Starts a fresh bounded trace for the current broker process; no permissions are changed. */
+    fun beginHealthRpcTrace(): Unit = synchronized(lock) {
+        requireProtectedPath(directory)
+        Files.writeString(
+            healthRpcTraceFile,
+            "",
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
+        requireProtectedPath(healthRpcTraceFile)
+        Unit
+    }
+
+    /** Stores fixed stage names and opaque correlation IDs only; request payloads and errors are never recorded. */
+    fun recordHealthRpcTrace(
+        connectionId: UUID,
+        clientProcessId: Int?,
+        requestId: UUID?,
+        stage: String,
+    ): Unit = synchronized(lock) {
+        require(stage in HEALTH_RPC_STAGES) { "Invalid Windows health RPC trace stage" }
+        require(clientProcessId == null || clientProcessId > 0) { "Invalid Windows pipe client process ID" }
+        requireProtectedPath(directory)
+        val line = "${Instant.now()} connection=$connectionId clientPid=${clientProcessId ?: "-"} " +
+            "requestId=${requestId ?: "-"} stage=$stage${System.lineSeparator()}"
+        val lineBytes = line.toByteArray(Charsets.UTF_8).size
+        val currentBytes = if (Files.exists(healthRpcTraceFile)) Files.size(healthRpcTraceFile) else 0L
+        if (currentBytes + lineBytes <= MAX_HEALTH_RPC_TRACE_BYTES) {
+            requireProtectedPath(healthRpcTraceFile)
+            Files.writeString(
+                healthRpcTraceFile,
+                line,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND,
+            )
+            requireProtectedPath(healthRpcTraceFile)
+        }
+        Unit
+    }
+
+    /** Records a bounded recovery breadcrumb before and after each security-sensitive startup step. */
+    fun recordStartupStage(stage: String): Unit = synchronized(lock) {
+        require(stage in STARTUP_STAGES) { "Invalid Windows service startup stage" }
+        requireProtectedPath(directory)
+        Files.writeString(
+            startupStageFile,
+            "${Instant.now()} $stage\n",
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
+        requireProtectedPath(startupStageFile)
+        Unit
+    }
+
+    private fun appendDiagnostic(rendered: String) {
+        requireProtectedPath(directory)
+        val renderedSize = rendered.toByteArray(Charsets.UTF_8).size
+        val currentSize = if (Files.exists(diagnosticFile)) Files.size(diagnosticFile) else 0L
+        if (currentSize + renderedSize > MAX_DIAGNOSTIC_FILE_BYTES) {
+            Files.move(
+                diagnosticFile,
+                previousDiagnosticFile,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+        requireProtectedPath(diagnosticFile)
+        Files.writeString(
+            diagnosticFile,
+            rendered,
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND,
+        )
+    }
+
+    private fun renderFailure(category: String, failure: Throwable): String = buildString {
+        append(Instant.now())
+        append(" ")
+        append(category)
+        var current: Throwable? = failure
+        var causes = 0
+        while (current != null && causes < MAX_DIAGNOSTIC_CAUSES) {
+            append("\n")
+            append(current.javaClass.name.take(128))
+            append(": ")
+            append(sanitize(current.message.orEmpty()).take(MAX_DIAGNOSTIC_MESSAGE_CHARS))
+            current.stackTrace.take(MAX_DIAGNOSTIC_STACK_FRAMES).forEach { frame ->
+                append("\n  at ")
+                append(frame.className.take(96))
+                append(".")
+                append(frame.methodName.take(96))
+                append("(")
+                append(frame.fileName?.substringAfterLast('\\')?.substringAfterLast('/')?.take(128) ?: "?")
+                append(":")
+                append(frame.lineNumber)
+                append(")")
+            }
+            current = current.cause
+            causes++
+        }
+        append("\n")
+    }
+
+    private fun sanitize(value: String): String = value
+        .replace(SECRET_ASSIGNMENT, "$1=<redacted>")
+        .replace(URI_LITERAL, "<uri-redacted>")
+        .replace(WINDOWS_PATH, "<path-redacted>")
+        .replace(Regex("[\\r\\n\\t]+"), " ")
+
+    private data class LeaseRecord(val ownerSid: String, val leaseId: UUID, val payload: ByteArray)
+    private data class WarpLeaseRecord(val ownerSid: String, val leaseId: UUID, val tunnelName: String)
+
+    private fun readWarpLease(): WarpLeaseRecord? {
+        if (!Files.exists(warpLeaseFile)) return null
+        val input = DataInputStream(ByteArrayInputStream(readBounded(warpLeaseFile)))
+        require(input.readInt() == WARP_LEASE_MAGIC) { "Invalid Windows WARP tunnel journal" }
+        require(input.readUnsignedByte() in PENDING..ACTIVE) { "Invalid Windows WARP tunnel journal state" }
+        val ownerSid = input.readUTF()
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows WARP owner SID" }
+        val leaseId = UUID(input.readLong(), input.readLong())
+        val tunnelName = input.readUTF()
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid Windows WARP tunnel identity" }
+        require(input.available() == 0) { "Trailing data in Windows WARP tunnel journal" }
+        return WarpLeaseRecord(ownerSid, leaseId, tunnelName)
+    }
+
+    private fun readLease(): LeaseRecord? {
+        if (!Files.exists(leaseFile)) return null
+        val bytes = readBounded(leaseFile)
+        val input = DataInputStream(ByteArrayInputStream(bytes))
+        require(input.readInt() == LEASE_MAGIC) { "Invalid Windows lease journal" }
+        require(input.readUnsignedByte() in PENDING..ACTIVE) { "Invalid Windows lease journal state" }
+        val ownerSid = input.readUTF()
+        require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows journal owner SID" }
+        val size = input.readInt()
+        require(size in 1..WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES) { "Invalid Windows journal request size" }
+        val payload = ByteArray(size).also(input::readFully)
+        require(input.available() == 0) { "Trailing data in Windows lease journal" }
+        val request = WindowsNetworkBrokerProtocol.decodeRequest(payload)
+        require(request is WindowsNetworkBrokerProtocol.Request.Start) { "Invalid journaled operation" }
+        return LeaseRecord(ownerSid, request.leaseId, payload)
+    }
+
+    private fun readDns(): Pair<Int, WindowsDnsSnapshot>? {
+        if (!Files.exists(dnsFile)) return null
+        val input = DataInputStream(ByteArrayInputStream(readBounded(dnsFile)))
+        require(input.readInt() == DNS_MAGIC) { "Invalid Windows DNS recovery journal" }
+        val index = input.readInt()
+        require(index > 0) { "Invalid Windows DNS recovery interface" }
+        val snapshot = WindowsDnsSnapshot(readList(input), readList(input))
+        require(input.available() == 0) { "Trailing data in Windows DNS recovery journal" }
+        return index to snapshot
+    }
+
+    private fun readBounded(path: Path): ByteArray {
+        requireProtectedPath(path)
+        require(!Files.isSymbolicLink(directory) && !Files.isSymbolicLink(path)) {
+            "Windows service journal must not be a symbolic link"
+        }
+        require(Files.isRegularFile(path)) { "Windows service journal is not a regular file" }
+        val size = Files.size(path)
+        require(size in 1..MAX_JOURNAL_BYTES.toLong()) { "Windows service journal size is invalid" }
+        return Files.readAllBytes(path)
+    }
+
+    private fun writeAtomically(path: Path, writer: (DataOutputStream) -> Unit) {
+        requireProtectedPath(directory)
+        require(!Files.isSymbolicLink(directory) && !Files.isSymbolicLink(path)) {
+            "Windows service journal must not be a symbolic link"
+        }
+        val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
+        try {
+            Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
+                DataOutputStream(stream).use(writer)
+            }
+            requireProtectedPath(temporary)
+            require(Files.size(temporary) <= MAX_JOURNAL_BYTES) { "Windows service journal is too large" }
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    private fun requireProtectedPath(target: Path) {
+        if (!enforceWindowsAcl) return
+        val programData = Path.of(
+            System.getenv("ProgramData") ?: throw IllegalStateException("ProgramData is required for recovery state"),
+        ).toAbsolutePath().normalize()
+        val normalized = target.toAbsolutePath().normalize()
+        require(normalized.startsWith(programData)) { "Windows service recovery state escaped ProgramData" }
+        val attributes = NativeLibrary.getInstance("kernel32")
+            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+        val protectedBoundary = programData.resolve("Ozero")
+        var current: Path? = if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) normalized else normalized.parent
+        while (current != null && current.startsWith(programData)) {
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                val value = attributes.invokeInt(arrayOf(WString(current.toString())))
+                require(value != INVALID_FILE_ATTRIBUTES && value and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+                    "Windows service recovery path contains a reparse point or inaccessible directory"
+                }
+                if (current == protectedBoundary || current == directory || current == normalized) {
+                    verifySystemOnlyWriteAcl(current)
+                }
+            }
+            if (current == programData) break
+            current = current.parent
+        }
+    }
+
+    private fun verifySystemOnlyWriteAcl(path: Path) {
+        val aclView = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+            ?: throw IllegalStateException("Windows service recovery ACL could not be inspected")
+        val owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name.uppercase(Locale.ROOT)
+        require("SYSTEM" in owner) { "Windows service recovery path is not owned by LocalSystem" }
+        val writePermissions = setOf(
+            AclEntryPermission.WRITE_DATA,
+            AclEntryPermission.APPEND_DATA,
+            AclEntryPermission.WRITE_ATTRIBUTES,
+            AclEntryPermission.WRITE_ACL,
+            AclEntryPermission.WRITE_OWNER,
+            AclEntryPermission.DELETE,
+            AclEntryPermission.DELETE_CHILD,
+        )
+        aclView.acl.forEach { entry ->
+            if (entry.permissions().any(writePermissions::contains)) {
+                val principal = entry.principal().name.uppercase(Locale.ROOT)
+                require("SYSTEM" in principal || "ADMINISTRATORS" in principal) {
+                    "Windows service recovery path grants writes outside LocalSystem and Administrators"
+                }
+            }
+        }
+    }
+
+    private fun writeList(out: DataOutputStream, values: List<String>) {
+        require(values.size <= RoutePlan.MAX_DNS_SERVERS) { "Too many journaled DNS addresses" }
+        out.writeByte(values.size)
+        values.forEach { value ->
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= 64 && '\u0000' !in value) { "Invalid journaled DNS address" }
+            out.writeByte(bytes.size)
+            out.write(bytes)
+        }
+    }
+
+    private fun readList(input: DataInputStream): List<String> {
+        val count = input.readUnsignedByte()
+        require(count <= RoutePlan.MAX_DNS_SERVERS) { "Too many journaled DNS addresses" }
+        return List(count) {
+            val size = input.readUnsignedByte()
+            require(size in 1..64) { "Invalid journaled DNS address length" }
+            val bytes = ByteArray(size).also(input::readFully)
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString().also {
+                require('\u0000' !in it) { "Invalid journaled DNS address" }
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_HEALTH_RPC_TRACE_BYTES = 64 * 1024L
+        private val HEALTH_RPC_STAGES = setOf(
+            "caller-discovery-entered",
+            "caller-discovery-complete",
+            "caller-discovery-missing",
+            "pipe-create-entered",
+            "pipe-created",
+            "client-connected",
+            "client-process-identified",
+            "blocking-mode-reset-entered",
+            "blocking-mode-reset-complete",
+            "authentication-entered",
+            "authentication-complete",
+            "frame-read-entered",
+            "health-request-decoded",
+            "request-handler-entered",
+            "request-handler-complete",
+            "request-handler-failed",
+            "response-write-entered",
+            "response-written",
+            "response-flush-entered",
+            "response-flush-complete",
+            "pipe-closed",
+        )
+        private const val LEASE_MAGIC = 0x4f5a4c31
+        private const val WARP_LEASE_MAGIC = 0x4f5a5731
+        private const val DNS_MAGIC = 0x4f5a4431
+        private const val PENDING = 1
+        private const val ACTIVE = 2
+        private const val MAX_JOURNAL_BYTES = 128 * 1024
+        private const val MAX_DIAGNOSTIC_FILE_BYTES = 1024 * 1024L
+        private const val MAX_DIAGNOSTIC_RECORD_CHARS = 12 * 1024
+        private const val MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
+        private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
+        private const val MAX_DIAGNOSTIC_CAUSES = 4
+        private const val DIAGNOSTIC_RATE_LIMIT_MILLIS = 30_000L
+        private val STARTUP_STAGES = setOf(
+            "SERVICE_STARTING",
+            "HEV_RECOVERY_BEGIN",
+            "HEV_RECOVERY_COMPLETE",
+            "WARP_RECOVERY_BEGIN",
+            "WARP_RECOVERY_COMPLETE",
+            "NETWORK_RECOVERY_BEGIN",
+            "NETWORK_RECOVERY_COMPLETE",
+        )
+        private const val INVALID_FILE_ATTRIBUTES = -1
+        private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+        private val SECRET_ASSIGNMENT = Regex(
+            "(?i)\\b(token|password|credential|secret|private[-_]?key|config|payload)\\b\\s*[:=]\\s*[^\\s,;]+",
+        )
+        private val URI_LITERAL = Regex("(?i)\\b(?:https?|socks5|wss?)://[^\\s]+")
+        private val WINDOWS_PATH = Regex("(?i)\\b[A-Z]:\\\\(?:[^\\s\\\\]+\\\\)*[^\\s,;]+")
+        private fun defaultDirectory(): Path {
+            val programData = System.getenv("ProgramData")
+                ?: throw IllegalStateException("ProgramData is required for the Windows network service")
+            return Path.of(programData, "Ozero", "NetworkService")
+        }
+    }
+}

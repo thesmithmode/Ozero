@@ -50,6 +50,12 @@ internal class UrnetworkPacketTunnelBridge(
         }
     }
 
+    fun isHealthy(): Boolean = running.get() &&
+        !closed.get() &&
+        !failure.isDone &&
+        senderThread?.isAlive == true &&
+        receiveSubscription != null
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         running.set(false)

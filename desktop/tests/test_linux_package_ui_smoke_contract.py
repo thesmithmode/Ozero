@@ -11,6 +11,11 @@ WORKFLOW = ROOT / ".github/workflows/desktop.yml"
 
 
 class LinuxPackageUiSmokeContractTest(unittest.TestCase):
+    def test_coroutines_swing_runtime_has_one_version_catalog_alias(self):
+        version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
+
+        self.assertEqual(version_catalog.count("coroutines-swing = "), 1)
+
     def test_installed_bye_dpi_ui_smoke_renders_production_screen_and_checks_live_window(self):
         main = MAIN.read_text(encoding="utf-8")
         smoke = SMOKE.read_text(encoding="utf-8")
@@ -27,7 +32,14 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn('fun main(args: Array<String>)', main)
         self.assertIn('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))', main)
         self.assertIn("runByeDpiPackageUiSmoke()", main)
-        self.assertIn("main()", main[main.index("fun main(args: Array<String>)"):])
+        main_entry = main[main.index("fun main(args: Array<String>)"):]
+        smoke_dispatch = main_entry.index('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))')
+        smoke_return = main_entry.index("return", smoke_dispatch)
+        normal_ui_launch = main_entry.index("launch = ::runDesktopApplication", smoke_dispatch)
+        self.assertLess(smoke_dispatch, smoke_return)
+        self.assertLess(smoke_return, normal_ui_launch)
+        self.assertIn("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)", main_entry)
+        self.assertIn('args.contentEquals(arrayOf("--windows-network-service"))', main_entry)
         self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", main)
         self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
         self.assertIn("OzeroDesktopTheme", smoke)

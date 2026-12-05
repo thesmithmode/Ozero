@@ -13,6 +13,8 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
@@ -21,8 +23,8 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
 
 class BundledSingboxRuntime private constructor(
-    private val executable: Path,
-    private val runtimeDirectory: Path,
+    internal val executable: Path,
+    internal val runtimeDirectory: Path,
 ) : AutoCloseable {
     fun createEngine(profile: SingboxDesktopProfile): SingboxDesktopProxyEngine {
         require(profile.socksHost == LOOPBACK_SOCKS_HOST) {
@@ -204,7 +206,11 @@ class SingboxDesktopProfile private constructor(
     }
 }
 
-class SingboxDesktopConnection : AutoCloseable {
+class SingboxDesktopConnection internal constructor(
+    private val controller: DesktopProxyRuntimeController,
+) : AutoCloseable {
+    constructor() : this(DesktopVpnControllerAdapter(DesktopVpnController()))
+
     private enum class Operation {
         CONNECT,
         DISCONNECT,
@@ -215,13 +221,13 @@ class SingboxDesktopConnection : AutoCloseable {
         val operationPending: Boolean,
         val disconnecting: Boolean,
         val errorMessage: String?,
+        val diagnosticFailure: Throwable? = null,
     )
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-vpn").apply { isDaemon = false }
     }
-    private val controller = DesktopVpnController()
 
     @Volatile
     private var operation: Operation? = null
@@ -230,17 +236,27 @@ class SingboxDesktopConnection : AutoCloseable {
     private var errorMessage: String? = null
 
     @Volatile
+    private var diagnosticFailure: Throwable? = null
+
+    @Volatile
+    internal var engineFactoryOverride: ((SingboxDesktopProfile) -> DesktopProxyEngine)? = null
+
+    @Volatile
+    private var cancelConnectRequested = false
+
+    @Volatile
     private var runtime: BundledSingboxRuntime? = null
 
     @Volatile
-    private var engine: SingboxDesktopProxyEngine? = null
+    private var engine: DesktopProxyEngine? = null
 
     private var closed = false
 
     fun snapshot(): Snapshot {
-        val controllerState = controller.state
+        val controllerState = controller.currentState
         val cleanupPending = controllerState == DesktopVpnController.State.STOPPED &&
-            operation != Operation.CONNECT && (engine != null || runtime != null)
+            operation != Operation.CONNECT &&
+            (engine != null || runtime != null)
         val currentState = if (cleanupPending) DesktopVpnController.State.FAILED else controllerState
         val fallbackError = if (currentState == DesktopVpnController.State.FAILED) {
             "Туннель завершился с ошибкой или очистка не завершена. Нажмите «Отключить», чтобы повторить."
@@ -252,6 +268,7 @@ class SingboxDesktopConnection : AutoCloseable {
             operationPending = operation != null,
             disconnecting = operation == Operation.DISCONNECT,
             errorMessage = errorMessage ?: fallbackError,
+            diagnosticFailure = diagnosticFailure,
         )
     }
 
@@ -278,14 +295,19 @@ class SingboxDesktopConnection : AutoCloseable {
         outcome: CompletableFuture<DesktopEngineStartOutcome>?,
     ) {
         synchronized(lock) {
-            if (closed || operation != null || controller.state != DesktopVpnController.State.STOPPED ||
-                engine != null || runtime != null
+            if (closed ||
+                operation != null ||
+                controller.currentState != DesktopVpnController.State.STOPPED ||
+                engine != null ||
+                runtime != null
             ) {
                 outcome?.complete(DesktopEngineStartOutcome.Rejected)
                 return
             }
             operation = Operation.CONNECT
             errorMessage = null
+            diagnosticFailure = null
+            cancelConnectRequested = false
             executor.execute {
                 var startOutcome: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(
                     cleanupComplete = false,
@@ -307,8 +329,12 @@ class SingboxDesktopConnection : AutoCloseable {
                         upstreamHosts = connectionProfile.upstreamHosts,
                         bypassLan = bypassLan,
                     )
-                    val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
-                    val activeEngine = bundle.createEngine(connectionProfile).also { engine = it }
+                    val activeEngine = (
+                        engineFactoryOverride?.invoke(connectionProfile) ?: run {
+                            val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
+                            bundle.createEngine(connectionProfile)
+                        }
+                        ).also { engine = it }
                     val state = controller.connect(
                         engine = activeEngine,
                         configJson = connectionProfile.sourceJson,
@@ -316,32 +342,61 @@ class SingboxDesktopConnection : AutoCloseable {
                         routePlan = routePlan,
                         privilegedProvider = currentPrivilegedProvider(),
                     )
-                    check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
-                        controller.state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    check(
+                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                            controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
                     ) { "Sing-box did not reach an active startup state" }
-                    startOutcome = DesktopEngineStartOutcome.Started
+                    if (cancelConnectRequested) {
+                        val stopped = controller.stop() == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
+                        if (stopped) {
+                            errorMessage = null
+                            diagnosticFailure = null
+                            startOutcome = DesktopEngineStartOutcome.Cancelled
+                        } else {
+                            val failure = IllegalStateException("Sing-box cancellation cleanup is incomplete")
+                            diagnosticFailure = failure
+                            errorMessage = "Не удалось завершить очистку после отмены. Нажмите «Отключить» повторно."
+                            startOutcome = DesktopEngineStartOutcome.Failed(false, errorMessage.orEmpty())
+                        }
+                    } else {
+                        startOutcome = DesktopEngineStartOutcome.Started
+                    }
                 } catch (failure: Throwable) {
-                    val stopState = if (controller.state == DesktopVpnController.State.STOPPED) {
+                    diagnosticFailure = failure
+                    val stopState = if (controller.currentState == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
                     } else {
                         controller.stop()
                     }
                     val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
-                    errorMessage = if (cleaned) {
-                        safeConnectError(failure)
+                    if (cancelConnectRequested && cleaned) {
+                        errorMessage = null
+                        diagnosticFailure = null
+                        startOutcome = DesktopEngineStartOutcome.Cancelled
                     } else {
-                        "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
+                        errorMessage = if (cleaned) {
+                            safeConnectError(failure)
+                        } else {
+                            "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
+                        }
+                        startOutcome = DesktopEngineStartOutcome.Failed(
+                            cleanupComplete = cleaned,
+                            message = errorMessage.orEmpty(),
+                        )
                     }
-                    startOutcome = DesktopEngineStartOutcome.Failed(
-                        cleanupComplete = cleaned,
-                        message = errorMessage.orEmpty(),
-                    )
                 } finally {
                     operation = null
+                    cancelConnectRequested = false
                     outcome?.complete(startOutcome)
                 }
             }
         }
+    }
+
+    fun cancelConnect(): Boolean = synchronized(lock) {
+        if (operation != Operation.CONNECT) return@synchronized false
+        cancelConnectRequested = true
+        true
     }
 
     fun disconnect() {
@@ -354,13 +409,17 @@ class SingboxDesktopConnection : AutoCloseable {
                     val state = controller.stop()
                     if (state == DesktopVpnController.State.STOPPED) {
                         if (!closeRuntimeIfIdle()) {
-                            errorMessage = "Не удалось полностью остановить sing-box или удалить его временные файлы. Повторите отключение."
+                            errorMessage =
+                                "Не удалось полностью остановить sing-box или удалить его временные файлы. Повторите отключение."
                         }
                     } else {
-                        errorMessage = "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                        errorMessage =
+                            "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                     }
-                } catch (_: Throwable) {
-                    errorMessage = "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                } catch (failure: Throwable) {
+                    diagnosticFailure = failure
+                    errorMessage =
+                        "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                 } finally {
                     operation = null
                 }
@@ -377,12 +436,15 @@ class SingboxDesktopConnection : AutoCloseable {
                 try {
                     val state = controller.stop()
                     if (state != DesktopVpnController.State.STOPPED) {
-                        errorMessage = "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                        errorMessage =
+                            "Не удалось очистить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                         return@submit false
                     }
                     closeRuntimeIfIdle()
-                } catch (_: Throwable) {
-                    errorMessage = "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
+                } catch (failure: Throwable) {
+                    diagnosticFailure = failure
+                    errorMessage =
+                        "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                     false
                 } finally {
                     operation = null
@@ -407,21 +469,24 @@ class SingboxDesktopConnection : AutoCloseable {
     }
 
     private fun closeRuntimeIfIdle(): Boolean {
-        if (controller.state != DesktopVpnController.State.STOPPED) return false
+        if (controller.currentState != DesktopVpnController.State.STOPPED) return false
         try {
-            engine?.close()
+            (engine as? AutoCloseable)?.close()
             engine = null
             runtime?.close()
             runtime = null
+            diagnosticFailure = null
             return true
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             errorMessage = "Не удалось полностью остановить sing-box или удалить его временные файлы."
+            diagnosticFailure = failure
             return false
         }
     }
 
-    private fun hasPendingCleanup(): Boolean = controller.state != DesktopVpnController.State.STOPPED ||
-        engine != null || runtime != null
+    private fun hasPendingCleanup(): Boolean = controller.currentState != DesktopVpnController.State.STOPPED ||
+        engine != null ||
+        runtime != null
 
     private fun currentPrivilegedProvider(): HevPrivilegedProvider = when {
         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
@@ -432,16 +497,40 @@ class SingboxDesktopConnection : AutoCloseable {
     }
 
     private fun safeConnectError(failure: Throwable): String = when (failure) {
-        is UnsupportedOperationException -> failure.message
-            ?: "Подключение на этой платформе недоступно."
-        is IllegalArgumentException -> failure.message
-            ?: "Профиль sing-box не поддерживается."
+        is UnsupportedOperationException ->
+            failure.message
+                ?: "Подключение на этой платформе недоступно."
+        is IllegalArgumentException ->
+            failure.message
+                ?: "Профиль sing-box не поддерживается."
         else -> when {
             System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
-                "Подключение не удалось. Запустите Ozero от имени администратора и проверьте профиль."
+                "Подключение не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
             System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
                 "Подключение не удалось. Проверьте права доступа к TUN и профиль sing-box."
             else -> "Подключение на этой платформе недоступно."
         }
+    }
+
+    private class DesktopVpnControllerAdapter(
+        private val controller: DesktopVpnController,
+    ) : DesktopProxyRuntimeController {
+        override val currentState: DesktopVpnController.State get() = controller.state
+
+        override fun connect(
+            engine: DesktopProxyEngine,
+            configJson: String,
+            tunnelConfig: HevSocksTunnelConfig,
+            routePlan: ru.ozero.desktop.vpn.routing.RoutePlan,
+            privilegedProvider: HevPrivilegedProvider,
+        ): DesktopVpnController.State = controller.connect(
+            engine,
+            configJson,
+            tunnelConfig,
+            routePlan,
+            privilegedProvider,
+        )
+
+        override fun stop(): DesktopVpnController.State = controller.stop()
     }
 }

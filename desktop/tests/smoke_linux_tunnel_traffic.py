@@ -4,12 +4,14 @@
 import argparse
 import ctypes
 import http.server
+import json
 import os
 import select
 import signal
 import socket
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -97,22 +99,27 @@ class SocksHandler(socketserver.BaseRequestHandler):
 
 
 def run(command, *, check=True):
-    return subprocess.run(command, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if check and result.returncode != 0:
+        raise RuntimeError(
+            f"Command failed with exit code {result.returncode}: {command!r}\n"
+            f"stdout:\n{result.stdout.strip()}\nstderr:\n{result.stderr.strip()}"
+        )
+    return result
 
 
-def recent_process_log(process_log, limit=4096):
+def tail_process_log(process_log):
     process_log.flush()
-    process_log.seek(0, os.SEEK_END)
-    size = process_log.tell()
-    process_log.seek(max(0, size - limit))
-    return process_log.read(limit).decode("utf-8", errors="replace")
+    process_log.seek(max(0, process_log.tell() - 8192))
+    return process_log.read().decode("utf-8", errors="replace").strip()
 
 
 def wait_for_interface(process, executable, process_log):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 15
+    last_windows_state = None
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            output = recent_process_log(process_log, 8192).strip()
+            output = tail_process_log(process_log)
             details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
             raise RuntimeError(
                 f"HEV exited with code {process.returncode} before creating its TUN interface.{details}"
@@ -124,18 +131,37 @@ def wait_for_interface(process, executable, process_log):
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    f"if (-not (Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue)) {{ exit 1 }}",
+                    "$ErrorActionPreference = 'SilentlyContinue'; "
+                    f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction SilentlyContinue; "
+                    "if (-not $adapter) { exit 1 }; "
+                    "if ($adapter.Status -ne 'Up') { exit 2 }; "
+                    "if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 "
+                    "-IPAddress '198.18.0.1' -ErrorAction SilentlyContinue)) { exit 3 }; "
+                    "if (-not (Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv6 "
+                    "-IPAddress 'fc00::1' -ErrorAction SilentlyContinue)) { exit 4 }; exit 0",
                 ],
                 check=False,
             )
             if result.returncode == 0:
                 return
+            last_windows_state = result.returncode
             time.sleep(0.2)
             continue
         result = run([executable, "-o", "link", "show", "dev", INTERFACE], check=False)
         if result.returncode == 0:
             return
         time.sleep(0.1)
+    if os.name == "nt":
+        failures = {
+            1: "HEV did not create its Wintun adapter",
+            2: "HEV Wintun adapter did not reach the Up state",
+            3: "HEV Wintun adapter did not receive expected IPv4 address 198.18.0.1",
+            4: "HEV Wintun adapter did not receive expected IPv6 address fc00::1",
+        }
+        reason = failures.get(last_windows_state, "HEV Windows tunnel readiness check failed")
+        output = tail_process_log(process_log)
+        details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+        raise RuntimeError(f"{reason}.{details}")
     raise RuntimeError("HEV did not create its tunnel interface")
 
 
@@ -226,9 +252,17 @@ def remove_test_route(ip, prefix):
         )
     else:
         family = "-6" if ":" in prefix else "-4"
-        run([ip, family, "route", "del", prefix, "dev", INTERFACE])
-        remaining = run([ip, family, "route", "show", "exact", prefix], check=False)
-        if remaining.returncode != 0 or remaining.stdout.strip():
+        run([ip, family, "route", "del", prefix, "dev", INTERFACE], check=False)
+        remaining = run([ip, "-j", family, "route", "show", "exact", prefix], check=False)
+        if remaining.returncode != 0:
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be verified")
+        try:
+            routes = json.loads(remaining.stdout)
+        except json.JSONDecodeError as failure:
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be parsed") from failure
+        if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+            raise RuntimeError("A test IPv4 or IPv6 route state could not be parsed")
+        if any(route.get("dev") == INTERFACE for route in routes):
             raise RuntimeError("A test IPv4 or IPv6 route could not be removed")
 
 
@@ -248,11 +282,17 @@ def remove_test_interface(ip):
 def windows_adapter_instance_id():
     command = (
         "$ErrorActionPreference = 'Stop'; "
-        f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue; "
-        "if (-not $adapter) { Write-Output 'SMOKE_ADAPTER_MISSING'; exit 0 }; "
+        f"$adapters = @(Get-NetAdapter -Name '{INTERFACE}' -IncludeHidden -ErrorAction SilentlyContinue); "
+        "if ($adapters.Count -eq 0) { Write-Output 'SMOKE_ADAPTER_MISSING'; exit 0 }; "
+        "if ($adapters.Count -ne 1) { throw 'Smoke adapter lookup returned multiple adapters' }; "
+        "$adapter = $adapters[0]; "
         "$devices = @(Get-CimInstance -ClassName Win32_NetworkAdapter "
         "-Filter ('InterfaceIndex = ' + $adapter.ifIndex)); "
         "if ($devices.Count -ne 1) { throw 'Smoke Wintun adapter does not have one matching PnP device' }; "
+        "if ([string]::IsNullOrWhiteSpace([string]$adapter.InterfaceGuid) -or "
+        "[string]::IsNullOrWhiteSpace([string]$devices[0].GUID)) { throw 'Smoke adapter identity is incomplete' }; "
+        "if ([Guid]$adapter.InterfaceGuid -ne [Guid]$devices[0].GUID) "
+        "{ throw 'CIM PnP device does not match the smoke adapter GUID' }; "
         "$instanceId = $devices[0].PNPDeviceID; if ([string]::IsNullOrWhiteSpace($instanceId)) "
         "{ throw 'Smoke Wintun adapter has no PnP identity' }; "
         "Write-Output ('SMOKE_INSTANCE|{0}' -f $instanceId)"
@@ -276,9 +316,10 @@ def windows_adapter_instance_id():
 
 def remove_windows_adapter(instance_id):
     removal = run(["pnputil.exe", "/remove-device", instance_id], check=False)
-    deadline = time.monotonic() + 10
+    escaped_id = instance_id.replace("'", "''")
+    deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        if not windows_adapter_present():
+        if not windows_adapter_present() and not windows_pnp_device_present(escaped_id):
             return
         time.sleep(0.2)
     details = " ".join((removal.stdout + " " + removal.stderr).split())
@@ -287,6 +328,26 @@ def remove_windows_adapter(instance_id):
         f"The smoke Wintun adapter remains after PnP removal "
         f"(PnP removal exit {removal.returncode}): {details[-1000:]}"
     )
+
+
+def windows_pnp_device_present(escaped_id):
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$device = Get-PnpDevice -InstanceId '{escaped_id}' -PresentOnly -ErrorAction SilentlyContinue; "
+        "if ($device) { Write-Output 'SMOKE_DEVICE_PRESENT' } else { Write-Output 'SMOKE_DEVICE_ABSENT' }"
+    )
+    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], check=False)
+    if result.returncode != 0:
+        details = " ".join((result.stdout + " " + result.stderr).split()) or "<no PowerShell output>"
+        raise RuntimeError(f"PowerShell PnP presence check failed (exit {result.returncode}): {details[-1000:]}")
+    states = [
+        line.strip()
+        for line in result.stdout.splitlines()
+        if line.strip() in {"SMOKE_DEVICE_PRESENT", "SMOKE_DEVICE_ABSENT"}
+    ]
+    if len(states) != 1:
+        raise RuntimeError("PowerShell PnP presence check returned an invalid state")
+    return states[0] == "SMOKE_DEVICE_PRESENT"
 
 
 def windows_adapter_present():
@@ -315,22 +376,18 @@ def stop_tunnel_process(process):
         return
     if os.name == "nt":
         try:
-            # HEV owns a persistent Wintun adapter. Give it a console shutdown so
-            # its Wintun session can close before Windows device cleanup begins.
             process.send_signal(signal.CTRL_BREAK_EVENT)
-        except OSError:
+            process.wait(timeout=8)
+            return
+        except (OSError, subprocess.TimeoutExpired):
             process.terminate()
     else:
         process.terminate()
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+        process.kill()
+        process.wait(timeout=5)
 
 
 def request_through_tun(destination, port):
@@ -345,6 +402,15 @@ def request_through_tun(destination, port):
             response.extend(chunk)
     if not response.endswith(BODY):
         raise RuntimeError("HTTP response did not traverse HEV and the SOCKS upstream")
+
+
+def report_github_actions_failure(failure):
+    message = f"{type(failure).__name__}: {failure}"
+    message = " ".join(message.split())
+    if len(message) > 3600:
+        message = message[:1750] + " ...<truncated>... " + message[-1750:]
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Linux HEV smoke failed::{message}", file=sys.stderr, flush=True)
 
 
 def main():
@@ -424,31 +490,28 @@ def main():
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_routes(args.ip, owned_routes)
-            try:
-                request_through_tun(DESTINATION, http_server.server_address[1])
-            except Exception as failure:
-                raise RuntimeError(f"HEV IPv4 traffic failed: {failure}") from failure
-            try:
-                request_through_tun(DESTINATION_IPV6, http_server.server_address[1])
-            except Exception as failure:
-                raise RuntimeError(f"HEV IPv6 traffic failed: {failure}") from failure
+            for destination in (DESTINATION, DESTINATION_IPV6):
+                try:
+                    request_through_tun(destination, http_server.server_address[1])
+                except Exception as failure:
+                    output = tail_process_log(process_log)
+                    details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+                    family = "IPv6" if ":" in destination else "IPv4"
+                    raise RuntimeError(f"HEV {family} traffic to {destination} failed: {failure}.{details}") from failure
             if not {4, 6}.issubset(socks.destination_families):
                 raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
-    except Exception as failure:
-        log_tail = recent_process_log(process_log, 2048).replace("\r", " ").replace("\n", " | ")
-        detail = f"{type(failure).__name__}: {failure}; HEV={log_tail}"[:4096]
-        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::error title=HEV IPv4/IPv6 smoke::{detail}")
-        raise
     finally:
         cleanup_failures = []
+        if process is not None:
+            try:
+                stop_tunnel_process(process)
+            except Exception as failure:
+                cleanup_failures.append(failure)
         for prefix in reversed(owned_routes):
             try:
                 remove_test_route(args.ip, prefix)
             except Exception as failure:
                 cleanup_failures.append(failure)
-        if process is not None:
-            stop_tunnel_process(process)
         try:
             remove_test_interface(args.ip)
         except Exception as failure:
@@ -459,11 +522,15 @@ def main():
         http_server.server_close()
         process_log.close()
         if cleanup_failures:
-            detail = "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
-            print(f"::error title=HEV smoke cleanup::{detail[:2048]}")
-            raise RuntimeError(detail)
+            raise RuntimeError(
+                "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
+            )
     print("Real HEV IPv4 and IPv6 TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as failure:
+        report_github_actions_failure(failure)
+        raise

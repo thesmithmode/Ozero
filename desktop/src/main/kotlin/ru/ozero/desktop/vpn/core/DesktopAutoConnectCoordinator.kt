@@ -4,11 +4,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal sealed interface DesktopEngineStartOutcome {
     data object Started : DesktopEngineStartOutcome
     data object Rejected : DesktopEngineStartOutcome
+    data object Cancelled : DesktopEngineStartOutcome
     data class Failed(val cleanupComplete: Boolean, val message: String) : DesktopEngineStartOutcome
 }
 
@@ -22,59 +22,199 @@ internal class DesktopAutoConnectCoordinator(
         data class Exhausted(val lastFailure: String) : Result
         data class Blocked(val engineId: String, val message: String) : Result
         data object AlreadyRunning : Result
+        data object Cancelled : Result
     }
 
-    private val running = AtomicBoolean()
+    private class Attempt(val cancelEngine: (String) -> Boolean) {
+        val result = CompletableFuture<Result>()
+        var cancellationRequested = false
+        var currentEngineId: String? = null
+    }
+
+    private val lock = Any()
+    private var activeAttempt: Attempt? = null
 
     fun connect(
         priority: List<String>,
         eligible: (String) -> Boolean,
         allowFallback: Boolean,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
+        cancelEngine: (String) -> Boolean = { false },
     ): CompletableFuture<Result> {
-        if (!running.compareAndSet(false, true)) {
-            return CompletableFuture.completedFuture(Result.AlreadyRunning)
+        val attempt = Attempt(cancelEngine)
+        synchronized(lock) {
+            if (activeAttempt != null) {
+                return CompletableFuture.completedFuture(Result.AlreadyRunning)
+            }
+            activeAttempt = attempt
         }
-        return CompletableFuture.supplyAsync({
-            try {
-                val candidates = priority.distinct().filter(eligible)
-                if (candidates.isEmpty()) return@supplyAsync Result.Exhausted("No configured desktop engine is available.")
-                var lastFailure = "The desktop engine could not start."
-                for ((index, engineId) in candidates.withIndex()) {
-                    val outcome = try {
-                        start(engineId).join()
-                    } catch (failure: Throwable) {
-                        val cause = (failure as? CompletionException)?.cause ?: failure
-                        return@supplyAsync Result.Blocked(
-                            engineId,
-                            "The startup result is unknown; cleanup could not be confirmed (${cause.javaClass.simpleName}).",
-                        )
-                    }
-                    when (outcome) {
-                        DesktopEngineStartOutcome.Started -> return@supplyAsync Result.Connected(engineId)
-                        DesktopEngineStartOutcome.Rejected -> return@supplyAsync Result.Blocked(
-                            engineId,
-                            "The engine did not start; the desktop session state changed.",
-                        )
-                        is DesktopEngineStartOutcome.Failed -> {
-                            if (!outcome.cleanupComplete) {
-                                return@supplyAsync Result.Blocked(engineId, outcome.message)
-                            }
-                            lastFailure = outcome.message
-                            if (!allowFallback || index == candidates.lastIndex) {
-                                return@supplyAsync Result.Exhausted(lastFailure)
-                            }
-                        }
+
+        try {
+            worker.execute {
+                val result = try {
+                    runAttempt(attempt, priority, eligible, allowFallback, start)
+                } catch (failure: Throwable) {
+                    if (isCancellationRequested(attempt)) {
+                        Result.Cancelled
+                    } else {
+                        finishAttemptExceptionally(attempt, failure)
+                        null
                     }
                 }
-                Result.Exhausted(lastFailure)
-            } finally {
-                running.set(false)
+                if (result != null) finishAttempt(attempt, result)
             }
-        }, worker)
+        } catch (failure: Throwable) {
+            finishAttempt(
+                attempt,
+                Result.Blocked(
+                    "",
+                    "Не удалось запланировать подключение (${failure.javaClass.simpleName}).",
+                ),
+            )
+        }
+        return attempt.result
+    }
+
+    fun cancel(): Boolean = synchronized(lock) {
+        val attempt = activeAttempt ?: return false
+        if (attempt.cancellationRequested) return false
+        val engineId = attempt.currentEngineId
+        if (engineId == null) {
+            attempt.cancellationRequested = true
+            true
+        } else {
+            val accepted = try {
+                attempt.cancelEngine(engineId)
+            } catch (_: Throwable) {
+                false
+            }
+            if (accepted) attempt.cancellationRequested = true
+            accepted
+        }
+    }
+
+    private fun runAttempt(
+        attempt: Attempt,
+        priority: List<String>,
+        eligible: (String) -> Boolean,
+        allowFallback: Boolean,
+        start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
+    ): Result {
+        val candidates = priority.distinct().filter(eligible)
+        if (isCancellationRequested(attempt)) return Result.Cancelled
+        if (candidates.isEmpty()) return Result.Exhausted(NO_CONFIGURED_ENGINE)
+
+        var lastFailure = ENGINE_DID_NOT_START
+        for ((index, engineId) in candidates.withIndex()) {
+            val startFuture = synchronized(lock) {
+                if (attempt.cancellationRequested) {
+                    null
+                } else {
+                    attempt.currentEngineId = engineId
+                    try {
+                        start(engineId)
+                    } catch (failure: Throwable) {
+                        attempt.currentEngineId = null
+                        return@synchronized failure
+                    }
+                }
+            }
+            if (startFuture == null) return Result.Cancelled
+            if (startFuture is Throwable) {
+                return Result.Blocked(
+                    engineId,
+                    "Результат запуска неизвестен, очистка не подтверждена (${startFuture.javaClass.simpleName}).",
+                )
+            }
+
+            val outcome = try {
+                (startFuture as CompletableFuture<DesktopEngineStartOutcome>).join()
+            } catch (failure: Throwable) {
+                if (!releaseEngineIfActive(attempt)) {
+                    return Result.Blocked(
+                        engineId,
+                        "Результат запуска неизвестен, очистка не подтверждена (${failure.javaClass.simpleName}).",
+                    )
+                }
+                val cause = (failure as? CompletionException)?.cause ?: failure
+                return Result.Blocked(
+                    engineId,
+                    "Результат запуска неизвестен, очистка не подтверждена (${cause.javaClass.simpleName}).",
+                )
+            }
+
+            when (outcome) {
+                DesktopEngineStartOutcome.Started -> return Result.Connected(engineId)
+                DesktopEngineStartOutcome.Rejected -> {
+                    if (!releaseEngineIfActive(attempt)) return Result.Cancelled
+                    return Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось.")
+                }
+                DesktopEngineStartOutcome.Cancelled -> {
+                    releaseEngineIfActive(attempt)
+                    return Result.Cancelled
+                }
+                is DesktopEngineStartOutcome.Failed -> {
+                    if (!releaseEngineIfActive(attempt)) {
+                        return if (outcome.cleanupComplete) {
+                            Result.Cancelled
+                        } else {
+                            Result.Blocked(engineId, outcome.message)
+                        }
+                    }
+                    if (!outcome.cleanupComplete) return Result.Blocked(engineId, outcome.message)
+                    lastFailure = outcome.message
+                    if (!allowFallback || index == candidates.lastIndex) return Result.Exhausted(lastFailure)
+                }
+            }
+        }
+        return Result.Exhausted(lastFailure)
+    }
+
+    private fun isCancellationRequested(attempt: Attempt): Boolean = synchronized(lock) {
+        attempt.cancellationRequested
+    }
+
+    private fun releaseEngineIfActive(attempt: Attempt): Boolean = synchronized(lock) {
+        if (attempt.cancellationRequested) {
+            false
+        } else {
+            attempt.currentEngineId = null
+            true
+        }
+    }
+
+    private fun finishAttempt(attempt: Attempt, result: Result) {
+        synchronized(lock) {
+            val finalResult = when {
+                attempt.cancellationRequested && result is Result.Exhausted -> Result.Cancelled
+                else -> result
+            }
+            attempt.currentEngineId = null
+            if (activeAttempt === attempt) activeAttempt = null
+            attempt.result.complete(finalResult)
+        }
+    }
+
+    private fun finishAttemptExceptionally(attempt: Attempt, failure: Throwable) {
+        synchronized(lock) {
+            attempt.currentEngineId = null
+            if (activeAttempt === attempt) activeAttempt = null
+            if (attempt.cancellationRequested) {
+                attempt.result.complete(Result.Cancelled)
+            } else {
+                attempt.result.completeExceptionally(failure)
+            }
+        }
     }
 
     override fun close() {
         worker.shutdownNow()
+    }
+
+    companion object {
+        const val NO_CONFIGURED_ENGINE =
+            "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
+                "либо импортируйте профиль."
+        const val ENGINE_DID_NOT_START = "Протокол не запустился."
     }
 }

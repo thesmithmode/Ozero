@@ -5,7 +5,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -29,12 +31,20 @@ class DesktopProxyConnection internal constructor(
         val disconnecting: Boolean,
         val engineId: String?,
         val errorMessage: String?,
+        val liveEngineIds: List<String> = emptyList(),
+        val diagnosticFailure: Throwable? = null,
+        val activeProxyEndpoint: SocksEndpoint? = null,
     )
 
     sealed interface StartOutcome {
         data object Started : StartOutcome
         data object Rejected : StartOutcome
-        data class Failed(val message: String, val cleanupComplete: Boolean) : StartOutcome
+        data object Cancelled : StartOutcome
+        data class Failed(
+            val message: String,
+            val cleanupComplete: Boolean,
+            val failure: Throwable? = null,
+        ) : StartOutcome
     }
 
     constructor(
@@ -57,12 +67,18 @@ class DesktopProxyConnection internal constructor(
     @Volatile
     private var errorMessage: String? = null
 
+    @Volatile
+    private var diagnosticFailure: Throwable? = null
+
+    private var cancelConnectRequested = false
+
     private var closed = false
 
     fun snapshot(): Snapshot {
         val currentState = controller.currentState
         val cleanupPending = currentState == DesktopVpnController.State.STOPPED &&
-            operation != Operation.CONNECT && activeEngine != null
+            operation != Operation.CONNECT &&
+            activeEngine != null
         return Snapshot(
             state = if (cleanupPending) DesktopVpnController.State.FAILED else currentState,
             operationPending = operation != null,
@@ -74,6 +90,7 @@ class DesktopProxyConnection internal constructor(
                     "VPN-движок или системный туннель завершился с ошибкой. Нажмите «Отключить», чтобы очистить сеанс."
                 else -> null
             },
+            diagnosticFailure = diagnosticFailure,
         )
     }
 
@@ -104,15 +121,15 @@ class DesktopProxyConnection internal constructor(
         outcome: CompletableFuture<StartOutcome>?,
     ): Boolean =
         synchronized(lock) {
-            if (closed || operation != null || controller.currentState != DesktopVpnController.State.STOPPED ||
-                activeEngine != null
-            ) {
+            if (!canStart()) {
                 outcome?.complete(StartOutcome.Rejected)
                 return@synchronized false
             }
             activeEngine = engine
             operation = Operation.CONNECT
             errorMessage = null
+            diagnosticFailure = null
+            cancelConnectRequested = false
             executor.execute {
                 var startOutcome: StartOutcome? = null
                 try {
@@ -124,11 +141,13 @@ class DesktopProxyConnection internal constructor(
                         routePlan = routePlan,
                         privilegedProvider = privilegedProvider,
                     )
-                    check(state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
-                        controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                    check(
+                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                            controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
                     ) { "Desktop proxy controller did not reach an active startup state" }
                     startOutcome = StartOutcome.Started
                 } catch (failure: Throwable) {
+                    diagnosticFailure = failure
                     val stopped = runCatching { controller.stop() }
                         .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
                     val cleanupComplete = stopped && closeEngineIfIdle()
@@ -137,18 +156,78 @@ class DesktopProxyConnection internal constructor(
                     } else {
                         errorMessage = "${safeError(failure)} $CLEANUP_RETRY"
                     }
-                    startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete)
+                    startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete, failure)
                 } finally {
-                    operation = null
+                    while (true) {
+                        val cancelActiveStart = synchronized(lock) {
+                            if (cancelConnectRequested) {
+                                when (val completed = startOutcome) {
+                                    StartOutcome.Started -> true
+                                    is StartOutcome.Failed -> {
+                                        if (completed.cleanupComplete) {
+                                            errorMessage = null
+                                            diagnosticFailure = null
+                                            startOutcome = StartOutcome.Cancelled
+                                        }
+                                        operation = null
+                                        cancelConnectRequested = false
+                                        false
+                                    }
+                                    else -> {
+                                        operation = null
+                                        cancelConnectRequested = false
+                                        false
+                                    }
+                                }
+                            } else {
+                                operation = null
+                                false
+                            }
+                        }
+                        if (!cancelActiveStart) break
+                        val stopped = runCatching { controller.stop() }
+                            .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
+                        val cleanupComplete = stopped && closeEngineIfIdle()
+                        if (cleanupComplete) {
+                            errorMessage = null
+                            diagnosticFailure = null
+                            startOutcome = StartOutcome.Cancelled
+                        } else {
+                            val failure = IllegalStateException("Connect cancellation cleanup is incomplete")
+                            diagnosticFailure = failure
+                            errorMessage = "$CLEANUP_RETRY"
+                            startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), false, failure)
+                        }
+                    }
                     startOutcome?.let { outcome?.complete(it) }
                 }
             }
             true
         }
 
+    private fun canStart(): Boolean =
+        !closed &&
+            operation == null &&
+            controller.currentState == DesktopVpnController.State.STOPPED &&
+            activeEngine == null
+
+    fun cancelConnect(): Boolean = synchronized(lock) {
+        if (operation != Operation.CONNECT) return@synchronized false
+        cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(
+            setOf("hev", "byedpi", "routes", "tgwss-underlay", "fptn-tun", "urnetwork-tun", "singbox-tun", "warp"),
+        )
+        true
+    }
+
     fun disconnect() {
         synchronized(lock) {
-            if (closed || operation != null || !hasPendingCleanup()) return
+            if (closed) return
+            if (operation == Operation.CONNECT) {
+                cancelConnectRequested = true
+                return
+            }
+            if (operation != null || !hasPendingCleanup()) return
             operation = Operation.DISCONNECT
             errorMessage = null
             executor.execute {
