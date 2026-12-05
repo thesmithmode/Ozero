@@ -223,5 +223,30 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
 
 
+    def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
+        smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        step = job_block(".github/workflows/desktop.yml", "linux-deb")
+
+        self.assertIn("Verify installed Debian app connects, routes traffic, and restores the namespace", step)
+        self.assertIn('ip netns add "$namespace"', step)
+        self.assertIn('runuser -u "$caller"', step)
+        self.assertIn("--linux-installed-vpn-smoke", step)
+        self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK", step)
+        for invariant in (
+            "requireLoopbackOnlyNetworkNamespace()",
+            "connection.connectWithOutcome(profile)",
+            "activeTunnelInterface()",
+            "requestThroughTunnel()",
+            "connection.disconnect()",
+            "networkSnapshot() == initialNetwork",
+            "helper broker remained alive",
+            "refuses external interfaces",
+            "DirectProbeServer",
+        ):
+            with self.subTest(invariant=invariant):
+                self.assertIn(invariant, smoke)
+
 if __name__ == "__main__":
     unittest.main()
