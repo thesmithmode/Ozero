@@ -20,32 +20,54 @@ from smoke_tgwss_underlay import (
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
     def test_route_gate_limits_unmarked_destination_block_to_local_output(self):
-        calls = []
+        ip_calls = []
+        firewall_calls = []
+        firewall_rules = []
 
         def fake_iproute(*arguments, check=True):
-            calls.append(arguments)
+            ip_calls.append(arguments)
+            if arguments[:2] == ("rule", "show"):
+                return subprocess.CompletedProcess(["ip"], 0, "0: lookup local\n32766: lookup main\n", "")
             if arguments[:2] == ("route", "get") and "mark" in arguments:
                 return subprocess.CompletedProcess(["ip"], 0, "default dev eth0\n", "")
-            if arguments[:2] == ("route", "get"):
-                return subprocess.CompletedProcess(["ip"], 2, "", "unreachable\n")
             return subprocess.CompletedProcess(["ip"], 0, "", "")
+
+        def fake_iptables(*arguments, check=True):
+            firewall_calls.append(arguments)
+            if arguments[:2] == ("-S", "OUTPUT"):
+                return subprocess.CompletedProcess(["iptables"], 0, "\n".join(firewall_rules), "")
+            if arguments[:2] == ("-I", "OUTPUT"):
+                firewall_rules.insert(0, "-A OUTPUT " + " ".join(arguments[3:]))
+                return subprocess.CompletedProcess(["iptables"], 0, "", "")
+            if arguments[:2] == ("-C", "OUTPUT"):
+                expected = "-A OUTPUT " + " ".join(arguments[2:])
+                return subprocess.CompletedProcess(["iptables"], 0 if expected in firewall_rules else 1, "", "")
+            return subprocess.CompletedProcess(["iptables"], 0, "", "")
 
         gate = object.__new__(DifferentialRouteGate)
         gate.addresses = ["149.154.175.209"]
-        gate.table = 44739
         gate.mark_priority = 12_000
-        gate.route_entries = []
         gate.rule_entries = []
+        gate.firewall_rules = []
+        gate.firewall_prefix = "ozero-test"
         gate.closed = False
-        with mock.patch("smoke_tgwss_underlay.iproute", side_effect=fake_iproute):
+        with (
+            mock.patch("smoke_tgwss_underlay.iproute", side_effect=fake_iproute),
+            mock.patch("smoke_tgwss_underlay.iptables", side_effect=fake_iptables),
+        ):
             gate.install()
 
-        unmarked_rule = (
-            "rule", "add", "priority", "12001", "iif", "lo", "to", "149.154.175.209/32",
-            "lookup", "44739",
-        )
-        self.assertIn(unmarked_rule, calls)
-        self.assertIn(list(unmarked_rule[2:]), gate.rule_entries)
+        self.assertEqual(len(gate.firewall_rules), 1)
+        comment, unmarked_rule = gate.firewall_rules[0]
+        self.assertEqual(comment, "ozero-test-1")
+        self.assertEqual(unmarked_rule[:2], ["-d", "149.154.175.209/32"])
+        self.assertIn("--mark", unmarked_rule)
+        self.assertEqual(unmarked_rule[unmarked_rule.index("--mark") + 1], "438/0xffffffff")
+        self.assertEqual(unmarked_rule[-3:], ["REJECT", "--reject-with", "icmp-host-unreachable"])
+        self.assertNotIn("-p", unmarked_rule)
+        self.assertNotIn("--dport", unmarked_rule)
+        self.assertFalse(any("iif" in call for call in ip_calls if call[:2] == ("rule", "add")))
+        self.assertTrue(any(call[:2] == ("-I", "OUTPUT") for call in firewall_calls))
 
     def test_unmarked_baseline_probe_runs_without_setting_a_socket_mark(self):
         probe = mock.MagicMock()
@@ -99,8 +121,8 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn("ip_reverse_path_filter=", result)
         self.assertIn(
             mock.call(
-                "route", "get", "192.0.2.10", "from", "149.154.175.209", "iif", "eth0",
-                "mark", "0", "ipproto", "tcp", "sport", "443", "dport", "45678", check=False,
+                "route", "get", "149.154.175.209", "from", "192.0.2.10", "iif", "eth0",
+                "mark", "0", "ipproto", "tcp", "sport", "45678", "dport", "443", check=False,
             ),
             route_lookup.call_args_list,
         )
@@ -205,63 +227,70 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"149\.154\.174\.100 with SOCKS reply 5"):
                 connect_via_socks(43210, bytearray(b"A" * 32), "149.154.174.100")
 
-    def test_temporary_route_table_accepts_only_an_exact_absent_fib(self):
-        absent = subprocess.CompletedProcess(
-            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\n"
-        )
-        with mock.patch("smoke_tgwss_underlay.iproute", return_value=absent):
-            self.assertTrue(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
-
-    def test_temporary_route_table_skips_occupied_tables(self):
-        occupied = subprocess.CompletedProcess(["ip"], 0, "default via 192.0.2.1\n", "")
-        with mock.patch("smoke_tgwss_underlay.iproute", return_value=occupied):
-            self.assertFalse(DifferentialRouteGate._route_table_is_empty_or_absent(44739))
-
-    def test_temporary_route_table_fails_closed_on_other_errors(self):
-        failures = (
-            subprocess.CompletedProcess(["ip"], 2, "", "Error: ipv4: FIB table does not exist.\n"),
-            subprocess.CompletedProcess(["ip"], 2, "", "Error: permission denied.\n"),
-            subprocess.CompletedProcess(
-                ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\nUnexpected\n"
-            ),
-        )
-        for failure in failures:
-            with self.subTest(stderr=failure.stderr), mock.patch(
-                "smoke_tgwss_underlay.iproute", return_value=failure
-            ):
-                with self.assertRaisesRegex(RuntimeError, "Could not inspect temporary route table"):
-                    DifferentialRouteGate._route_table_is_empty_or_absent(44739)
-
-    def test_route_gate_cleanup_accepts_an_exactly_absent_table_after_removing_owned_routes(self):
+    def test_route_gate_cleanup_removes_only_exact_owned_output_rule(self):
         gate = object.__new__(DifferentialRouteGate)
-        gate.table = 44739
+        gate.mark_priority = 12_000
         gate.rule_entries = []
-        gate.route_entries = []
+        comment = "ozero-tgwss-owned-1"
+        rule = [
+            "-d", "149.154.175.209/32", "-m", "mark", "!", "--mark", "438/0xffffffff",
+            "-m", "comment", "--comment", comment, "-j", "REJECT", "--reject-with",
+            "icmp-host-unreachable",
+        ]
+        gate.firewall_rules = [(comment, rule)]
         gate.closed = False
-        rule_snapshot = subprocess.CompletedProcess(["ip"], 0, "", "")
-        absent_table = subprocess.CompletedProcess(
-            ["ip"], 2, "", "Error: ipv4: FIB table does not exist.\nDump terminated\n"
-        )
+        current_rules = ["-A OUTPUT " + " ".join(rule)]
+        deleted = []
 
-        with mock.patch(
-            "smoke_tgwss_underlay.iproute", side_effect=[rule_snapshot, absent_table]
+        def fake_iptables(*arguments, check=True):
+            if arguments[:2] == ("-S", "OUTPUT"):
+                return subprocess.CompletedProcess(["iptables"], 0, "\n".join(current_rules), "")
+            if arguments[:2] == ("-C", "OUTPUT"):
+                expected = "-A OUTPUT " + " ".join(arguments[2:])
+                return subprocess.CompletedProcess(["iptables"], 0 if expected in current_rules else 1, "", "")
+            if arguments[:2] == ("-D", "OUTPUT"):
+                deleted.append(arguments)
+                expected = "-A OUTPUT " + " ".join(arguments[2:])
+                current_rules.remove(expected)
+                return subprocess.CompletedProcess(["iptables"], 0, "", "")
+            raise AssertionError(arguments)
+
+        with (
+            mock.patch("smoke_tgwss_underlay.iproute", return_value=subprocess.CompletedProcess(["ip"], 0, "", "")),
+            mock.patch("smoke_tgwss_underlay.iptables", side_effect=fake_iptables),
         ):
             gate.close()
+        self.assertEqual(len(deleted), 1)
+        self.assertEqual(current_rules, [])
 
-    def test_route_gate_cleanup_fails_when_table_cannot_be_inspected(self):
+    def test_route_gate_cleanup_fails_closed_if_owned_firewall_rule_changed(self):
         gate = object.__new__(DifferentialRouteGate)
-        gate.table = 44739
+        gate.mark_priority = 12_000
         gate.rule_entries = []
-        gate.route_entries = []
+        comment = "ozero-tgwss-owned-1"
+        rule = ["-d", "149.154.175.209/32", "-m", "comment", "--comment", comment, "-j", "REJECT"]
+        gate.firewall_rules = [(comment, rule)]
         gate.closed = False
-        rule_snapshot = subprocess.CompletedProcess(["ip"], 0, "", "")
-        failed_table = subprocess.CompletedProcess(["ip"], 1, "", "Error: permission denied.\n")
+        current_rules = ["-A OUTPUT -d 149.154.175.209/32 -m comment --comment " + comment + " -j ACCEPT"]
+        deleted = []
 
-        with mock.patch(
-            "smoke_tgwss_underlay.iproute", side_effect=[rule_snapshot, failed_table]
+        def fake_iptables(*arguments, check=True):
+            if arguments[:2] == ("-S", "OUTPUT"):
+                return subprocess.CompletedProcess(["iptables"], 0, "\n".join(current_rules), "")
+            if arguments[:2] == ("-C", "OUTPUT"):
+                return subprocess.CompletedProcess(["iptables"], 1, "", "")
+            if arguments[:2] == ("-D", "OUTPUT"):
+                deleted.append(arguments)
+                return subprocess.CompletedProcess(["iptables"], 0, "", "")
+            raise AssertionError(arguments)
+
+        with (
+            mock.patch("smoke_tgwss_underlay.iproute", return_value=subprocess.CompletedProcess(["ip"], 0, "", "")),
+            mock.patch("smoke_tgwss_underlay.iptables", side_effect=fake_iptables),
         ):
             with self.assertRaisesRegex(RuntimeError, "Could not clean the temporary Telegram route gate"):
                 gate.close()
+        self.assertEqual(deleted, [])
 
     def test_valid_readiness_returns_a_32_byte_session_token(self):
         expected = bytes(range(32))

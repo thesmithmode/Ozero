@@ -1140,6 +1140,7 @@ jobs:
           $source = (Resolve-Path 'desktop/build/windows-service-package').Path
           $smokeRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-service-smoke'
           $certificateFile = Join-Path $env:RUNNER_TEMP 'ozero-service-smoke.cer'
+          $userTempDirectory = Join-Path $env:LOCALAPPDATA 'Temp'
           $thumbprint = $null
           $primaryFailure = $null
           $cleanupFailure = $null
@@ -1186,7 +1187,8 @@ jobs:
               -ExpectedPackageManifestSha256 $manifestHash
             $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
             if ($service.Status -ne 'Running') { throw 'Installed Ozero network service did not reach Running.' }
-            $healthcheckStagePath = Join-Path $env:RUNNER_TEMP 'ozero-healthcheck-stages.txt'
+            New-Item -ItemType Directory -Path $userTempDirectory -Force | Out-Null
+            $healthcheckStagePath = Join-Path $userTempDirectory 'ozero-healthcheck-stages.txt'
             Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
             New-Item -ItemType File -Path $healthcheckStagePath | Out-Null
             $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
@@ -1195,12 +1197,13 @@ jobs:
                 -ArgumentList '--windows-network-service-healthcheck' `
                 -TimeoutSeconds 30
             } finally {
+              Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
             }
             if ((Get-Service -Name 'OzeroNetworkBroker').Status -ne 'Running') {
               throw 'Ozero network service stopped after the health RPC.'
             }
-            $smokeResultPath = Join-Path $env:RUNNER_TEMP 'ozero-installed-warp-smoke-result.txt'
+            $smokeResultPath = Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'
             Remove-Item -LiteralPath $smokeResultPath -Force -ErrorAction SilentlyContinue
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
             Invoke-InstalledOzeroCommand `
@@ -1242,7 +1245,7 @@ jobs:
                 Remove-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint" -Force -ErrorAction SilentlyContinue
               }
               Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'ozero-installed-warp-smoke-result.txt') -Force -ErrorAction SilentlyContinue
+              Remove-Item -LiteralPath (Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt') -Force -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
               Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
             }
