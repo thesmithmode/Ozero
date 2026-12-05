@@ -10,6 +10,8 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
+import select
 import secrets
 import signal
 import socket
@@ -17,6 +19,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import threading
 import uuid
 
 
@@ -221,16 +224,166 @@ def connect_via_socks(port, token, address):
 
 
 def probe_marked_tcp(address):
-    """Diagnose the kernel marked-TCP path independently of SOCKS and TLS."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.setsockopt(socket.SOL_SOCKET, SO_MARK, SOCKET_MARK)
-        probe.settimeout(10)
+    """Diagnose the marked route and observe TCP SYN/reply packets at its egress."""
+    try:
+        route = iproute("route", "get", address, "mark", str(SOCKET_MARK), check=False)
+        route_text = (route.stdout or route.stderr).strip().replace("\n", " ")[:160]
+        interface_match = re.search(r"(?:^|\s)dev\s+(\S+)", route.stdout)
+        interface = interface_match.group(1) if interface_match else None
+    except Exception as failure:
+        route_text = type(failure).__name__ + ": " + str(failure)[:120]
+        interface = None
+
+    packet_trace = TcpPacketTrace(interface, address)
+    failure_text = "TCP connected"
+    local_endpoint = "unavailable"
+    observed_mark = "unavailable"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, SO_MARK, SOCKET_MARK)
+            try:
+                observed_mark = str(probe.getsockopt(socket.SOL_SOCKET, SO_MARK))
+            except OSError as failure:
+                observed_mark = "getsockopt failed: " + type(failure).__name__
+            probe.settimeout(10)
+            try:
+                probe.connect((address, PORT))
+            except OSError as failure:
+                code = "errno=" + str(failure.errno) if failure.errno is not None else "no errno"
+                failure_text = type(failure).__name__ + " (" + code + ")"
+            try:
+                local = probe.getsockname()
+                local_endpoint = str(local[0]) + ":" + str(local[1])
+            except OSError:
+                pass
+    finally:
+        packet_trace.close()
+
+    reverse_route = "not queried"
+    if interface and local_endpoint != "unavailable" and local_endpoint.rsplit(":", 1)[0] not in {"0.0.0.0", ""}:
         try:
-            probe.connect((address, PORT))
+            source_address = local_endpoint.rsplit(":", 1)[0]
+            reverse = iproute(
+                "route", "get", address, "from", source_address, "iif", interface, check=False
+            )
+            reverse_route = (reverse.stdout or reverse.stderr).strip().replace("\n", " ")[:160]
+        except Exception as failure:
+            reverse_route = type(failure).__name__ + ": " + str(failure)[:100]
+    try:
+        rules = iproute("rule", "show", check=False)
+        relevant_rules = [
+            line.strip()
+            for line in rules.stdout.splitlines()
+            if "fwmark" in line or "iif lo" in line
+        ]
+        rules_text = ";".join(relevant_rules)[:240] or "no marked/local guard rules found"
+    except Exception as failure:
+        rules_text = type(failure).__name__ + ": " + str(failure)[:100]
+
+    return (
+        failure_text
+        + "; mark=" + observed_mark
+        + "; local=" + local_endpoint
+        + "; route=" + route_text
+        + "; reverse_lookup=" + reverse_route
+        + "; rules=" + rules_text
+        + "; " + packet_trace.summary
+    )
+
+
+class TcpPacketTrace:
+    """Count only TCP handshake headers on the selected interface; never retain payloads."""
+
+    def __init__(self, interface, address):
+        self.address = address
+        self.counts = {"out_syn": 0, "in_syn_ack": 0, "in_rst": 0, "out_rst": 0}
+        self.error = None
+        self.stop_event = threading.Event()
+        self.packet_socket = None
+        self.thread = None
+        if not interface or not hasattr(socket, "AF_PACKET"):
+            self.error = "packet capture unavailable: no Linux egress interface"
+            return
+        try:
+            self.packet_socket = socket.socket(
+                socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003)
+            )
+            self.packet_socket.bind((interface, 0))
+            self.thread = threading.Thread(target=self._capture, name="tgwss-packet-trace", daemon=True)
+            self.thread.start()
         except OSError as failure:
-            code = "errno=" + str(failure.errno) if failure.errno is not None else "no errno"
-            return type(failure).__name__ + " (" + code + ")"
-    return "TCP connected"
+            self.error = "packet capture unavailable: " + type(failure).__name__
+            if self.packet_socket is not None:
+                self.packet_socket.close()
+                self.packet_socket = None
+
+    @property
+    def summary(self):
+        if self.error:
+            return self.error
+        return "TCP packets=" + ",".join(f"{name}:{count}" for name, count in self.counts.items())
+
+    def _capture(self):
+        while not self.stop_event.is_set():
+            readable, _, _ = select.select([self.packet_socket], [], [], 0.2)
+            if not readable:
+                continue
+            try:
+                frame = self.packet_socket.recv(65_535)
+            except OSError:
+                return
+            packet = classify_tcp_packet(frame, self.address)
+            if packet:
+                self.counts[packet] += 1
+
+    def close(self):
+        if self.packet_socket is None:
+            return
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+        self.packet_socket.close()
+        self.packet_socket = None
+
+
+def classify_tcp_packet(frame, address):
+    """Return a handshake direction for an IPv4 Ethernet frame to the probed endpoint."""
+    if len(frame) < 14:
+        return None
+    ether_type = struct.unpack_from("!H", frame, 12)[0]
+    offset = 14
+    while ether_type in {0x8100, 0x88A8}:
+        if len(frame) < offset + 4:
+            return None
+        ether_type = struct.unpack_from("!H", frame, offset + 2)[0]
+        offset += 4
+    if ether_type != 0x0800 or len(frame) < offset + 20:
+        return None
+    version_ihl = frame[offset]
+    if version_ihl >> 4 != 4 or frame[offset + 9] != socket.IPPROTO_TCP:
+        return None
+    header_size = (version_ihl & 0x0F) * 4
+    tcp_offset = offset + header_size
+    if len(frame) < tcp_offset + 14:
+        return None
+    source = socket.inet_ntoa(frame[offset + 12:offset + 16])
+    destination = socket.inet_ntoa(frame[offset + 16:offset + 20])
+    source_port, destination_port = struct.unpack_from("!HH", frame, tcp_offset)
+    flags = frame[tcp_offset + 13]
+    syn = bool(flags & 0x02)
+    ack = bool(flags & 0x10)
+    rst = bool(flags & 0x04)
+    if destination == address and destination_port == PORT:
+        if rst:
+            return "out_rst"
+        if syn and not ack:
+            return "out_syn"
+    if source == address and source_port == PORT:
+        if rst:
+            return "in_rst"
+        if syn and ack:
+            return "in_syn_ack"
+    return None
 
 
 def probe_unmarked_tcp(address):
@@ -458,17 +611,21 @@ def main():
                     )
                     break
                 except Exception as error:
-                    failures.append(
-                        host + " (" + str(address) + "): " + str(error)
-                        + "; unmarked baseline TCP before route gate: " + unmarked_tcp[address]
-                        + "; marked TCP preflight: " + marked_tcp[address]
-                    )
+                    failures.append(host + " (" + str(address) + "): " + str(error))
                 finally:
                     if connection is not None:
                         connection.close()
             else:
+                path_diagnostics = "; ".join(
+                    address
+                    + " unmarked_before_gate=" + unmarked_tcp[address]
+                    + " marked_path={" + marked_tcp[address] + "}"
+                    for address in addresses
+                )
                 raise RuntimeError(
-                    "No marked Telegram endpoint completed a verified WSS upgrade: " + "; ".join(failures)
+                    "No marked Telegram endpoint completed a verified WSS upgrade: "
+                    + "; ".join(failures)
+                    + "; TCP path diagnostics: " + path_diagnostics
                 )
     finally:
         token[:] = b"\x00" * len(token)

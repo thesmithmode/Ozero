@@ -58,6 +58,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         installer = INSTALLER.read_text(encoding="utf-8")
         updater = UPDATER.read_text(encoding="utf-8")
         uninstaller = UNINSTALLER.read_text(encoding="utf-8")
+        self.assertNotRegex(module, r"\b[0-9]+_[0-9]+\b")
         self.assertIn("Win32_Service", module)
         self.assertIn("Win32_Process", module)
         self.assertIn("ProcessId = $service.ProcessId", module)
