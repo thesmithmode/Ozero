@@ -341,6 +341,10 @@ fun main(args: Array<String>) {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
         return
     }
+    if (args.contentEquals(arrayOf("--linux-installed-vpn-smoke"))) {
+        InstalledLinuxVpnLifecycleSmoke.run()
+        return
+    }
     if (args.contentEquals(arrayOf("--windows-package-smoke"))) {
         DesktopWindowsPackageSmoke.run()
         return
@@ -352,6 +356,7 @@ fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--windows-network-service-healthcheck"))) {
         val requestId = java.util.UUID.randomUUID()
         val clientProcessId = ProcessHandle.current().pid()
+        recordWindowsHealthcheckStage("health-rpc-entered")
         recordWindowsHealthcheckStage("health-rpc-entered request=$requestId clientPid=$clientProcessId")
         try {
             ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(requestId) { stage ->

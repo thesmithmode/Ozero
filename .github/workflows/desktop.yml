@@ -841,6 +841,27 @@ jobs:
             echo "::error::Ozero exited before opening its main window"
             exit 1
           ' bash "$launcher"
+      - name: Verify installed Debian app connects, routes traffic, and restores the namespace
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          test -x "$OZERO_INSTALLED_LAUNCHER"
+          namespace="ozero-installed-vpn-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
+          caller="$(id -un)"
+          caller_home="$HOME"
+          sudo ip netns add "$namespace"
+          cleanup() {
+            sudo ip netns del "$namespace" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo ip netns exec "$namespace" ip link set lo up
+          smoke_log="$RUNNER_TEMP/installed-linux-vpn-smoke.log"
+          sudo ip netns exec "$namespace" runuser -u "$caller" -- \
+            env HOME="$caller_home" "$OZERO_INSTALLED_LAUNCHER" --linux-installed-vpn-smoke \
+            2>&1 | tee "$smoke_log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK' "$smoke_log"
       - name: Verify installed Debian helper rollback in an isolated network namespace
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
