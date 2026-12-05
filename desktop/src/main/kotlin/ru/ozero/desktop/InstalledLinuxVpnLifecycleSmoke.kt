@@ -209,7 +209,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             val snapshot = connection.snapshot()
             if (!snapshot.operationPending &&
                 snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED
-            ) return
+            ) {
+                return
+            }
             check(snapshot.state != ru.ozero.desktop.vpn.core.DesktopVpnController.State.FAILED) {
                 "Installed VPN disconnect failed: ${snapshot.errorMessage}"
             }
@@ -219,6 +221,4 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     private data class CommandResult(val exitCode: Int, val stdout: String)
-
-
 }

@@ -859,7 +859,7 @@ jobs:
           sudo ip netns exec "$namespace" ip link set lo up
           smoke_log="$RUNNER_TEMP/installed-linux-vpn-smoke.log"
           sudo ip netns exec "$namespace" runuser -u "$caller" -- \
-            env HOME="$caller_home" "$OZERO_INSTALLED_LAUNCHER" --linux-installed-vpn-smoke \
+            env HOME="$caller_home" xvfb-run -a "$OZERO_INSTALLED_LAUNCHER" --linux-installed-vpn-smoke \
             2>&1 | tee "$smoke_log"
           grep -Fqx 'OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK' "$smoke_log"
       - name: Verify installed Debian helper rollback in an isolated network namespace

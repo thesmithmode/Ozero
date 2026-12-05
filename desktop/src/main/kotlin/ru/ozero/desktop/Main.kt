@@ -362,6 +362,7 @@ fun main(args: Array<String>) {
             ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(requestId) { stage ->
                 recordWindowsHealthcheckStage("request=$requestId clientPid=$clientProcessId client:$stage")
             }
+            recordWindowsHealthcheckStage("health-rpc-returned")
         } catch (failure: Throwable) {
             val failureType = failure.javaClass.name
             recordWindowsHealthcheckStage(
