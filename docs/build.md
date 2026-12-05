@@ -8,9 +8,11 @@
 
 ## Desktop preview (экспериментальная сборка)
 
-Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push и pull request в `PC` и `dev`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты.
+Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push в `PC` и дочерние `pc/**`, pull request в `PC`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты.
 
 Перед упаковкой workflow подготавливает проверенные native-runtime assets. Локальная упаковка требует те же файлы в `desktop/src/main/resources/native`. Команды упаковки по текущему workflow:
+
+Windows UI блокирует elevated token до запуска Compose и bundled engines. Привилегированные WFP, routes, DNS, WARP и HEV tunnel lifecycle выполняет установленный LocalSystem network broker через аутентифицированный named pipe с ограниченным типизированным протоколом; UI остаётся непривилегированным и не запускает WARP/HEV runtime напрямую. Установленный Windows package smoke проверяет broker start/stop WARP и HEV из unelevated UI. Проверки Windows CI/SCM, Job Object crash cleanup и native tunnel/route cleanup ещё требуют подтверждения; детали и границы проверки — в [Windows privilege boundary](desktop-windows-privilege.md).
 
 ```bash
 ./gradlew -p desktop packageDistributionForCurrentOS
@@ -20,7 +22,7 @@
 .\gradlew.bat -p desktop packageDistributionForCurrentOS
 ```
 
-Формирование пакета не подтверждает VPN-подключение или системную маршрутизацию всего трафика; эти сценарии пока не проверены.
+Workflow выполняет сетевые smoke-проверки sing-box, ByeDPI и HEV через реальные Linux/Windows tunnel interfaces; Linux job также проверяет установленный `.deb` и запущенный GUI. Эти проверки покрывают только заданные CI-топологии и не подтверждают работу каждого движка с любым провайдером или наличие защищённого Windows service boundary.
 
 gfVPN остаётся release blocker для desktop: встроенный `classes.dex` требует Android runtime, а `libgojni.so` собран только для Android ARM64. Desktop TUN уже предоставляет packet-device контракт, но Android-сервис и `ParcelFileDescriptor` не могут управлять им. Desktop-сборка не содержит поддерживаемого upstream runtime/API для start/stop/config/callback, а существующий HEV adapter принимает только локальный SOCKS host/port без учётных данных; Android runtime возвращает endpoint с username/password. Минимальный unblock — разрешённый vendor runtime/API для Windows x64 и Linux x64 с документированными lifecycle/config/callback-контрактами и локальным SOCKS без авторизации либо совместимый credential-aware desktop adapter; для исходников также нужны права на сборку и распространение этих платформенных вариантов. Пока этого нет, gfVPN не подключается на ПК; экран каталога явно предупреждает, что сохранение выбора не запускает VPN.
 

@@ -1,0 +1,111 @@
+package ru.ozero.desktop
+
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class DesktopLinuxPackageSmokeTest {
+    @Test
+    fun `package smoke exercises production failure lifecycle and diagnostics`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+
+        DesktopLinuxPackageSmoke.run()
+    }
+
+    @Test
+    fun `unit smoke does not invoke installed helper launcher`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        var installedHelperInvoked = false
+
+        DesktopLinuxPackageSmoke.run(installedPackageSmoke = false) {
+            installedHelperInvoked = true
+        }
+
+        assertFalse(installedHelperInvoked)
+    }
+
+    @Test
+    fun `installed package smoke invokes helper with persisted diagnostics`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        var invocationCount = 0
+        var diagnosticsPersistedBeforeHelper = false
+
+        DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) { store ->
+            invocationCount += 1
+            val entries = store.readRecent()
+            val failureLogged = entries.any {
+                it.contains("failure: java.lang.IllegalStateException")
+            }
+            val stackTraceLogged = entries.any {
+                it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke")
+            }
+            diagnosticsPersistedBeforeHelper = failureLogged && stackTraceLogged
+        }
+
+        assertEquals(1, invocationCount)
+        assertTrue(diagnosticsPersistedBeforeHelper)
+    }
+
+    @Test
+    fun `installed package smoke failure diagnostic includes redacted local log and stack`() {
+        val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(
+            IllegalStateException("token=smoke-private-value"),
+            listOf("ERROR [Helper] authorization=smoke-private-value", "ERROR [Helper] Route table 20280 was occupied"),
+        )
+
+        assertTrue(diagnostic.contains("IllegalStateException"))
+        assertTrue(diagnostic.contains("Route table 20280 was occupied"))
+        assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
+        assertFalse(diagnostic.contains("smoke-private-value"))
+    }
+
+    @Test
+    fun `route validation smoke waits for both the rejection and its persisted remote stack`() {
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf("ERROR [Helper] Route plan schema is invalid"),
+            ),
+        )
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf("ERROR [Helper] at ozero.helper.validate_routes_request(ozero-net-helper:577)"),
+            ),
+        )
+        assertTrue(
+            DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(
+                listOf(
+                    "ERROR [Helper] Route plan schema is invalid",
+                    "ERROR [Helper] at ozero.helper.validate_routes_request(ozero-net-helper:577)",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `authorization denied start and repeated stop never relaunch helper`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
+    }
+
+    @Test
+    fun `authorization timeout and repeated stop never relaunch helper`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
+    }
+
+    @Test
+    fun `authorization cancellation before readiness terminates the installed broker without relaunch`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+
+        DesktopLinuxPackageSmoke.verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
+    }
+}

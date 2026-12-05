@@ -5,8 +5,9 @@ import java.net.InetAddress
 
 /** Classifies complete IP-family coverage so Windows routing can acquire the WFP egress guard. */
 internal object WindowsRouteSafety {
-    fun isFullTunnel(plan: RoutePlan): Boolean =
-        coversAddressFamily(plan.tunnelRoutes, 4) || coversAddressFamily(plan.tunnelRoutes, 6)
+    fun isFullTunnel(plan: RoutePlan): Boolean = isFullIPv4Tunnel(plan) || coversAddressFamily(plan.tunnelRoutes, 6)
+
+    fun isFullIPv4Tunnel(plan: RoutePlan): Boolean = coversAddressFamily(plan.tunnelRoutes, 4)
 
     private fun coversAddressFamily(routes: List<String>, family: Int): Boolean {
         val intervals = routes.mapNotNull { route ->

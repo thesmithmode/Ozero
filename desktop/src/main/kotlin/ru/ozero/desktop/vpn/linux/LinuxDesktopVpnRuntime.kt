@@ -5,10 +5,10 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopEngine
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
-import ru.ozero.desktop.vpn.routing.RouteConfigurator
 
 data class LinuxDesktopEngineAvailability(
     val id: String,
@@ -55,9 +55,10 @@ class LinuxDesktopVpnRuntime(
     private val controller: DesktopVpnController = DesktopVpnController(PlatformRouteConfigurator()),
     private val tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
     private val privilegedProvider: LinuxHevPrivilegedProvider = LinuxHevPrivilegedProvider(),
+    private val engineFactory: (String) -> DesktopProxyEngine = LinuxDesktopEngineRegistry::create,
 ) : AutoCloseable {
     @Volatile
-    private var activeEngine: BundledByeDpiRuntime? = null
+    private var activeEngine: DesktopProxyEngine? = null
 
     @Volatile
     private var selectedEngine: String? = null
@@ -67,6 +68,9 @@ class LinuxDesktopVpnRuntime(
 
     @Volatile
     private var localFailure: Throwable? = null
+
+    @Volatile
+    private var cancelConnectRequested = false
 
     val state: DesktopVpnController.State
         get() = if (activeEngine != null && localState == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
@@ -82,7 +86,7 @@ class LinuxDesktopVpnRuntime(
         get() = selectedEngine
 
     val engineState: ByeDpiDesktopEngine.State?
-        get() = activeEngine?.state()
+        get() = (activeEngine as? BundledByeDpiRuntime)?.state()
 
     val startupCleanupComplete: Boolean
         get() = activeEngine == null && controller.state == DesktopVpnController.State.STOPPED
@@ -103,8 +107,9 @@ class LinuxDesktopVpnRuntime(
 
         localState = DesktopVpnController.State.STARTING
         localFailure = null
+        cancelConnectRequested = false
         val engine = try {
-            LinuxDesktopEngineRegistry.create(engineId)
+            engineFactory(engineId)
         } catch (failure: Throwable) {
             localState = DesktopVpnController.State.FAILED
             localFailure = failure
@@ -126,6 +131,10 @@ class LinuxDesktopVpnRuntime(
                 routePlan = routePlan,
                 privilegedProvider = privilegedProvider,
             )
+            if (cancelConnectRequested) {
+                localState = DesktopVpnController.State.STOPPING
+                return stopLocked()
+            }
             localState = controller.state
             localState
         } catch (startFailure: Throwable) {
@@ -136,16 +145,30 @@ class LinuxDesktopVpnRuntime(
             }
             if (cleanupState == DesktopVpnController.State.STOPPED) {
                 try {
-                    engine.close()
+                    (engine as? AutoCloseable)?.close()
                     activeEngine = null
                     selectedEngine = null
                 } catch (cleanupFailure: Throwable) {
                     if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
                 }
             }
+            if (cancelConnectRequested && cleanupState == DesktopVpnController.State.STOPPED && activeEngine == null) {
+                localFailure = null
+                localState = DesktopVpnController.State.STOPPED
+                return localState
+            }
             localState = DesktopVpnController.State.FAILED
             throw startFailure
+        } finally {
+            cancelConnectRequested = false
         }
+    }
+
+    fun cancelConnect(): Boolean {
+        if (localState != DesktopVpnController.State.STARTING) return false
+        cancelConnectRequested = true
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev", "byedpi", "routes"))
+        return true
     }
 
     @Synchronized
@@ -167,7 +190,7 @@ class LinuxDesktopVpnRuntime(
         }
 
         try {
-            activeEngine?.close()
+            (activeEngine as? AutoCloseable)?.close()
         } catch (cleanupFailure: Throwable) {
             localState = DesktopVpnController.State.FAILED
             localFailure = cleanupFailure

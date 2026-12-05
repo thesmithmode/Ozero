@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
+import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
@@ -100,15 +101,32 @@ internal fun WarpProfileSettingsScreen(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
             ) {
-                Text(if (connectionSnapshot.state == DesktopWarpConnection.State.STARTING) "Подключение…" else "Подключить")
+                Text(
+                    if (connectionSnapshot.state ==
+                        DesktopWarpConnection.State.STARTING
+                    ) {
+                        "Подключение…"
+                    } else {
+                        "Подключить"
+                    }
+                )
             }
             OutlinedButton(
                 onClick = onDisconnect,
                 enabled = canDisconnect,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
+                colors = desktopSurfaceOutlinedButtonColors(),
             ) {
-                Text(if (connectionSnapshot.state == DesktopWarpConnection.State.STOPPING) "Отключение…" else "Отключить")
+                Text(
+                    if (connectionSnapshot.state ==
+                        DesktopWarpConnection.State.STOPPING
+                    ) {
+                        "Отключение…"
+                    } else {
+                        "Отключить"
+                    }
+                )
             }
         }
 
@@ -164,7 +182,10 @@ internal fun WarpProfileSettingsScreen(
                 shape = RoundedCornerShape(20.dp),
             ) {
                 if (registrationInProgress) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text("Отменить генерацию")
                     }
@@ -185,6 +206,7 @@ internal fun WarpProfileSettingsScreen(
                 enabled = selectedSlot != null && canManageProfiles,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
+                colors = desktopSurfaceOutlinedButtonColors(),
             ) {
                 Text("Создать копию")
             }
@@ -324,7 +346,10 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "Профили сохраняются в приватном локальном хранилище пользователя и входят в зашифрованные резервные копии. На Windows временный конфиг runtime защищён machine DPAPI и удаляется после отключения.",
+                text =
+                "Профили сохраняются в приватном локальном хранилище пользователя и входят в " +
+                    "зашифрованные резервные копии. На Windows временный конфиг runtime защищён " +
+                    "machine DPAPI и удаляется после отключения.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -339,7 +364,11 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text,
             )
             connection.activeProfileName?.let {
-                Text("Профиль туннеля: $it", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+                Text(
+                    "Профиль туннеля: $it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
             }
             if (!runtimeSupport.canConnect) {
                 Text(
@@ -373,7 +402,9 @@ private fun WarpEmptyProfileCard() {
         ) {
             Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. После добавления можно выбирать, переименовывать и удалять профили.",
+                text =
+                "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. " +
+                    "После добавления можно выбирать, переименовывать и удалять профили.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -411,7 +442,11 @@ private fun WarpRegistrationProgressCard(
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.align(Alignment.End),
+                colors = desktopSurfaceTextButtonColors(),
+            ) {
                 Text("Отменить генерацию")
             }
         }
@@ -474,9 +509,21 @@ private fun WarpProfileSlotCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                TextButton(enabled = actionsEnabled, onClick = onRename) { Text("Переименовать") }
-                TextButton(enabled = actionsEnabled, onClick = onEdit) { Text("Изменить") }
-                TextButton(enabled = actionsEnabled, onClick = onDelete) { Text("Удалить") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onRename,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Переименовать") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onEdit,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Изменить") }
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = onDelete,
+                    colors = desktopSurfaceTextButtonColors(),
+                ) { Text("Удалить") }
             }
         }
     }
@@ -560,7 +607,7 @@ private fun WarpImportButton(
         enabled = enabled,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+        colors = desktopSurfaceOutlinedButtonColors(),
         border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
     ) {
         Text(label)

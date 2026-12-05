@@ -15,6 +15,7 @@ import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -45,6 +46,7 @@ class DesktopBackupArchiveTest {
                 operaRegion = "AS",
                 operaSelection = "RANDOM",
                 operaServerAddress = "vpn.example,198.51.100.8:443",
+                colorMode = DesktopColorMode.LIGHT,
             ),
             warpProfiles = listOf(warpSlot()),
             appMode = "EXPERT",
@@ -116,9 +118,121 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `decrypt rejects unsupported outer version and authenticated corrupt plaintext`() {
+        val password = "correct horse battery staple".toCharArray()
+        val validArchive = DesktopBackupArchive.encrypt(
+            DesktopBackupData(DesktopUserPreferences(), emptyList()),
+            password,
+        )
+        val unsupportedVersion = validArchive.copyOf().also { it[4] = 99 }
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(unsupportedVersion, password)
+        }
+
+        val corruptPlaintext = legacyArchive("{malformed-json", 6, password)
+        val malformed = assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(corruptPlaintext, password)
+        }
+        assertEquals("Backup data is invalid", malformed.message)
+    }
+
+    @Test
+    fun `decrypt rejects outer and inner version mismatch`() {
+        val password = "correct horse battery staple".toCharArray()
+        val mismatched = legacyArchive(versionSixDocument().toString(), 5, password)
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(mismatched, password)
+        }
+    }
+
+    @Test
+    fun `decrypt rejects traversal names and unsupported archive or profile fields`() {
+        val password = "correct horse battery staple".toCharArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), listOf(warpSlot("../outside"))),
+                password,
+            )
+        }
+        val traversal = versionSixDocument(
+            JSONArray().put(warpEntry(name = "../outside")),
+        )
+        val unsupportedRoot = versionSixDocument().put("archivePath", "../../outside")
+        val unsupportedProfile = versionSixDocument(
+            JSONArray().put(warpEntry().put("archivePath", "../../outside")),
+        )
+
+        listOf(traversal, unsupportedRoot, unsupportedProfile).forEach { document ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            }
+        }
+    }
+
+    @Test
+    fun `read rejects an archive larger than the supported file limit`() {
+        val file = directory.resolve("oversized.ozbk")
+        Files.write(file, ByteArray(MAX_ARCHIVE_BYTES + 1))
+
+        val failure = assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.read(file, "correct horse battery staple".toCharArray())
+        }
+
+        assertEquals("Backup archive exceeds the size limit", failure.message)
+    }
+
+    @Test
+    fun `decrypt rejects oversized WARP profile entries`() {
+        val password = "correct horse battery staple".toCharArray()
+        val document = versionSixDocument(
+            JSONArray().put(warpEntry(config = "x".repeat(MAX_PROFILE_BYTES + 1))),
+        )
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+        }
+    }
+
+    @Test
+    fun `failed archive write preserves the previous archive bytes`() {
+        val target = directory.resolve("backup.ozbk")
+        val password = "correct horse battery staple".toCharArray()
+        val original = DesktopBackupArchive.encrypt(
+            DesktopBackupData(DesktopUserPreferences(), emptyList()),
+            password,
+        )
+        Files.write(target, original)
+
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.write(
+                target,
+                DesktopBackupData(DesktopUserPreferences(), emptyList(), fptnToken = "fptn:invalid"),
+                password,
+            )
+        }
+
+        assertArrayEquals(original, Files.readAllBytes(target))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.write(
+                target,
+                DesktopBackupData(DesktopUserPreferences(), listOf(warpSlot("../outside"))),
+                password,
+            )
+        }
+
+        assertArrayEquals(original, Files.readAllBytes(target))
+    }
+
+    @Test
     fun `encrypt rejects short passwords`() {
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopBackupArchive.encrypt(DesktopBackupData(DesktopUserPreferences(), emptyList()), "short".toCharArray())
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList()),
+                "short".toCharArray(),
+            )
         }
     }
 
@@ -154,14 +268,20 @@ class DesktopBackupArchiveTest {
             .put("fptnToken", FPTN_TOKEN)
         val versionThreeMasterDns = JSONObject(versionTwo.toString())
             .put("version", 3)
-            .put("masterDns", JSONObject()
-                .put("configToml", MASTER_DNS_TOML)
-                .put("resolvers", JSONArray().put("1.1.1.1")))
+            .put(
+                "masterDns",
+                JSONObject()
+                    .put("configToml", MASTER_DNS_TOML)
+                    .put("resolvers", JSONArray().put("1.1.1.1"))
+            )
         val versionFour = JSONObject(versionThreeFptn.toString())
             .put("version", 4)
-            .put("masterDns", JSONObject()
-                .put("configToml", MASTER_DNS_TOML)
-                .put("resolvers", JSONArray().put("1.1.1.1")))
+            .put(
+                "masterDns",
+                JSONObject()
+                    .put("configToml", MASTER_DNS_TOML)
+                    .put("resolvers", JSONArray().put("1.1.1.1"))
+            )
 
         val restoredV1 = DesktopBackupArchive.decrypt(legacyArchive(versionOne.toString(), 1, password), password)
         val restoredV2 = DesktopBackupArchive.decrypt(legacyArchive(versionTwo.toString(), 2, password), password)
@@ -315,13 +435,34 @@ class DesktopBackupArchiveTest {
         }
     }
 
-    private fun warpSlot(): DesktopWarpProfileSlot {
+    private fun warpSlot(name: String = "Main"): DesktopWarpProfileSlot {
         val profile = when (val parsed = ru.ozero.desktop.engines.warp.DesktopWarpProfile.parse(WARP_CONFIG)) {
             is ru.ozero.desktop.engines.warp.DesktopWarpProfileResult.Parsed -> parsed.profile
             else -> error("Test WARP profile must parse")
         }
-        return DesktopWarpProfileSlot(UUID.randomUUID().toString(), "Main", profile)
+        return DesktopWarpProfileSlot(UUID.randomUUID().toString(), name, profile)
     }
+
+    private fun versionSixDocument(warpProfiles: JSONArray = JSONArray()): JSONObject = JSONObject()
+        .put("version", 6)
+        .put("appMode", "SIMPLE")
+        .put("preferences", JSONObject().put("autoConnect", false))
+        .put("warpProfiles", warpProfiles)
+        .put("singboxProfile", JSONObject.NULL)
+        .put("masqueProfile", JSONObject.NULL)
+        .put("fptnToken", JSONObject.NULL)
+        .put("masterDns", JSONObject().put("configToml", "").put("resolvers", JSONArray()))
+        .put("subscriptionGroups", JSONArray())
+        .put(
+            "byeDpiSettings",
+            JSONObject().put("args", "").put("hostsMode", "BLACKLIST").put("hosts", JSONArray()),
+        )
+
+    private fun warpEntry(
+        id: String = UUID.randomUUID().toString(),
+        name: String = "Main",
+        config: String = WARP_CONFIG,
+    ): JSONObject = JSONObject().put("id", id).put("name", name).put("config", config)
 
     private fun subscriptionGroup(): DesktopSubscriptionGroup {
         val profileJson = """
@@ -393,11 +534,15 @@ class DesktopBackupArchiveTest {
         }
 
         const val PRIVATE_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        const val MAX_ARCHIVE_BYTES = 6_300_128
+        const val MAX_PROFILE_BYTES = 65_536
         const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
         const val FPTN_USERNAME = "fptn-user-secret"
         const val FPTN_PASSWORD = "fptn-password-secret"
         val FPTN_TOKEN = fptnToken(FPTN_USERNAME, FPTN_PASSWORD)
-        const val MASQUE_PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+        const val MASQUE_PROFILE_JSON =
+            """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
         const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
         const val WARP_CONFIG = """
             [Interface]

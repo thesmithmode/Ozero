@@ -28,17 +28,33 @@ def run_ip(arguments):
 
 
 def assert_preflight_rejects_rule(family):
-    run_ip([family, "rule", "add", "priority", "1000", "table", "main"])
+    priorities = []
     try:
+        for priority in range(9000, 9011):
+            run_ip([family, "rule", "add", "priority", str(priority), "table", "2022"])
+            priorities.append(priority)
+        before = (
+            helper.query_ip_json([family, "rule", "show"]),
+            helper.query_ip_json([family, "route", "show", "table", "2022"], allow_missing=True),
+            helper.query_ip_json([family, "route", "show", "table", str(helper.ROUTE_TABLE)], allow_missing=True),
+        )
         try:
             helper.validate_route_network_state(INTERFACE)
         except helper.HelperError as failure:
-            if "An earlier routing policy rule can bypass the Ozero tunnel" not in str(failure):
+            if "Disconnect the other VPN and retry" not in str(failure):
                 raise RuntimeError("The early policy rule failed for an unexpected reason") from failure
         else:
-            raise RuntimeError("An early main-table rule bypassed the Ozero tunnel preflight")
+            raise RuntimeError("The Karing-like policy rules bypassed the Ozero tunnel preflight")
+        after = (
+            helper.query_ip_json([family, "rule", "show"]),
+            helper.query_ip_json([family, "route", "show", "table", "2022"], allow_missing=True),
+            helper.query_ip_json([family, "route", "show", "table", str(helper.ROUTE_TABLE)], allow_missing=True),
+        )
+        if after != before:
+            raise RuntimeError("The route preflight changed existing policy rules or routes")
     finally:
-        run_ip([family, "rule", "del", "priority", "1000", "table", "main"])
+        for priority in reversed(priorities):
+            run_ip([family, "rule", "del", "priority", str(priority), "table", "2022"])
 
 
 def inside_namespace():
@@ -79,7 +95,7 @@ def main():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    print("Linux RPDB preflight smoke passed: standard rules were accepted and earlier IPv4/IPv6 rules were rejected")
+    print("Linux RPDB preflight smoke passed: Karing-like IPv4/IPv6 rules were rejected without route changes")
 
 
 if __name__ == "__main__":

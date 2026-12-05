@@ -54,10 +54,14 @@ class DesktopMasqueProfileStore(
         }
         val transport = runCatching { MasqueTransport.valueOf(root.getString("transport")) }
             .getOrElse { throw IOException("MASQUE transport setting is invalid") }
-        val profile = if (root.isNull("profile")) null else try {
-            MasqueProfile.parse(root.getString("profile"))
-        } catch (_: Exception) {
-            throw IOException("MASQUE profile data is invalid")
+        val profile = if (root.isNull("profile")) {
+            null
+        } else {
+            try {
+                MasqueProfile.parse(root.getString("profile"))
+            } catch (_: Exception) {
+                throw IOException("MASQUE profile data is invalid")
+            }
         }
         return DesktopMasqueSettings(profile, transport)
     }

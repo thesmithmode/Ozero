@@ -60,7 +60,8 @@ data class FptnDesktopRuntimeAvailability(
     companion object {
         val TOKEN_PARSE_ONLY = FptnDesktopRuntimeAvailability(
             state = FptnDesktopRuntimeState.TOKEN_PARSE_ONLY,
-            connectionUnavailableReason = "No host packet runtime/API is staged. The available CLI passes token credentials " +
+            connectionUnavailableReason =
+            "No host packet runtime/API is staged. The available CLI passes token credentials " +
                 "in argv, and the Android GPL JNI/TUN runtime is not a desktop packet API and is not used here.",
         )
     }

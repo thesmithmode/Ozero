@@ -15,19 +15,150 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
-class WindowsRouteConfigurator : RouteConfigurator {
-    internal fun recoverOrphanedEgressGuard() {
-        var runner: PowerShellRunner? = null
-        WindowsEgressGuard.recoverOrphanedLease { route ->
-            val activeRunner = runner ?: PowerShellRunner().also { runner = it }
-            activeRunner.removeRoute(
-                RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+internal object WindowsBridgeAdapterResolver {
+    fun interfaceIndexForEgress(interfaceName: String, output: String): Int {
+        if (!interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
+            throw RouteConfigurationException("Invalid Windows bridge egress interface name")
+        }
+        val records = output.lineSequence().filter { it.startsWith("BRIDGE|") }.toList()
+        if (records.size != 1) {
+            throw RouteConfigurationException("Windows bridge adapter identity is missing or ambiguous")
+        }
+        val fields = records.single().split('|')
+        if (fields.size != 5 || fields[2] != interfaceName || !fields[3].equals("Up", ignoreCase = true)) {
+            throw RouteConfigurationException("Windows bridge adapter is not the expected active interface")
+        }
+        val interfaceIndex = fields[1].toIntOrNull()
+            ?: throw RouteConfigurationException("Windows bridge adapter index is invalid")
+        if (interfaceIndex <= 0) {
+            throw RouteConfigurationException("Windows bridge adapter index is invalid")
+        }
+        if (!fields[4].equals("False", ignoreCase = true)) {
+            throw RouteConfigurationException("Windows bridge egress must use a non-hardware tunnel adapter")
+        }
+        return interfaceIndex
+    }
+}
+
+internal data class UpstreamRoute(
+    val tunnelIfIndex: Int,
+    val interfaceIndex: Int,
+    val nextHop: String,
+    val selectedPrefix: String,
+    val hardwareInterface: Boolean,
+)
+
+internal data class RouteEntry(
+    val destinationPrefix: String,
+    val interfaceIndex: Int,
+    val nextHop: String,
+    val routeMetric: Int,
+)
+
+internal data class WarpRouteTarget(
+    val destinationPrefix: String,
+    val interfaceIndex: Int,
+)
+
+internal data class WindowsEgressGuardRequest(
+    val tunnelInterfaceIndex: Int,
+    val bypassEndpoints: List<WindowsEgressGuard.BypassEndpoint>,
+    val ownedRoutes: List<WindowsEgressGuard.OwnedRoute>,
+    val protectedNetworks: List<String>,
+    val permittedEgressInterfaceIndices: List<Int>,
+    val warpTelegramEndpoints: List<WindowsEgressGuard.WarpTelegramEndpoint>,
+    val recoverRoute: (WindowsEgressGuard.OwnedRoute) -> Unit,
+)
+
+internal interface WindowsRouteBackend : WindowsDnsBackend {
+    fun findRoute(interfaceName: String, address: String): UpstreamRoute
+    fun findBridgeAdapter(interfaceName: String): String
+    fun existingRoutes(prefix: String): List<RouteEntry>
+    fun addRoute(entry: RouteEntry)
+    fun removeRoute(entry: RouteEntry)
+}
+
+class WindowsRouteConfigurator internal constructor(
+    private val isWindows: () -> Boolean,
+    private val backendFactory: () -> WindowsRouteBackend,
+    private val recoverOrphanedGuard: (WindowsRouteBackend) -> Unit,
+    private val dnsRecoveryJournal: WindowsDnsRecoveryJournal? = null,
+    private val routeDelegate: RouteConfigurator? = null,
+    private val acquireEgressGuard: (WindowsEgressGuardRequest) -> AutoCloseable = { request ->
+        WindowsEgressGuard.acquire(
+            tunnelInterfaceIndex = request.tunnelInterfaceIndex,
+            bypassEndpoints = request.bypassEndpoints,
+            ownedRoutes = request.ownedRoutes,
+            protectedNetworks = request.protectedNetworks,
+            permittedEgressInterfaceIndices = request.permittedEgressInterfaceIndices,
+            warpTelegramEndpoints = request.warpTelegramEndpoints,
+            recoverRoute = request.recoverRoute,
+        )
+    },
+) : RouteConfigurator {
+    constructor() : this(
+        isWindows = { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) },
+        backendFactory = { PowerShellRunner() },
+        recoverOrphanedGuard = { runner ->
+            WindowsEgressGuard.recoverOrphanedLease { route ->
+                runner.removeRoute(
+                    RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+                )
+            }
+        },
+        routeDelegate = ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared,
+    )
+
+    internal constructor(dnsRecoveryJournal: WindowsDnsRecoveryJournal) : this(
+        isWindows = { System.getProperty("os.name").startsWith("Windows", ignoreCase = true) },
+        backendFactory = { PowerShellRunner() },
+        recoverOrphanedGuard = { runner ->
+            WindowsEgressGuard.recoverOrphanedLease { route ->
+                runner.removeRoute(
+                    RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
+                )
+            }
+        },
+        dnsRecoveryJournal = dnsRecoveryJournal,
+        routeDelegate = null,
+    )
+
+    internal fun verifyWarpTelegramRoute(interfaceName: String, endpointAddress: String): UpstreamRoute {
+        val endpoint = RouteInputs.ip(endpointAddress)
+        require(
+            endpoint.family == 4 &&
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
+        ) { "WARP Telegram route verification requires an allowlisted IPv4 endpoint" }
+        return PowerShellRunner().findRoute(interfaceName, endpoint.literal).also { selected ->
+            ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
+                interfaceName,
+                endpoint.literal,
+                selected,
             )
         }
     }
 
+    /** Service startup calls this before accepting clients; an error keeps the broker unavailable. */
+    internal fun recoverServiceNetworkState() {
+        require(isWindows()) { "Windows network recovery can only run on Windows" }
+        val runner = backendFactory()
+        recoverOrphanedGuard(runner)
+        dnsRecoveryJournal?.recover(runner)
+    }
+
+    fun verifyEgressTarget(plan: RoutePlan) {
+        require(plan.egressOnly) { "WARP egress validation requires an egress-only route plan" }
+        val endpoint = RouteInputs.network(plan.bypassRoutes.first()).address.literal
+        val upstream = PowerShellRunner().findRoute(plan.interfaceName, endpoint)
+        require(
+            upstream.tunnelIfIndex > 0 &&
+                upstream.tunnelIfIndex != upstream.interfaceIndex &&
+                upstream.hardwareInterface,
+        ) { "WARP egress interface or physical peer route is not ready" }
+    }
+
     override fun activate(plan: RoutePlan): AutoCloseable {
-        require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        require(isWindows()) {
             "Windows route configurator can only run on Windows"
         }
         require(plan.fwmark == null) {
@@ -36,24 +167,51 @@ class WindowsRouteConfigurator : RouteConfigurator {
         require(plan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
             "Invalid Windows Wintun interface alias"
         }
+        routeDelegate?.let { return it.activate(plan) }
 
         val tunnelRoutes = plan.tunnelRoutes.map(RouteInputs::network)
         val bypassRoutes = plan.bypassRoutes.map(RouteInputs::network)
         plan.addresses.forEach(RouteInputs::addressPrefix)
-        require(bypassRoutes.all {
-            it.prefix.substringAfterLast('/').toInt() == it.address.prefixBits
-        }) {
+        require(
+            bypassRoutes.all {
+                it.prefix.substringAfterLast('/').toInt() == it.address.prefixBits
+            }
+        ) {
             "Windows bypass routes must be numeric endpoint host routes (/32 or /128)"
         }
 
         val fullTunnel = WindowsRouteSafety.isFullTunnel(plan)
         val needsEgressGuard = fullTunnel || plan.bypassLan
+        require(plan.warpTelegramRoutes.isEmpty() || needsEgressGuard) {
+            "WARP Telegram routes require the protected full-tunnel route lease"
+        }
         require(plan.dnsServers.isEmpty() || fullTunnel || plan.bypassLan) {
             "Windows tunnel DNS requires a full-tunnel egress guard"
         }
-        if (!needsEgressGuard) recoverOrphanedEgressGuard()
 
-        val runner = PowerShellRunner()
+        val runner = backendFactory()
+        if (!needsEgressGuard) recoverOrphanedGuard(runner)
+        val permittedEgressInterfaceIndices = plan.permittedEgressInterfaces.map { name ->
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress(name, runner.findBridgeAdapter(name))
+        }.distinct()
+        require(permittedEgressInterfaceIndices.size == plan.permittedEgressInterfaces.size) {
+            "Bridge egress interface identities must be unique"
+        }
+        val warpTelegramRoutes = plan.warpTelegramRoutes.map { route ->
+            val network = RouteInputs.network(route.destinationPrefix)
+            val interfaceIndex = try {
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress(
+                    route.interfaceName,
+                    runner.findBridgeAdapter(route.interfaceName),
+                )
+            } catch (failure: RouteConfigurationException) {
+                throw RouteConfigurationException(
+                    "The selected WARP Telegram route interface is unavailable or untrusted",
+                    failure,
+                )
+            }
+            WarpRouteTarget(network.prefix, interfaceIndex)
+        }
         val addedRoutes = mutableListOf<RouteEntry>()
         var egressGuard: AutoCloseable? = null
         var dnsLease: AutoCloseable? = null
@@ -64,11 +222,13 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 val upstream = runner.findRoute(plan.interfaceName, network.address.literal)
                 if (upstream.tunnelIfIndex == upstream.interfaceIndex || !upstream.hardwareInterface) {
                     throw RouteConfigurationException(
-                        "Bypass endpoint " + network.address.literal + " does not resolve through a physical upstream interface",
+                        "Bypass endpoint " + network.address.literal +
+                            " does not resolve through a physical upstream interface",
                     )
                 }
                 val existing = runner.existingRoutes(network.prefix)
-                if (existing.isNotEmpty() && existing.any {
+                if (existing.isNotEmpty() &&
+                    existing.any {
                         it.interfaceIndex != upstream.interfaceIndex || it.nextHop != upstream.nextHop
                     }
                 ) {
@@ -88,10 +248,9 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }
 
             val tunnelIfIndex = upstreams.first().tunnelIfIndex
-            require(upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
+            require(tunnelIfIndex > 0 && upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
                 "Windows tunnel adapter identity changed while taking the route snapshot"
             }
-
             val plannedTunnelRoutes = mutableListOf<RouteEntry>()
             for (network in tunnelRoutes) {
                 if (bypassRoutes.any { it.prefix == network.prefix }) {
@@ -112,41 +271,75 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 plannedTunnelRoutes += RouteEntry(network.prefix, tunnelIfIndex, onLink, uniqueMetric())
             }
 
+            val plannedWarpRoutes = mutableListOf<RouteEntry>()
+            for (target in warpTelegramRoutes) {
+                val existing = runner.existingRoutes(target.destinationPrefix)
+                if (existing.isNotEmpty()) {
+                    if (existing.any { it.interfaceIndex != target.interfaceIndex || it.nextHop != IPV4_ON_LINK }) {
+                        throw RouteConfigurationException(
+                            "Existing route for ${target.destinationPrefix} conflicts with its WARP route",
+                        )
+                    }
+                    continue
+                }
+                plannedWarpRoutes +=
+                    RouteEntry(target.destinationPrefix, target.interfaceIndex, IPV4_ON_LINK, uniqueMetric())
+            }
+
             if (needsEgressGuard) {
-                egressGuard = WindowsEgressGuard.acquire(
-                    tunnelInterfaceIndex = tunnelIfIndex,
-                    bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
-                        WindowsEgressGuard.BypassEndpoint(
-                            network.address.literal,
-                            upstreams[index].interfaceIndex,
-                            upstreams[index].hardwareInterface,
-                        )
-                    },
-                    ownedRoutes = (plannedBypassRoutes + plannedTunnelRoutes).map { route ->
-                        WindowsEgressGuard.OwnedRoute(
-                            route.destinationPrefix,
-                            route.interfaceIndex,
-                            route.nextHop,
-                            route.routeMetric,
-                        )
-                    },
-                    protectedNetworks = if (plan.bypassLan && !fullTunnel) {
-                        plan.tunnelRoutes + if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
-                            // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
-                            listOf("2000::/3")
-                        } else emptyList()
-                    } else emptyList(),
-                    recoverRoute = { route ->
-                        runner.removeRoute(
-                            RouteEntry(route.destinationPrefix, route.interfaceIndex, route.nextHop, route.routeMetric),
-                        )
-                    },
+                egressGuard = acquireEgressGuard(
+                    WindowsEgressGuardRequest(
+                        tunnelInterfaceIndex = tunnelIfIndex,
+                        bypassEndpoints = bypassRoutes.mapIndexed { index, network ->
+                            WindowsEgressGuard.BypassEndpoint(
+                                network.address.literal,
+                                upstreams[index].interfaceIndex,
+                                upstreams[index].hardwareInterface,
+                            )
+                        },
+                        ownedRoutes = (plannedBypassRoutes + plannedTunnelRoutes + plannedWarpRoutes).map { route ->
+                            WindowsEgressGuard.OwnedRoute(
+                                route.destinationPrefix,
+                                route.interfaceIndex,
+                                route.nextHop,
+                                route.routeMetric,
+                            )
+                        },
+                        protectedNetworks = if (plan.bypassLan && !fullTunnel) {
+                            plan.tunnelRoutes +
+                                if (plan.tunnelRoutes.none { RouteInputs.network(it).address.family == 6 }) {
+                                    // Fail closed for public IPv6 when the selected runtime has no IPv6 tunnel.
+                                    listOf("2000::/3")
+                                } else {
+                                    emptyList()
+                                }
+                        } else {
+                            emptyList()
+                        },
+                        permittedEgressInterfaceIndices = permittedEgressInterfaceIndices,
+                        warpTelegramEndpoints = warpTelegramRoutes.map { target ->
+                            WindowsEgressGuard.WarpTelegramEndpoint(
+                                target.destinationPrefix.substringBeforeLast('/'),
+                                target.interfaceIndex,
+                            )
+                        },
+                        recoverRoute = { route ->
+                            runner.removeRoute(
+                                RouteEntry(
+                                    route.destinationPrefix,
+                                    route.interfaceIndex,
+                                    route.nextHop,
+                                    route.routeMetric,
+                                ),
+                            )
+                        },
+                    ),
                 )
             }
 
             if (plan.dnsServers.isNotEmpty()) {
                 dnsLease = try {
-                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner)
+                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal)
                 } catch (failure: RouteConfigurationException) {
                     dnsLease = failure.pendingCleanup
                     throw failure
@@ -155,6 +348,19 @@ class WindowsRouteConfigurator : RouteConfigurator {
 
             plannedBypassRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
             plannedTunnelRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
+            plannedWarpRoutes.forEach { addOwnedRoute(it, runner, addedRoutes) }
+
+            warpTelegramRoutes.forEach { target ->
+                val selected = runner.findRoute(plan.interfaceName, target.destinationPrefix.substringBeforeLast('/'))
+                if (selected.interfaceIndex != target.interfaceIndex ||
+                    selected.tunnelIfIndex != tunnelIfIndex ||
+                    selected.selectedPrefix != target.destinationPrefix
+                ) {
+                    throw RouteConfigurationException(
+                        "Could not prove Telegram endpoint ${target.destinationPrefix} uses the WARP interface",
+                    )
+                }
+            }
 
             for ((index, network) in bypassRoutes.withIndex()) {
                 val before = upstreams[index]
@@ -197,17 +403,24 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 )
             }
             if (failure is RouteConfigurationException || failure is IllegalArgumentException) throw failure
-            throw RouteConfigurationException("Windows route activation failed and added routes were rolled back", failure)
+            throw RouteConfigurationException(
+                "Windows route activation failed and added routes were rolled back",
+                failure,
+            )
         }
     }
 
-    private fun addOwnedRoute(entry: RouteEntry, runner: PowerShellRunner, owned: MutableList<RouteEntry>) {
+    private fun addOwnedRoute(entry: RouteEntry, runner: WindowsRouteBackend, owned: MutableList<RouteEntry>) {
         // PowerShell may time out after New-NetRoute has already applied the route.
         owned += entry
         runner.addRoute(entry)
     }
 
-    private fun rollback(entries: List<RouteEntry>, runner: PowerShellRunner, original: Throwable): List<RouteEntry> {
+    private fun rollback(
+        entries: List<RouteEntry>,
+        runner: WindowsRouteBackend,
+        original: Throwable,
+    ): List<RouteEntry> {
         val remaining = mutableListOf<RouteEntry>()
         entries.asReversed().forEach { entry ->
             runCatching { runner.removeRoute(entry) }.onFailure { failure ->
@@ -218,24 +431,9 @@ class WindowsRouteConfigurator : RouteConfigurator {
         return remaining
     }
 
-    private data class UpstreamRoute(
-        val tunnelIfIndex: Int,
-        val interfaceIndex: Int,
-        val nextHop: String,
-        val selectedPrefix: String,
-        val hardwareInterface: Boolean,
-    )
-
-    private data class RouteEntry(
-        val destinationPrefix: String,
-        val interfaceIndex: Int,
-        val nextHop: String,
-        val routeMetric: Int,
-    )
-
     private class WindowsRouteLease(
         private val entries: List<RouteEntry>,
-        private val runner: PowerShellRunner,
+        private val runner: WindowsRouteBackend,
         private val egressGuard: AutoCloseable?,
         private val dnsLease: AutoCloseable?,
     ) : AutoCloseable {
@@ -262,7 +460,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
         }
     }
 
-    private class PowerShellRunner : WindowsDnsBackend {
+    private class PowerShellRunner : WindowsRouteBackend {
         private val systemDirectory = resolveSystemDirectory()
         private val windowsRoot = systemDirectory.parent
             ?: throw RouteConfigurationException("Windows system directory has no parent")
@@ -276,7 +474,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }
         }
 
-        fun findRoute(interfaceName: String, address: String): UpstreamRoute {
+        override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
             val output = run(
                 FIND_ROUTE,
                 mapOf("TUNNEL_ALIAS" to interfaceName, "REMOTE_IP" to address),
@@ -313,7 +511,12 @@ class WindowsRouteConfigurator : RouteConfigurator {
             return UpstreamRoute(tunnelIfIndex, interfaceIndex, nextHop, selected.prefix, hardwareInterface)
         }
 
-        fun existingRoutes(prefix: String): List<RouteEntry> {
+        override fun findBridgeAdapter(interfaceName: String): String = run(
+            BRIDGE_ADAPTER,
+            mapOf("BRIDGE_INTERFACE" to interfaceName),
+        )
+
+        override fun existingRoutes(prefix: String): List<RouteEntry> {
             val output = run(EXISTING_ROUTES, mapOf("DESTINATION_PREFIX" to prefix))
             return output.lineSequence().mapNotNull { line ->
                 val fields = line.split('|')
@@ -332,7 +535,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
             }.toList()
         }
 
-        fun addRoute(entry: RouteEntry) {
+        override fun addRoute(entry: RouteEntry) {
             run(
                 ADD_ROUTE,
                 mapOf(
@@ -344,7 +547,7 @@ class WindowsRouteConfigurator : RouteConfigurator {
             )
         }
 
-        fun removeRoute(entry: RouteEntry) {
+        override fun removeRoute(entry: RouteEntry) {
             run(
                 REMOVE_ROUTE,
                 mapOf(
@@ -501,6 +704,19 @@ class WindowsRouteConfigurator : RouteConfigurator {
                 __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
                 if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__upstreamAdapter) { throw 'Upstream interface not found' }
                 Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}|{5}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric, [bool]__OZERO_DOLLAR__upstreamAdapter.HardwareInterface)
+                """,
+            )
+
+            private val BRIDGE_ADAPTER = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__adapters = @(Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE -ErrorAction Stop)
+                if (__OZERO_DOLLAR__adapters.Count -ne 1) { throw 'Bridge adapter identity is ambiguous' }
+                __OZERO_DOLLAR__adapter = __OZERO_DOLLAR__adapters[0]
+                if (__OZERO_DOLLAR__adapter.Name -cne __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE) { throw 'Bridge adapter name changed' }
+                __OZERO_DOLLAR__hardware = __OZERO_DOLLAR__adapter.PSObject.Properties['HardwareInterface']
+                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__hardware -or __OZERO_DOLLAR__hardware.Value -isnot [bool]) { throw 'Bridge adapter hardware identity is unavailable' }
+                Write-Output ('BRIDGE|{0}|{1}|{2}|{3}' -f [int]__OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__adapter.Name, [string]__OZERO_DOLLAR__adapter.Status, [bool]__OZERO_DOLLAR__adapter.HardwareInterface)
                 """,
             )
 

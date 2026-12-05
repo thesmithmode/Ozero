@@ -6,8 +6,7 @@ import ru.ozero.enginewarp.WarpIniBuilder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import com.sun.jna.Function
-import com.sun.jna.NativeLibrary
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 sealed interface DesktopWarpProfileResult {
     data class Parsed(val profile: DesktopWarpProfile) : DesktopWarpProfileResult
@@ -94,8 +93,11 @@ object DesktopWarpSupport {
                 "WARP desktop runtime is not packaged for this operating system/architecture",
             )
         }
-        val state = if (missing.isEmpty()) DesktopWarpRuntimeState.CONNECT_READY
-        else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        val state = if (missing.isEmpty()) {
+            DesktopWarpRuntimeState.CONNECT_READY
+        } else {
+            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        }
         return DesktopWarpRuntimeSupport(
             state = state,
             platform = platform,
@@ -108,10 +110,14 @@ object DesktopWarpSupport {
         if (!hasResource("/native/warp/linux-x86_64/amneziawg-go") ||
             !hasResource("/native/warp/linux-x86_64/awg") ||
             !hasResource("/native/warp/linux-x86_64/source-manifest.json")
-        ) add("Pinned AmneziaWG Linux x64 runtime resources are missing")
+        ) {
+            add("Pinned AmneziaWG Linux x64 runtime resources are missing")
+        }
         if (!Files.isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
             !Files.isExecutable(Path.of("/usr/bin/pkexec"))
-        ) add("Install the Ozero Debian package with the privileged network helper")
+        ) {
+            add("Install the Ozero Debian package with the privileged network helper")
+        }
         if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
             add("systemd-resolved with /usr/bin/resolvectl is required for WARP DNS")
         }
@@ -122,19 +128,14 @@ object DesktopWarpSupport {
         if (!hasResource("/native/warp/windows-x86_64/amneziawg.exe") ||
             !hasResource("/native/warp/windows-x86_64/wintun.dll") ||
             !hasResource("/native/warp/windows-x86_64/source-manifest.json")
-        ) add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
-        if (!isWindowsAdministrator()) add("Run Ozero as Administrator to start the WARP tunnel service")
+        ) {
+            add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
+        }
+        if (!runCatching { WindowsNetworkBrokerClient.shared.healthCheck() }.isSuccess) {
+            add("The privileged Windows VPN service is not installed or unavailable")
+        }
     }
 
     private fun hasResource(path: String): Boolean =
         DesktopWarpProfile::class.java.getResourceAsStream(path)?.use { it.read() >= 0 } == true
-
-    private fun isWindowsAdministrator(): Boolean = runCatching {
-        val library = NativeLibrary.getInstance("shell32")
-        try {
-            library.getFunction("IsUserAnAdmin", Function.ALT_CONVENTION).invokeInt(emptyArray()) != 0
-        } finally {
-            library.dispose()
-        }
-    }.getOrDefault(false)
 }

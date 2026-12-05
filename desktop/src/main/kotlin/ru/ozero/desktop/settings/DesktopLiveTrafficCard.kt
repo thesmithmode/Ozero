@@ -1,0 +1,184 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import ru.ozero.desktop.OzeroDesktopPalette
+
+internal const val DESKTOP_TRAFFIC_CARD_TAG = "desktop_traffic_stats"
+
+/** Desktop counterpart of the Android home TrafficStatsCard: speed, uptime, live chart, timeframes, totals. */
+@Composable
+internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modifier = Modifier) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(traffic.sessionStartMs) {
+        if (traffic.sessionStartMs <= 0L) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val sessionMs = if (traffic.sessionStartMs > 0L) nowMs - traffic.sessionStartMs else 0L
+    var selectedTf by remember { mutableStateOf(DesktopChartTimeframe.M1) }
+    val history = remember(traffic.samples, selectedTf) {
+        bucketizeTimeAligned(traffic.samples, selectedTf.seconds * 1_000L, selectedTf.buckets)
+    }
+    Card(
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_TRAFFIC_CARD_TAG),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "↓ ${formatTrafficSpeed(traffic.rxBps)}  ↑ ${formatTrafficSpeed(traffic.txBps)}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = OzeroDesktopPalette.Text,
+                )
+                Text(
+                    text = "Время: ${formatSessionDuration(sessionMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text3,
+                )
+            }
+            DesktopLiveTrafficChart(history, selectedTf, Modifier.fillMaxWidth().height(96.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DesktopChartTimeframe.entries.forEach { timeframe ->
+                    FilterChip(
+                        selected = selectedTf == timeframe,
+                        onClick = { selectedTf = timeframe },
+                        label = { Text(timeframe.label, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "↓ ${formatTrafficTotal(traffic.rxBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Aqua,
+                    )
+                    Text(
+                        text = "↑ ${formatTrafficTotal(traffic.txBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Amber,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopLiveTrafficChart(
+    history: List<Pair<Float, Float>>,
+    selectedTf: DesktopChartTimeframe,
+    modifier: Modifier = Modifier,
+) {
+    val colorRx = OzeroDesktopPalette.Aqua
+    val colorTx = OzeroDesktopPalette.Amber
+    val gridColor = OzeroDesktopPalette.Text3.copy(alpha = 0.25f)
+    val borderColor = OzeroDesktopPalette.Text3.copy(alpha = 0.35f)
+    val density = LocalDensity.current
+    val axisWidth = 44.dp
+    val niceMax = remember(history) {
+        chartNiceMax(if (history.isEmpty()) 0f else history.maxOf { maxOf(it.first, it.second) })
+    }
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(
+        color = OzeroDesktopPalette.Text3,
+        fontSize = 8.sp,
+        lineHeight = 9.sp,
+    )
+    Column(modifier = modifier) {
+        Row(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.width(axisWidth).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(formatTrafficSpeed(niceMax.toDouble()), style = axisStyle)
+                Text(formatTrafficSpeed((niceMax / 2).toDouble()), style = axisStyle)
+                Text("0", style = axisStyle)
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                val w = size.width
+                val h = size.height
+                val linePx = with(density) { 1.dp.toPx() }
+                for (i in 1 until 4) {
+                    drawLine(gridColor, Offset(0f, h * i / 4), Offset(w, h * i / 4), linePx)
+                    drawLine(gridColor, Offset(w * i / 4, 0f), Offset(w * i / 4, h), linePx)
+                }
+                drawRect(borderColor, style = Stroke(width = linePx))
+                if (history.size < 2 || niceMax <= 0f) return@Canvas
+                val step = w / (history.size - 1)
+                val stroke = Stroke(
+                    width = with(density) { 2.dp.toPx() },
+                    cap = StrokeCap.Butt,
+                    join = StrokeJoin.Miter,
+                )
+                fun polyline(values: List<Float>) = Path().apply {
+                    moveTo(0f, h - values[0] / niceMax * h)
+                    for (i in 1 until values.size) lineTo(i * step, h - values[i] / niceMax * h)
+                }
+                drawPath(polyline(history.map { it.first }), colorRx, style = stroke)
+                drawPath(polyline(history.map { it.second }), colorTx, style = stroke)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf(
+                chartTimeAgo(selectedTf.seconds),
+                chartTimeAgo(selectedTf.seconds * 3 / 4),
+                chartTimeAgo(selectedTf.seconds / 2),
+                chartTimeAgo(selectedTf.seconds / 4),
+                "now",
+            ).forEach { Text(it, style = axisStyle) }
+        }
+    }
+}

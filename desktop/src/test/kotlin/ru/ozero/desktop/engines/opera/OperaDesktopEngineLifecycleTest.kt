@@ -29,6 +29,7 @@ class OperaDesktopEngineLifecycleTest {
 
         assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
         assertFalse(process.isAlive)
+        assertEquals(1, process.exitValue())
     }
 
     @Test
@@ -96,6 +97,7 @@ class OperaDesktopEngineLifecycleTest {
     private class FakeProcess : Process() {
         private val exit = CompletableFuture<Process>()
         private var alive = true
+        private var exitCode = 0
         var destroyCalls = 0
             private set
 
@@ -103,7 +105,7 @@ class OperaDesktopEngineLifecycleTest {
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int = exitValue()
-        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+        override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else exitCode
         override fun destroy() {
             destroyCalls++
             finish(0)
@@ -118,6 +120,7 @@ class OperaDesktopEngineLifecycleTest {
 
         fun finish(code: Int) {
             alive = false
+            exitCode = code
             exit.complete(this)
         }
     }

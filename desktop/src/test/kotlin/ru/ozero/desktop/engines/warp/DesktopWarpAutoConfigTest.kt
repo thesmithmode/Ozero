@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
+import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 class DesktopWarpAutoConfigTest {
     private val validConf = """
@@ -69,13 +70,39 @@ class DesktopWarpAutoConfigTest {
     }
 
     @Test
-    fun `registration rejects missing IPv6 full tunnel route when profile has IPv6`() = runTest {
-        val v4OnlyRoute = validConf.replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
+    fun `registration accepts an automatically generated IPv4-only full tunnel profile`() = runTest {
+        val ipv4OnlyProfile = validConf
+            .replace(
+                "Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366",
+                "Address = 172.16.0.2",
+            )
+            .replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0")
 
-        val result = auto(FakeTransport(Result.success(v4OnlyRoute))).register()
+        val result = auto(FakeTransport(Result.success(ipv4OnlyProfile))).register()
 
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("full-tunnel"))
+        assertTrue(result.isSuccess)
+        val generated = result.getOrThrow().profile.config
+        assertTrue(generated.interfaceAddressV6.isBlank())
+        listOf(true, false).forEach { linux ->
+            val runtimeConfig = generated.copy(peerEndpoint = "198.51.100.1:4500")
+            val routePlan = DesktopWarpRoutePlanFactory.create(
+                runtimeConfig,
+                linux = linux,
+                egressOnly = true,
+            ).routePlan
+            assertTrue(routePlan.egressOnly)
+            assertTrue(routePlan.tunnelRoutes.isEmpty())
+            assertEquals(listOf("172.16.0.2/32"), routePlan.addresses)
+            assertEquals(listOf("198.51.100.1/32"), routePlan.bypassRoutes)
+            assertEquals(if (linux) 438 else null, routePlan.fwmark)
+
+            val fullTunnelPlan = DesktopWarpRoutePlanFactory.create(runtimeConfig, linux = linux).routePlan
+            assertFalse(fullTunnelPlan.egressOnly)
+            assertEquals(listOf("0.0.0.0/1", "128.0.0.0/1"), fullTunnelPlan.tunnelRoutes)
+            assertEquals(listOf("172.16.0.2/32"), fullTunnelPlan.addresses)
+            assertEquals(listOf("198.51.100.1/32"), fullTunnelPlan.bypassRoutes)
+            assertEquals(if (linux) 438 else null, fullTunnelPlan.fwmark)
+        }
     }
 
     @Test
@@ -156,8 +183,14 @@ class DesktopWarpAutoConfigTest {
         assertTrue(uris.all { it.scheme == "https" && !it.host.isNullOrBlank() && it.rawQuery == null })
         assertTrue(uris.all { it.rawPath == "/api/warp" || it.rawPath == "/api/generate" })
         assertTrue(uris.any { it.rawPath == "/api/generate" })
-        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate").contains("\"configFormat\":\"wireguard\""))
-        assertTrue(DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp").contains("\"deviceType\":\"computer\""))
+        assertTrue(
+            DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/generate")
+                .contains("\"configFormat\":\"wireguard\""),
+        )
+        assertTrue(
+            DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp")
+                .contains("\"deviceType\":\"computer\""),
+        )
     }
 
     private fun auto(transport: DesktopWarpRegistrationTransport) = DesktopWarpAutoConfig(

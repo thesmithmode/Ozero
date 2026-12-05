@@ -135,6 +135,96 @@ class WintunTunnel private constructor(
     }
 }
 
+/** Holds the persistent adapter identity while a separate sing-box process owns its packet session. */
+class WintunAdapterLease private constructor(
+    private val api: WintunApi,
+    private val adapter: Pointer,
+    private val mutex: WintunAdapterMutex,
+) : AutoCloseable {
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        try {
+            // Wintun 0.14.1 has no delete-adapter export. Closing releases this handle;
+            // the named adapter remains installed and is reopened on the next session.
+            api.closeAdapter(adapter)
+            closed = true
+        } finally {
+            if (closed) {
+                api.close()
+                mutex.close()
+            }
+        }
+    }
+
+    companion object {
+        /** Creates or opens the Ozero-owned adapter without starting a competing packet session. */
+        fun openOrCreate(dllPath: Path, adapterName: String, tunnelType: String = "Ozero VPN"): WintunAdapterLease {
+            check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                "Wintun is available only on Windows"
+            }
+            require(adapterName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+                "Wintun adapter name must use the reserved Ozero prefix"
+            }
+            val mutex = WintunAdapterMutex.acquire()
+            val api = try {
+                WintunApi.load(dllPath)
+            } catch (failure: Throwable) {
+                mutex.close()
+                throw failure
+            }
+            val adapter = try {
+                api.openAdapter(adapterName) ?: api.createAdapter(adapterName, tunnelType)
+                    ?: throw api.failure("Unable to open or create Wintun adapter '$adapterName'")
+            } catch (failure: Throwable) {
+                api.close()
+                mutex.close()
+                throw failure
+            }
+            return WintunAdapterLease(api, adapter, mutex)
+        }
+    }
+}
+
+private class WintunAdapterMutex private constructor(
+    private val kernel32: NativeLibrary,
+    private val handle: Pointer,
+) : AutoCloseable {
+    override fun close() {
+        runCatching { kernel32.getFunction("ReleaseMutex", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
+        runCatching { kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
+        kernel32.dispose()
+    }
+
+    companion object {
+        fun acquire(): WintunAdapterMutex {
+            val kernel32 = NativeLibrary.getInstance("kernel32")
+            try {
+                val create = kernel32.getFunction("CreateMutexW", Function.ALT_CONVENTION)
+                val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+                val handle =
+                    create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
+                        ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
+                when (wait.invokeInt(arrayOf(handle, 0))) {
+                    WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
+                    else -> {
+                        kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
+                        throw IllegalStateException("Another Ozero policy TUN session owns the Wintun adapter.")
+                    }
+                }
+            } catch (failure: Throwable) {
+                kernel32.dispose()
+                throw failure
+            }
+        }
+
+        private const val WAIT_OBJECT_0 = 0
+        private const val WAIT_ABANDONED = 0x80
+    }
+}
+
 /** Applies Windows interface configuration around the Wintun packet device. */
 interface WindowsTunnelConfigurator {
     /** Apply interface addresses, routes, DNS, and MTU for [options]. */
@@ -160,7 +250,9 @@ class WintunTunnelProvider(
                 options.routes.isNotEmpty() ||
                 options.dnsServers.isNotEmpty()
         if (requiresOsConfiguration && configurator == null) {
-            throw WintunException("Wintun packet I/O is available, but MTU/IP/routes/DNS require a WindowsTunnelConfigurator")
+            throw WintunException(
+                "Wintun packet I/O is available, but MTU/IP/routes/DNS require a WindowsTunnelConfigurator",
+            )
         }
 
         val tunnel = WintunTunnel.open(
@@ -194,10 +286,13 @@ class WintunTunnelProvider(
 
     private fun isIpv4(value: String): Boolean {
         val parts = value.split('.')
-        return parts.size == 4 && parts.all { part ->
-            part.isNotEmpty() && part.all { it in '0'..'9' } &&
-                (part == "0" || !part.startsWith('0')) && part.toIntOrNull()?.let { it in 0..255 } == true
-        }
+        return parts.size == 4 &&
+            parts.all { part ->
+                part.isNotEmpty() &&
+                    part.all { it in '0'..'9' } &&
+                    (part == "0" || !part.startsWith('0')) &&
+                    part.toIntOrNull()?.let { it in 0..255 } == true
+            }
     }
 
     private fun isIpv6(value: String): Boolean {
@@ -280,8 +375,10 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
     private val startSessionFn = fn("WintunStartSession")
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
-    private val getLastErrorFn = NativeLibrary.getInstance("kernel32").getFunction("GetLastError", Function.ALT_CONVENTION)
-    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32").getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+    private val getLastErrorFn = NativeLibrary.getInstance("kernel32")
+        .getFunction("GetLastError", Function.ALT_CONVENTION)
+    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32")
+        .getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
 
     fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
 
@@ -337,7 +434,13 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
 
     fun failure(message: String): WintunException {
         val error = lastError()
-        val hint = if (error == ERROR_ACCESS_DENIED) "; adapter creation may require Administrator privileges" else ""
+        val hint = if (error ==
+            ERROR_ACCESS_DENIED
+        ) {
+            "; adapter creation requires the installed Windows VPN service"
+        } else {
+            ""
+        }
         return WintunException("$message (Windows error $error)$hint", error)
     }
 
@@ -360,7 +463,10 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
             val library = try {
                 NativeLibrary.getInstance(path.toAbsolutePath().toString())
             } catch (e: UnsatisfiedLinkError) {
-                throw WintunException("Cannot load Wintun runtime at $path; verify DLL signature and x64 architecture", cause = e)
+                throw WintunException(
+                    "Cannot load Wintun runtime at $path; verify DLL signature and x64 architecture",
+                    cause = e,
+                )
             }
             return try {
                 WintunApi(library)

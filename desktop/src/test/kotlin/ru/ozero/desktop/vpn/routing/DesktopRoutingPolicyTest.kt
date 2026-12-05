@@ -1,0 +1,255 @@
+package ru.ozero.desktop.vpn.routing
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class DesktopRoutingPolicyTest {
+    @Test
+    fun `versioned JSON round trips canonical selectors and ordered rules`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.ENGINE,
+            defaultEngineId = "WARP",
+            rules = listOf(
+                DesktopRoutingRule(
+                    id = "browser",
+                    priority = 10,
+                    enabled = true,
+                    processNames = listOf("browser.exe"),
+                    processPaths = listOf("C:\\Apps\\Browser\\browser.exe"),
+                    domains = listOf("example.org"),
+                    domainSuffixes = listOf("media.example.org"),
+                    ipCidrs = listOf("192.0.2.0/24"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "WARP",
+                ),
+            ),
+        )
+
+        val restored = DesktopRoutingPolicyJson.fromJson(DesktopRoutingPolicyJson.toJson(policy))
+
+        assertEquals(policy, restored)
+        assertEquals("WARP", restored.defaultEngineId)
+        assertEquals("192.0.2.0/24", restored.rules.single().ipCidrs.single())
+    }
+
+    @Test
+    fun `JSON import rejects unsupported versions unknown keys invalid types and oversized data`() {
+        val json = DesktopRoutingPolicyJson.toJson(emptyPolicy())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicyJson.fromJson(json.replace("\"version\": 1", "\"version\": 2"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicyJson.fromJson(json.replace("\"rules\": []", "\"rules\": [], \"extra\": true"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicyJson.fromJson(json.replace("\"defaultAction\": \"DIRECT\"", "\"defaultAction\": 1"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicyJson.fromJson(" ".repeat(DesktopRoutingPolicyJson.MAX_JSON_BYTES + 1))
+        }
+    }
+
+    @Test
+    fun `rule validation rejects empty selectors invalid paths domains and networks`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            rule(processNames = emptyList(), action = DesktopRoutingAction.DIRECT)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rule(processPaths = listOf("relative/program"), action = DesktopRoutingAction.DIRECT)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rule(domains = listOf("*.example.org"), action = DesktopRoutingAction.DIRECT)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rule(ipCidrs = listOf("example.org/24"), action = DesktopRoutingAction.DIRECT)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rule(processNames = listOf("app", "app"), action = DesktopRoutingAction.DIRECT)
+        }
+    }
+
+    @Test
+    fun `compiler sorts priority stably omits disabled rules and emits route actions`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.BLOCK,
+            rules = listOf(
+                rule(
+                    id = "first",
+                    priority = 5,
+                    processNames = listOf("one.exe"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
+                rule(
+                    id = "disabled",
+                    priority = 99,
+                    enabled = false,
+                    processNames = listOf("off.exe"),
+                    action = DesktopRoutingAction.BLOCK,
+                ),
+                rule(id = "high", priority = 10, domains = listOf("example.org"), action = DesktopRoutingAction.ENGINE),
+                rule(
+                    id = "second",
+                    priority = 5,
+                    ipCidrs = listOf("203.0.113.0/24"),
+                    action = DesktopRoutingAction.BLOCK,
+                ),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("selected-engine"),
+        )
+
+        assertEquals(4, compiled.length())
+        assertEquals("selected-engine", compiled.getJSONObject(0).getString("outbound"))
+        assertEquals("example.org", compiled.getJSONObject(0).getJSONArray("domain").getString(0))
+        assertEquals("one.exe", compiled.getJSONObject(1).getJSONArray("process_name").getString(0))
+        assertEquals("direct", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("block", compiled.getJSONObject(2).getString("outbound"))
+        assertEquals("block", compiled.getJSONObject(3).getString("outbound"))
+        assertEquals("route", compiled.getJSONObject(3).getString("action"))
+    }
+
+    @Test
+    fun `bridge resolution precedes user rules and keeps explicit selectors matchable`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            rules = listOf(
+                rule(
+                    id = "direct-first",
+                    priority = 5,
+                    processNames = listOf("first"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
+                rule(
+                    id = "warp-second",
+                    priority = 10,
+                    domains = listOf("example.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "WARP",
+                ),
+                rule(
+                    id = "warp-process",
+                    priority = 7,
+                    processNames = listOf("browser.exe"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "WARP",
+                ),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("active-outbound"),
+            engineOutbounds = mapOf("WARP" to DesktopRoutingEngineOutbound("warp-bridge", isBridge = true)),
+            resolveServerTag = "real-upstream-dns",
+        )
+
+        assertEquals(5, compiled.length())
+        assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("real-upstream-dns", compiled.getJSONObject(0).getString("server"))
+        assertEquals("warp-bridge", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("warp-bridge", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
+        assertEquals("warp-bridge", compiled.getJSONObject(2).getString("outbound"))
+        assertEquals("warp-bridge", compiled.getJSONObject(2).getJSONArray("preferred_by").getString(0))
+        assertEquals("direct", compiled.getJSONObject(3).getString("outbound"))
+        assertEquals("direct", compiled.getJSONObject(4).getString("outbound"))
+    }
+
+    @Test
+    fun `bridge compilation requires a valid upstream resolver tag`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.ENGINE,
+            rules = emptyList(),
+        )
+        val bridge = DesktopRoutingEngineOutbound("warp-bridge", isBridge = true)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(policy, bridge)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(policy, bridge, resolveServerTag = "invalid tag")
+        }
+    }
+
+    @Test
+    fun `bridge default route excludes local interface destinations`() {
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            activeEngine = DesktopRoutingEngineOutbound("bridge-out", isBridge = true),
+            resolveServerTag = "real-upstream-dns",
+        )
+
+        assertEquals("resolve", compiled.getJSONObject(0).getString("action"))
+        assertEquals("bridge-out", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("bridge-out", compiled.getJSONObject(1).getJSONArray("preferred_by").getString(0))
+    }
+
+    @Test
+    fun `compiler adds sing-box suffix marker while model stores canonical suffix`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            rules = listOf(
+                rule(domainSuffixes = listOf("example.org"), action = DesktopRoutingAction.ENGINE),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("active-outbound"),
+        )
+
+        assertEquals("example.org", policy.rules.single().domainSuffixes.single())
+        assertEquals(".example.org", compiled.getJSONObject(0).getJSONArray("domain_suffix").getString(0))
+    }
+
+    @Test
+    fun `import canonicalizes international domains and IP prefixes`() {
+        val source = DesktopRoutingPolicyJson.toJson(
+            DesktopRoutingPolicy(
+                defaultAction = DesktopRoutingAction.DIRECT,
+                rules = listOf(
+                    rule(
+                        domains = listOf("xn--bcher-kva.example"),
+                        ipCidrs = listOf("192.0.2.0/24"),
+                        action = DesktopRoutingAction.ENGINE,
+                    ),
+                ),
+            ),
+        ).replace("xn--bcher-kva.example", "BÜCHER.example")
+
+        val imported = DesktopRoutingPolicyJson.fromJson(source.replace("192.0.2.0/24", "192.0.2.7/24"))
+
+        assertEquals("xn--bcher-kva.example", imported.rules.single().domains.single())
+        assertEquals("192.0.2.0/24", imported.rules.single().ipCidrs.single())
+    }
+
+    private fun emptyPolicy() = DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList())
+
+    private fun rule(
+        id: String = "rule",
+        priority: Int = 0,
+        enabled: Boolean = true,
+        processNames: List<String> = listOf("app"),
+        processPaths: List<String> = emptyList(),
+        domains: List<String> = emptyList(),
+        domainSuffixes: List<String> = emptyList(),
+        ipCidrs: List<String> = emptyList(),
+        action: DesktopRoutingAction,
+        engineId: String? = null,
+    ) = DesktopRoutingRule(
+        id = id,
+        priority = priority,
+        enabled = enabled,
+        processNames = processNames,
+        processPaths = processPaths,
+        domains = domains,
+        domainSuffixes = domainSuffixes,
+        ipCidrs = ipCidrs,
+        action = action,
+        engineId = engineId,
+    )
+}

@@ -1,0 +1,728 @@
+import importlib.machinery
+import importlib.util
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import threading
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_session", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+LEASE_A = "12345678-1234-4234-8234-123456789abc"
+LEASE_B = "12345678-1234-4234-8234-123456789abd"
+REQUEST_A = "22345678-1234-4234-8234-123456789abc"
+REQUEST_B = "22345678-1234-4234-8234-123456789abd"
+REQUEST_C = "22345678-1234-4234-8234-123456789abe"
+
+
+def frame(request_id, operation, lease_id, payload):
+    return json.dumps({
+        "requestId": request_id,
+        "operation": operation,
+        "leaseId": lease_id,
+        "payload": payload,
+    }) + "\n"
+
+
+def read_frames(output):
+    return [json.loads(line) for line in output.getvalue().splitlines()]
+
+
+class ResponseOutput(io.StringIO):
+    def __init__(self):
+        super().__init__()
+        self._response_lock = threading.Lock()
+        self._responses = {}
+
+    def write(self, text):
+        written = super().write(text)
+        for line in text.splitlines():
+            try:
+                frame_value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            request_id = frame_value.get("requestId")
+            if request_id is not None:
+                with self._response_lock:
+                    self._responses.setdefault(request_id, threading.Event()).set()
+        return written
+
+    def wait_for(self, request_id, timeout=1):
+        with self._response_lock:
+            event = self._responses.setdefault(request_id, threading.Event())
+        return event.wait(timeout)
+
+
+class HelperSessionBrokerTest(unittest.TestCase):
+    def run_broker(self, input_fd, output, start_handler, stop_handler, error_output=None, start_validator=None):
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=input_fd,
+            output=output,
+            error_output=error_output if error_output is not None else io.StringIO(),
+            start_handler=start_handler,
+            stop_handler=stop_handler,
+            start_validator=start_validator or (lambda payload, _uid: payload),
+        )
+        return broker.run()
+
+    @staticmethod
+    def pipe_for(data):
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, data.encode("utf-8"))
+        os.close(write_fd)
+        return read_fd
+
+    def test_ready_event_start_stop_and_eof_cleanup_share_session_owner(self):
+        output = ResponseOutput()
+        calls = []
+
+        def start(lease_id, uid, gid, payload, cancel_event, on_exit):
+            calls.append(("start", lease_id, uid, gid, payload["mode"]))
+            return helper.SessionBrokerLease(
+                {"ready": "READY"},
+                lambda: calls.append(("cleanup", lease_id, uid)),
+            )
+
+        def stop(lease_id, uid, lease):
+            calls.append(("stop", lease_id, uid))
+            if lease is not None:
+                lease.stop()
+
+        read_fd, write_fd = os.pipe()
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            error_output=io.StringIO(),
+            start_handler=start,
+            stop_handler=stop,
+            start_validator=lambda payload, _uid: payload,
+        )
+        broker_thread = threading.Thread(target=broker.run, daemon=True)
+        broker_thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}).encode())
+            self.assertTrue(output.wait_for(REQUEST_A))
+            os.write(write_fd, frame(REQUEST_B, "stop", LEASE_A, None).encode())
+            self.assertTrue(output.wait_for(REQUEST_B))
+            os.write(write_fd, frame(REQUEST_C, "start", LEASE_B, {"version": 1, "mode": "fptn-tun"}).encode())
+            self.assertTrue(output.wait_for(REQUEST_C))
+            os.close(write_fd)
+            write_fd = -1
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            broker_thread.join(3)
+            os.close(read_fd)
+        self.assertFalse(broker_thread.is_alive())
+
+        frames = read_frames(output)
+        self.assertEqual({"event": "ready", "version": 1, "uid": 1000}, frames[0])
+        responses = {item.get("requestId"): item for item in frames if "requestId" in item}
+        self.assertEqual({"requestId": REQUEST_A, "ok": True, "result": {"ready": "READY"}}, responses[REQUEST_A])
+        self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, responses[REQUEST_B])
+        self.assertEqual({"requestId": REQUEST_C, "ok": True, "result": {"ready": "READY"}}, responses[REQUEST_C])
+        self.assertIn(("start", LEASE_A, 1000, 1000, "routes"), calls)
+        self.assertIn(("stop", LEASE_A, 1000), calls)
+        self.assertIn(("cleanup", LEASE_B, 1000), calls)
+
+    def test_invalid_operation_and_stop_payload_are_rejected_with_bounded_errors(self):
+        output = io.StringIO()
+        calls = []
+        fd = self.pipe_for(
+            frame(REQUEST_A, "exec", LEASE_A, {"command": "id"})
+            + frame(REQUEST_B, "stop", LEASE_A, {})
+        )
+        try:
+            self.run_broker(
+                fd,
+                output,
+                lambda *args: calls.append("start"),
+                lambda *args: calls.append("stop"),
+            )
+        finally:
+            os.close(fd)
+
+        frames = read_frames(output)
+        failures = [item for item in frames if item.get("ok") is False]
+        self.assertEqual([REQUEST_A, REQUEST_B], [item["requestId"] for item in failures])
+        self.assertTrue(all(isinstance(item["error"], str) and len(item["error"]) <= 256 for item in failures))
+        self.assertEqual([], calls)
+
+    def test_stop_during_start_does_not_block_read_loop(self):
+        read_fd, write_fd = os.pipe()
+        output = io.StringIO()
+        started = threading.Event()
+        calls = []
+
+        def start(lease_id, uid, gid, payload, cancel_event, on_exit):
+            started.set()
+            cancel_event.wait(2)
+            calls.append(("start-return", lease_id))
+            return helper.SessionBrokerLease(
+                {"ready": "READY"},
+                lambda: calls.append(("cleanup", lease_id)),
+            )
+
+        def stop(lease_id, uid, lease):
+            calls.append(("stop", lease_id, uid))
+            if lease is not None:
+                lease.stop()
+
+        broker_thread = threading.Thread(
+            target=lambda: self.run_broker(read_fd, output, start, stop),
+            daemon=True,
+        )
+        broker_thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "hev"}).encode())
+            self.assertTrue(started.wait(1))
+            os.write(write_fd, frame(REQUEST_B, "stop", LEASE_A, None).encode())
+            os.close(write_fd)
+            write_fd = -1
+            broker_thread.join(3)
+            self.assertFalse(broker_thread.is_alive())
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            os.close(read_fd)
+
+        self.assertIn(("cleanup", LEASE_A), calls)
+        self.assertLess(calls.index(("start-return", LEASE_A)), calls.index(("cleanup", LEASE_A)))
+        frames = read_frames(output)
+        by_id = {item.get("requestId"): item for item in frames if "requestId" in item}
+        self.assertFalse(by_id[REQUEST_A]["ok"])
+        self.assertTrue(by_id[REQUEST_B]["ok"])
+
+    def test_repeated_stop_requests_share_one_cleanup_and_succeed(self):
+        output = ResponseOutput()
+        entered = threading.Event()
+        finish = threading.Event()
+        calls = []
+
+        def stop(lease_id, _uid, _lease):
+            calls.append(lease_id)
+            entered.set()
+            finish.wait(2)
+
+        broker = helper.SessionBroker(1000, 1000, 0, output, stop_handler=stop)
+        broker._leases[LEASE_A] = helper.SessionBrokerLease({}, lambda: None)
+
+        broker._handle_stop(REQUEST_A, LEASE_A)
+        self.assertTrue(entered.wait(1))
+        broker._handle_stop(REQUEST_B, LEASE_A)
+        finish.set()
+        for worker in list(broker._workers):
+            worker.join(2)
+
+        responses = {item.get("requestId"): item for item in read_frames(output) if "requestId" in item}
+        self.assertEqual([LEASE_A], calls)
+        self.assertEqual({"requestId": REQUEST_A, "ok": True, "result": {}}, responses[REQUEST_A])
+        self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, responses[REQUEST_B])
+        self.assertEqual(set(), broker._stopping)
+        self.assertEqual({}, broker._stop_waiters)
+
+    def test_repeated_stop_requests_all_finish_when_shared_cleanup_fails(self):
+        output = ResponseOutput()
+        error_output = io.StringIO()
+        entered = threading.Event()
+        finish = threading.Event()
+        calls = []
+
+        def stop(lease_id, _uid, _lease):
+            calls.append(lease_id)
+            entered.set()
+            finish.wait(2)
+            raise helper.HelperError("route rollback failed")
+
+        broker = helper.SessionBroker(
+            1000,
+            1000,
+            0,
+            output,
+            error_output=error_output,
+            stop_handler=stop,
+        )
+        broker._leases[LEASE_A] = helper.SessionBrokerLease({}, lambda: None)
+
+        broker._handle_stop(REQUEST_A, LEASE_A)
+        self.assertTrue(entered.wait(1))
+        broker._handle_stop(REQUEST_B, LEASE_A)
+        finish.set()
+        for worker in list(broker._workers):
+            worker.join(2)
+
+        responses = {item.get("requestId"): item for item in read_frames(output) if "requestId" in item}
+        self.assertEqual([LEASE_A], calls)
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, responses[REQUEST_A]["error"])
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, responses[REQUEST_B]["error"])
+        self.assertEqual(set(), broker._stopping)
+        self.assertEqual({}, broker._stop_waiters)
+        self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
+
+    def test_stop_during_start_finalization_cannot_commit_an_uncleaned_lease(self):
+        read_fd, write_fd = os.pipe()
+        output = io.StringIO()
+        finalize_reached = threading.Event()
+        allow_finalize = threading.Event()
+        cancellation = {}
+        calls = []
+
+        def start(lease_id, uid, gid, payload, cancel_event, on_exit):
+            cancellation["event"] = cancel_event
+            return helper.SessionBrokerLease(
+                {"ready": "READY"},
+                lambda: calls.append(("cleanup", lease_id)),
+            )
+
+        def stop(lease_id, uid, lease):
+            if lease is not None:
+                lease.stop()
+
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            start_handler=start,
+            stop_handler=stop,
+            start_validator=lambda payload, _uid: payload,
+        )
+
+        def pause_before_finalize():
+            finalize_reached.set()
+            allow_finalize.wait(2)
+
+        broker._before_start_finalize = pause_before_finalize
+        broker_thread = threading.Thread(target=broker.run, daemon=True)
+        broker_thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "hev"}).encode())
+            self.assertTrue(finalize_reached.wait(1))
+            os.write(write_fd, frame(REQUEST_B, "stop", LEASE_A, None).encode())
+            self.assertTrue(cancellation["event"].wait(1))
+            os.close(write_fd)
+            write_fd = -1
+        finally:
+            allow_finalize.set()
+            if write_fd >= 0:
+                os.close(write_fd)
+            broker_thread.join(3)
+            os.close(read_fd)
+
+        self.assertFalse(broker_thread.is_alive())
+        self.assertEqual([("cleanup", LEASE_A)], calls)
+        frames = read_frames(output)
+        by_id = {item.get("requestId"): item for item in frames if "requestId" in item}
+        self.assertEqual("Start cancelled", by_id[REQUEST_A]["error"])
+        self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, by_id[REQUEST_B])
+
+    def test_monitor_start_failure_cleans_lease_before_reporting_start_failure(self):
+        output = ResponseOutput()
+        error_output = io.StringIO()
+        cleanup_calls = []
+
+        class MonitorFailureLease(helper.SessionBrokerLease):
+            def start_monitor(self, _on_exit):
+                raise RuntimeError("monitor thread could not start")
+
+        def start(lease_id, _uid, _gid, _payload, _cancel_event, _on_exit):
+            return MonitorFailureLease({}, lambda: cleanup_calls.append(lease_id))
+
+        def stop(_lease_id, _uid, lease):
+            lease.stop()
+
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"mode": "routes"}))
+        broker = helper.SessionBroker(
+            1000, 1000, fd, output, error_output=error_output,
+            start_handler=start, stop_handler=stop,
+            start_validator=lambda payload, _uid: payload,
+        )
+        try:
+            exit_code = broker.run()
+        finally:
+            os.close(fd)
+
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertFalse(response["ok"])
+        self.assertEqual([LEASE_A], cleanup_calls)
+        self.assertNotIn(LEASE_A, broker._leases)
+        self.assertEqual(set(), broker._workers)
+        self.assertEqual(0, exit_code)
+
+    def test_eof_attempts_all_owned_leases_in_reverse_start_order(self):
+        output = ResponseOutput()
+        calls = []
+
+        def start(lease_id, uid, gid, payload, cancel_event, on_exit):
+            return helper.SessionBrokerLease(
+                {"ready": "READY"},
+                lambda: calls.append(lease_id),
+            )
+
+        def stop(lease_id, uid, lease):
+            if lease is not None:
+                lease.stop()
+
+        read_fd, write_fd = os.pipe()
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            error_output=io.StringIO(),
+            start_handler=start,
+            stop_handler=stop,
+            start_validator=lambda payload, _uid: payload,
+        )
+        broker_thread = threading.Thread(target=broker.run, daemon=True)
+        broker_thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}).encode())
+            self.assertTrue(output.wait_for(REQUEST_A))
+            os.write(write_fd, frame(REQUEST_B, "start", LEASE_B, {"version": 1, "mode": "singbox-tun"}).encode())
+            self.assertTrue(output.wait_for(REQUEST_B))
+            os.close(write_fd)
+            write_fd = -1
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            broker_thread.join(3)
+            os.close(read_fd)
+        self.assertFalse(broker_thread.is_alive())
+
+        self.assertEqual([LEASE_B, LEASE_A], calls)
+
+    def test_start_payload_is_strictly_validated_and_unknown_modes_fail_closed(self):
+        with self.assertRaises(helper.HelperError):
+            helper.validate_session_start_payload(
+                {"version": 1, "mode": "exec", "command": "id"},
+                1000,
+            )
+
+    def test_start_payload_accepts_only_validated_warp_egress_tgwss_routes(self):
+        payload = {
+            "version": 1,
+            "mode": "tgwss-warp-egress",
+            "ownerUid": 1000,
+            "socketMark": helper.TGWSS_FWMARK,
+            "parentLeaseId": LEASE_B,
+            "interfaceName": "ozero-warp0",
+        }
+        validated = helper.validate_session_start_payload(payload, 1000)
+        self.assertEqual(payload, validated)
+
+        for invalid in (
+            dict(payload, ownerUid=1001),
+            dict(payload, socketMark=helper.FWMARK),
+            dict(payload, interfaceName="eth0"),
+            dict(payload, parentLeaseId="not-a-uuid"),
+            dict(payload, unexpected="value"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                helper.validate_session_start_payload(invalid, 1000)
+
+    def test_warp_egress_tgwss_start_binds_routes_and_relay_to_the_same_session_lease(self):
+        payload = {
+            "version": 1,
+            "mode": "tgwss-warp-egress",
+            "ownerUid": 1000,
+            "socketMark": helper.TGWSS_FWMARK,
+            "parentLeaseId": LEASE_B,
+            "interfaceName": "ozero-warp0",
+        }
+        events = []
+
+        class FakeRelay:
+            def __init__(self, socket_mark):
+                self.socket_mark = socket_mark
+                events.append(("relay-start", socket_mark))
+
+            @property
+            def port(self):
+                return 32123
+
+            @property
+            def token(self):
+                return "A" * 43
+
+            def close(self):
+                events.append(("relay-stop",))
+
+            def monitor(self, _on_exit, _stop_requested):
+                return None
+
+        with (
+            mock.patch.object(helper, "start_tgwss_underlay_routes", side_effect=lambda *args: events.append(("route-start", *args))),
+            mock.patch.object(helper, "stop_owned_lease", side_effect=lambda *args: events.append(("route-stop", *args))),
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "TgwssRelaySession", FakeRelay),
+        ):
+            lease = helper.start_session_lease(
+                LEASE_A,
+                1000,
+                1000,
+                payload,
+                threading.Event(),
+                lambda _exit_code: None,
+            )
+            self.assertEqual(
+                {"ready": "READY", "port": 32123, "token": "A" * 43},
+                lease.result,
+            )
+            lease.stop()
+
+        self.assertEqual(
+            [
+                ("route-start", LEASE_A, 1000, LEASE_B, "ozero-warp0"),
+                ("relay-start", helper.TGWSS_FWMARK),
+                ("relay-stop",),
+                ("route-stop", LEASE_A, 1000),
+            ],
+            events,
+        )
+
+    def test_start_rejects_when_worker_limit_is_reached_without_registering_pending_lease(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        broker = helper.SessionBroker(
+            1000, 1000, 0, output, error_output=error_output, start_validator=lambda payload, _uid: payload
+        )
+        with mock.patch.object(helper, "MAX_SESSION_WORKERS", 0):
+            broker._handle_start(REQUEST_A, LEASE_A, {"mode": "routes"})
+
+        self.assertEqual({}, broker._pending)
+        self.assertEqual(set(), broker._workers)
+        self.assertFalse(read_frames(output)[0]["ok"])
+        self.assertEqual("", error_output.getvalue())
+
+    def test_start_rejects_when_active_lease_limit_is_reached(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        broker = helper.SessionBroker(
+            1000, 1000, 0, output, error_output=error_output, start_validator=lambda payload, _uid: payload
+        )
+        broker._leases[LEASE_B] = helper.SessionBrokerLease({}, lambda: None)
+        with mock.patch.object(helper, "MAX_SESSION_LEASES", 1):
+            broker._handle_start(REQUEST_A, LEASE_A, {"mode": "routes"})
+
+        self.assertEqual({}, broker._pending)
+        self.assertEqual(set(), broker._workers)
+        self.assertFalse(read_frames(output)[0]["ok"])
+
+    def test_stop_waiters_are_bounded_per_pending_start(self):
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        pending = helper._PendingBrokerStart(REQUEST_A, LEASE_A)
+        broker._pending[LEASE_A] = pending
+        with mock.patch.object(helper, "MAX_STOP_WAITERS_PER_START", 1):
+            broker._handle_stop(REQUEST_B, LEASE_A)
+            broker._handle_stop(REQUEST_C, LEASE_A)
+
+        self.assertTrue(pending.cancel_event.is_set())
+        self.assertEqual([REQUEST_B], pending.stop_request_ids)
+        failure = read_frames(output)[0]
+        self.assertEqual(REQUEST_C, failure["requestId"])
+        self.assertFalse(failure["ok"])
+
+    def test_start_thread_failure_rolls_back_pending_entry_and_unstarted_worker(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        broker = helper.SessionBroker(
+            1000, 1000, 0, output, error_output=error_output, start_validator=lambda payload, _uid: payload
+        )
+        with mock.patch.object(helper.threading.Thread, "start", side_effect=RuntimeError("thread limit")):
+            broker._handle_start(REQUEST_A, LEASE_A, {"mode": "routes"})
+
+        self.assertEqual({}, broker._pending)
+        self.assertEqual(set(), broker._workers)
+        failure = read_frames(output)[0]
+        self.assertEqual(REQUEST_A, failure["requestId"])
+        self.assertFalse(failure["ok"])
+        self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
+
+    def test_stop_thread_failure_rolls_back_stopping_marker_and_keeps_lease_retryable(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        lease = helper.SessionBrokerLease({}, lambda: None)
+        broker = helper.SessionBroker(1000, 1000, 0, output, error_output=error_output)
+        broker._leases[LEASE_A] = lease
+        with mock.patch.object(helper.threading.Thread, "start", side_effect=RuntimeError("thread limit")):
+            broker._handle_stop(REQUEST_A, LEASE_A)
+
+        self.assertNotIn(LEASE_A, broker._stopping)
+        self.assertIs(broker._leases[LEASE_A], lease)
+        self.assertEqual(set(), broker._workers)
+        failure = read_frames(output)[0]
+        self.assertEqual(REQUEST_A, failure["requestId"])
+        self.assertFalse(failure["ok"])
+        self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
+
+    def test_worker_failure_emits_bounded_sanitized_cause_and_stack_to_stderr(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        secret = "private-session-token-123"
+        secret_uri = "https://account:password@example.invalid/private"
+
+        def fail_with_cause(*_args):
+            def raise_cause():
+                raise ValueError(
+                    f"token={secret} Authorization: Bearer authorization-secret "
+                    f"uri={secret_uri} config={{\"token\":\"private-config-secret\"}}"
+                )
+
+            try:
+                raise_cause()
+            except ValueError as cause:
+                raise RuntimeError("start wrapper failed") from cause
+
+        read_fd, write_fd = os.pipe()
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            error_output=error_output,
+            start_handler=fail_with_cause,
+            stop_handler=lambda *_args: None,
+            start_validator=lambda payload, _uid: payload,
+        )
+        worker_finished = threading.Event()
+        original_worker_finished = broker._worker_finished
+
+        def mark_worker_finished(thread):
+            original_worker_finished(thread)
+            worker_finished.set()
+
+        broker._worker_finished = mark_worker_finished
+        broker_thread = threading.Thread(target=broker.run, daemon=True)
+        broker_thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "hev"}).encode())
+            self.assertTrue(worker_finished.wait(1))
+            os.close(write_fd)
+            write_fd = -1
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            broker_thread.join(3)
+            os.close(read_fd)
+        self.assertFalse(broker_thread.is_alive())
+
+        frames = [json.loads(line) for line in error_output.getvalue().splitlines() if line.startswith("{")]
+        self.assertEqual(1, len(frames))
+        diagnostic = frames[0]
+        self.assertEqual(
+            {"event", "version", "operation", "type", "message", "stack"},
+            set(diagnostic),
+        )
+        self.assertEqual("diagnostic", diagnostic["event"])
+        self.assertEqual(1, diagnostic["version"])
+        self.assertEqual("start", diagnostic["operation"])
+        self.assertEqual("ValueError", diagnostic["type"])
+        self.assertIn("[redacted]", diagnostic["message"])
+        self.assertNotIn(secret, error_output.getvalue())
+        self.assertNotIn("authorization-secret", error_output.getvalue())
+        self.assertNotIn(secret_uri, error_output.getvalue())
+        self.assertNotIn("private-config-secret", error_output.getvalue())
+        self.assertTrue(any(frame["function"] == "raise_cause" for frame in diagnostic["stack"]))
+        self.assertLessEqual(len(error_output.getvalue().encode("utf-8")), 8192)
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertFalse(response["ok"])
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])
+
+    def test_cleanup_failure_keeps_the_existing_incomplete_cleanup_signal(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
+
+        def start(lease_id, uid, gid, payload, cancel_event, on_exit):
+            return helper.SessionBrokerLease({}, lambda: None)
+
+        def stop(lease_id, uid, lease):
+            raise RuntimeError("route rollback failed")
+
+        try:
+            exit_code = self.run_broker(fd, output, start, stop, error_output=error_output)
+        finally:
+            os.close(fd)
+
+        self.assertIn("session cleanup is incomplete", error_output.getvalue())
+        self.assertEqual(1, exit_code)
+        diagnostics = [
+            json.loads(line)
+            for line in error_output.getvalue().splitlines()
+            if line.startswith("{")
+        ]
+        self.assertTrue(any(item["operation"] == "stop" for item in diagnostics))
+
+    def test_request_validation_exception_emits_request_diagnostic_without_payload(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        secret = "profile-secret-value"
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"profile": secret}))
+
+        def reject_payload(_payload, _uid):
+            raise RuntimeError(f"unsupported config={{'profile': '{secret}'}}")
+
+        try:
+            self.run_broker(
+                fd,
+                output,
+                lambda *_args: None,
+                lambda *_args: None,
+                error_output=error_output,
+                start_validator=reject_payload,
+            )
+        finally:
+            os.close(fd)
+
+        diagnostics = [
+            json.loads(line)
+            for line in error_output.getvalue().splitlines()
+            if line.startswith("{")
+        ]
+        self.assertEqual(1, len(diagnostics))
+        self.assertEqual("request", diagnostics[0]["operation"])
+        self.assertNotIn(secret, error_output.getvalue())
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])
+
+    def test_route_conflict_returns_safe_actionable_error_to_the_client(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
+
+        def reject_route_start(*_args):
+            raise helper.RouteConflictError(
+                "An earlier routing policy rule can bypass the Ozero tunnel. "
+                "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
+            )
+
+        try:
+            self.run_broker(fd, output, reject_route_start, lambda *_args: None, error_output=error_output)
+        finally:
+            os.close(fd)
+
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertEqual(
+            helper.SessionBroker.ROUTE_CONFLICT_MESSAGE,
+            response["error"],
+        )
+        self.assertIn("An earlier routing policy rule can bypass the Ozero tunnel", error_output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

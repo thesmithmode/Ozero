@@ -1,9 +1,13 @@
 package ru.ozero.desktop.settings
 
+import java.io.IOException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.FileSystems
 import java.nio.file.attribute.PosixFilePermission
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,6 +35,23 @@ class DesktopTrafficStatsStoreTest {
         assertEquals(200L, loaded.single().txBytes)
         assertEquals(1_000L, loaded.single().durationMs)
         assertEquals(DesktopSessionStatus.DISCONNECTED, loaded.single().status)
+    }
+
+    @Test
+    fun `traffic counters never decrease and late updates cannot change a completed session`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+        val id = store.startSession("WARP", startedAt = 1_000L)
+        store.updateTraffic(id, rxBytes = 500L, txBytes = 200L)
+        store.updateTraffic(id, rxBytes = 100L, txBytes = 300L)
+        store.finishSession(id, endedAt = 2_000L)
+        store.updateTraffic(id, rxBytes = 900L, txBytes = 800L)
+
+        val saved = DesktopTrafficStatsStore(file).load().single()
+
+        assertEquals(500L, saved.rxBytes)
+        assertEquals(300L, saved.txBytes)
+        assertEquals(DesktopSessionStatus.DISCONNECTED, saved.status)
     }
 
     @Test
@@ -116,5 +137,108 @@ class DesktopTrafficStatsStoreTest {
         assertEquals("preserve", Files.readString(target))
         assertTrue(Files.isSymbolicLink(file))
         assertFalse(Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun `does not write more running sessions than a later load can accept`() {
+        val file = directory.resolve("history.json")
+        val sessions = JSONArray()
+        repeat(MAX_STORED_SESSIONS) { index ->
+            sessions.put(
+                JSONObject()
+                    .put("id", UUID(0L, index.toLong() + 1L).toString())
+                    .put("engineId", "WARP")
+                    .put("startedAt", 1_000L + index)
+                    .put("endedAt", JSONObject.NULL)
+                    .put("rxBytes", JSONObject.NULL)
+                    .put("txBytes", JSONObject.NULL)
+                    .put("durationMs", 0L)
+                    .put("status", DesktopSessionStatus.RUNNING.name),
+            )
+        }
+        Files.writeString(file, JSONObject().put("version", 1).put("sessions", sessions).toString())
+        val original = Files.readString(file)
+        val store = DesktopTrafficStatsStore(file) { 5_000L }
+
+        assertThrows(IOException::class.java) {
+            store.startSession("SINGBOX", startedAt = 6_000L)
+        }
+
+        assertEquals(original, Files.readString(file))
+        assertEquals(MAX_STORED_SESSIONS, DesktopTrafficStatsStore(file) { 5_000L }.load().size)
+    }
+
+    @Test
+    fun `rejects session counters that cannot be represented as exact longs`() {
+        val file = directory.resolve("history.json")
+        Files.writeString(
+            file,
+            """{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807.25,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}""",
+        )
+
+        val failure = assertThrows(IOException::class.java) {
+            DesktopTrafficStatsStore(file).load()
+        }
+
+        assertEquals("Desktop traffic history number is invalid", failure.message)
+    }
+
+    @Test
+    fun `accepts the largest exact long counter`() {
+        val file = directory.resolve("history.json")
+        Files.writeString(
+            file,
+            """{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}""",
+        )
+
+        val loaded = DesktopTrafficStatsStore(file).load().single()
+
+        assertEquals(Long.MAX_VALUE, loaded.rxBytes)
+    }
+
+    @Test
+    fun `rejects unsupported and structurally invalid history documents`() {
+        val validId = UUID(0L, 1L).toString()
+        fun session(id: String = validId, startedAt: Long = 1_000L, endedAt: Long? = 1_000L) =
+            JSONObject()
+                .put("id", id)
+                .put("engineId", "WARP")
+                .put("startedAt", startedAt)
+                .put("endedAt", endedAt ?: JSONObject.NULL)
+                .put("rxBytes", JSONObject.NULL)
+                .put("txBytes", JSONObject.NULL)
+                .put("durationMs", 0L)
+                .put("status", if (endedAt == null) "RUNNING" else "DISCONNECTED")
+
+        val documents = listOf(
+            """{"version":2,"sessions":[]}""",
+            """{"version":1}""",
+            """{"version":1,"sessions":{}}""",
+            """{"version":1,"sessions":[null]}""",
+            JSONObject().put("version", 1).put("sessions", JSONArray().put(session("not-a-uuid"))).toString(),
+            JSONObject().put("version", 1).put("sessions", JSONArray().put(session()).put(session())).toString(),
+            JSONObject().put("version", 1).put("sessions", JSONArray().put(session(startedAt = 2_000L))).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("status", "UNKNOWN")),
+            ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("txBytes", 10L)),
+            ).toString(),
+        )
+
+        documents.forEachIndexed { index, contents ->
+            val file = directory.resolve("invalid-$index.json")
+            Files.writeString(file, contents)
+
+            assertThrows(IOException::class.java) {
+                DesktopTrafficStatsStore(file).load()
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_STORED_SESSIONS = 2_000
     }
 }
