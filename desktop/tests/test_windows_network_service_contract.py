@@ -39,6 +39,20 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("allowedCaller.userSid", source)
         self.assertNotIn("A;;GA;;;IU", source)
 
+    def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
+        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        accept = source[source.index("private fun awaitPipeClient"):source.index("private fun activeConsoleCaller")]
+        self.assertIn("PIPE_NOWAIT", source)
+        self.assertIn("while (!stopRequested.get())", accept)
+        self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
+        self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
+        self.assertIn("SetNamedPipeHandleState", source)
+        stop_check = source.index("if (!awaitPipeClient(pipe) || stopRequested.get()) return")
+        restore_mode = source.index("SetNamedPipeHandleState")
+        authenticate = source.index("authenticateCaller(pipe, allowedCaller)")
+        self.assertLess(stop_check, restore_mode)
+        self.assertLess(restore_mode, authenticate)
+
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
