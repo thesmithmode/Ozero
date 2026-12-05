@@ -858,10 +858,27 @@ jobs:
           trap cleanup EXIT
           sudo ip netns exec "$namespace" ip link set lo up
           smoke_log="$RUNNER_TEMP/installed-linux-vpn-smoke.log"
+          set +e
           sudo ip netns exec "$namespace" runuser -u "$caller" -- \
-            env HOME="$caller_home" xvfb-run -a "$OZERO_INSTALLED_LAUNCHER" --linux-installed-vpn-smoke \
-            2>&1 | tee "$smoke_log"
-          grep -Fqx 'OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK' "$smoke_log"
+            env HOME="$caller_home" bash -c '
+              printf "OZERO_INSTALLED_LINUX_VPN_RUNUSER_UID=%s\\n" "$(id -u)"
+              xvfb-run -a "$1" --linux-installed-vpn-smoke
+              launcher_status=$?
+              printf "OZERO_INSTALLED_LINUX_VPN_LAUNCHER_EXIT=%s\\n" "$launcher_status"
+              exit "$launcher_status"
+            ' _ "$OZERO_INSTALLED_LAUNCHER" >"$smoke_log" 2>&1
+          command_status=$?
+          set -e
+          cat "$smoke_log"
+          printf 'OZERO_INSTALLED_LINUX_VPN_COMMAND_EXIT=%s\n' "$command_status"
+          if [[ "$command_status" -ne 0 ]]; then
+            echo "::error::Installed Linux VPN smoke command chain failed with exit $command_status."
+            exit "$command_status"
+          fi
+          if ! grep -Fqx 'OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK' "$smoke_log"; then
+            echo '::error::Installed Linux VPN launcher exited successfully without completing every lifecycle assertion.'
+            exit 1
+          fi
       - name: Verify installed Debian helper rollback in an isolated network namespace
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
