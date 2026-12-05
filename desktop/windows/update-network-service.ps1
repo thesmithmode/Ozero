@@ -28,8 +28,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $target 'Ozero.exe') -PathType Leaf)
 }
 $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
 if ($service.Status -ne 'Stopped') {
-    Stop-Service -Name 'OzeroNetworkBroker' -Force
-    (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    Stop-OzeroService -Name 'OzeroNetworkBroker'
 }
 $staged = Join-Path $env:ProgramFiles 'Ozero.update-staged'
 $backup = Join-Path $env:ProgramFiles 'Ozero.update-backup'
@@ -42,7 +41,11 @@ try {
     Move-Item -LiteralPath $target -Destination $backup
     Move-Item -LiteralPath $staged -Destination $target
     Start-Service -Name 'OzeroNetworkBroker'
-    (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+    Wait-OzeroServiceTransition `
+        -Name 'OzeroNetworkBroker' `
+        -ExpectedStatus 'Running' `
+        -TimeoutSeconds 60 `
+        -ExpectedImagePath (Join-Path $target 'Ozero.exe') | Out-Null
     Remove-Item -LiteralPath $backup -Recurse -Force
 } catch {
     if (Test-Path -LiteralPath $backup) {

@@ -232,6 +232,18 @@ def probe_marked_tcp(address):
     return "TCP connected"
 
 
+def probe_unmarked_tcp(address):
+    """Check runner-to-Telegram reachability before installing the local route gate."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(10)
+        try:
+            probe.connect((address, PORT))
+        except OSError as failure:
+            code = "errno=" + str(failure.errno) if failure.errno is not None else "no errno"
+            return type(failure).__name__ + " (" + code + ")"
+    return "TCP connected"
+
+
 def perform_websocket_upgrade(connection, host):
     tls = ssl.create_default_context().wrap_socket(connection, server_hostname=host)
     try:
@@ -422,6 +434,10 @@ def main():
     try:
         endpoints = resolve_endpoints(HOSTS)
         addresses = sorted({address for _, address in endpoints})
+        unmarked_tcp = {}
+        for address in addresses:
+            unmarked_tcp[address] = probe_unmarked_tcp(address)
+            print("Unmarked baseline TCP to " + address + " before route gate: " + unmarked_tcp[address])
         with DifferentialRouteGate(addresses) as route_gate:
             for address in addresses:
                 route_gate.assert_unmarked_connect_blocked(address)
@@ -443,6 +459,7 @@ def main():
                 except Exception as error:
                     failures.append(
                         host + " (" + str(address) + "): " + str(error)
+                        + "; unmarked baseline TCP before route gate: " + unmarked_tcp[address]
                         + "; marked TCP preflight: " + marked_tcp[address]
                     )
                 finally:

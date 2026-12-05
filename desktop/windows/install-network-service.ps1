@@ -40,10 +40,7 @@ Set-OzeroServiceDataAcl -DataDirectory $dataDir
 
 $existing = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
 if ($existing) {
-    if ($existing.Status -ne 'Stopped') {
-        Stop-Service -Name 'OzeroNetworkBroker' -Force
-        (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
-    }
+    Stop-OzeroService -Name 'OzeroNetworkBroker'
     & sc.exe config OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem | Out-Null
 } else {
     & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
@@ -57,4 +54,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not set the Ozero service description.' 
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
 & sc.exe start OzeroNetworkBroker | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not start Ozero network service.' }
-(Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+Wait-OzeroServiceTransition `
+    -Name 'OzeroNetworkBroker' `
+    -ExpectedStatus 'Running' `
+    -TimeoutSeconds 60 `
+    -ExpectedImagePath $serviceExe | Out-Null

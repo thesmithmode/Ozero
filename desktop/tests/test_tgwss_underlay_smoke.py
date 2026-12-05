@@ -8,12 +8,33 @@ from smoke_tgwss_underlay import (
     connect_via_socks,
     parse_helper_ready,
     probe_marked_tcp,
+    probe_unmarked_tcp,
     resolve_endpoints,
     validate_websocket_response,
 )
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_unmarked_baseline_probe_runs_without_setting_a_socket_mark(self):
+        probe = mock.MagicMock()
+        socket_context = mock.MagicMock()
+        socket_context.__enter__.return_value = probe
+
+        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
+            self.assertEqual(probe_unmarked_tcp("149.154.175.209"), "TCP connected")
+
+        probe.setsockopt.assert_not_called()
+        probe.connect.assert_called_once_with(("149.154.175.209", 443))
+
+    def test_unmarked_baseline_probe_reports_external_tcp_timeout(self):
+        probe = mock.MagicMock()
+        socket_context = mock.MagicMock()
+        socket_context.__enter__.return_value = probe
+        probe.connect.side_effect = TimeoutError()
+
+        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
+            self.assertEqual(probe_unmarked_tcp("149.154.175.209"), "TimeoutError (no errno)")
+
     def test_marked_tcp_preflight_sets_the_production_mark_before_connect(self):
         events = []
         probe = mock.MagicMock()
