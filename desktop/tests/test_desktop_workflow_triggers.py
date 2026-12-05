@@ -244,6 +244,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for invariant in (
             "requireLoopbackOnlyNetworkNamespace()",
             "connection.connectWithOutcome(profile)",
+            "connection.snapshot().diagnosticFailure",
+            'reportStage("connect-failed")',
             "activeTunnelInterface()",
             "requestThroughTunnel()",
             "connection.disconnect()",
