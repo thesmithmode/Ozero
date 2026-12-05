@@ -331,6 +331,7 @@ private class OwnedSingboxProxyEngine(
 }
 
 fun main(args: Array<String>) {
+    recordWindowsHealthcheckStage("main-entered")
     DesktopApplicationExceptionLogging.installDefaultUncaughtExceptionHandler()
     if (args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))) {
         runByeDpiPackageUiSmoke()
@@ -349,7 +350,9 @@ fun main(args: Array<String>) {
         return
     }
     if (args.contentEquals(arrayOf("--windows-network-service-healthcheck"))) {
+        recordWindowsHealthcheckStage("health-rpc-entered")
         ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck()
+        recordWindowsHealthcheckStage("health-rpc-returned")
         return
     }
     val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
@@ -366,6 +369,19 @@ fun main(args: Array<String>) {
         },
         launch = ::runDesktopApplication,
     )
+}
+
+private fun recordWindowsHealthcheckStage(stage: String) {
+    val path = System.getenv("OZERO_WINDOWS_HEALTHCHECK_STAGE") ?: return
+    runCatching {
+        java.nio.file.Files.writeString(
+            java.nio.file.Path.of(path),
+            stage + System.lineSeparator(),
+            Charsets.UTF_8,
+            java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.APPEND,
+        )
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

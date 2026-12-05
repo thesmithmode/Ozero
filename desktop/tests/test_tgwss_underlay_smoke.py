@@ -96,8 +96,12 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         self.assertIn("route=default dev eth0 src 192.0.2.10", result)
         self.assertIn("TCP packets=out_syn:1,in_syn_ack:1", result)
         self.assertIn("reverse_path_route=default dev eth0 src 192.0.2.10", result)
+        self.assertIn("ip_reverse_path_filter=", result)
         self.assertIn(
-            mock.call("route", "get", "149.154.175.209", "from", "192.0.2.10", "mark", "0", check=False),
+            mock.call(
+                "route", "get", "192.0.2.10", "from", "149.154.175.209", "iif", "eth0",
+                "mark", "0", "ipproto", "tcp", "sport", "443", "dport", "45678", check=False,
+            ),
             route_lookup.call_args_list,
         )
 

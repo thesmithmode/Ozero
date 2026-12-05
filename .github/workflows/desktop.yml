@@ -1186,9 +1186,17 @@ jobs:
               -ExpectedPackageManifestSha256 $manifestHash
             $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction Stop
             if ($service.Status -ne 'Running') { throw 'Installed Ozero network service did not reach Running.' }
-            Invoke-InstalledOzeroCommand `
-              -ArgumentList '--windows-network-service-healthcheck' `
-              -TimeoutSeconds 30
+            $healthcheckStagePath = Join-Path $env:RUNNER_TEMP 'ozero-healthcheck-stages.txt'
+            Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType File -Path $healthcheckStagePath | Out-Null
+            $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
+            try {
+              Invoke-InstalledOzeroCommand `
+                -ArgumentList '--windows-network-service-healthcheck' `
+                -TimeoutSeconds 30
+            } finally {
+              Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
+            }
             if ((Get-Service -Name 'OzeroNetworkBroker').Status -ne 'Running') {
               throw 'Ozero network service stopped after the health RPC.'
             }
