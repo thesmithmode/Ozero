@@ -232,6 +232,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("Verify installed Debian app connects, routes traffic, and restores the namespace", step)
         self.assertIn('ip netns add "$namespace"', step)
         self.assertIn('runuser -u "$caller"', step)
+        self.assertIn("xvfb-run -a", step)
         self.assertIn("--linux-installed-vpn-smoke", step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK", step)
         for invariant in (
