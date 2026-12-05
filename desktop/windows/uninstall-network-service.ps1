@@ -12,8 +12,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
 if ($service -and $service.Status -ne 'Stopped') {
-    Stop-Service -Name 'OzeroNetworkBroker' -Force
-    (Get-Service -Name 'OzeroNetworkBroker').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    Stop-OzeroService -Name 'OzeroNetworkBroker'
 }
 $dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
 foreach ($journal in @('network-lease.bin', 'dns-recovery.bin', 'warp-lease.bin')) {

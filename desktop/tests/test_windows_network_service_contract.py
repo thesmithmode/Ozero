@@ -53,6 +53,28 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
 
+    def test_installer_reports_timed_out_transition_and_actual_service_binary(self):
+        module = PACKAGE_MODULE.read_text(encoding="utf-8")
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        uninstaller = UNINSTALLER.read_text(encoding="utf-8")
+        self.assertIn("Win32_Service", module)
+        self.assertIn("Win32_Process", module)
+        self.assertIn("ProcessId = $service.ProcessId", module)
+        self.assertIn("ImagePath = $service.PathName", module)
+        self.assertIn("ProcessImagePath = if ($process) { $process.ExecutablePath }", module)
+        self.assertIn("Service transition $initialStatus -> $ExpectedStatus timed out", module)
+        self.assertIn("OzeroNetworkBroker is configured with", module)
+        self.assertIn("function Stop-OzeroService", module)
+        self.assertIn("Wait-OzeroServiceTransition", installer)
+        self.assertIn("-ExpectedImagePath $serviceExe", installer)
+        self.assertIn("-TimeoutSeconds 60", installer)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
+        self.assertIn("Wait-OzeroServiceTransition", updater)
+        self.assertIn("-ExpectedImagePath (Join-Path $target 'Ozero.exe')", updater)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
+        self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
+
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")

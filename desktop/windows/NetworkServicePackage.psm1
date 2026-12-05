@@ -46,6 +46,80 @@ function Test-OzeroPackage {
     }
 }
 
+function Get-OzeroServiceRuntimeSnapshot {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='$Name'" -ErrorAction Stop
+    if (-not $service) { throw "Windows service does not exist: $Name" }
+    $process = $null
+    if ($service.ProcessId -gt 0) {
+        $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($service.ProcessId)" -ErrorAction SilentlyContinue
+    }
+    $snapshot = [PSCustomObject]@{
+        Name = $service.Name
+        State = $service.State
+        ProcessId = $service.ProcessId
+        ImagePath = $service.PathName
+        ProcessImagePath = if ($process) { $process.ExecutablePath } else { $null }
+    }
+    Write-Host ("Ozero service runtime: " + ($snapshot | ConvertTo-Json -Compress))
+    return $snapshot
+}
+
+function Wait-OzeroServiceTransition {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][ValidateSet('Stopped', 'Running')][string]$ExpectedStatus,
+        [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
+        [string]$ExpectedImagePath
+    )
+    $service = Get-Service -Name $Name -ErrorAction Stop
+    $initialStatus = [string]$service.Status
+    try {
+        $service.WaitForStatus($ExpectedStatus, [TimeSpan]::FromSeconds($TimeoutSeconds))
+    } catch {
+        $failureMessage = $_.Exception.Message
+        $snapshot = try {
+            Get-OzeroServiceRuntimeSnapshot -Name $Name | ConvertTo-Json -Compress
+        } catch {
+            "service snapshot unavailable: $($_.Exception.Message)"
+        }
+        throw "Service transition $initialStatus -> $ExpectedStatus timed out after $TimeoutSeconds seconds. Runtime: $snapshot. $failureMessage"
+    }
+    $snapshot = Get-OzeroServiceRuntimeSnapshot -Name $Name
+    if ($ExpectedImagePath) {
+        $expectedCommand = '"{0}" --windows-network-service' -f $ExpectedImagePath
+        if (-not [string]::Equals($expectedCommand, $snapshot.ImagePath.Trim(), [StringComparison]::OrdinalIgnoreCase)) {
+            throw "OzeroNetworkBroker is configured with '$($snapshot.ImagePath)'; expected '$expectedCommand'."
+        }
+    }
+    if ($ExpectedImagePath -and $snapshot.ProcessImagePath) {
+        $expectedPath = [IO.Path]::GetFullPath($ExpectedImagePath)
+        $actualPath = [IO.Path]::GetFullPath($snapshot.ProcessImagePath)
+        if (-not [string]::Equals($expectedPath, $actualPath, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "OzeroNetworkBroker PID $($snapshot.ProcessId) is running '$actualPath'; expected '$expectedPath'."
+        }
+    }
+    return $snapshot
+}
+
+function Stop-OzeroService {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $snapshot = Get-OzeroServiceRuntimeSnapshot -Name $Name
+    if ($snapshot.State -eq 'Stopped') { return }
+    try {
+        Stop-Service -Name $Name -Force
+    } catch {
+        $failureMessage = $_.Exception.Message
+        $runtime = try {
+            Get-OzeroServiceRuntimeSnapshot -Name $Name | ConvertTo-Json -Compress
+        } catch {
+            "service snapshot unavailable: $($_.Exception.Message)"
+        }
+        throw "Stop request failed for service state $($snapshot.State). Runtime: $runtime. $failureMessage"
+    }
+    Wait-OzeroServiceTransition -Name $Name -ExpectedStatus 'Stopped' -TimeoutSeconds 60 | Out-Null
+}
+
 function Set-OzeroInstallAcl {
     param([Parameter(Mandatory = $true)][string]$InstallDirectory)
     # The desktop UI runs in the active console session with a restricted token.
@@ -72,3 +146,12 @@ function Set-OzeroServiceDataAcl {
         if ($LASTEXITCODE -ne 0) { throw "Could not set service data directory owner: $directory" }
     }
 }
+
+Export-ModuleMember -Function @(
+    'Test-OzeroPackage',
+    'Get-OzeroServiceRuntimeSnapshot',
+    'Wait-OzeroServiceTransition',
+    'Stop-OzeroService',
+    'Set-OzeroInstallAcl',
+    'Set-OzeroServiceDataAcl'
+)
