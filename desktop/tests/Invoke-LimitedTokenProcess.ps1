@@ -30,6 +30,7 @@ namespace Ozero.Ci
         private const UInt32 CreateUnicodeEnvironment = 0x00000400;
         private const UInt32 WaitObject0 = 0x00000000;
         private const UInt32 WaitTimeout = 0x00000102;
+        private const UInt32 SecurityImpersonation = 2;
         private const Int32 ErrorInsufficientBuffer = 122;
         private const Int32 TokenUserClass = 1;
         private const Int32 TokenSessionIdClass = 12;
@@ -111,7 +112,7 @@ namespace Ozero.Ci
                 }
                 processCreated = true;
 
-                if (!OpenProcessToken(processInfo.hProcess, TokenQuery, out childToken))
+                if (!OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken))
                 {
                     ThrowLastError("Could not inspect the installed smoke token");
                 }
@@ -276,14 +277,19 @@ namespace Ozero.Ci
         private static Boolean IsAdministrator(IntPtr token)
         {
             IntPtr adminSid;
+            IntPtr impersonationToken = IntPtr.Zero;
             if (!ConvertStringSidToSidW("S-1-5-32-544", out adminSid))
             {
                 ThrowLastError("Could not create the Administrators SID");
             }
             try
             {
+                if (!DuplicateToken(token, SecurityImpersonation, out impersonationToken))
+                {
+                    ThrowLastError("Could not create an impersonation token for Administrators membership inspection");
+                }
                 Boolean member;
-                if (!CheckTokenMembership(token, adminSid, out member))
+                if (!CheckTokenMembership(impersonationToken, adminSid, out member))
                 {
                     ThrowLastError("Could not inspect Administrators membership");
                 }
@@ -291,6 +297,7 @@ namespace Ozero.Ci
             }
             finally
             {
+                if (impersonationToken != IntPtr.Zero) CloseHandle(impersonationToken);
                 LocalFree(adminSid);
             }
         }
@@ -424,6 +431,9 @@ namespace Ozero.Ci
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern Boolean CheckTokenMembership(IntPtr token, IntPtr sidToCheck, out Boolean isMember);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean DuplicateToken(IntPtr existingToken, UInt32 impersonationLevel, out IntPtr duplicateToken);
 
         [DllImport("advapi32.dll", EntryPoint = "ConvertSidToStringSidW", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern Boolean ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);

@@ -229,12 +229,15 @@ def probe_marked_tcp(address):
         route = iproute("route", "get", address, "mark", str(SOCKET_MARK), check=False)
         route_text = (route.stdout or route.stderr).strip().replace("\n", " ")[:160]
         interface_match = re.search(r"(?:^|\s)dev\s+(\S+)", route.stdout)
+        source_match = re.search(r"(?:^|\s)src\s+(\S+)", route.stdout)
         interface = interface_match.group(1) if interface_match else None
+        source_address = source_match.group(1) if source_match else None
     except Exception as failure:
         route_text = type(failure).__name__ + ": " + str(failure)[:120]
         interface = None
+        source_address = None
 
-    packet_trace = TcpPacketTrace(interface, address)
+    packet_trace = TcpPacketTrace(interface, address, source_address)
     failure_text = "TCP connected"
     local_endpoint = "unavailable"
     observed_mark = "unavailable"
@@ -246,7 +249,7 @@ def probe_marked_tcp(address):
                 observed_mark = str(probe.getsockopt(socket.SOL_SOCKET, SO_MARK))
             except OSError as failure:
                 observed_mark = "getsockopt failed: " + type(failure).__name__
-            probe.bind(("0.0.0.0", 0))
+            probe.bind((source_address or "0.0.0.0", 0))
             local_port = probe.getsockname()[1]
             packet_trace.set_local_port(local_port)
             probe.settimeout(10)
@@ -262,19 +265,19 @@ def probe_marked_tcp(address):
                 pass
             try:
                 tcp_info = probe.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)
-                tcp_state = {1: "SYN_SENT", 2: "SYN_RECV", 3: "ESTABLISHED"}.get(tcp_info[0], str(tcp_info[0]))
+                tcp_state = tcp_state_name(tcp_info[0])
             except (AttributeError, OSError, IndexError):
                 pass
     finally:
         packet_trace.close()
 
-    ingress_route = "not queried"
-    if interface:
+    reverse_path_route = "not queried"
+    if source_address:
         try:
-            ingress = iproute("route", "get", address, "iif", interface, check=False)
-            ingress_route = (ingress.stdout or ingress.stderr).strip().replace("\n", " ")[:160]
+            reverse = iproute("route", "get", address, "from", source_address, "mark", "0", check=False)
+            reverse_path_route = (reverse.stdout or reverse.stderr).strip().replace("\n", " ")[:160]
         except Exception as failure:
-            ingress_route = type(failure).__name__ + ": " + str(failure)[:100]
+            reverse_path_route = type(failure).__name__ + ": " + str(failure)[:100]
     try:
         rules = iproute("rule", "show", check=False)
         relevant_rules = [
@@ -303,7 +306,7 @@ def probe_marked_tcp(address):
         + "; local=" + local_endpoint
         + "; tcp_state=" + tcp_state
         + "; route=" + route_text
-        + "; ingress_route=" + ingress_route
+        + "; reverse_path_route=" + reverse_path_route
         + "; rules=" + rules_text
         + "; rp_filter=" + ",".join(rpf_values)
         + "; src_valid_mark=" + src_valid_mark
@@ -314,16 +317,17 @@ def probe_marked_tcp(address):
 class TcpPacketTrace:
     """Count only TCP handshake headers on the selected interface; never retain payloads."""
 
-    def __init__(self, interface, address):
+    def __init__(self, interface, address, local_address):
         self.address = address
+        self.local_address = local_address
         self.counts = {"out_syn": 0, "in_syn_ack": 0, "out_ack": 0, "in_rst": 0, "out_rst": 0}
         self.local_port = None
         self.error = None
         self.stop_event = threading.Event()
         self.packet_socket = None
         self.thread = None
-        if not interface or not hasattr(socket, "AF_PACKET"):
-            self.error = "packet capture unavailable: no Linux egress interface"
+        if not interface or not local_address or not hasattr(socket, "AF_PACKET"):
+            self.error = "packet capture unavailable: missing Linux egress interface or source address"
             return
         try:
             self.packet_socket = socket.socket(
@@ -358,7 +362,7 @@ class TcpPacketTrace:
                 frame = self.packet_socket.recv(65_535)
             except OSError:
                 return
-            packet = classify_tcp_packet(frame, self.address, self.local_port)
+            packet = classify_tcp_packet(frame, self.address, self.local_address, self.local_port)
             if packet:
                 self.counts[packet] += 1
 
@@ -372,7 +376,11 @@ class TcpPacketTrace:
         self.packet_socket = None
 
 
-def classify_tcp_packet(frame, address, local_port):
+def tcp_state_name(state):
+    return {1: "ESTABLISHED", 2: "SYN_SENT", 3: "SYN_RECV"}.get(state, str(state))
+
+
+def classify_tcp_packet(frame, address, local_address, local_port):
     """Return a TCP event only when its tuple matches the probed socket."""
     if len(frame) < 14:
         return None
@@ -399,14 +407,20 @@ def classify_tcp_packet(frame, address, local_port):
     syn = bool(flags & 0x02)
     ack = bool(flags & 0x10)
     rst = bool(flags & 0x04)
-    if destination == address and destination_port == PORT and source_port == local_port:
+    if (
+        source == local_address and destination == address and destination_port == PORT
+        and source_port == local_port
+    ):
         if rst:
             return "out_rst"
         if syn and not ack:
             return "out_syn"
         if ack and not syn:
             return "out_ack"
-    if source == address and source_port == PORT and destination_port == local_port:
+    if (
+        source == address and destination == local_address and source_port == PORT
+        and destination_port == local_port
+    ):
         if rst:
             return "in_rst"
         if syn and ack:
