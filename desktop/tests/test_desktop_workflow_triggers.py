@@ -228,12 +228,18 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             encoding="utf-8",
         )
         step = job_block(".github/workflows/desktop.yml", "linux-deb")
+        main = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
 
         self.assertIn("Verify installed Debian app connects, routes traffic, and restores the namespace", step)
         self.assertIn('ip netns add "$namespace"', step)
         self.assertIn('runuser -u "$caller"', step)
         self.assertIn("xvfb-run -a", step)
         self.assertIn("--linux-installed-vpn-smoke", step)
+        self.assertIn("OZERO_INSTALLED_LINUX_VPN_LAUNCHER_EXIT", step)
+        self.assertIn("OZERO_INSTALLED_LINUX_VPN_COMMAND_EXIT", step)
+        self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=", main)
+        self.assertIn("failure.printStackTrace(System.err)", main)
+        self.assertIn('if [[ "$command_status" -ne 0 ]]', step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK", step)
         for invariant in (
             "requireLoopbackOnlyNetworkNamespace()",
@@ -245,6 +251,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "helper broker remained alive",
             "refuses external interfaces",
             "DirectProbeServer",
+            'reportStage("tunnel-route-verified")',
+            'reportStage("marker-traffic-through-tunnel-verified")',
+            'reportStage("network-restoration-verified")',
+            'reportStage("helper-process-exit-verified")',
+            'reportStage("cleanup-verified")',
         ):
             with self.subTest(invariant=invariant):
                 self.assertIn(invariant, smoke)

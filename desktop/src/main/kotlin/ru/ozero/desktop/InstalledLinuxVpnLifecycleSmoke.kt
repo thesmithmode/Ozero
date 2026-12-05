@@ -24,13 +24,16 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
     fun run() {
+        reportStage("startup")
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Installed Linux VPN smoke is available only on Linux"
         }
         check(Files.isExecutable(Path.of(HELPER_PATH))) { "Installed Linux network helper is unavailable" }
         requireLoopbackOnlyNetworkNamespace()
+        reportStage("loopback-namespace-validated")
 
         val initialNetwork = networkSnapshot()
+        reportStage("initial-network-snapshot-captured")
         val profile = SingboxDesktopProfile.parse(SOCKS_PROFILE)
         val engine = ControlledSocksProfileEngine(SOCKS_PROFILE, TEST_DESTINATION, TEST_PORT, HTTP_MARKER)
         val helperProcess = AtomicReference<Process?>()
@@ -45,12 +48,14 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             check(directProbe.request() == DIRECT_MARKER) {
                 "Ordinary loopback network failed before the installed VPN connection"
             }
+            reportStage("direct-loopback-probe-passed")
             val attempt = connection.connectWithOutcome(profile)
             val outcome = attempt.get(75, TimeUnit.SECONDS)
             check(outcome == DesktopEngineStartOutcome.Started) {
                 "Installed app did not complete its normal VPN connect path: $outcome"
             }
             connected = true
+            reportStage("connect-completed")
             check(
                 connection.snapshot().state ==
                     ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -63,6 +68,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
                 "The controlled profile destination is not routed through the HEV tunnel"
             }
+            reportStage("tunnel-route-verified")
             val tunneledResponse = requestThroughTunnel()
             check(tunneledResponse.contains(HTTP_MARKER)) {
                 "The marker response did not return through the installed HEV tunnel"
@@ -72,6 +78,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 "The controlled SOCKS endpoint did not receive the expected VPN destination"
             }
 
+            reportStage("marker-traffic-through-tunnel-verified")
             connection.disconnect()
             awaitDisconnected(connection)
             connected = false
@@ -79,6 +86,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 "Installed app did not stop the test profile endpoint after disconnect"
             }
 
+            reportStage("disconnect-completed")
             check(networkSnapshot() == initialNetwork) {
                 "Disconnect did not restore the isolated network routes, rules, and interfaces"
             }
@@ -91,6 +99,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             check(directProbe.request() == DIRECT_MARKER) {
                 "Ordinary loopback network was not available after VPN disconnect"
             }
+            reportStage("network-restoration-verified")
         } finally {
             if (connected) {
                 connection.disconnect()
@@ -115,10 +124,17 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         check(helperProcess.get()?.waitFor(5, TimeUnit.SECONDS) == true) {
             "Installed helper broker remained alive after VPN disconnect"
         }
+        reportStage("helper-process-exit-verified")
         check(networkSnapshot() == initialNetwork) {
             "Installed VPN smoke left network routes, rules, or interfaces behind"
         }
+        reportStage("cleanup-verified")
         println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK")
+    }
+
+    private fun reportStage(stage: String) {
+        println("OZERO_INSTALLED_LINUX_VPN_STAGE=$stage")
+        System.out.flush()
     }
 
     private fun createInstalledBrokerClient(

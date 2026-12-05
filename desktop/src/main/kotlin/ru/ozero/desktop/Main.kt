@@ -342,7 +342,14 @@ fun main(args: Array<String>) {
         return
     }
     if (args.contentEquals(arrayOf("--linux-installed-vpn-smoke"))) {
-        InstalledLinuxVpnLifecycleSmoke.run()
+        try {
+            InstalledLinuxVpnLifecycleSmoke.run()
+        } catch (failure: Throwable) {
+            System.err.println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name}")
+            failure.printStackTrace(System.err)
+            System.err.flush()
+            throw failure
+        }
         return
     }
     if (args.contentEquals(arrayOf("--windows-package-smoke"))) {
