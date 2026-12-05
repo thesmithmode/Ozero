@@ -39,6 +39,7 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val dnsFile = directory.resolve("dns-recovery.bin")
     private val diagnosticFile = directory.resolve("service-diagnostics.log")
     private val previousDiagnosticFile = directory.resolve("service-diagnostics.previous.log")
+    private val startupStageFile = directory.resolve("startup-stage.txt")
     private val lock = Any()
     private val diagnosticRateLimit = mutableMapOf<String, Long>()
 
@@ -149,7 +150,27 @@ internal class WindowsNetworkServiceJournal private constructor(
         val now = System.currentTimeMillis()
         if (now - (diagnosticRateLimit[category] ?: 0L) < DIAGNOSTIC_RATE_LIMIT_MILLIS) return@synchronized
         diagnosticRateLimit[category] = now
-        val rendered = renderFailure(category, failure).take(MAX_DIAGNOSTIC_RECORD_CHARS)
+        appendDiagnostic(renderFailure(category, failure).take(MAX_DIAGNOSTIC_RECORD_CHARS))
+        Unit
+    }
+
+    /** Records a bounded recovery breadcrumb before and after each security-sensitive startup step. */
+    fun recordStartupStage(stage: String): Unit = synchronized(lock) {
+        require(stage in STARTUP_STAGES) { "Invalid Windows service startup stage" }
+        requireProtectedPath(directory)
+        Files.writeString(
+            startupStageFile,
+            "${Instant.now()} $stage\n",
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
+        requireProtectedPath(startupStageFile)
+        Unit
+    }
+
+    private fun appendDiagnostic(rendered: String) {
         requireProtectedPath(directory)
         val renderedSize = rendered.toByteArray(Charsets.UTF_8).size
         val currentSize = if (Files.exists(diagnosticFile)) Files.size(diagnosticFile) else 0L
@@ -169,7 +190,6 @@ internal class WindowsNetworkServiceJournal private constructor(
             StandardOpenOption.CREATE,
             StandardOpenOption.APPEND,
         )
-        Unit
     }
 
     private fun renderFailure(category: String, failure: Throwable): String = buildString {
@@ -370,6 +390,15 @@ internal class WindowsNetworkServiceJournal private constructor(
         private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
         private const val MAX_DIAGNOSTIC_CAUSES = 4
         private const val DIAGNOSTIC_RATE_LIMIT_MILLIS = 30_000L
+        private val STARTUP_STAGES = setOf(
+            "SERVICE_STARTING",
+            "HEV_RECOVERY_BEGIN",
+            "HEV_RECOVERY_COMPLETE",
+            "WARP_RECOVERY_BEGIN",
+            "WARP_RECOVERY_COMPLETE",
+            "NETWORK_RECOVERY_BEGIN",
+            "NETWORK_RECOVERY_COMPLETE",
+        )
         private const val INVALID_FILE_ATTRIBUTES = -1
         private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
         private val SECRET_ASSIGNMENT = Regex(

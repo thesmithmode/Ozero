@@ -15,6 +15,34 @@ from smoke_tgwss_underlay import (
 
 
 class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
+    def test_route_gate_limits_unmarked_destination_block_to_local_output(self):
+        calls = []
+
+        def fake_iproute(*arguments, check=True):
+            calls.append(arguments)
+            if arguments[:2] == ("route", "get") and "mark" in arguments:
+                return subprocess.CompletedProcess(["ip"], 0, "default dev eth0\n", "")
+            if arguments[:2] == ("route", "get"):
+                return subprocess.CompletedProcess(["ip"], 2, "", "unreachable\n")
+            return subprocess.CompletedProcess(["ip"], 0, "", "")
+
+        gate = object.__new__(DifferentialRouteGate)
+        gate.addresses = ["149.154.175.209"]
+        gate.table = 44739
+        gate.mark_priority = 12_000
+        gate.route_entries = []
+        gate.rule_entries = []
+        gate.closed = False
+        with mock.patch("smoke_tgwss_underlay.iproute", side_effect=fake_iproute):
+            gate.install()
+
+        unmarked_rule = (
+            "rule", "add", "priority", "12001", "iif", "lo", "to", "149.154.175.209/32",
+            "lookup", "44739",
+        )
+        self.assertIn(unmarked_rule, calls)
+        self.assertIn(list(unmarked_rule[2:]), gate.rule_entries)
+
     def test_unmarked_baseline_probe_runs_without_setting_a_socket_mark(self):
         probe = mock.MagicMock()
         socket_context = mock.MagicMock()
