@@ -131,6 +131,22 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('"/reset"', provider)
         self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
 
+    def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):
+        backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
+        acl_start = backend.index("private fun restrictDirectoryAcl")
+        acl_end = backend.index("private fun requireSecureDirectory")
+        acl = backend[acl_start:acl_end]
+        self.assertIn('"Could not reset HEV service runtime ACL", "/reset"', acl)
+        self.assertIn('"/inheritance:r"', acl)
+        self.assertIn('"/grant:r"', acl)
+        self.assertIn('"*S-1-5-18:(OI)(CI)F"', acl)
+        self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', acl)
+        self.assertIn('"HEV service runtime ACL verification failed", "/verify"', acl)
+        reset_call = acl.index('"/reset"')
+        inheritance_call = acl.index('"/inheritance:r"')
+        self.assertNotIn('"/reset"', acl[inheritance_call:])
+        self.assertLess(reset_call, inheritance_call)
+
     def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
         smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")

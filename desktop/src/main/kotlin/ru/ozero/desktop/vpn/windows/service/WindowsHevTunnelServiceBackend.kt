@@ -181,19 +181,26 @@ internal class WindowsHevTunnelServiceBackend(
         requireSecureDirectory(directory)
         val systemRoot = System.getenv("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val icacls = Path.of(systemRoot, "System32", "icacls.exe")
+        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", "/reset")
+        runIcacls(
+            icacls,
+            directory,
+            "Could not protect HEV service runtime ACL",
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+        )
+        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", "/verify")
+    }
+
+    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, vararg arguments: String) {
         val process = ProcessBuilder(
-            icacls.toString(), directory.toAbsolutePath().toString(), "/reset", "/inheritance:r", "/grant:r",
-            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+            icacls.toString(), directory.toAbsolutePath().toString(), *arguments,
         ).redirectErrorStream(true).start()
         val output = process.inputStream.use { it.readBytes() }.toString(StandardCharsets.UTF_8)
         check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0) {
-            "Could not protect HEV service runtime ACL: ${output.take(1024)}"
-        }
-        val verify = ProcessBuilder(icacls.toString(), directory.toAbsolutePath().toString(), "/verify")
-            .redirectErrorStream(true).start()
-        val verifyOutput = verify.inputStream.use { it.readBytes() }.toString(StandardCharsets.UTF_8)
-        check(verify.waitFor(10, TimeUnit.SECONDS) && verify.exitValue() == 0) {
-            "HEV service runtime ACL verification failed: ${verifyOutput.take(1024)}"
+            "$failureMessage: ${output.take(1024)}"
         }
     }
 
