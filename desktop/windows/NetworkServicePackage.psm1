@@ -123,24 +123,29 @@ function Wait-OzeroServiceTransition {
                         $threadDump = (
                             Get-Content -LiteralPath $stdoutPath, $stderrPath -Tail 160 -ErrorAction SilentlyContinue
                         ) -join "`n"
-                        if ($threadDump.Length -gt 8_000) { $threadDump = $threadDump.Substring(0, 8_000) }
+                        if ($threadDump.Length -gt 8000) { $threadDump = $threadDump.Substring(0, 8000) }
                         $startupDiagnostics += "`nJVM thread dump:`n$threadDump"
                     } else {
                         $dumpProcess.Kill()
-                        $startupDiagnostics += "`njcmd timed out while inspecting service PID " +
-                            "$serviceProcessId."
+                        $startupDiagnostics += (
+                            "`njcmd timed out while inspecting service PID " + "$serviceProcessId."
+                        )
                     }
                 } catch {
-                    $startupDiagnostics += "`njcmd could not inspect service PID " +
-                        "$($serviceProcessId): $($_.Exception.Message)"
+                    $startupDiagnostics += (
+                        "`njcmd could not inspect service PID " +
+                            "$($serviceProcessId): $($_.Exception.Message)"
+                    )
                 } finally {
                     Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
                 }
             }
         }
-        throw "Service transition $initialStatus -> $ExpectedStatus timed out after " +
-            "$TimeoutSeconds seconds. Runtime: $snapshot. Startup diagnostics: " +
-            "$startupDiagnostics. $failureMessage"
+        throw (
+            "Service transition $initialStatus -> $ExpectedStatus timed out after " +
+                "$TimeoutSeconds seconds. Runtime: $snapshot. Startup diagnostics: " +
+                "$startupDiagnostics. $failureMessage"
+        )
     }
     $snapshot = Get-OzeroServiceRuntimeSnapshot -Name $Name
     if ($ExpectedImagePath) {

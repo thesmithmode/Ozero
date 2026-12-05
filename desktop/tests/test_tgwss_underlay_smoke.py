@@ -1,4 +1,6 @@
 import base64
+import socket
+import struct
 import subprocess
 import unittest
 from unittest import mock
@@ -6,6 +8,7 @@ from unittest import mock
 from smoke_tgwss_underlay import (
     DifferentialRouteGate,
     connect_via_socks,
+    classify_tcp_packet,
     parse_helper_ready,
     probe_marked_tcp,
     probe_unmarked_tcp,
@@ -68,23 +71,73 @@ class TgwssUnderlaySmokeDiagnosticsTest(unittest.TestCase):
         probe = mock.MagicMock()
         socket_context = mock.MagicMock()
         socket_context.__enter__.return_value = probe
+        probe.getsockopt.return_value = 438
+        probe.getsockname.return_value = ("192.0.2.10", 45678)
         probe.setsockopt.side_effect = lambda *args: events.append(("setsockopt", *args))
         probe.connect.side_effect = lambda *args: events.append(("connect", *args))
+        route = subprocess.CompletedProcess(["ip"], 0, "default dev eth0 src 192.0.2.10\n", "")
 
-        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
-            self.assertEqual(probe_marked_tcp("149.154.175.209"), "TCP connected")
+        with (
+            mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context),
+            mock.patch("smoke_tgwss_underlay.iproute", return_value=route),
+            mock.patch("smoke_tgwss_underlay.TcpPacketTrace") as packet_trace,
+        ):
+            packet_trace.return_value.summary = "TCP packets=out_syn:1,in_syn_ack:1"
+            result = probe_marked_tcp("149.154.175.209")
 
         self.assertEqual(events[0], ("setsockopt", mock.ANY, 36, 438))
         self.assertEqual(events[1], ("connect", ("149.154.175.209", 443)))
+        self.assertIn("mark=438", result)
+        self.assertIn("route=default dev eth0 src 192.0.2.10", result)
+        self.assertIn("TCP packets=out_syn:1,in_syn_ack:1", result)
 
     def test_marked_tcp_preflight_reports_the_connect_timeout_stage(self):
         probe = mock.MagicMock()
         socket_context = mock.MagicMock()
         socket_context.__enter__.return_value = probe
+        probe.getsockopt.return_value = 438
+        probe.getsockname.return_value = ("192.0.2.10", 45678)
         probe.connect.side_effect = TimeoutError()
+        route = subprocess.CompletedProcess(["ip"], 0, "default dev eth0 src 192.0.2.10\n", "")
 
-        with mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context):
-            self.assertEqual(probe_marked_tcp("149.154.175.209"), "TimeoutError (no errno)")
+        with (
+            mock.patch("smoke_tgwss_underlay.socket.socket", return_value=socket_context),
+            mock.patch("smoke_tgwss_underlay.iproute", return_value=route),
+            mock.patch("smoke_tgwss_underlay.TcpPacketTrace") as packet_trace,
+        ):
+            packet_trace.return_value.summary = "TCP packets=out_syn:3,in_syn_ack:0"
+            result = probe_marked_tcp("149.154.175.209")
+
+        self.assertIn("TimeoutError (no errno)", result)
+        self.assertIn("mark=438", result)
+        self.assertIn("TCP packets=out_syn:3,in_syn_ack:0", result)
+
+    def test_packet_classifier_reports_syn_and_syn_ack_without_retaining_payload(self):
+        endpoint = "149.154.175.209"
+        local = "192.0.2.10"
+
+        def ethernet_tcp(source, destination, source_port, destination_port, flags):
+            ethernet = b"\x00" * 12 + b"\x08\x00"
+            ipv4 = struct.pack(
+                "!BBHHHBBH4s4s",
+                0x45,
+                0,
+                40,
+                0,
+                0,
+                64,
+                socket.IPPROTO_TCP,
+                0,
+                socket.inet_aton(source),
+                socket.inet_aton(destination),
+            )
+            tcp = struct.pack("!HHLLBBHHH", source_port, destination_port, 0, 0, 0x50, flags, 0, 0, 0)
+            return ethernet + ipv4 + tcp
+
+        syn = ethernet_tcp(local, endpoint, 45678, 443, 0x02)
+        syn_ack = ethernet_tcp(endpoint, local, 443, 45678, 0x12)
+        self.assertEqual(classify_tcp_packet(syn, endpoint), "out_syn")
+        self.assertEqual(classify_tcp_packet(syn_ack, endpoint), "in_syn_ack")
 
     def test_resolves_documented_aliases_to_distinct_tls_host_endpoints(self):
         records = {
