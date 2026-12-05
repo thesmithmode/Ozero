@@ -27,8 +27,11 @@ internal object WindowsNetworkServiceHost {
     private const val SERVICE_CONTROL_STOP = 1
     private const val SERVICE_CONTROL_SHUTDOWN = 5
     private const val PIPE_ACCESS_DUPLEX = 0x3
+    private const val PIPE_WAIT = 0x0
+    private const val PIPE_NOWAIT = 0x1
     private const val PIPE_REJECT_REMOTE_CLIENTS = 0x8
     private const val ERROR_PIPE_CONNECTED = 535
+    private const val ERROR_PIPE_LISTENING = 536
 
     fun run() {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
@@ -165,7 +168,7 @@ internal object WindowsNetworkServiceHost {
             val pipe = try {
                 k("CreateNamedPipeW").invokePointer(
                     arrayOf(
-                        WString(PIPE_NAME), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS,
+                        WString(PIPE_NAME), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS or PIPE_NOWAIT,
                         1, WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4,
                         WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 4, 0, attributes,
                     ),
@@ -177,8 +180,13 @@ internal object WindowsNetworkServiceHost {
             activePipe = pipe
             var caller: WindowsPipeCaller? = null
             try {
-                val connected = k("ConnectNamedPipe").invokeInt(arrayOf(pipe, Pointer.NULL)) != 0
-                if (!connected && Native.getLastError() != ERROR_PIPE_CONNECTED) return
+                if (!awaitPipeClient(pipe) || stopRequested.get()) return
+                val pipeMode = Memory(4)
+                pipeMode.setInt(0, PIPE_WAIT)
+                check(
+                    k("SetNamedPipeHandleState")
+                        .invokeInt(arrayOf(pipe, pipeMode, Pointer.NULL, Pointer.NULL)) != 0
+                ) { "Could not restore blocking mode on the connected broker pipe" }
                 caller = authenticateCaller(pipe, allowedCaller)
                 val input = DataInputStream(HandleInputStream(pipe, this@WinApi))
                 val output = DataOutputStream(HandleOutputStream(pipe, this@WinApi))
@@ -258,6 +266,19 @@ internal object WindowsNetworkServiceHost {
                 k("CloseHandle").invokeInt(arrayOf(pipe))
                 activePipe = null
             }
+        }
+
+        private fun awaitPipeClient(pipe: Pointer): Boolean {
+            while (!stopRequested.get()) {
+                val connected = k("ConnectNamedPipe").invokeInt(arrayOf(pipe, Pointer.NULL)) != 0
+                if (connected) return true
+                when (Native.getLastError()) {
+                    ERROR_PIPE_CONNECTED -> return true
+                    ERROR_PIPE_LISTENING -> Thread.sleep(50)
+                    else -> return false
+                }
+            }
+            return false
         }
 
         private fun activeConsoleCaller(): WindowsPipeCaller? {
