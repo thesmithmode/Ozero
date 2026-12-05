@@ -78,12 +78,69 @@ function Wait-OzeroServiceTransition {
         $service.WaitForStatus($ExpectedStatus, [TimeSpan]::FromSeconds($TimeoutSeconds))
     } catch {
         $failureMessage = $_.Exception.Message
-        $snapshot = try {
-            Get-OzeroServiceRuntimeSnapshot -Name $Name | ConvertTo-Json -Compress
+        $snapshotObject = try {
+            Get-OzeroServiceRuntimeSnapshot -Name $Name
         } catch {
-            "service snapshot unavailable: $($_.Exception.Message)"
+            $null
         }
-        throw "Service transition $initialStatus -> $ExpectedStatus timed out after $TimeoutSeconds seconds. Runtime: $snapshot. $failureMessage"
+        $snapshot = if ($snapshotObject) {
+            $snapshotObject | ConvertTo-Json -Compress
+        } else {
+            'service snapshot unavailable'
+        }
+        $recoveryLog = Join-Path $env:ProgramData 'Ozero/NetworkService/service-diagnostics.log'
+        $startupStageFile = Join-Path $env:ProgramData 'Ozero/NetworkService/startup-stage.txt'
+        $startupStage = 'No current startup stage was recorded.'
+        try {
+            if ($ExpectedStatus -eq 'Running' -and (Test-Path -LiteralPath $startupStageFile -PathType Leaf)) {
+                $startupStage = (Get-Content -LiteralPath $startupStageFile -TotalCount 1).Trim()
+            }
+        } catch {
+            $startupStage = "Startup stage unavailable: $($_.Exception.Message)"
+        }
+        $startupDiagnostics = "Current recovery stage: $startupStage"
+        try {
+            if ($ExpectedStatus -eq 'Running' -and (Test-Path -LiteralPath $recoveryLog -PathType Leaf)) {
+                $startupDiagnostics += "`n" + ((Get-Content -LiteralPath $recoveryLog -Tail 40) -join "`n")
+            } else {
+                $startupDiagnostics += "`nNo service recovery failure record was written."
+            }
+        } catch {
+            $startupDiagnostics += "`nRecovery log unavailable: $($_.Exception.Message)"
+        }
+        $serviceProcessId = if ($snapshotObject) { [int]$snapshotObject.ProcessId } else { 0 }
+        if ($ExpectedStatus -eq 'Running' -and $serviceProcessId -gt 0) {
+            $jcmd = Join-Path $env:JAVA_HOME 'bin/jcmd.exe'
+            if (Test-Path -LiteralPath $jcmd -PathType Leaf) {
+                $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+                $stdoutPath = Join-Path $tempRoot 'ozero-service-startup-jcmd.out'
+                $stderrPath = Join-Path $tempRoot 'ozero-service-startup-jcmd.err'
+                try {
+                    $dumpProcess = Start-Process -FilePath $jcmd `
+                        -ArgumentList @([string]$serviceProcessId, 'Thread.print') `
+                        -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+                    if ($dumpProcess.WaitForExit(10000)) {
+                        $threadDump = (
+                            Get-Content -LiteralPath $stdoutPath, $stderrPath -Tail 160 -ErrorAction SilentlyContinue
+                        ) -join "`n"
+                        if ($threadDump.Length -gt 8_000) { $threadDump = $threadDump.Substring(0, 8_000) }
+                        $startupDiagnostics += "`nJVM thread dump:`n$threadDump"
+                    } else {
+                        $dumpProcess.Kill()
+                        $startupDiagnostics += "`njcmd timed out while inspecting service PID " +
+                            "$serviceProcessId."
+                    }
+                } catch {
+                    $startupDiagnostics += "`njcmd could not inspect service PID " +
+                        "$($serviceProcessId): $($_.Exception.Message)"
+                } finally {
+                    Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        throw "Service transition $initialStatus -> $ExpectedStatus timed out after " +
+            "$TimeoutSeconds seconds. Runtime: $snapshot. Startup diagnostics: " +
+            "$startupDiagnostics. $failureMessage"
     }
     $snapshot = Get-OzeroServiceRuntimeSnapshot -Name $Name
     if ($ExpectedImagePath) {

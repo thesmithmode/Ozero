@@ -18,6 +18,19 @@ class WindowsNetworkServiceJournalTest {
     lateinit var temp: Path
 
     @Test
+    fun `startup recovery stage is bounded to one validated protected marker`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val marker = temp.resolve("startup-stage.txt")
+
+        journal.recordStartupStage("HEV_RECOVERY_BEGIN")
+        journal.recordStartupStage("NETWORK_RECOVERY_BEGIN")
+
+        assertEquals("NETWORK_RECOVERY_BEGIN", Files.readString(marker).trim().substringAfterLast(' '))
+        assertTrue(Files.size(marker) < 128)
+        assertThrows(IllegalArgumentException::class.java) { journal.recordStartupStage("arbitrary value") }
+    }
+
+    @Test
     fun `WARP write-ahead journal stores only service identity and recovers before deleting it`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val leaseId = UUID.randomUUID()

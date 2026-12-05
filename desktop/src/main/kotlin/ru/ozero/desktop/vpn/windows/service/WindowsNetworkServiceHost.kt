@@ -81,6 +81,7 @@ internal object WindowsNetworkServiceHost {
             if (statusHandle == null || Pointer.nativeValue(statusHandle) == 0L) return
             serviceStatus(SERVICE_START_PENDING, 0, 30_000)
             val journal = WindowsNetworkServiceJournal()
+            runCatching { journal.recordStartupStage("SERVICE_STARTING") }
             val configurator = WindowsRouteConfigurator(journal)
             val warpBackend = WindowsWarpTunnelServiceBackend()
             val hevBackend = WindowsHevTunnelServiceBackend { failure -> journal.recordFailure("HEV_NATIVE", failure) }
@@ -94,9 +95,21 @@ internal object WindowsNetworkServiceHost {
             while (true) {
                 try {
                     leases.recoverBeforeAcceptingClients(
-                        recoverHevProcesses = hevBackend::recoverBeforeNetworkRestoration,
-                        recoverWarpTunnel = { journal.recoverWarpTunnel(warpBackend) },
-                        recoverNetworkState = configurator::recoverServiceNetworkState,
+                        recoverHevProcesses = {
+                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE") {
+                                hevBackend.recoverBeforeNetworkRestoration()
+                            }
+                        },
+                        recoverWarpTunnel = {
+                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE") {
+                                journal.recoverWarpTunnel(warpBackend)
+                            }
+                        },
+                        recoverNetworkState = {
+                            runRecoveryStep(journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE") {
+                                configurator.recoverServiceNetworkState()
+                            }
+                        },
                     )
                     break
                 } catch (failure: Throwable) {
@@ -130,6 +143,17 @@ internal object WindowsNetworkServiceHost {
                 }
                 Thread.sleep(1_000)
             }
+        }
+
+        private fun runRecoveryStep(
+            journal: WindowsNetworkServiceJournal,
+            begin: String,
+            complete: String,
+            action: () -> Unit,
+        ) {
+            runCatching { journal.recordStartupStage(begin) }
+            action()
+            runCatching { journal.recordStartupStage(complete) }
         }
 
         private fun serviceStatus(state: Int, acceptedControls: Int, waitHint: Int) {

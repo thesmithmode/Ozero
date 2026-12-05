@@ -45,7 +45,7 @@ def iproute(*arguments, check=True):
 
 
 class DifferentialRouteGate:
-    """Block unmarked Telegram /32 traffic while allowing helper fwmark=438 through main."""
+    """Block local unmarked Telegram flows without affecting reverse-path checks."""
 
     def __init__(self, addresses):
         self.addresses = sorted({str(ipaddress.IPv4Address(address)) for address in addresses})
@@ -107,6 +107,7 @@ class DifferentialRouteGate:
             for offset, address in enumerate(self.addresses, start=1):
                 route_rule = [
                     "priority", str(self.mark_priority + offset),
+                    "iif", "lo",
                     "to", address + "/32", "lookup", str(self.table),
                 ]
                 iproute("rule", "add", *route_rule)
