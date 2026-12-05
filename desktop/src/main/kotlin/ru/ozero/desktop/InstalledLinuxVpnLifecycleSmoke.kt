@@ -49,10 +49,16 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 "Ordinary loopback network failed before the installed VPN connection"
             }
             reportStage("direct-loopback-probe-passed")
+            reportStage("connect-started")
             val attempt = connection.connectWithOutcome(profile)
             val outcome = attempt.get(75, TimeUnit.SECONDS)
-            check(outcome == DesktopEngineStartOutcome.Started) {
-                "Installed app did not complete its normal VPN connect path: $outcome"
+            if (outcome != DesktopEngineStartOutcome.Started) {
+                reportStage("connect-failed")
+                val failure = connection.snapshot().diagnosticFailure
+                throw IllegalStateException(
+                    "Installed app did not complete its normal VPN connect path: $outcome",
+                    failure,
+                )
             }
             connected = true
             reportStage("connect-completed")
