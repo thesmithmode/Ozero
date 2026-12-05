@@ -188,6 +188,14 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("elevation.TokenIsElevated != 0", smoke_helper)
         self.assertIn("ReadUserSid(token), expectedSid", smoke_helper)
         self.assertIn("ReadSessionId(token) != expectedSession", smoke_helper)
+        administrator_check = smoke_helper[
+            smoke_helper.index("private static Boolean IsAdministrator"):
+            smoke_helper.index("private static void ThrowLastError")
+        ]
+        self.assertIn("DuplicateToken(token, SecurityImpersonation, out impersonationToken)", administrator_check)
+        self.assertIn("CheckTokenMembership(impersonationToken, adminSid, out member)", administrator_check)
+        self.assertIn("CloseHandle(impersonationToken)", administrator_check)
+        self.assertIn("OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken)", smoke_helper)
         self.assertIn("CreateRestrictedToken(", smoke_helper)
         self.assertIn("DISABLE_MAX_PRIVILEGE | LUA_TOKEN", smoke_helper)
         self.assertIn("CreateProcessAsUserW", smoke_helper)
