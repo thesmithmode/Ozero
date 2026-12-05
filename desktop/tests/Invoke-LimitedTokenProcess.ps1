@@ -472,7 +472,37 @@ namespace Ozero.Ci
 if ($null -eq ('Ozero.Ci.RestrictedTokenProcess' -as [type])) {
     Add-Type -TypeDefinition $source -Language CSharp
 }
-$process = [Ozero.Ci.RestrictedTokenProcess]::Start($ExecutablePath, $ArgumentList)
+$localAppData = $env:LOCALAPPDATA
+if ([string]::IsNullOrWhiteSpace($localAppData)) {
+    throw 'The limited-token smoke requires the interactive user profile.'
+}
+$userTempDirectory = Join-Path $localAppData 'Temp'
+[System.IO.Directory]::CreateDirectory($userTempDirectory) | Out-Null
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+$previousTmpdir = $env:TMPDIR
+$env:TEMP = $userTempDirectory
+$env:TMP = $userTempDirectory
+$env:TMPDIR = $userTempDirectory
+try {
+    $process = [Ozero.Ci.RestrictedTokenProcess]::Start($ExecutablePath, $ArgumentList)
+} finally {
+    if ($null -eq $previousTemp) {
+        Remove-Item Env:TEMP -ErrorAction SilentlyContinue
+    } else {
+        $env:TEMP = $previousTemp
+    }
+    if ($null -eq $previousTmp) {
+        Remove-Item Env:TMP -ErrorAction SilentlyContinue
+    } else {
+        $env:TMP = $previousTmp
+    }
+    if ($null -eq $previousTmpdir) {
+        Remove-Item Env:TMPDIR -ErrorAction SilentlyContinue
+    } else {
+        $env:TMPDIR = $previousTmpdir
+    }
+}
 try {
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
         & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null

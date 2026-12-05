@@ -25,15 +25,13 @@ import uuid
 
 HELPER = Path("/usr/libexec/ozero/ozero-net-helper")
 IP = Path("/usr/sbin/ip")
+IPTABLES = Path("/usr/sbin/iptables")
 HOSTS = ("kws1.web.telegram.org", "pluto.web.telegram.org", "pluto-1.web.telegram.org")
 PORT = 443
 SOCKS_USERNAME = b"ozero-tgwss"
 SO_MARK = 36
 SOCKET_MARK = 438
 MAX_RESPONSE_BYTES = 16_384
-MISSING_ROUTE_TABLE_STDERR = "Error: ipv4: FIB table does not exist.\nDump terminated\n"
-
-
 def iproute(*arguments, check=True):
     result = subprocess.run(
         [str(IP), "-4", *arguments],
@@ -47,8 +45,21 @@ def iproute(*arguments, check=True):
     return result
 
 
+def iptables(*arguments, check=True):
+    result = subprocess.run(
+        [str(IPTABLES), "-w", "5", "-t", "filter", *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError("iptables " + " ".join(arguments) + " failed: " + result.stderr.strip()[:240])
+    return result
+
+
 class DifferentialRouteGate:
-    """Block local unmarked Telegram flows without affecting reverse-path checks."""
+    """Block only unmarked local Telegram HTTPS output without changing reverse FIB."""
 
     def __init__(self, addresses):
         self.addresses = sorted({str(ipaddress.IPv4Address(address)) for address in addresses})
@@ -56,36 +67,11 @@ class DifferentialRouteGate:
             raise RuntimeError("DNS returned no IPv4 Telegram endpoints for the route gate")
         if any(not ipaddress.IPv4Address(address).is_global for address in self.addresses):
             raise RuntimeError("Telegram DNS returned a non-global endpoint")
-        self.table = self._choose_table()
-        self.mark_priority = self._choose_priorities(len(self.addresses) + 1)
-        self.route_entries = []
+        self.mark_priority = self._choose_priorities(1)
         self.rule_entries = []
+        self.firewall_rules = []
+        self.firewall_prefix = "ozero-tgwss-" + format(os.getpid(), "x") + "-" + secrets.token_hex(6)
         self.closed = False
-
-    def _choose_table(self):
-        rules = iproute("rule", "show").stdout
-        for _ in range(256):
-            table = 40_000 + secrets.randbelow(20_000)
-            if f"lookup {table}" in rules or f"table {table}" in rules:
-                continue
-            if self._route_table_is_empty_or_absent(table):
-                return table
-        raise RuntimeError("Could not find an unused temporary route table")
-
-    @staticmethod
-    def _route_table_is_empty_or_absent(table):
-        existing = iproute("route", "show", "table", str(table), check=False)
-        if existing.returncode == 0:
-            return not existing.stdout.strip()
-        if (
-            existing.returncode == 2
-            and not existing.stdout.strip()
-            and existing.stderr == MISSING_ROUTE_TABLE_STDERR
-        ):
-            return True
-        raise RuntimeError(
-            "Could not inspect temporary route table: " + existing.stderr.strip()[:240]
-        )
 
     def _choose_priorities(self, count):
         used = set()
@@ -100,29 +86,28 @@ class DifferentialRouteGate:
 
     def install(self):
         try:
-            for address in self.addresses:
-                iproute("route", "add", "unreachable", address + "/32", "table", str(self.table))
-                self.route_entries.append(address)
-
             mark_rule = ["priority", str(self.mark_priority), "fwmark", "438", "lookup", "main"]
             iproute("rule", "add", *mark_rule)
             self.rule_entries.append(mark_rule)
+
+            output_rules = iptables("-S", "OUTPUT").stdout.splitlines()
             for offset, address in enumerate(self.addresses, start=1):
-                route_rule = [
-                    "priority", str(self.mark_priority + offset),
-                    "iif", "lo",
-                    "to", address + "/32", "lookup", str(self.table),
+                comment = self.firewall_prefix + "-" + str(offset)
+                if any("--comment " + comment in line for line in output_rules):
+                    raise RuntimeError("Temporary Telegram output-rule identity is already in use")
+                rule = [
+                    "-d", address + "/32",
+                    "-m", "mark", "!", "--mark", str(SOCKET_MARK) + "/0xffffffff",
+                    "-m", "comment", "--comment", comment,
+                    "-j", "REJECT", "--reject-with", "icmp-host-unreachable",
                 ]
-                iproute("rule", "add", *route_rule)
-                self.rule_entries.append(route_rule)
+                iptables("-I", "OUTPUT", "1", *rule)
+                self.firewall_rules.append((comment, rule))
 
             for address in self.addresses:
                 marked = iproute("route", "get", address, "mark", "438", check=False)
                 if marked.returncode != 0:
                     raise RuntimeError("fwmark=438 cannot use the main route to " + address)
-                unmarked = iproute("route", "get", address, check=False)
-                if unmarked.returncode == 0:
-                    raise RuntimeError("Unmarked route to Telegram endpoint was not blocked: " + address)
         except Exception:
             self.close()
             raise
@@ -146,6 +131,26 @@ class DifferentialRouteGate:
         self.closed = True
         failures = []
         owned_priorities = {int(selectors[1]) for selectors in self.rule_entries}
+        try:
+            output_rules = iptables("-S", "OUTPUT").stdout.splitlines()
+        except Exception as failure:
+            output_rules = []
+            failures.append("OUTPUT firewall-rule inspection failed: " + str(failure))
+
+        unexpected_firewall_state = False
+        owned_comments = [comment for comment, _rule in self.firewall_rules]
+        for comment, rule in self.firewall_rules:
+            matches = [line for line in output_rules if "--comment " + comment in line]
+            exact = iptables("-C", "OUTPUT", *rule, check=False)
+            if len(matches) != 1 or exact.returncode != 0:
+                failures.append("temporary output-rule ownership changed for " + comment)
+                unexpected_firewall_state = True
+        if not unexpected_firewall_state:
+            for comment, rule in reversed(self.firewall_rules):
+                try:
+                    iptables("-D", "OUTPUT", *rule)
+                except Exception as failure:
+                    failures.append("output rule " + comment + ": " + str(failure))
         for selectors in reversed(self.rule_entries):
             try:
                 result = iproute("rule", "del", *selectors, check=False)
@@ -154,31 +159,23 @@ class DifferentialRouteGate:
             except Exception as failure:
                 failures.append("rule " + " ".join(selectors) + ": " + str(failure))
         self.rule_entries.clear()
-        for address in reversed(self.route_entries):
-            try:
-                result = iproute("route", "del", "unreachable", address + "/32", "table", str(self.table), check=False)
-                if result.returncode != 0:
-                    failures.append("route " + address + ": " + result.stderr.strip())
-            except Exception as failure:
-                failures.append("route " + address + ": " + str(failure))
-        self.route_entries.clear()
         remaining_rules = iproute("rule", "show").stdout
         remaining_priorities = {
             int(line.partition(":")[0].strip())
             for line in remaining_rules.splitlines()
             if line.partition(":")[0].strip().isdigit()
         }
-        try:
-            table_is_empty = self._route_table_is_empty_or_absent(self.table)
-        except Exception as failure:
-            failures.append("temporary route-table inspection failed: " + str(failure))
-        else:
-            if not table_is_empty:
-                failures.append("temporary route-table entries remain")
         if owned_priorities & remaining_priorities:
             failures.append("temporary policy rule priorities remain")
-        if f"lookup {self.table}" in remaining_rules or f"table {self.table}" in remaining_rules:
-            failures.append("temporary policy rule remains")
+        try:
+            remaining_output_rules = iptables("-S", "OUTPUT").stdout.splitlines()
+        except Exception as failure:
+            failures.append("OUTPUT firewall-rule verification failed: " + str(failure))
+        else:
+            for comment in owned_comments:
+                if any("--comment " + comment in line for line in remaining_output_rules):
+                    failures.append("temporary output rule remains: " + comment)
+        self.firewall_rules.clear()
         if failures:
             raise RuntimeError("Could not clean the temporary Telegram route gate: " + "; ".join(failures))
 
@@ -299,9 +296,9 @@ def probe_marked_tcp(address):
     if source_address and interface and local_port is not None:
         try:
             reverse = iproute(
-                "route", "get", source_address, "from", address, "iif", interface,
-                "mark", "0", "ipproto", "tcp", "sport", str(PORT),
-                "dport", str(local_port), check=False,
+                "route", "get", address, "from", source_address, "iif", interface,
+                "mark", "0", "ipproto", "tcp", "sport", str(local_port),
+                "dport", str(PORT), check=False,
             )
             reverse_path_route = (reverse.stdout or reverse.stderr).strip().replace("\n", " ")[:160]
         except Exception as failure:
