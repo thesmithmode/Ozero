@@ -31,6 +31,25 @@ class WindowsNetworkServiceJournalTest {
     }
 
     @Test
+    fun `health RPC trace stores bounded stage metadata without request payloads`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val connectionId = UUID.randomUUID()
+        val requestId = UUID.randomUUID()
+        journal.beginHealthRpcTrace()
+        journal.recordHealthRpcTrace(connectionId, 42, null, "client-connected")
+        journal.recordHealthRpcTrace(connectionId, 42, requestId, "health-request-decoded")
+
+        val trace = Files.readString(temp.resolve("health-rpc.trace"))
+        assertTrue(trace.contains("connection=$connectionId"))
+        assertTrue(trace.contains("clientPid=42"))
+        assertTrue(trace.contains("requestId=$requestId stage=health-request-decoded"))
+        assertFalse(trace.contains("raw request payload"))
+        assertThrows(IllegalArgumentException::class.java) {
+            journal.recordHealthRpcTrace(connectionId, 42, requestId, "raw request payload")
+        }
+    }
+
+    @Test
     fun `WARP write-ahead journal stores only service identity and recovers before deleting it`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val leaseId = UUID.randomUUID()

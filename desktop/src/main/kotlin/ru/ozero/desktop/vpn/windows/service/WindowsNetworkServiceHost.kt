@@ -81,6 +81,7 @@ internal object WindowsNetworkServiceHost {
             if (statusHandle == null || Pointer.nativeValue(statusHandle) == 0L) return
             serviceStatus(SERVICE_START_PENDING, 0, 30_000)
             val journal = WindowsNetworkServiceJournal()
+            runCatching { journal.beginHealthRpcTrace() }
             runCatching { journal.recordStartupStage("SERVICE_STARTING") }
             val configurator = WindowsRouteConfigurator(journal)
             val warpBackend = WindowsWarpTunnelServiceBackend()
@@ -170,10 +171,19 @@ internal object WindowsNetworkServiceHost {
         }
 
         private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal) {
+            val connectionId = java.util.UUID.randomUUID()
+            var clientProcessId: Int? = null
+            var requestId: java.util.UUID? = null
+            fun trace(stage: String, request: java.util.UUID? = requestId) {
+                runCatching { journal.recordHealthRpcTrace(connectionId, clientProcessId, request, stage) }
+            }
+            trace("caller-discovery-entered")
             val allowedCaller = activeConsoleCaller() ?: run {
+                trace("caller-discovery-missing")
                 Thread.sleep(1_000)
                 return
             }
+            trace("caller-discovery-complete")
             val descriptorOut = Memory(Native.POINTER_SIZE.toLong())
             val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${allowedCaller.userSid})"
             val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
@@ -189,6 +199,7 @@ internal object WindowsNetworkServiceHost {
             attributes.setInt(0, attributes.size().toInt())
             attributes.setPointer(if (Native.POINTER_SIZE == 8) 8 else 4, descriptor)
             attributes.setInt(if (Native.POINTER_SIZE == 8) 16 else 8, 0)
+            trace("pipe-create-entered")
             val pipe = try {
                 k("CreateNamedPipeW").invokePointer(
                     arrayOf(
@@ -202,21 +213,36 @@ internal object WindowsNetworkServiceHost {
             }
             check(pipe != null && Pointer.nativeValue(pipe) != -1L) { "Could not create the local broker pipe" }
             activePipe = pipe
+            trace("pipe-created")
             var caller: WindowsPipeCaller? = null
             try {
                 if (!awaitPipeClient(pipe) || stopRequested.get()) return
+                trace("client-connected")
+                val authenticatedProcessId = namedPipeClientProcessId(pipe)
+                clientProcessId = authenticatedProcessId
+                trace("client-process-identified")
+                trace("blocking-mode-reset-entered")
                 val pipeMode = Memory(4)
                 pipeMode.setInt(0, PIPE_WAIT)
                 check(
                     k("SetNamedPipeHandleState")
                         .invokeInt(arrayOf(pipe, pipeMode, Pointer.NULL, Pointer.NULL)) != 0
                 ) { "Could not restore blocking mode on the connected broker pipe" }
-                caller = authenticateCaller(pipe, allowedCaller)
+                trace("blocking-mode-reset-complete")
+                trace("authentication-entered")
+                caller = authenticateCaller(pipe, allowedCaller, authenticatedProcessId)
+                trace("authentication-complete")
                 val input = DataInputStream(HandleInputStream(pipe, this@WinApi))
                 val output = DataOutputStream(HandleOutputStream(pipe, this@WinApi))
                 while (true) {
+                    requestId = null
+                    trace("frame-read-entered")
                     val requestBytes = WindowsNetworkBrokerProtocol.readFrame(input)
                     val request = WindowsNetworkBrokerProtocol.decodeRequest(requestBytes)
+                    requestId = request.requestId
+                    val healthRequest = request is WindowsNetworkBrokerProtocol.Request.Health
+                    if (healthRequest) trace("health-request-decoded")
+                    if (healthRequest) trace("request-handler-entered")
                     val response = try {
                         var tunnelInterfaceName: String? = null
                         var processExitCode: Int? = null
@@ -269,15 +295,23 @@ internal object WindowsNetworkServiceHost {
                             processExitCode = processExitCode,
                         )
                     } catch (_: SecurityException) {
+                        if (healthRequest) trace("request-handler-failed")
                         WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
                     } catch (_: IllegalArgumentException) {
+                        if (healthRequest) trace("request-handler-failed")
                         WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
                     } catch (failure: Throwable) {
+                        if (healthRequest) trace("request-handler-failed")
                         runCatching { journal.recordFailure("REQUEST", failure) }
                         WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 1)
                     }
+                    if (healthRequest) trace("request-handler-complete")
+                    if (healthRequest) trace("response-write-entered")
                     WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(response))
+                    if (healthRequest) trace("response-written")
+                    if (healthRequest) trace("response-flush-entered")
                     k("FlushFileBuffers").invokeInt(arrayOf(pipe))
+                    if (healthRequest) trace("response-flush-complete")
                 }
             } catch (_: IOException) {
                 // EOF releases the service-owned lease associated with this process identity.
@@ -286,6 +320,7 @@ internal object WindowsNetworkServiceHost {
                     runCatching { leases.releaseAfterPipeDisconnect(owner) }
                         .onFailure { failure -> runCatching { journal.recordFailure("DISCONNECT", failure) } }
                 }
+                trace("pipe-closed")
                 k("DisconnectNamedPipe").invokeInt(arrayOf(pipe))
                 k("CloseHandle").invokeInt(arrayOf(pipe))
                 activePipe = null
@@ -335,13 +370,20 @@ internal object WindowsNetworkServiceHost {
             }
         }
 
-        private fun authenticateCaller(pipe: Pointer, allowedCaller: WindowsPipeCaller): WindowsPipeCaller {
+        private fun namedPipeClientProcessId(pipe: Pointer): Int {
             val processId = Memory(4)
             check(k("GetNamedPipeClientProcessId").invokeInt(arrayOf(pipe, processId)) != 0) {
                 "Could not identify the named-pipe caller process"
             }
+            return processId.getInt(0)
+        }
+
+        private fun authenticateCaller(
+            pipe: Pointer,
+            allowedCaller: WindowsPipeCaller,
+            pid: Int,
+        ): WindowsPipeCaller {
             val session = Memory(4)
-            val pid = processId.getInt(0)
             check(k("ProcessIdToSessionId").invokeInt(arrayOf(pid, session)) != 0) {
                 "Could not identify the named-pipe caller session"
             }

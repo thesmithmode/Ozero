@@ -40,6 +40,7 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val diagnosticFile = directory.resolve("service-diagnostics.log")
     private val previousDiagnosticFile = directory.resolve("service-diagnostics.previous.log")
     private val startupStageFile = directory.resolve("startup-stage.txt")
+    private val healthRpcTraceFile = directory.resolve("health-rpc.trace")
     private val lock = Any()
     private val diagnosticRateLimit = mutableMapOf<String, Long>()
 
@@ -151,6 +152,49 @@ internal class WindowsNetworkServiceJournal private constructor(
         if (now - (diagnosticRateLimit[category] ?: 0L) < DIAGNOSTIC_RATE_LIMIT_MILLIS) return@synchronized
         diagnosticRateLimit[category] = now
         appendDiagnostic(renderFailure(category, failure).take(MAX_DIAGNOSTIC_RECORD_CHARS))
+        Unit
+    }
+
+    /** Starts a fresh bounded trace for the current broker process; no permissions are changed. */
+    fun beginHealthRpcTrace(): Unit = synchronized(lock) {
+        requireProtectedPath(directory)
+        Files.writeString(
+            healthRpcTraceFile,
+            "",
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
+        requireProtectedPath(healthRpcTraceFile)
+        Unit
+    }
+
+    /** Stores fixed stage names and opaque correlation IDs only; request payloads and errors are never recorded. */
+    fun recordHealthRpcTrace(
+        connectionId: UUID,
+        clientProcessId: Int?,
+        requestId: UUID?,
+        stage: String,
+    ): Unit = synchronized(lock) {
+        require(stage in HEALTH_RPC_STAGES) { "Invalid Windows health RPC trace stage" }
+        require(clientProcessId == null || clientProcessId > 0) { "Invalid Windows pipe client process ID" }
+        requireProtectedPath(directory)
+        val line = "${Instant.now()} connection=$connectionId clientPid=${clientProcessId ?: "-"} " +
+            "requestId=${requestId ?: "-"} stage=$stage${System.lineSeparator()}"
+        val lineBytes = line.toByteArray(Charsets.UTF_8).size
+        val currentBytes = if (Files.exists(healthRpcTraceFile)) Files.size(healthRpcTraceFile) else 0L
+        if (currentBytes + lineBytes <= MAX_HEALTH_RPC_TRACE_BYTES) {
+            requireProtectedPath(healthRpcTraceFile)
+            Files.writeString(
+                healthRpcTraceFile,
+                line,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND,
+            )
+            requireProtectedPath(healthRpcTraceFile)
+        }
         Unit
     }
 
@@ -378,6 +422,30 @@ internal class WindowsNetworkServiceJournal private constructor(
     }
 
     companion object {
+        private const val MAX_HEALTH_RPC_TRACE_BYTES = 64 * 1024L
+        private val HEALTH_RPC_STAGES = setOf(
+            "caller-discovery-entered",
+            "caller-discovery-complete",
+            "caller-discovery-missing",
+            "pipe-create-entered",
+            "pipe-created",
+            "client-connected",
+            "client-process-identified",
+            "blocking-mode-reset-entered",
+            "blocking-mode-reset-complete",
+            "authentication-entered",
+            "authentication-complete",
+            "frame-read-entered",
+            "health-request-decoded",
+            "request-handler-entered",
+            "request-handler-complete",
+            "request-handler-failed",
+            "response-write-entered",
+            "response-written",
+            "response-flush-entered",
+            "response-flush-complete",
+            "pipe-closed",
+        )
         private const val LEASE_MAGIC = 0x4f5a4c31
         private const val WARP_LEASE_MAGIC = 0x4f5a5731
         private const val DNS_MAGIC = 0x4f5a4431

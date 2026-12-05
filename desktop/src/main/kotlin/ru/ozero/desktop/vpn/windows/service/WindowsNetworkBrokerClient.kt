@@ -109,16 +109,33 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     /** Authenticated, read-only transport check used by the installed-service CI smoke. */
     fun healthCheck() {
+        healthCheck(UUID.randomUUID()) {}
+    }
+
+    /** Emits only fixed stage names; the request ID links this client trace to the service journal. */
+    internal fun healthCheck(requestId: UUID, onStage: (String) -> Unit) {
         val active = activeLease
         if (active != null) {
+            onStage("active-lease-health-entered")
             active.healthCheck()
+            onStage("active-lease-health-returned")
             return
         }
-        val connection = PipeConnection.open()
+        onStage("pipe-open-entered")
+        val connection = PipeConnection.open(onStage)
+        onStage("pipe-open-returned")
         try {
-            connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID()))
+            connection.exchange(
+                WindowsNetworkBrokerProtocol.Request.Health(requestId, UUID.randomUUID()),
+                onStage,
+            )
+        } catch (failure: Throwable) {
+            onStage("health-check-failed")
+            throw failure
         } finally {
+            onStage("pipe-close-entered")
             connection.close()
+            onStage("pipe-closed")
         }
     }
 
@@ -300,12 +317,24 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         private val output = DataOutputStream(HandleOutputStream(handle, api))
 
         @Synchronized
-        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response {
+        override fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response =
+            exchange(request) {}
+
+        @Synchronized
+        fun exchange(
+            request: WindowsNetworkBrokerProtocol.Request,
+            onStage: (String) -> Unit,
+        ): WindowsNetworkBrokerProtocol.Response {
+            onStage("request-write-entered")
             WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
+            onStage("request-write-complete")
+            onStage("response-read-entered")
             val response = WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.readFrame(input))
+            onStage("response-decoded")
             require(response.requestId == request.requestId) {
                 "Windows network service response did not match request"
             }
+            onStage("response-correlated")
             if (!response.ok) {
                 throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
             }
@@ -324,23 +353,30 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             private const val OPEN_EXISTING = 3
             private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
-            fun open(): PipeConnection {
+            fun open(onStage: (String) -> Unit = {}): PipeConnection {
                 check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
                     "Windows network service is available only on Windows"
                 }
                 val api = Api()
-                check(api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0) {
+                onStage("wait-pipe-entered")
+                val waitSucceeded = api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0
+                onStage("wait-pipe-returned succeeded=$waitSucceeded")
+                check(waitSucceeded) {
                     "Installed Ozero network service is unavailable"
                 }
+                onStage("create-pipe-handle-entered")
                 val handle = api.createFile(
                     WString(PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
                     OPEN_EXISTING, 0, Pointer.NULL,
                 )
+                onStage("create-pipe-handle-returned")
                 check(handle != null && Pointer.nativeValue(handle) != -1L) {
                     "Could not connect to installed Ozero network service"
                 }
                 try {
+                    onStage("service-identity-check-entered")
                     api.verifyServiceServer(handle)
+                    onStage("service-identity-verified")
                     return PipeConnection(handle, api)
                 } catch (failure: Throwable) {
                     api.close(handle)

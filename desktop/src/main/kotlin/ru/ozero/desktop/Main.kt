@@ -350,9 +350,21 @@ fun main(args: Array<String>) {
         return
     }
     if (args.contentEquals(arrayOf("--windows-network-service-healthcheck"))) {
-        recordWindowsHealthcheckStage("health-rpc-entered")
-        ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck()
-        recordWindowsHealthcheckStage("health-rpc-returned")
+        val requestId = java.util.UUID.randomUUID()
+        val clientProcessId = ProcessHandle.current().pid()
+        recordWindowsHealthcheckStage("health-rpc-entered request=$requestId clientPid=$clientProcessId")
+        try {
+            ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(requestId) { stage ->
+                recordWindowsHealthcheckStage("request=$requestId clientPid=$clientProcessId client:$stage")
+            }
+        } catch (failure: Throwable) {
+            val failureType = failure.javaClass.name
+            recordWindowsHealthcheckStage(
+                "request=$requestId clientPid=$clientProcessId client:health-check-failed type=$failureType",
+            )
+            throw failure
+        }
+        recordWindowsHealthcheckStage("health-rpc-returned request=$requestId clientPid=$clientProcessId")
         return
     }
     val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)

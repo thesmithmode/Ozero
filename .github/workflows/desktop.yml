@@ -1144,6 +1144,9 @@ jobs:
           $thumbprint = $null
           $primaryFailure = $null
           $cleanupFailure = $null
+          $healthcheckStagePath = $null
+          $diagnosticArtifactRoot = Join-Path $env:RUNNER_TEMP 'ozero-windows-health-rpc-diagnostics'
+          New-Item -ItemType Directory -Force -Path $diagnosticArtifactRoot | Out-Null
           function Invoke-InstalledOzeroCommand {
             param(
               [Parameter(Mandatory = $true)][string] $ArgumentList,
@@ -1197,7 +1200,6 @@ jobs:
                 -ArgumentList '--windows-network-service-healthcheck' `
                 -TimeoutSeconds 30
             } finally {
-              Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
             }
             if ((Get-Service -Name 'OzeroNetworkBroker').Status -ne 'Running') {
@@ -1232,6 +1234,19 @@ jobs:
             $primaryFailure = $_
           } finally {
             try {
+              if ($healthcheckStagePath -and (Test-Path -LiteralPath $healthcheckStagePath -PathType Leaf)) {
+                $clientTraceDestination = Join-Path $diagnosticArtifactRoot 'client.trace'
+                Copy-Item -LiteralPath $healthcheckStagePath -Destination $clientTraceDestination -Force
+              }
+              $serviceTracePath = Join-Path $env:ProgramData 'Ozero/NetworkService/health-rpc.trace'
+              if (Test-Path -LiteralPath $serviceTracePath -PathType Leaf) {
+                $serviceTraceDestination = Join-Path $diagnosticArtifactRoot 'service.trace'
+                Copy-Item -LiteralPath $serviceTracePath -Destination $serviceTraceDestination -Force
+              }
+            } catch {
+              Write-Warning "Could not preserve Windows health RPC diagnostics: $($_.Exception.GetType().Name)"
+            }
+            try {
               if ($thumbprint -and (Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue)) {
                 try {
                   & (Join-Path $smokeRoot 'uninstall-network-service.ps1') -ExpectedThumbprint $thumbprint
@@ -1245,6 +1260,9 @@ jobs:
                 Remove-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint" -Force -ErrorAction SilentlyContinue
               }
               Remove-Item -LiteralPath $certificateFile -Force -ErrorAction SilentlyContinue
+              if ($healthcheckStagePath) {
+                Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
+              }
               Remove-Item -LiteralPath (Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt') -Force -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
               Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -1264,6 +1282,15 @@ jobs:
             Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
             throw $cleanupFailure
           }
+      - name: Upload Windows health RPC diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: windows-health-rpc-diagnostics
+          path: ${{ runner.temp }}/ozero-windows-health-rpc-diagnostics/**
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload desktop unit test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
