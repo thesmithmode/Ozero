@@ -223,6 +223,27 @@ def connect_via_socks(port, token, address):
     return connection
 
 
+def read_ip_reverse_path_filter_counter():
+    try:
+        lines = Path("/proc/net/netstat").read_text(encoding="ascii").splitlines()
+    except OSError:
+        return None
+    for header, values in zip(lines, lines[1:]):
+        header_fields = header.split()
+        value_fields = values.split()
+        if not header_fields or header_fields[0] != "TcpExt:" or value_fields[:1] != ["TcpExt:"]:
+            continue
+        names = header_fields[1:]
+        numbers = value_fields[1:]
+        if len(names) != len(numbers) or "IPReversePathFilter" not in names:
+            return None
+        try:
+            return int(numbers[names.index("IPReversePathFilter")])
+        except ValueError:
+            return None
+    return None
+
+
 def probe_marked_tcp(address):
     """Diagnose the marked route and correlate packets with the exact TCP socket."""
     try:
@@ -242,6 +263,8 @@ def probe_marked_tcp(address):
     local_endpoint = "unavailable"
     observed_mark = "unavailable"
     tcp_state = "unavailable"
+    local_port = None
+    rpf_before = read_ip_reverse_path_filter_counter()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, SO_MARK, SOCKET_MARK)
@@ -270,11 +293,16 @@ def probe_marked_tcp(address):
                 pass
     finally:
         packet_trace.close()
+    rpf_after = read_ip_reverse_path_filter_counter()
 
     reverse_path_route = "not queried"
-    if source_address:
+    if source_address and interface and local_port is not None:
         try:
-            reverse = iproute("route", "get", address, "from", source_address, "mark", "0", check=False)
+            reverse = iproute(
+                "route", "get", source_address, "from", address, "iif", interface,
+                "mark", "0", "ipproto", "tcp", "sport", str(PORT),
+                "dport", str(local_port), check=False,
+            )
             reverse_path_route = (reverse.stdout or reverse.stderr).strip().replace("\n", " ")[:160]
         except Exception as failure:
             reverse_path_route = type(failure).__name__ + ": " + str(failure)[:100]
@@ -307,6 +335,12 @@ def probe_marked_tcp(address):
         + "; tcp_state=" + tcp_state
         + "; route=" + route_text
         + "; reverse_path_route=" + reverse_path_route
+        + "; ip_reverse_path_filter="
+        + (
+            "unavailable"
+            if rpf_before is None or rpf_after is None
+            else str(rpf_before) + "->" + str(rpf_after) + " delta=" + str(rpf_after - rpf_before)
+        )
         + "; rules=" + rules_text
         + "; rp_filter=" + ",".join(rpf_values)
         + "; src_valid_mark=" + src_valid_mark

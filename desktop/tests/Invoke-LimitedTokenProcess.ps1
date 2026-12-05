@@ -111,17 +111,20 @@ namespace Ozero.Ci
                     ThrowLastError("Could not start the installed smoke with the limited token");
                 }
                 processCreated = true;
+                RecordStage("process-created pid=" + processInfo.dwProcessId);
 
                 if (!OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken))
                 {
                     ThrowLastError("Could not inspect the installed smoke token");
                 }
                 VerifyLimitedToken(childToken, parentSid, parentSession, "installed smoke token");
+                RecordStage("child-token-verified");
 
                 if (ResumeThread(processInfo.hThread) == 0xFFFFFFFF)
                 {
                     ThrowLastError("Could not resume the limited-token smoke process");
                 }
+                RecordStage("process-resumed");
 
                 CloseHandle(processInfo.hThread);
                 processInfo.hThread = IntPtr.Zero;
@@ -151,10 +154,32 @@ namespace Ozero.Ci
         {
             EnsureNotDisposed();
             UInt32 result = WaitForSingleObject(processHandle, checked((UInt32)milliseconds));
-            if (result == WaitObject0) return true;
-            if (result == WaitTimeout) return false;
+            if (result == WaitObject0)
+            {
+                RecordStage("process-exited");
+                return true;
+            }
+            if (result == WaitTimeout)
+            {
+                RecordStage("process-wait-timeout");
+                return false;
+            }
             ThrowLastError("Could not wait for the installed smoke process");
             return false;
+        }
+
+        public static void RecordStage(String stage)
+        {
+            String path = Environment.GetEnvironmentVariable("OZERO_WINDOWS_HEALTHCHECK_STAGE");
+            if (String.IsNullOrEmpty(path)) return;
+            try
+            {
+                File.AppendAllText(path, stage + Environment.NewLine, Encoding.UTF8);
+            }
+            catch
+            {
+                // Diagnostic stage reporting must not change the limited-token launch.
+            }
         }
 
         public Int32 ExitCode
@@ -454,7 +479,15 @@ try {
         if (-not $process.WaitForExit(15000)) {
             throw 'The limited-token Ozero smoke process tree did not terminate after taskkill.'
         }
-        throw "The limited-token Ozero smoke exceeded its $TimeoutSeconds-second deadline."
+        [Ozero.Ci.RestrictedTokenProcess]::RecordStage('deadline-expired')
+        $stages = 'no stage marker'
+        $stagePath = $env:OZERO_WINDOWS_HEALTHCHECK_STAGE
+        if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Leaf)) {
+            $stages = (Get-Content -LiteralPath $stagePath -Raw).Trim()
+        }
+        $timeoutMessage = "The limited-token Ozero smoke ($ArgumentList) exceeded its " +
+            "$TimeoutSeconds-second deadline. Stages: $stages"
+        throw $timeoutMessage
     }
     if ($process.ExitCode -ne 0) {
         throw "The limited-token Ozero smoke exited with code $($process.ExitCode)."
