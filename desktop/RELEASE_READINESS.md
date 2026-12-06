@@ -1,5 +1,13 @@
 # Desktop engine readiness
 
+## Current Linux follow-up (local, not a release candidate)
+
+The current local follow-up was checked at commit `6c4146afb184de63c1b82467287f85750f622ee9` on branch `pc/linux-warp-auth-ui`. It is based on local PC work descended from `9240280f`; it has **not** been rebased onto the published PR #604 head `5075ac6cedf36cd2a3af13a0b1cb5e11ea21db3e`, pushed, or run in GitHub Actions. No fresh DEB was produced, and this work is not an installed Mint acceptance.
+
+At this SHA, the privileged helper client discards a failed broker and sends a lease's exact UUID through a fresh broker when its caller stops after broker failure. The helper's existing stop path verifies the calling UID and lease journal, then uses the lease-specific cleanup handlers. The added isolated regression checks that a replacement broker stops only the recorded Ozero lease and leaves a different UID's record intact. `test_helper_session_broker`, `test_split_tunnel_routes`, and `test_singbox_tun_lease` passed together: 74 tests. `py_compile` and `git diff --check` passed. The added Kotlin broker-crash regression is **not run**: the local Gradle wrapper failed before Gradle startup because it could not create `/home/agent/.gradle/wrapper/dists/gradle-8.9-bin/...gradle-8.9-bin.zip.lck`.
+
+Still open: Kotlin compile/test and fresh CI; a new Linux DEB; Mint install and real per-engine DNS/HTTPS traffic; actual helper-crash cleanup of kernel TUN, routes/rules, and DNS; ordinary stop, failure recovery, and reconnect on a real Linux host; handover of third-party tunnels that do not expose a safe NetworkManager API (including Karing); complete screen parity. Isolated tests and the prior CI evidence below do not prove these items.
+
 This matrix records observed checks, not feature claims. Green evidence is Desktop Packages run `47069165289` and CI run `47069165175` for PC commit `f9370dc97c11d02787ee6b7648c03a6acd959a70`. GitHub compare confirms that commit has the same tree as merged PR #595 head `515ce975399f890201cae0a399e4b117eb30440b`. This does not certify integration head `1aa7cf32a438471c05d65934aab511f80444ca4a`: Desktop run `47066032074` has not completed and its Linux FakeIP Bridge smoke failed; CI run `47066032286` is green after rerunning only Maven Central HTTP 429 failures.
 
 | Engine | Linux | Windows |
