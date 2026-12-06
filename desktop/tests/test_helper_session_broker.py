@@ -163,6 +163,37 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertIn(("stop", LEASE_A, 1000), calls)
         self.assertIn(("cleanup", LEASE_B, 1000), calls)
 
+    def test_new_broker_can_stop_only_the_persisted_lease_after_owner_crash(self):
+        persisted = {LEASE_A: {"uid": 1000}, LEASE_B: {"uid": 2000}}
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, frame(REQUEST_A, "stop", LEASE_A, None).encode("utf-8"))
+        os.close(write_fd)
+        output = io.StringIO()
+        cleanup_calls = []
+
+        def stop(lease_id, uid, _lease):
+            self.assertEqual(1000, uid)
+            self.assertEqual(1000, persisted[lease_id]["uid"])
+            cleanup_calls.append(lease_id)
+            del persisted[lease_id]
+
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            error_output=io.StringIO(),
+            stop_handler=stop,
+        )
+        try:
+            self.assertEqual(0, broker.run())
+        finally:
+            os.close(read_fd)
+
+        self.assertEqual([LEASE_A], cleanup_calls)
+        self.assertEqual({LEASE_B: {"uid": 2000}}, persisted)
+        self.assertIn({"requestId": REQUEST_A, "ok": True, "result": {}}, read_frames(output))
+
     def test_invalid_operation_and_stop_payload_are_rejected_with_bounded_errors(self):
         output = io.StringIO()
         calls = []
@@ -386,6 +417,61 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertNotIn(LEASE_A, broker._leases)
         self.assertEqual(set(), broker._workers)
         self.assertEqual(0, exit_code)
+
+    def test_unexpected_monitored_process_exit_cleans_its_lease_before_reporting(self):
+        output = io.StringIO()
+        cleanup_calls = []
+        lease = helper.SessionBrokerLease({}, lambda: cleanup_calls.append("cleanup"))
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        broker._leases[LEASE_A] = lease
+
+        broker._on_exit(LEASE_A, 17, lease)
+
+        self.assertEqual(["cleanup"], cleanup_calls)
+        self.assertEqual(
+            [{"event": "exit", "leaseId": LEASE_A, "exitCode": 17}],
+            read_frames(output),
+        )
+        self.assertTrue(lease.stop_requested)
+        lease.stop()
+        self.assertEqual(["cleanup"], cleanup_calls)
+
+    def test_exit_racing_with_an_explicit_stop_does_not_run_cleanup_twice(self):
+        output = io.StringIO()
+        cleanup_calls = []
+        lease = helper.SessionBrokerLease({}, lambda: cleanup_calls.append("cleanup"))
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        broker._leases[LEASE_A] = lease
+
+        lease.stop()
+        broker._on_exit(LEASE_A, 0, lease)
+
+        self.assertEqual(["cleanup"], cleanup_calls)
+        self.assertEqual([], read_frames(output))
+
+    def test_unexpected_exit_cleanup_failure_is_reported_and_remains_retryable(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        attempts = []
+
+        def cleanup():
+            attempts.append("cleanup")
+            if len(attempts) == 1:
+                raise RuntimeError("network cleanup failed")
+
+        lease = helper.SessionBrokerLease({}, cleanup)
+        broker = helper.SessionBroker(1000, 1000, 0, output, error_output=error_output)
+        broker._leases[LEASE_A] = lease
+
+        broker._on_exit(LEASE_A, 17, lease)
+
+        self.assertEqual(["cleanup"], attempts)
+        self.assertTrue(broker._cleanup_failed)
+        self.assertIn("cleanup is incomplete", error_output.getvalue())
+        self.assertEqual("exit", read_frames(output)[0]["event"])
+
+        lease.stop()
+        self.assertEqual(["cleanup", "cleanup"], attempts)
 
     def test_eof_attempts_all_owned_leases_in_reverse_start_order(self):
         output = ResponseOutput()

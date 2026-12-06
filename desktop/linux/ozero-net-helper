@@ -26,6 +26,7 @@ import uuid
 
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
 IP_PATH = "/usr/sbin/ip"
+NMCLI_PATH = "/usr/bin/nmcli"
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -2185,7 +2186,97 @@ def is_standard_local_rule(rule, priority):
     )
 
 
-def validate_route_network_state(interface_name):
+def active_network_manager_vpns():
+    try:
+        result = subprocess.run(
+            [
+                NMCLI_PATH,
+                "--terse",
+                "--escape",
+                "no",
+                "--fields",
+                "UUID,TYPE,DEVICE",
+                "connection",
+                "show",
+                "--active",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("NetworkManager active VPNs could not be inspected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive connection data")
+    if result.returncode != 0:
+        raise HelperError("NetworkManager active VPNs could not be inspected")
+    try:
+        output = result.stdout.decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("NetworkManager returned invalid connection data") from None
+    rows = []
+    for line in output.splitlines():
+        fields = line.split(":")
+        if len(fields) != 3:
+            raise HelperError("NetworkManager returned invalid connection data")
+        connection_uuid, connection_type, device = fields
+        if not re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            connection_uuid,
+        ):
+            raise HelperError("NetworkManager returned invalid connection identity")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", connection_type):
+            raise HelperError("NetworkManager returned invalid connection type")
+        if device and not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+            raise HelperError("NetworkManager returned invalid device identity")
+        if connection_type in {"vpn", "wireguard"} and device:
+            rows.append((connection_uuid.lower(), connection_type, device))
+    return rows
+
+
+def network_manager_vpn_for_device(device):
+    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+        return None
+    matches = [row for row in active_network_manager_vpns() if row[2] == device]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def disconnect_network_manager_vpn(connection_uuid, device):
+    current = network_manager_vpn_for_device(device)
+    if current is None or current[0] != connection_uuid:
+        raise HelperError("The recognized NetworkManager VPN changed before handover")
+    try:
+        result = subprocess.run(
+            [NMCLI_PATH, "connection", "down", "uuid", connection_uuid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive handover data")
+    if result.returncode != 0:
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected")
+    if any(row[0] == connection_uuid for row in active_network_manager_vpns()):
+        raise HelperError("The recognized NetworkManager VPN is still active")
+
+
+def validate_route_network_state(interface_name, allow_managed_vpn_handover=False, handed_off=None):
+    if handed_off is None:
+        handed_off = set()
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
     for family in FAMILIES:
@@ -2217,6 +2308,43 @@ def validate_route_network_state(interface_name):
                         "Turn it off in its app or NetworkManager, then retry; "
                         "Ozero left routes unchanged."
                     )
+                    managed_vpn = None
+                    if allow_managed_vpn_handover:
+                        try:
+                            managed_vpn = network_manager_vpn_for_device(device)
+                        except HelperError:
+                            raise RouteConflictError(
+                                "The active VPN manager could not be safely inspected",
+                                f"Active VPN route: table {table} device {device}{owner_text}. "
+                                "NetworkManager state could not be verified; Ozero left routes and processes unchanged.",
+                            ) from None
+                    if managed_vpn is not None:
+                        connection_uuid = managed_vpn[0]
+                        if connection_uuid in handed_off or len(handed_off) >= 8:
+                            raise RouteConflictError(
+                                "A managed VPN handover did not clear the conflicting policy",
+                                f"Active VPN route: table {table} device {device}{owner_text}. "
+                                "The conflict remains after handover; Ozero left routes unchanged.",
+                            )
+                        try:
+                            disconnect_network_manager_vpn(connection_uuid, device)
+                        except HelperError:
+                            raise RouteConflictError(
+                                "The recognized NetworkManager VPN could not be handed over",
+                                f"Active VPN route: table {table} device {device}{owner_text}. "
+                                "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
+                            ) from None
+                        handed_off.add(connection_uuid)
+                        return validate_route_network_state(
+                            interface_name,
+                            allow_managed_vpn_handover=True,
+                            handed_off=handed_off,
+                        )
+                    if allow_managed_vpn_handover:
+                        safe_message = (
+                            f"Active VPN route: table {table} device {device}{owner_text}. "
+                            "No unique active NetworkManager VPN owns this tunnel; Ozero left routes and processes unchanged."
+                        )
                     raise RouteConflictError(
                         "An earlier routing policy rule can bypass the Ozero tunnel",
                         safe_message,
@@ -2779,7 +2907,7 @@ def start_routes(lease_id, uid, plan):
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
     ensure_tun_interface(plan["interfaceName"], plan)
-    validate_route_network_state(plan["interfaceName"])
+    validate_route_network_state(plan["interfaceName"], allow_managed_vpn_handover=True)
     validate_bridge_route_tables_available(plan)
     state = {
         "version": STATE_VERSION,
@@ -3317,7 +3445,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             raise HelperError("WARP startup was cancelled")
         if not active_interface(interface_name):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
-        validate_route_network_state(interface_name)
+        validate_route_network_state(interface_name, allow_managed_vpn_handover=True)
 
         apply_warp_routes(state, plan)
 
@@ -4817,9 +4945,9 @@ def validate_singbox_run_request(value):
 
 
 def validate_singbox_run_leases(uid, bridge_interface):
-    find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
     if bridge_interface is None:
-        return
+        return policy_tun_state
     for lease_id in lease_files():
         state = read_state(lease_id)
         if (
@@ -4829,8 +4957,36 @@ def validate_singbox_run_leases(uid, bridge_interface):
             and state["phase"] == "active"
             and state.get("interfaceName") == bridge_interface
         ):
-            return
+            return policy_tun_state
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")
+
+
+def cleanup_singbox_policy_tun(policy_lease_id, uid):
+    """Remove only the policy TUN and route leases owned by its recorded lease."""
+    with lease_lock():
+        policy_state = read_state(policy_lease_id)
+        if policy_state is None:
+            return
+        if (
+            policy_state.get("uid") != uid
+            or policy_state.get("mode") != "singbox-tun"
+            or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
+        ):
+            raise HelperError("The sing-box policy TUN lease identity changed")
+        route_lease_ids = []
+        for route_lease_id in lease_files():
+            route_state = read_state(route_lease_id)
+            if (
+                route_state is not None
+                and route_state.get("uid") == uid
+                and route_state.get("mode") == "routes"
+                and route_state.get("tunnelUuid") == policy_lease_id
+                and route_state.get("plan", {}).get("interfaceName") == POLICY_TUN_INTERFACE
+            ):
+                route_lease_ids.append(route_lease_id)
+    for route_lease_id in reversed(route_lease_ids):
+        stop_owned_lease(route_lease_id, uid)
+    stop_owned_lease(policy_lease_id, uid)
 
 
 def validate_session_start_payload(value, uid):
@@ -4899,6 +5055,16 @@ class SessionBrokerLease:
             self._stop_requested.set()
             self._cleanup()
             self._stopped = True
+
+    def cleanup_after_exit(self):
+        """Release this lease when its monitored child exits unexpectedly."""
+        with self._lock:
+            if self._stopped or self._stop_requested.is_set():
+                return False
+            self._stop_requested.set()
+            self._cleanup()
+            self._stopped = True
+            return True
 
 
 class _PendingBrokerStart:
@@ -5056,6 +5222,15 @@ class SessionBroker:
         with self._lock:
             if self._closing or lease.stop_requested or self._leases.get(lease_id) is not lease:
                 return
+        try:
+            should_report_exit = lease.cleanup_after_exit()
+        except Exception as failure:
+            self._emit_diagnostic("stop", failure)
+            self._log_cleanup_failure()
+            self._cleanup_failed = True
+            should_report_exit = True
+        if not should_report_exit:
+            return
         self._write_frame({"event": "exit", "leaseId": lease_id, "exitCode": exit_code})
 
     def _track_worker(self, target, name):
@@ -5498,17 +5673,50 @@ def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_e
 def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
     validate_installation(require_singbox=True)
     with lease_lock():
-        validate_singbox_run_leases(uid, request["bridgeInterface"])
+        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
         process, start_ticks = start_singbox_process(uid, gid, request["config"])
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("sing-box exited before its identity could be verified")
-    except BaseException:
-        terminate_started_process(process)
+    except BaseException as start_failure:
+        process_stopped = process.poll() is not None
+        try:
+            terminate_started_process(process)
+        except BaseException as cleanup_failure:
+            start_failure.add_note("sing-box process cleanup also failed")
+            start_failure.__context__ = cleanup_failure
+            process_stopped = process.poll() is not None
+        else:
+            process_stopped = process.poll() is not None
+        if process_stopped:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("Policy TUN cleanup also failed")
+                start_failure.__context__ = cleanup_failure
         raise
+
+    def cleanup_singbox_run():
+        process_failure = None
+        try:
+            terminate_started_process(process)
+        except BaseException as failure:
+            process_failure = failure
+        if process.poll() is not None:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as failure:
+                if process_failure is None:
+                    process_failure = failure
+                else:
+                    process_failure.add_note("Policy TUN cleanup also failed")
+                    process_failure.__context__ = failure
+        if process_failure is not None:
+            raise process_failure
+
     return SessionBrokerLease(
         {"ready": "READY", "pid": process.pid},
-        lambda: terminate_started_process(process),
+        cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
     )
 
