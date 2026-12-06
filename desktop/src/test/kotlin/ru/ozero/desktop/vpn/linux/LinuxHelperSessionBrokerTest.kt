@@ -662,8 +662,10 @@ class LinuxHelperSessionBrokerTest {
         private val clientInput = PipedOutputStream(serverInput)
         private val exited = CountDownLatch(1)
         private val pendingLine = StringBuilder()
+        val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
+                requestBytes.write(value)
                 clientInput.write(value)
                 if (value == '\n'.code) {
                     onRequest(pendingLine.toString().also { pendingLine.setLength(0) })
