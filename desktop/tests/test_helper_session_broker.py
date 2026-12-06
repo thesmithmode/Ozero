@@ -724,5 +724,69 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertIn("An earlier routing policy rule can bypass the Ozero tunnel", error_output.getvalue())
 
 
+    def test_identified_foreign_tunnel_failure_remains_actionable_without_touching_its_lease(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "routes"}))
+        stop_calls = []
+
+        def reject_route_start(*_args):
+            raise helper.RouteConflictError(
+                "A routing policy conflict was detected",
+                "Active VPN route: table 2022 device karing0 owner karing uid=1000. "
+                "Turn it off in its app or NetworkManager, then retry; Ozero left routes unchanged.",
+            )
+
+        try:
+            self.run_broker(
+                fd, output, reject_route_start,
+                lambda lease_id, *_args: stop_calls.append(lease_id),
+                error_output=error_output,
+            )
+        finally:
+            os.close(fd)
+
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
+        self.assertIn("Turn it off in its app or NetworkManager", response["error"])
+        self.assertEqual([LEASE_A], stop_calls)
+        self.assertNotIn("karing0", error_output.getvalue())
+
+    def test_route_conflict_can_retry_after_external_tunnel_is_disabled(self):
+        output = ResponseOutput()
+        conflict_active = True
+        attempts = []
+
+        def start(lease_id, _uid, _gid, _payload, _cancel_event, _on_exit):
+            attempts.append(lease_id)
+            if conflict_active:
+                raise helper.RouteConflictError("route conflict")
+            return helper.SessionBrokerLease({"ready": "READY"}, lambda: None)
+
+        stop_calls = []
+        broker = helper.SessionBroker(
+            1000, 1000, 0, output,
+            start_handler=start,
+            stop_handler=lambda lease_id, *_args: stop_calls.append(lease_id),
+            start_validator=lambda payload, _uid: payload,
+        )
+
+        broker._handle_start(REQUEST_A, LEASE_A, {"mode": "routes"})
+        self.assertTrue(output.wait_for(REQUEST_A))
+        first = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        self.assertFalse(first["ok"])
+        self.assertEqual(helper.SessionBroker.ROUTE_CONFLICT_MESSAGE, first["error"])
+        self.assertNotIn(LEASE_A, broker._leases)
+        self.assertEqual([LEASE_A], stop_calls)
+
+        conflict_active = False
+        broker._handle_start(REQUEST_B, LEASE_B, {"mode": "routes"})
+        self.assertTrue(output.wait_for(REQUEST_B))
+        second = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_B)
+        self.assertTrue(second["ok"])
+        self.assertEqual([LEASE_A, LEASE_B], attempts)
+
+
 if __name__ == "__main__":
     unittest.main()
+

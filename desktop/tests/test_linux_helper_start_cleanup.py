@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 from io import StringIO
 from pathlib import Path
+import threading
 import unittest
 from unittest import mock
 
@@ -34,6 +35,89 @@ class StartedProcess:
 
 
 class LinuxHelperStartCleanupTest(unittest.TestCase):
+    def test_session_hev_start_stops_owned_child_after_lease_disappears_and_retry_succeeds(self):
+        class Child(StartedProcess):
+            def __init__(self, pid):
+                super().__init__()
+                self.pid = pid
+
+        failed_child = Child(12345)
+        retry_child = Child(12346)
+        wait_results = iter([helper.HelperError("The tunnel lease disappeared before becoming ready"), "READY"])
+
+        def wait_ready(*_args):
+            result = next(wait_results)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+             mock.patch.object(helper, "validate_installation"), \
+             mock.patch.object(helper, "validate_hev_binary"), \
+             mock.patch.object(helper, "create_hev_lease", side_effect=[(failed_child, 987), (retry_child, 988)]), \
+             mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=wait_ready), \
+             mock.patch.object(helper, "lease_lock"), \
+             mock.patch.object(helper, "read_state", return_value=None), \
+             mock.patch.object(helper, "remove_hev_config"), \
+             mock.patch.object(helper, "proc_start_ticks", return_value=987):
+            request = {"mode": "hev", "interfaceName": "ozero-test0"}
+            with self.assertRaisesRegex(helper.HelperError, "lease disappeared before becoming ready"):
+                helper.start_session_lease(
+                    "12345678-1234-4234-8234-123456789abc",
+                    1000,
+                    1000,
+                    request,
+                    threading.Event(),
+                    lambda _code: None,
+                )
+            self.assertTrue(failed_child.terminated)
+            self.assertNotIn("12345678-1234-4234-8234-123456789abc", helper.FAILED_START_CLEANUPS)
+
+            lease = helper.start_session_lease(
+                "12345678-1234-4234-8234-123456789abc",
+                1000,
+                1000,
+                request,
+                threading.Event(),
+                lambda _code: None,
+            )
+
+        self.assertEqual({"ready": "READY"}, lease.result)
+        self.assertFalse(retry_child.terminated)
+
+    def test_session_cleanup_never_removes_replaced_same_user_lease(self):
+        class Child(StartedProcess):
+            pid = 12345
+
+        process = Child()
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        state = {"uid": 1000, "mode": "hev", "pid": 99999, "startTicks": 55, "phase": "active"}
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+             mock.patch.object(helper, "validate_installation"), \
+             mock.patch.object(helper, "validate_bydpi_binary"), \
+             mock.patch.object(helper, "create_bydpi_lease", return_value=(process, 987)), \
+             mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=helper.HelperError("ready failed")), \
+             mock.patch.object(helper, "lease_lock"), \
+             mock.patch.object(helper, "read_state", return_value=state), \
+             mock.patch.object(helper, "proc_start_ticks", return_value=987), \
+             mock.patch.object(helper, "remove_state") as remove_state:
+            with self.assertRaisesRegex(helper.HelperError, "ready failed"):
+                helper.start_session_lease(
+                    lease_id,
+                    1000,
+                    1000,
+                    {"mode": "byedpi"},
+                    threading.Event(),
+                    lambda _code: None,
+                )
+
+            self.assertTrue(process.terminated)
+            with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                helper.stop_session_lease(lease_id, 1000, None)
+
+        self.assertEqual({"uid": 1000, "mode": "hev", "pid": 99999, "startTicks": 55, "phase": "active"}, state)
+        remove_state.assert_not_called()
+
     def test_byedpi_child_is_stopped_when_its_lease_record_disappears(self):
         process = StartedProcess()
         output = StringIO()

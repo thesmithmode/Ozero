@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import tempfile
 import subprocess
 import unittest
 from unittest import mock
@@ -14,6 +15,23 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def test_tunnel_owner_is_mapped_from_matching_tun_fd_and_stable_process(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            process_directory = Path(temporary_directory) / "123"
+            fdinfo_directory = process_directory / "fdinfo"
+            fdinfo_directory.mkdir(parents=True)
+            (process_directory / "stat").write_text(
+                "123 (karing) " + " ".join(["S"] + ["0"] * 18 + ["42"]),
+                encoding="ascii",
+            )
+            (process_directory / "comm").write_text("karing\n", encoding="utf-8")
+            (process_directory / "status").write_text("Uid:\t1000\t1000\t1000\t1000\n", encoding="ascii")
+            (fdinfo_directory / "7").write_text("pos:\t0\niff:\tkaring0\n", encoding="ascii")
+
+            owner = helper.find_tunnel_fd_owner("karing0", temporary_directory)
+
+        self.assertEqual((1000, "karing"), owner)
+
     def test_missing_json_route_table_is_treated_as_empty_only_for_exact_kernel_error(self):
         for family, diagnostic, stdout in (
             ("-4", b"Error: ipv4: FIB table does not exist.\nDump terminated\n", b""),
@@ -81,23 +99,78 @@ class SplitTunnelRouteTest(unittest.TestCase):
             ):
                 helper.validate_route_network_state("ozero-sbox")
 
-    def test_route_preflight_explains_foreign_vpn_rule_conflict_without_editing_routes(self):
+    def test_route_preflight_identifies_karing_tunnel_without_mutating_it(self):
         karing_rules = [
             {"priority": priority, "lookup": 2022}
             for priority in range(9000, 9011)
         ]
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], karing_rules]),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+            ),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
-            with self.assertRaisesRegex(
-                helper.HelperError,
-                "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged",
-            ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
                 helper.validate_route_network_state("ozero-sbox")
 
+        self.assertIn("table 2022", raised.exception.safe_message)
+        self.assertIn("karing0", raised.exception.safe_message)
+        self.assertIn("karing uid=1000", raised.exception.safe_message)
         run_ip.assert_not_called()
+
+    def test_route_preflight_identifies_another_tunnel_without_mutating_it(self):
+        rules = [{"priority": 8000, "table": "wg-policy"}]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], rules, [{"dst": "default", "dev": "wg0"}],
+                             [{"ifname": "wg0", "linkinfo": {"info_kind": "wireguard"}}]],
+            ),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1001, "wireguard-go")),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox")
+
+        self.assertIn("table wg-policy", raised.exception.safe_message)
+        self.assertIn("wg0", raised.exception.safe_message)
+        self.assertIn("wireguard-go uid=1001", raised.exception.safe_message)
+        run_ip.assert_not_called()
+
+    def test_standard_non_tunnel_rule_does_not_inspect_owner(self):
+        standard_rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], standard_rules, [], standard_rules]),
+            mock.patch.object(helper, "find_tunnel_fd_owner") as owner_lookup,
+        ):
+            helper.validate_route_network_state("ozero-sbox")
+
+        owner_lookup.assert_not_called()
+
+    def test_physical_default_interface_is_not_classified_as_a_conflicting_tunnel(self):
+        with mock.patch.object(
+            helper,
+            "query_ip_json",
+            side_effect=[
+                [{"dst": "default", "dev": "enp1s0"}],
+                [{"ifname": "enp1s0", "linkinfo": {"info_kind": "ether"}}],
+            ],
+        ):
+            conflict = helper.describe_conflicting_tunnel({"table": "main"}, 4)
+
+        self.assertIsNone(conflict)
 
     def test_route_preflight_preserves_standard_local_main_and_default_rules(self):
         standard_rules = [
