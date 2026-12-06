@@ -77,6 +77,18 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `append keeps opaque UUID shaped values redacted`() {
+        val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
+        val opaqueValue = "12345678-1234-1234-1234-123456789abc"
+
+        store.append(DesktopLogStore.Level.ERROR, "Linux VPN", "opaque diagnostic value $opaqueValue")
+
+        val entry = store.readRecent().single()
+        assertFalse(entry.contains(opaqueValue))
+        assertTrue(entry.contains("opaque diagnostic value <redacted-token>"))
+    }
+
+    @Test
     fun `append failure redacts compound credential names used by SDK errors`() {
         val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
         val values = listOf(
