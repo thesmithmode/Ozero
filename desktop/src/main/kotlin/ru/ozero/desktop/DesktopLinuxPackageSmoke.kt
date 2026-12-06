@@ -113,6 +113,9 @@ internal object DesktopLinuxPackageSmoke {
         logEntries.any { it.contains("Route plan schema is invalid") } &&
             logEntries.any { it.contains("validate_routes_request") }
 
+    internal fun hasInstalledHelperRequestDiagnostic(logEntries: List<String>): Boolean =
+        logEntries.any { INSTALLED_HELPER_REQUEST_DIAGNOSTIC.containsMatchIn(it) }
+
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
         val helperPath = "/usr/libexec/ozero/ozero-net-helper"
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
@@ -180,15 +183,13 @@ internal object DesktopLinuxPackageSmoke {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             var logEntries = store.readRecent()
             while (System.nanoTime() < deadline &&
-                logEntries.none {
-                    it.contains("Remote helper request failed: HelperError")
-                }
+                !hasInstalledHelperRequestDiagnostic(logEntries)
             ) {
                 Thread.sleep(25)
                 logEntries = store.readRecent()
             }
-            check(logEntries.any { it.contains("Remote helper request failed: HelperError") }) {
-                "Installed helper diagnostic details were not persisted"
+            check(hasInstalledHelperRequestDiagnostic(logEntries)) {
+                "Installed helper rejection details and request ID were not persisted"
             }
             check(logEntries.any { it.contains("validate_session_start_payload") }) {
                 "Installed helper diagnostic stack was not persisted"
@@ -602,4 +603,10 @@ internal object DesktopLinuxPackageSmoke {
         .put("socketMark", 438)
 
     private fun newLeaseId(): String = UUID.randomUUID().toString()
+
+    private val INSTALLED_HELPER_REQUEST_DIAGNOSTIC = Regex(
+        "Remote helper request(?: mode=[a-z0-9-]+)? " +
+            "requestId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} " +
+            "failed: HelperError: Request mode is unsupported",
+    )
 }

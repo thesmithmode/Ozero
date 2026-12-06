@@ -280,9 +280,70 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `remote request diagnostic retains ID when unsupported mode is omitted and sanitizes log`() {
+        val store = DesktopLogStore(tempDir.resolve("remote-request-diagnostic.log"))
+        val requestId = "12345678-1234-1234-1234-123456789abc"
+        val secret = "request-diagnostic-secret-should-not-leak"
+        val frame = JSONObject()
+            .put("event", "diagnostic")
+            .put("version", 1)
+            .put("operation", "request")
+            .put("requestId", requestId)
+            .put("mode", JSONObject.NULL)
+            .put("type", "HelperError")
+            .put("message", "Request mode is unsupported token=$secret")
+            .put(
+                "stack",
+                JSONArray().put(
+                    JSONObject()
+                        .put("file", "ozero-net-helper")
+                        .put("line", 4718)
+                        .put("function", "validate_session_start_payload"),
+                ),
+            )
+
+        val remoteFailure = requireNotNull(parseLinuxHelperDiagnosticFrame(frame.toString()))
+        DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", "Remote helper failure", remoteFailure)
+        val log = store.readRecent().joinToString("\n")
+
+        assertTrue(
+            log.contains(
+                "Remote helper request requestId=$requestId failed: " +
+                    "HelperError: Request mode is unsupported token=<redacted>",
+            ),
+        )
+        assertTrue(log.contains("ozero.helper.validate_session_start_payload(ozero-net-helper:4718)"))
+        assertFalse(log.contains(secret))
+    }
+
+    @Test
     fun `remote diagnostic parser rejects malformed and oversized frames`() {
         assertEquals(null, parseLinuxHelperDiagnosticFrame("{not-json"))
         assertEquals(null, parseLinuxHelperDiagnosticFrame("{" + "x".repeat(8_200) + "}"))
+        val excessiveStack = JSONArray()
+        repeat(13) {
+            excessiveStack.put(
+                JSONObject()
+                    .put("file", "ozero-net-helper")
+                    .put("line", 1)
+                    .put("function", "validate_session_start_payload"),
+            )
+        }
+        assertEquals(
+            null,
+            parseLinuxHelperDiagnosticFrame(
+                JSONObject()
+                    .put("event", "diagnostic")
+                    .put("version", 1)
+                    .put("operation", "request")
+                    .put("requestId", "12345678-1234-1234-1234-123456789abc")
+                    .put("mode", JSONObject.NULL)
+                    .put("type", "HelperError")
+                    .put("message", "Request mode is unsupported")
+                    .put("stack", excessiveStack)
+                    .toString(),
+            ),
+        )
         assertEquals(
             null,
             parseLinuxHelperDiagnosticFrame(
