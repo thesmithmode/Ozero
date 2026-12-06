@@ -156,6 +156,7 @@ import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
@@ -195,7 +196,17 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.enginewarp.WarpEditDraft
 
-private enum class DesktopTab(
+internal fun desktopNavigationTarget(
+    tab: DesktopTab,
+    manualEngineId: String?,
+): Pair<DesktopTab, SettingsDestination?> =
+    if (tab == DesktopTab.Servers && manualEngineId == DesktopEngineOption.WARP.name) {
+        DesktopTab.Settings to SettingsDestination.Warp
+    } else {
+        tab to null
+    }
+
+internal enum class DesktopTab(
     val simpleDockTitle: String?,
     val expertDockTitle: String,
     val icon: OzeroDesktopNavigationIcon,
@@ -215,7 +226,7 @@ internal enum class DesktopAppMode(
     EXPERT("Экспертный", "Ручной выбор движка, статистика трафика, расширенные настройки."),
 }
 
-private enum class SettingsDestination(val title: String) {
+internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
     Language("Язык"),
     Appearance("Внешний вид"),
@@ -579,6 +590,7 @@ internal fun OzeroDesktopApp(
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
+    val warpSessionBusy = warpConnectionSnapshot.operationPending || warpConnectionSnapshot.sessionPresent
     var proxyConnectionSnapshot by remember { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
     var byeDpiFailure by remember { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
@@ -1278,8 +1290,8 @@ internal fun OzeroDesktopApp(
     }
     val editWarpProfile: (WarpEditDraft) -> Boolean = { draft ->
         if (warpRegistrationInProgress ||
-            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-            warpConnectionSnapshot.operationPending
+            warpConnectionSnapshot.operationPending ||
+            warpConnectionSnapshot.sessionPresent
         ) {
             warpProfileError = "Отключите WARP перед изменением профиля."
             false
@@ -1351,7 +1363,7 @@ internal fun OzeroDesktopApp(
         val vpnIsActive = connectionSnapshot.operationPending ||
             connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
             warpConnectionSnapshot.operationPending ||
-            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+            warpConnectionSnapshot.sessionPresent ||
             proxyConnectionSnapshot.operationPending ||
             proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
             byeDpiOperationPending ||
@@ -1995,7 +2007,7 @@ internal fun OzeroDesktopApp(
         byeDpiOperationPending ||
         byeDpiState != DesktopVpnController.State.STOPPED ||
         warpConnectionSnapshot.operationPending ||
-        warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+        warpConnectionSnapshot.sessionPresent ||
         (
             proxyConnectionSnapshot.operationPending ||
                 proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
@@ -2352,8 +2364,7 @@ internal fun OzeroDesktopApp(
             !connectionSnapshot.operationPending &&
             proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
             !proxyConnectionSnapshot.operationPending &&
-            warpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-            !warpConnectionSnapshot.operationPending &&
+            !warpSessionBusy &&
             fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
             !fptnSnapshot.operationPending &&
             byeDpiState == DesktopVpnController.State.STOPPED &&
@@ -2370,8 +2381,7 @@ internal fun OzeroDesktopApp(
                     CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
                         val anotherSessionActive = connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                             connectionSnapshot.operationPending ||
-                            warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-                            warpConnectionSnapshot.operationPending ||
+                            warpSessionBusy ||
                             proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                             proxyConnectionSnapshot.operationPending ||
                             fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
@@ -2920,7 +2930,12 @@ internal fun OzeroDesktopApp(
                             onManualEngineSelect = { engineId ->
                                 val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
                                 runCatching { preferencesStore.save(updatedPreferences) }
-                                    .onSuccess { userPreferences = updatedPreferences }
+                                    .onSuccess {
+                                        warpConnection.clearRecoverableFailure()
+                                        profileError = null
+                                        warpProfileError = null
+                                        userPreferences = updatedPreferences
+                                    }
                                     .onFailure {
                                         profileSaveError =
                                             "Не удалось сохранить выбранный движок в настройках ПК."
@@ -2932,8 +2947,7 @@ internal fun OzeroDesktopApp(
                                 fptnSnapshot.operationPending ||
                                 byeDpiState != DesktopVpnController.State.STOPPED ||
                                 byeDpiOperationPending ||
-                                warpConnectionSnapshot.operationPending ||
-                                warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                warpSessionBusy ||
                                 proxyConnectionSnapshot.operationPending ||
                                 proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                             otherSessionLabel = if (autoConnectPending) {
@@ -2946,8 +2960,7 @@ internal fun OzeroDesktopApp(
                                 "FPTN"
                             } else if (byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending) {
                                 "ByeDPI"
-                            } else if (warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
-                                warpConnectionSnapshot.operationPending
+                            } else if (warpSessionBusy
                             ) {
                                 "WARP"
                             } else if (proxyConnectionSnapshot.operationPending ||
@@ -2978,7 +2991,11 @@ internal fun OzeroDesktopApp(
                             ) {
                                 proxyConnectionSnapshot.state
                             } else {
-                                warpConnectionSnapshot.state.toVpnControllerState()
+                                if (warpSessionBusy) {
+                                    warpConnectionSnapshot.state.toVpnControllerState()
+                                } else {
+                                    DesktopVpnController.State.STOPPED
+                                }
                             },
                             otherSessionOperationPending = fptnSnapshot.operationPending ||
                                 byeDpiOperationPending ||
@@ -3157,8 +3174,7 @@ internal fun OzeroDesktopApp(
                                 subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
                                 refreshingSubscriptionId = refreshingSubscriptionId,
                                 subscriptionError = subscriptionError,
-                                anotherSessionActive = warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                anotherSessionActive = warpSessionBusy ||
                                     byeDpiOperationPending ||
                                     byeDpiState != DesktopVpnController.State.STOPPED ||
                                     fptnSnapshot.operationPending ||
@@ -3210,8 +3226,7 @@ internal fun OzeroDesktopApp(
                                 operationPending = fptnSnapshot.operationPending,
                                 anotherSessionActive = connectionSnapshot.operationPending ||
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    warpSessionBusy ||
                                     proxyConnectionSnapshot.operationPending ||
                                     proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     byeDpiOperationPending ||
@@ -3236,8 +3251,7 @@ internal fun OzeroDesktopApp(
                                     connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
                                     fptnSnapshot.operationPending ||
                                     fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpConnectionSnapshot.operationPending ||
-                                    warpConnectionSnapshot.state != DesktopWarpConnection.State.STOPPED ||
+                                    warpSessionBusy ||
                                     proxyConnectionSnapshot.operationPending ||
                                     proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                                 state = byeDpiScreenState,
@@ -3518,8 +3532,9 @@ internal fun OzeroDesktopApp(
                             mode = appMode,
                             selectedTab = selectedTab,
                             onSelected = {
-                                selectedTab = it
-                                settingsDestination = null
+                                val target = desktopNavigationTarget(it, userPreferences.manualEngineId)
+                                selectedTab = target.first
+                                settingsDestination = target.second
                             },
                         )
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
@@ -4193,38 +4208,12 @@ private fun DesktopLogsScreen(
                     itemsIndexed(filteredEntries, key = { index, item ->
                         "${item.timestamp}-$index-${item.component}"
                     }) { _, entry ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
-                            Text(
-                                entry.timestamp,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = OzeroDesktopPalette.Text3,
-                            )
-                            Text(
-                                entry.component.take(12),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = OzeroDesktopPalette.Violet,
-                            )
-                            Text(
-                                entry.level.name,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = when (entry.level) {
-                                    DesktopLogStore.Level.ERROR -> OzeroDesktopPalette.StateDanger
-                                    DesktopLogStore.Level.WARN -> OzeroDesktopPalette.Amber
-                                    DesktopLogStore.Level.INFO -> OzeroDesktopPalette.Aqua
-                                },
-                            )
-                            Text(
-                                entry.message,
-                                modifier = Modifier.weight(1f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = OzeroDesktopPalette.Text,
-                                maxLines = 3,
-                            )
-                        }
+                        DesktopLogEntryRow(
+                            timestamp = entry.timestamp,
+                            component = entry.component,
+                            level = entry.level,
+                            message = entry.message,
+                        )
                     }
                 }
             }
