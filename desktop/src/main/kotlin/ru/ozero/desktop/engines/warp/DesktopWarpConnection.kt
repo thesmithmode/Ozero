@@ -57,6 +57,7 @@ class DesktopWarpConnection : AutoCloseable {
         val receivedBytes: Long?,
         val sentBytes: Long?,
         val diagnosticFailure: Throwable? = null,
+        val sessionPresent: Boolean = false,
     )
 
     private enum class Operation { CONNECT, DISCONNECT }
@@ -133,6 +134,7 @@ class DesktopWarpConnection : AutoCloseable {
         receivedBytes = trafficSample?.receivedBytes,
         sentBytes = trafficSample?.sentBytes,
         diagnosticFailure = diagnosticFailure,
+        sessionPresent = session != null || routedSocksServer != null || activeEgressTarget != null,
     )
 
     fun connect(
@@ -148,6 +150,22 @@ class DesktopWarpConnection : AutoCloseable {
         connectInternal(profile, profileName, bypassLan = false, egressOnly = true)
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
+
+    fun clearRecoverableFailure() = synchronized(lock) {
+        if (closed || operation != null || state != State.FAILED || session != null || routedSocksServer != null ||
+            activeEgressTarget != null
+        ) {
+            return@synchronized
+        }
+        state = State.STOPPED
+        errorMessage = null
+        diagnosticFailure = null
+        activeProfileName = null
+        routedSocksAllowed = false
+        peerHandshakeConfirmed = false
+        activeEgressTarget = null
+        clearTrafficSample()
+    }
 
     /** Opens the WARP-only loopback SOCKS endpoint for an explicitly opted-in desktop engine. */
     fun createTelegramWssEngineConfig(baseJson: String): String = synchronized(lock) {
@@ -203,7 +221,9 @@ class DesktopWarpConnection : AutoCloseable {
         egressOnly: Boolean,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
-            if (closed || operation != null || state != State.STOPPED || session != null) {
+            val cleanFailureCanRetry =
+                state == State.FAILED && session == null && routedSocksServer == null && activeEgressTarget == null
+            if (closed || operation != null || (state != State.STOPPED && !cleanFailureCanRetry) || session != null) {
                 return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
             }
             val startupResult = CompletableFuture<StartupAttemptResult>()
