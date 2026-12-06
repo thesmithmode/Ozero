@@ -29,6 +29,19 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `lease identifier validation accepts canonical UUIDs and rejects malformed values`() {
+        val validLeaseId = uuid()
+
+        validateLinuxHelperLeaseId(validLeaseId)
+
+        listOf("", "not-a-uuid", validLeaseId.uppercase(), "${validLeaseId}-extra").forEach { invalidLeaseId ->
+            assertThrows(IllegalArgumentException::class.java) {
+                validateLinuxHelperLeaseId(invalidLeaseId)
+            }
+        }
+    }
+
+    @Test
     fun `replacement broker clears orphaned leases before a reconnect`() {
         val registry = LinuxHelperLeaseRecoveryRegistry()
         val routeLeaseId = uuid()
