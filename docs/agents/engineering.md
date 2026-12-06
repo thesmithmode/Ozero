@@ -56,3 +56,13 @@
 ## graphify
 - Если локально доступны `graphify` и `graphify-out/GRAPH_REPORT.md`: `graphify query/path/explain`, после правок кода — `graphify update .`.
 - `.memory/knowledge/concepts/` — project knowledge; пользоваться `.memory/knowledge/index.md`, если локальный индекс существует.
+
+<!-- === rules:start === -->
+## Правила для чистого clone
+- Библиотеки/SDK: использовать Context7 MCP, если он доступен; сверять контракт с исходниками и закреплённой версией.
+- Тесты: AAA, exhaustive edge-cases, целевой coverage ≥95%; исполняемые CI-gates определены в `buildSrc` и workflow. Локальные прогоны помогают разработке, но не заменяют обязательную проверку GitHub Actions.
+- Новый движок = `engine-*` модуль, не файлы в `app/`.
+- Android-разработка: рабочие ветки от `dev`, squash-merge в `dev`, `main` только по команде. Desktop-ограничения перечислены в `Desktop integration gates`.
+- Локализация: сохранять ресурсы поддерживаемых локалей; текущий список — `LocaleApplier.SUPPORTED_TAGS`, дополнительные XML движков — рядом со `strings.xml`.
+- Локальные `.codex/rules/*.md` могут дополнять правила, если присутствуют; в Git их нет.
+<!-- === rules:end === -->
