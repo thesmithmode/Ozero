@@ -341,6 +341,18 @@ internal class LinuxHelperSessionBrokerClient(
             synchronized(stateLock) {
                 if (leaseState?.stopFuture === stopFuture) leaseState.stopFuture = null
             }
+            if (failure.get() != null) {
+                try {
+                    val recovery = recoverOrphanedLease
+                        ?: throw LinuxHelperBrokerException("Linux helper session broker failed", stopFailure)
+                    recovery(leaseId, timeoutMillis)
+                    runCatching { onLeaseStopped?.invoke(leaseId) }
+                    stopFuture.complete(Unit)
+                    return
+                } catch (recoveryFailure: Throwable) {
+                    stopFailure.addSuppressed(recoveryFailure)
+                }
+            }
             stopFuture.completeExceptionally(stopFailure)
             throw stopFailure
         }
