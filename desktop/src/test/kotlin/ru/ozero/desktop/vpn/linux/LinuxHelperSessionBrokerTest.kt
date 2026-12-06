@@ -250,6 +250,8 @@ class LinuxHelperSessionBrokerTest {
             .put("event", "diagnostic")
             .put("version", 1)
             .put("operation", "start")
+            .put("requestId", "12345678-1234-1234-1234-123456789abc")
+            .put("mode", "singbox-tun")
             .put("type", "ValueError")
             .put("message", "bad credentials token=remote-secret-value-should-not-leak")
             .put(
@@ -266,7 +268,12 @@ class LinuxHelperSessionBrokerTest {
         DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", "Remote helper failure", remoteFailure)
         val log = store.readRecent().joinToString("\n")
 
-        assertTrue(log.contains("Remote helper start failed: ValueError: bad credentials token=<redacted>"))
+        assertTrue(
+            log.contains(
+                "Remote helper start mode=singbox-tun requestId=12345678-1234-1234-1234-123456789abc " +
+                    "failed: ValueError: bad credentials token=<redacted>",
+            ),
+        )
         assertTrue(log.contains("ozero.helper.start_lease(session_helper.py:42)"))
         assertFalse(log.contains("remote-secret-value-should-not-leak"))
         assertFalse(log.contains("/private/path"))
@@ -283,6 +290,8 @@ class LinuxHelperSessionBrokerTest {
                     .put("event", "diagnostic")
                     .put("version", 1)
                     .put("operation", "request")
+                    .put("requestId", "invalid")
+                    .put("mode", "invalid")
                     .put("type", "ValueError")
                     .put("message", "bad")
                     .put("stack", JSONArray())

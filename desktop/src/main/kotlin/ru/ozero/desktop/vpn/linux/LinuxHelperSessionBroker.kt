@@ -63,7 +63,10 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
     if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES) return null
     if (line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES) return null
     val frame = JSONObject(line)
-    if (frame.keys().asSequence().toSet() != DIAGNOSTIC_FIELDS) return null
+    val fields = frame.keys().asSequence().toSet()
+    if (!fields.containsAll(DIAGNOSTIC_REQUIRED_FIELDS) || fields.any { it !in DIAGNOSTIC_FIELDS }) return null
+    val hasRequestContext = "requestId" in fields || "mode" in fields
+    if (hasRequestContext && !("requestId" in fields && "mode" in fields)) return null
     val version = frame.get("version") as? Number ?: return null
     val event = frame.get("event") as? String ?: return null
     if (event != "diagnostic" || (version !is Int && version !is Long) || version.toLong() != 1L) {
@@ -71,6 +74,20 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
     }
     val operation = frame.get("operation") as? String ?: return null
     if (operation !in setOf("start", "stop", "request")) return null
+    val requestIdValue = frame.opt("requestId")
+    val requestId = if ("requestId" !in fields || requestIdValue == JSONObject.NULL) {
+        null
+    } else {
+        requestIdValue as? String ?: return null
+    }
+    if (requestId != null && !DIAGNOSTIC_REQUEST_ID.matches(requestId)) return null
+    val modeValue = frame.opt("mode")
+    val mode = if ("mode" !in fields || modeValue == JSONObject.NULL) {
+        null
+    } else {
+        modeValue as? String ?: return null
+    }
+    if (mode != null && mode !in DIAGNOSTIC_MODES) return null
     val type = frame.get("type") as? String ?: return null
     if (type.length !in 1..MAX_DIAGNOSTIC_TYPE_LENGTH || !DIAGNOSTIC_TYPE.matches(type)) return null
     val rawMessage = frame.get("message") as? String ?: return null
@@ -100,7 +117,12 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
             ?: return null
         remoteStack.add(StackTraceElement("ozero.helper", rawFunction, basename, rawLine.toInt()))
     }
-    IOException("Remote helper $operation failed: $type: $message").apply { stackTrace = remoteStack.toTypedArray() }
+    val requestContext = listOfNotNull(
+        mode?.let { "mode=$it" },
+        requestId?.let { "requestId=$it" },
+    ).joinToString(" ").takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+    IOException("Remote helper $operation$requestContext failed: $type: $message")
+        .apply { stackTrace = remoteStack.toTypedArray() }
 }.getOrNull()
 
 internal fun drainLinuxHelperDiagnostics(input: InputStream, recordFailure: (String, Throwable) -> Unit) {
@@ -147,11 +169,26 @@ private const val MAX_DIAGNOSTIC_TYPE_LENGTH = 64
 private const val MAX_DIAGNOSTIC_FILE_LENGTH = 160
 private const val MAX_DIAGNOSTIC_FUNCTION_LENGTH = 96
 private const val MAX_DIAGNOSTIC_LINE_NUMBER = 10_000_000L
-private val DIAGNOSTIC_FIELDS = setOf("event", "version", "operation", "type", "message", "stack")
+private val DIAGNOSTIC_REQUIRED_FIELDS = setOf("event", "version", "operation", "type", "message", "stack")
+private val DIAGNOSTIC_FIELDS = DIAGNOSTIC_REQUIRED_FIELDS + setOf("requestId", "mode")
 private val DIAGNOSTIC_STACK_FIELDS = setOf("file", "line", "function")
 private val DIAGNOSTIC_TYPE = Regex("[A-Za-z_][A-Za-z0-9_.]{0,63}")
 private val DIAGNOSTIC_FUNCTION = Regex("[A-Za-z0-9_<>. -]{1,96}")
 private val DIAGNOSTIC_BASENAME = Regex("[A-Za-z0-9_.-]{1,160}")
+private val DIAGNOSTIC_REQUEST_ID =
+    Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+private val DIAGNOSTIC_MODES = setOf(
+    "routes",
+    "warp",
+    "hev",
+    "byedpi",
+    "fptn-tun",
+    "urnetwork-tun",
+    "singbox-tun",
+    "singbox-run",
+    "tgwss-underlay",
+    "tgwss-warp-egress",
+)
 
 internal class LinuxHelperSessionBrokerClient(
     private val launchBroker: () -> Process,
