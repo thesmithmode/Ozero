@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -434,8 +435,10 @@ private fun runDesktopApplication() = application {
             )
         }
     }
+    val windowIcon = remember { BitmapPainter(OzeroDesktopLogo.bitmap) }
     CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory) {
         Window(
+            icon = windowIcon,
             onCloseRequest = {
                 val policyStopped = policyRuntime.stopAndClose()
                 val singboxStopped = policyStopped && connection.stopAndClose()
