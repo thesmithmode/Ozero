@@ -52,13 +52,21 @@ class DesktopLinuxPackageSmokeTest {
 
     @Test
     fun `installed package smoke failure diagnostic includes redacted local log and stack`() {
+        val requestId = "12345678-1234-1234-1234-123456789abc"
         val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(
             IllegalStateException("token=smoke-private-value"),
-            listOf("ERROR [Helper] authorization=smoke-private-value", "ERROR [Helper] Route table 20280 was occupied"),
+            listOf(
+                "ERROR [Helper] authorization=smoke-private-value",
+                "ERROR [Helper] Route table 20280 was occupied",
+                "ERROR [Linux helper broker] failure: java.io.IOException: Remote helper request " +
+                    "requestId=$requestId failed: HelperError: Request mode is unsupported token=smoke-private-value",
+            ),
         )
 
         assertTrue(diagnostic.contains("IllegalStateException"))
         assertTrue(diagnostic.contains("Route table 20280 was occupied"))
+        assertTrue(diagnostic.contains("Remote helper request requestId=$requestId failed"))
+        assertTrue(diagnostic.contains("Request mode is unsupported token=<redacted>"))
         assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
         assertFalse(diagnostic.contains("smoke-private-value"))
     }
@@ -80,6 +88,42 @@ class DesktopLinuxPackageSmokeTest {
                 listOf(
                     "ERROR [Helper] Route plan schema is invalid",
                     "ERROR [Helper] at ozero.helper.validate_routes_request(ozero-net-helper:577)",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `installed helper request diagnostic accepts null mode and requires correlated rejection`() {
+        val requestId = "12345678-1234-1234-1234-123456789abc"
+
+        assertTrue(
+            DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(
+                listOf(
+                    "ERROR [Linux helper broker] failure: java.io.IOException: " +
+                        "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported",
+                ),
+            ),
+        )
+        assertTrue(
+            DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(
+                listOf(
+                    "ERROR [Linux helper broker] failure: java.io.IOException: " +
+                        "Remote helper request mode=singbox-tun requestId=$requestId " +
+                        "failed: HelperError: Request mode is unsupported",
+                ),
+            ),
+        )
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(
+                listOf("ERROR [Linux helper broker] Remote helper request failed: HelperError"),
+            ),
+        )
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(
+                listOf(
+                    "ERROR [Linux helper broker] Remote helper request requestId=invalid " +
+                        "failed: HelperError: Request mode is unsupported",
                 ),
             ),
         )

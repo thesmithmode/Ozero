@@ -670,14 +670,13 @@ class HelperSessionBrokerTest(unittest.TestCase):
         ]
         self.assertTrue(any(item["operation"] == "stop" for item in diagnostics))
 
-    def test_request_validation_exception_emits_request_diagnostic_without_payload(self):
+    def test_unsupported_request_mode_emits_correlated_diagnostic_without_payload(self):
         output = io.StringIO()
         error_output = io.StringIO()
         secret = "profile-secret-value"
-        fd = self.pipe_for(frame(REQUEST_A, "start", LEASE_A, {"profile": secret}))
-
-        def reject_payload(_payload, _uid):
-            raise RuntimeError(f"unsupported config={{'profile': '{secret}'}}")
+        fd = self.pipe_for(
+            frame(REQUEST_A, "start", LEASE_A, {"version": 1, "mode": "invalid", "profile": secret})
+        )
 
         try:
             self.run_broker(
@@ -686,7 +685,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 lambda *_args: None,
                 lambda *_args: None,
                 error_output=error_output,
-                start_validator=reject_payload,
+                start_validator=lambda payload, uid: helper.validate_session_start_payload(payload, uid),
             )
         finally:
             os.close(fd)
@@ -699,7 +698,10 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(1, len(diagnostics))
         self.assertEqual("request", diagnostics[0]["operation"])
         self.assertEqual(REQUEST_A, diagnostics[0]["requestId"])
+        self.assertEqual("HelperError", diagnostics[0]["type"])
+        self.assertEqual("Request mode is unsupported", diagnostics[0]["message"])
         self.assertIsNone(diagnostics[0]["mode"])
+        self.assertTrue(any(frame["function"] == "validate_session_start_payload" for frame in diagnostics[0]["stack"]))
         self.assertNotIn(secret, error_output.getvalue())
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])
