@@ -5,10 +5,12 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
@@ -17,9 +19,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
     private const val TEST_DESTINATION = "203.0.113.7"
     private const val TEST_PORT = 18_080
-    private const val SOCKS_PROFILE =
-        "{\"inbounds\":[{\"type\":\"socks\",\"listen\":\"127.0.0.1\",\"listen_port\":1080}]," +
-            "\"outbounds\":[{\"type\":\"socks\",\"server\":\"127.0.0.1\",\"server_port\":1080}]}"
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
@@ -31,15 +30,18 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         check(Files.isExecutable(Path.of(HELPER_PATH))) { "Installed Linux network helper is unavailable" }
         requireLoopbackOnlyNetworkNamespace()
         reportStage("loopback-namespace-validated")
+        val pkexecAuthorized = pkexecAuthorizationAvailable()
+        reportStage(if (pkexecAuthorized) "pkexec-authorization-available" else "pkexec-authorization-unavailable")
 
         val initialNetwork = networkSnapshot()
         reportStage("initial-network-snapshot-captured")
-        val profile = SingboxDesktopProfile.parse(SOCKS_PROFILE)
-        val engine = ControlledSocksProfileEngine(SOCKS_PROFILE, TEST_DESTINATION, TEST_PORT, HTTP_MARKER)
+        val upstream = ControlledSocksUpstream(TEST_DESTINATION, TEST_PORT, HTTP_MARKER)
+        val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
         val helperProcess = AtomicReference<Process?>()
-        val brokerClient = createInstalledBrokerClient(helperProcess)
+        val helperDiagnostics = InstalledHelperDiagnosticCapture()
+        val brokerClient = createInstalledBrokerClient(helperProcess, pkexecAuthorized, helperDiagnostics)
         val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(brokerClient)
-        val connection = SingboxDesktopConnection().apply { engineFactoryOverride = { engine } }
+        val connection = SingboxDesktopConnection()
         val directProbe = DirectProbeServer(DIRECT_MARKER)
         var tunnelInterface: String? = null
         var connected = false
@@ -54,6 +56,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             val outcome = attempt.get(75, TimeUnit.SECONDS)
             if (outcome != DesktopEngineStartOutcome.Started) {
                 reportStage("connect-failed")
+                reportStage(
+                    if (helperDiagnostics.await()) "helper-diagnostic-captured" else "helper-diagnostic-unavailable",
+                )
                 val failure = connection.snapshot().diagnosticFailure
                 throw IllegalStateException(
                     "Installed app did not complete its normal VPN connect path: $outcome",
@@ -62,6 +67,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             }
             connected = true
             reportStage("connect-completed")
+            reportStage("bundled-sing-box-connected")
             check(
                 connection.snapshot().state ==
                     ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -79,19 +85,15 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             check(tunneledResponse.contains(HTTP_MARKER)) {
                 "The marker response did not return through the installed HEV tunnel"
             }
-            engine.awaitMarkerRequest()
-            check(engine.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
-                "The controlled SOCKS endpoint did not receive the expected VPN destination"
+            upstream.awaitMarkerRequest()
+            check(upstream.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
+                "The controlled SOCKS upstream did not receive the expected VPN destination"
             }
 
             reportStage("marker-traffic-through-tunnel-verified")
             connection.disconnect()
             awaitDisconnected(connection)
             connected = false
-            check(engine.closed.get()) {
-                "Installed app did not stop the test profile endpoint after disconnect"
-            }
-
             reportStage("disconnect-completed")
             check(networkSnapshot() == initialNetwork) {
                 "Disconnect did not restore the isolated network routes, rules, and interfaces"
@@ -116,7 +118,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 directProbe.close()
             } finally {
                 try {
-                    engine.close()
+                    upstream.close()
                 } finally {
                     try {
                         brokerClient.close()
@@ -143,8 +145,26 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         System.out.flush()
     }
 
+    private fun socksProfile(upstreamPort: Int): String =
+        """
+            {
+              "inbounds": [{"type": "socks", "tag": "ozero-smoke-in", "listen": "127.0.0.1", "listen_port": 1080}],
+              "outbounds": [
+                {
+                  "type": "socks",
+                  "tag": "ozero-smoke-upstream",
+                  "server": "127.0.0.1",
+                  "server_port": $upstreamPort
+                }
+              ],
+              "route": {"final": "ozero-smoke-upstream"}
+            }
+        """.trimIndent()
+
     private fun createInstalledBrokerClient(
         helperProcess: AtomicReference<Process?>,
+        pkexecAuthorized: Boolean,
+        helperDiagnostics: InstalledHelperDiagnosticCapture,
     ): ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient {
         val helperPath = Path.of(HELPER_PATH)
         val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
@@ -157,17 +177,75 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 check(command == listOf("/usr/bin/pkexec", helperPath.toString(), "session")) {
                     "Installed helper broker did not request the standard pkexec session command"
                 }
-                ProcessBuilder(
-                    "/usr/bin/sudo",
-                    "-n",
-                    "/usr/bin/env",
-                    "PKEXEC_UID=$uid",
-                    helperPath.toString(),
-                    "session",
-                ).start().also(helperProcess::set)
+                val process = if (pkexecAuthorized) {
+                    ProcessBuilder(command).start()
+                } else {
+                    ProcessBuilder(
+                        "/usr/bin/sudo",
+                        "-n",
+                        "/usr/bin/env",
+                        "PKEXEC_UID=$uid",
+                        helperPath.toString(),
+                        "session",
+                    ).start()
+                }
+                process.also(helperProcess::set)
             },
+            diagnosticLogger = helperDiagnostics::record,
         )
     }
+
+    private class InstalledHelperDiagnosticCapture {
+        private val received = CountDownLatch(1)
+        private val firstDetail = AtomicReference<String?>()
+
+        fun record(message: String, failure: Throwable) {
+            if (message != "Linux helper reported a failed operation") return
+            val detail = buildString {
+                append(failure.message ?: failure.javaClass.simpleName)
+                failure.stackTrace.asSequence()
+                    .filter { it.className == "ozero.helper" }
+                    .take(12)
+                    .forEach { frame ->
+                        append("\n  at ")
+                            .append(frame.methodName)
+                            .append('(')
+                            .append(frame.fileName ?: "unknown")
+                            .append(':')
+                            .append(frame.lineNumber)
+                            .append(')')
+                    }
+            }
+            val safeDetail = DesktopLogStore.sanitizeForDisplay(detail).take(MAX_DIAGNOSTIC_CHARS)
+            if (firstDetail.compareAndSet(null, safeDetail)) {
+                System.err.println("OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC=$safeDetail")
+                System.err.flush()
+            }
+            received.countDown()
+        }
+
+        fun await(): Boolean = received.await(DIAGNOSTIC_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+
+        private companion object {
+            const val MAX_DIAGNOSTIC_CHARS = 4_000
+            const val DIAGNOSTIC_WAIT_MILLIS = 3_000L
+        }
+    }
+
+    private fun pkexecAuthorizationAvailable(): Boolean = runCatching {
+        val probe = ProcessBuilder(
+            "/usr/bin/pkexec",
+            "--disable-internal-agent",
+            "/usr/bin/true",
+        ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+        if (!probe.waitFor(5, TimeUnit.SECONDS)) {
+            probe.destroyForcibly()
+            probe.waitFor(2, TimeUnit.SECONDS)
+            false
+        } else {
+            probe.exitValue() == 0
+        }
+    }.getOrDefault(false)
 
     private fun requireLoopbackOnlyNetworkNamespace() {
         val links = ip("-o", "link", "show")
