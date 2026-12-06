@@ -220,7 +220,7 @@ internal class LinuxHelperSessionBrokerClient(
         payload: JSONObject,
         timeoutMillis: Long = defaultRequestTimeoutMillis,
     ): LinuxHelperSessionLease {
-        validateLeaseId(leaseId)
+        validateLinuxHelperLeaseId(leaseId)
         val leaseState = LeaseState(payload.optString("mode"))
         synchronized(stateLock) {
             checkAvailable()
@@ -258,7 +258,7 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
-        validateLeaseId(leaseId)
+        validateLinuxHelperLeaseId(leaseId)
         val stopState = synchronized(stateLock) {
             val leaseState = leases[leaseId]
             if (leaseState == null) {
@@ -322,7 +322,7 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     internal fun stopOrphanedLease(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
-        validateLeaseId(leaseId)
+        validateLinuxHelperLeaseId(leaseId)
         request("stop", leaseId, null, timeoutMillis)
     }
 
@@ -877,10 +877,6 @@ internal class LinuxHelperSessionBrokerClient(
         fun currentLinuxUid(): Long =
             (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
 
-        fun validateLeaseId(leaseId: String) {
-            require(isLeaseId(leaseId)) { "Invalid Linux helper lease identifier" }
-        }
-
         fun isLeaseId(value: String): Boolean =
             runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 
@@ -956,7 +952,7 @@ internal object LinuxHelperSessionBroker {
     }.getOrDefault(false)
 
     fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long = 120_000): LinuxHelperSessionLease {
-        validateLeaseId(leaseId)
+        validateLinuxHelperLeaseId(leaseId)
         synchronized(recoveryLock) {
             recoverOrphanedLeases(timeoutMillis)
             recoveryRegistry.track(leaseId)
@@ -1064,7 +1060,7 @@ internal object LinuxHelperSessionBroker {
     }
 
     private fun stopOrphanedLease(leaseId: String, timeoutMillis: Long) {
-        validateLeaseId(leaseId)
+        validateLinuxHelperLeaseId(leaseId)
         val replacement = getClient()
         replacement.stopOrphanedLease(leaseId, timeoutMillis)
         recoveryRegistry.stopped(leaseId)
@@ -1095,5 +1091,11 @@ internal object LinuxHelperSessionBroker {
                 java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE !in permissions &&
                 Files.isExecutable(path)
         ) { "Installed Linux helper executable is unavailable or unsafe" }
+    }
+}
+
+internal fun validateLinuxHelperLeaseId(leaseId: String) {
+    require(runCatching { UUID.fromString(leaseId).toString() == leaseId }.getOrDefault(false)) {
+        "Invalid Linux helper lease identifier"
     }
 }
