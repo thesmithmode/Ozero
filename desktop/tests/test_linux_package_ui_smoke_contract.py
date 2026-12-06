@@ -24,6 +24,8 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
         self.assertIn('mainClass = "ru.ozero.desktop.MainKt"', build)
+        self.assertIn("BitmapPainter(OzeroDesktopLogo.bitmap)", main)
+        self.assertIn("icon = windowIcon", main)
         self.assertIn(
             'coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }',
             version_catalog,

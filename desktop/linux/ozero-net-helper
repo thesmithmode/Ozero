@@ -164,7 +164,9 @@ class HelperError(Exception):
 
 
 class RouteConflictError(HelperError):
-    pass
+    def __init__(self, message, safe_message=None):
+        super().__init__(message)
+        self.safe_message = safe_message
 
 
 class SessionCapacityError(HelperError):
@@ -2219,10 +2221,104 @@ def validate_route_network_state(interface_name):
             if priority in reserved:
                 raise HelperError("An Ozero route rule priority is already in use")
             if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
+                conflict = describe_conflicting_tunnel(rule, family)
+                if conflict is not None:
+                    table, device, owner = conflict
+                    owner_text = " owner " + owner if owner else ""
+                    safe_message = (
+                        f"Active VPN route: table {table} device {device}{owner_text}. "
+                        "Turn it off in its app or NetworkManager, then retry; "
+                        "Ozero left routes unchanged."
+                    )
+                    raise RouteConflictError(
+                        "An earlier routing policy rule can bypass the Ozero tunnel",
+                        safe_message,
+                    )
                 raise RouteConflictError(
                     "An earlier routing policy rule can bypass the Ozero tunnel. "
                     "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
                 )
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface_name):
+        return None
+    try:
+        process_ids = sorted(
+            (entry for entry in os.listdir(proc_root) if entry.isascii() and entry.isdecimal()),
+            key=int,
+        )
+    except OSError:
+        return None
+    for process_id in process_ids[:4096]:
+        process_directory = os.path.join(proc_root, process_id)
+        descriptor_directory = os.path.join(process_directory, "fdinfo")
+        start_ticks = proc_start_ticks(int(process_id), proc_root)
+        if start_ticks is None:
+            continue
+        try:
+            descriptor_ids = os.listdir(descriptor_directory)
+        except OSError:
+            continue
+        for descriptor_id in descriptor_ids[:128]:
+            try:
+                with open(os.path.join(descriptor_directory, descriptor_id), "r", encoding="ascii") as info_file:
+                    if not any(
+                        line.rstrip("\n") in ("iff:" + interface_name, "iff:\t" + interface_name)
+                        for line in info_file.read(2048).splitlines()[:16]
+                    ):
+                        continue
+                with open(os.path.join(process_directory, "comm"), "r", encoding="utf-8") as comm_file:
+                    process_name = comm_file.read(129).strip()
+                with open(os.path.join(process_directory, "status"), "r", encoding="ascii") as status_file:
+                    uid_line = next((line for line in status_file if line.startswith("Uid:")), "")
+                uid_match = re.match(r"Uid:\s+([0-9]+)", uid_line)
+            except (OSError, UnicodeError, StopIteration):
+                continue
+            if (
+                not uid_match
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", process_name)
+                or proc_start_ticks(int(process_id), proc_root) != start_ticks
+            ):
+                continue
+            return int(uid_match.group(1)), process_name
+    return None
+
+
+def describe_conflicting_tunnel(rule, family):
+    table_value = rule.get("table", rule.get("lookup"))
+    if type(table_value) is int:
+        table = str(table_value)
+    elif isinstance(table_value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", table_value):
+        table = table_value
+    else:
+        return None
+    try:
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
+    except Exception:
+        return None
+    if not isinstance(routes, list):
+        return None
+    for route in routes:
+        if not isinstance(route, dict):
+            continue
+        device = route.get("dev")
+        if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+            continue
+        try:
+            links = query_ip_json(["-d", "link", "show", "dev", device])
+        except Exception:
+            continue
+        if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+            continue
+        link_info = links[0].get("linkinfo")
+        kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
+        if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"}:
+            continue
+        owner_info = find_tunnel_fd_owner(device)
+        owner = None if owner_info is None else f"{owner_info[1]} uid={owner_info[0]}"
+        return table, device, owner
+    return None
 
 
 def bridge_route_table_routes(table_index, family):
@@ -3437,9 +3533,9 @@ def remove_hev_config(lease_id):
         raise HelperError("The HEV runtime configuration could not be removed") from None
 
 
-def proc_start_ticks(pid):
+def proc_start_ticks(pid, proc_root="/proc"):
     try:
-        with open("/proc/" + str(pid) + "/stat", "r", encoding="ascii") as stream:
+        with open(os.path.join(proc_root, str(pid), "stat"), "r", encoding="ascii") as stream:
             contents = stream.read(MAX_PROC_OUTPUT_BYTES)
     except (OSError, UnicodeDecodeError):
         return None
@@ -4822,8 +4918,9 @@ class SessionBroker:
 
     @classmethod
     def _safe_failure_message(cls, failure):
-        if isinstance(cls._root_cause(failure), RouteConflictError):
-            return cls.ROUTE_CONFLICT_MESSAGE
+        root_cause = cls._root_cause(failure)
+        if isinstance(root_cause, RouteConflictError):
+            return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
         return cls.ERROR_MESSAGE
 
     def _log_cleanup_failure(self):
