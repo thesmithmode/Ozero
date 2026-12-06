@@ -240,7 +240,53 @@ class WarpProfileSettingsScreenTest {
         }
     }
 
-    private fun slot(id: String, name: String, ipv6: Boolean): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
+    @Test
+    fun `selected profile values wrap in a narrow window`() = runComposeUiTest {
+        val endpoint = "${"vpn-endpoint-subdomain.".repeat(7)}cloudflareclient.com:2408"
+        val profile = slot("narrow", "Narrow WARP", ipv6 = false, endpoint = endpoint)
+
+        setContent {
+            Box(Modifier.size(360.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    WarpProfileSettingsScreen(
+                        profiles = listOf(profile),
+                        selectedProfileId = profile.id,
+                        importError = null,
+                        connectionSnapshot = stopped,
+                        registrationInProgress = false,
+                        registrationProgress = null,
+                        registrationCurrent = 0,
+                        registrationTotal = 0,
+                        cooldownRemainingMs = 0L,
+                        onGenerate = {},
+                        onCancelGenerate = {},
+                        onImport = {},
+                        onConnect = {},
+                        onDisconnect = {},
+                        onCreateCopy = {},
+                        onSelect = {},
+                        onRename = { _, _ -> },
+                        onEdit = { false },
+                        onDelete = {},
+                    )
+                }
+            }
+        }
+
+        val endpointNode = onNodeWithText(endpoint)
+        endpointNode.assertIsDisplayed()
+        assertTrue(
+            "Long profile values must wrap instead of being clipped to one line",
+            endpointNode.fetchSemanticsNode().boundsInRoot.height > 60f,
+        )
+    }
+
+    private fun slot(
+        id: String,
+        name: String,
+        ipv6: Boolean,
+        endpoint: String = "198.51.100.1:2408",
+    ): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
         id = id,
         name = name,
         profile = when (
@@ -258,7 +304,7 @@ class WarpProfileSettingsScreenTest {
                 [Peer]
                 PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
                 AllowedIPs = 0.0.0.0/0
-                Endpoint = 198.51.100.1:2408
+                Endpoint = $endpoint
                 PersistentKeepalive = 25
                 """.trimIndent(),
             )
