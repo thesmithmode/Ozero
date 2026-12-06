@@ -29,6 +29,24 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `failed broker recovery retires owned leases before reconnect and leaves no stale session`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val routeLeaseId = uuid()
+        val tunnelLeaseId = uuid()
+        registry.track(routeLeaseId)
+        registry.track(tunnelLeaseId)
+
+        registry.brokerFailed(helperMayHaveOwnedLeases = true)
+
+        assertEquals(listOf(tunnelLeaseId, routeLeaseId), registry.orphanedInCleanupOrder())
+        registry.orphanedInCleanupOrder().forEach(registry::stopped)
+
+        assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
+        assertFalse(registry.contains(routeLeaseId))
+        assertFalse(registry.contains(tunnelLeaseId))
+    }
+
+    @Test
     fun `starts and stops multiple leases through one broker process`() {
         val launches = AtomicInteger()
         val process = FakeBrokerProcess()
