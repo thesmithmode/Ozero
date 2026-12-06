@@ -83,6 +83,118 @@ class HelperSessionBrokerTest(unittest.TestCase):
         os.close(write_fd)
         return read_fd
 
+    def test_failed_hev_start_stops_its_child_after_lease_record_disappears_and_allows_retry(self):
+        class FakeChild:
+            def __init__(self, pid):
+                self.pid = pid
+                self.exit_code = None
+                self.terminate_calls = 0
+
+            def poll(self):
+                return self.exit_code
+
+            def terminate(self):
+                self.terminate_calls += 1
+                self.exit_code = 0
+
+            def wait(self, timeout=None):
+                self.exit_code = 0
+                return 0
+
+        failed_child = FakeChild(43210)
+        retry_child = FakeChild(43211)
+        failures = iter([helper.HelperError("lease disappeared"), None])
+
+        def wait_ready(*_args):
+            failure = next(failures)
+            if failure is not None:
+                raise failure
+            return "READY"
+
+        with (
+            mock.patch.object(helper, "validate_installation"),
+            mock.patch.object(helper, "validate_hev_binary"),
+            mock.patch.object(
+                helper,
+                "create_hev_lease",
+                side_effect=[(failed_child, 111), (retry_child, 112)],
+            ),
+            mock.patch.object(helper, "wait_for_managed_process_ready", side_effect=wait_ready),
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "read_state", return_value=None),
+            mock.patch.object(helper, "stop_owned_lease") as stop_owned,
+        ):
+            request = {"mode": "hev", "interfaceName": "ozero-test0"}
+            with self.assertRaisesRegex(helper.HelperError, "lease disappeared"):
+                helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
+
+            self.assertEqual(1, failed_child.terminate_calls)
+            stop_owned.assert_called_once_with(LEASE_A, 1000, expected_process=("hev", 43210, 111))
+
+            retry = helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
+
+        self.assertEqual({"ready": "READY"}, retry.result)
+        self.assertEqual(0, retry_child.terminate_calls)
+
+    def test_failed_bydpi_start_does_not_clean_a_mismatched_lease_record(self):
+        class FakeChild:
+            pid = 43212
+
+            def __init__(self):
+                self.exit_code = None
+                self.terminate_calls = 0
+
+            def poll(self):
+                return self.exit_code
+
+            def terminate(self):
+                self.terminate_calls += 1
+                self.exit_code = 0
+
+            def wait(self, timeout=None):
+                self.exit_code = 0
+                return 0
+
+        child = FakeChild()
+        foreign_state = {"uid": 2000, "mode": "hev", "pid": 9999, "startTicks": 55}
+        with (
+            mock.patch.object(helper, "validate_installation"),
+            mock.patch.object(helper, "validate_bydpi_binary"),
+            mock.patch.object(helper, "create_bydpi_lease", return_value=(child, 113)),
+            mock.patch.object(
+                helper,
+                "wait_for_managed_process_ready",
+                side_effect=helper.HelperError("ready check failed"),
+            ),
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "read_state", return_value=foreign_state),
+            mock.patch.object(helper, "stop_owned_lease") as stop_owned,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "ready check failed"):
+                helper.start_session_lease(
+                    LEASE_A,
+                    1000,
+                    1000,
+                    {"mode": "byedpi"},
+                    threading.Event(),
+                    lambda _code: None,
+                )
+
+        self.assertEqual(1, child.terminate_calls)
+        self.assertEqual(2000, foreign_state["uid"])
+        stop_owned.assert_called_once_with(LEASE_A, 1000, expected_process=("byedpi", 43212, 113))
+
+    def test_failed_start_cleanup_does_not_remove_a_replaced_lease(self):
+        foreign_state = {"uid": 1000, "mode": "hev", "pid": 9999, "startTicks": 55}
+        with (
+            mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()),
+            mock.patch.object(helper, "read_state", return_value=foreign_state),
+            mock.patch.object(helper, "stop_lease") as stop_lease,
+        ):
+            helper.stop_owned_lease(LEASE_A, 1000, expected_process=("hev", 43212, 113))
+
+        stop_lease.assert_not_called()
+
     def test_ready_event_start_stop_and_eof_cleanup_share_session_owner(self):
         output = ResponseOutput()
         calls = []

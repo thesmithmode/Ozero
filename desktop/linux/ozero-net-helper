@@ -5304,8 +5304,19 @@ class SessionBroker:
         return 1 if self._cleanup_failed else 0
 
 
-def stop_owned_lease(lease_id, uid):
+def stop_owned_lease(lease_id, uid, expected_process=None):
     with lease_lock():
+        if expected_process is not None:
+            state = read_state(lease_id)
+            mode, pid, start_ticks = expected_process
+            if (
+                state is None
+                or state["uid"] != uid
+                or state["mode"] != mode
+                or state.get("pid") != pid
+                or state.get("startTicks") != start_ticks
+            ):
+                return
         process_state = stop_lease(lease_id, uid)
     if process_state is not None:
         # A session-broker-owned TGWSS route lease is journaled with the broker's
@@ -5345,6 +5356,19 @@ def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mod
             return "READY " + str(process.pid) if mode == "byedpi" else "READY"
         time.sleep(0.1)
     raise HelperError("The tunnel process did not become ready")
+
+
+def cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks):
+    """Stop only the child just launched, even if its lease state vanished."""
+    if process.poll() is None:
+        terminate_started_process(process)
+    stop_owned_lease(
+        lease_id,
+        uid,
+        expected_process=(mode, process.pid, start_ticks),
+    )
+    if process.poll() is None:
+        raise HelperError("The owned tunnel process could not be stopped after startup failed")
 
 
 def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
@@ -5550,9 +5574,17 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         validate_bydpi_binary()
         with lease_lock():
             process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
-        ready = wait_for_managed_process_ready(
-            lease_id, uid, gid, process, start_ticks, mode, None, cancel_event,
-        )
+        try:
+            ready = wait_for_managed_process_ready(
+                lease_id, uid, gid, process, start_ticks, mode, None, cancel_event,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("ByeDPI startup rollback also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
         return SessionBrokerLease(
             {"ready": ready, "pid": process.pid},
             cleanup,
@@ -5563,9 +5595,17 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         validate_hev_binary()
         with lease_lock():
             process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
-        ready = wait_for_managed_process_ready(
-            lease_id, uid, gid, process, start_ticks, mode, request["interfaceName"], cancel_event,
-        )
+        try:
+            ready = wait_for_managed_process_ready(
+                lease_id, uid, gid, process, start_ticks, mode, request["interfaceName"], cancel_event,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("HEV startup rollback also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
         return SessionBrokerLease(
             {"ready": ready},
             cleanup,
