@@ -1,5 +1,15 @@
 # Desktop engine readiness
 
+## Linux helper handover recovery on PC #607
+
+Code commit: `1d851a99aa92abc4dc7ebc84ad20b9dc09b3e861`, based exactly on published PC #606 head `c504117e860edfcb164800b2bdc7c738a0e8091b`. This is a PC child PR, not a release.
+
+The helper now journals the UUID, type, and interface of the exact NetworkManager VPN/WireGuard profile before deactivation and reactivates that profile after failed Ozero route setup or after Ozero-owned route/DNS/process cleanup. It refuses to replace a different profile that becomes active on that interface and retains the Ozero lease if restoration cannot be confirmed. The HEV lease validator was also fixed: its body had been unreachable after the WARP validator returned, making valid HEV lease reads yield `None`.
+
+On source files fetched at #606, the helper, route handover, WARP journal, HEV cleanup, and installed-helper contract suites passed: 89 tests. Python compilation passed. The repository wide local run on the earlier local tree had 8 environment errors; no sandbox restrictions were bypassed. The current commit has no Actions run or DEB at the time this note was added.
+
+Mint acceptance remains open: install the fresh DEB, confirm the managed VPN handover and restoration on the real host, and test DNS/HTTPS through each engine plus connect failure, process/helper crash, Disconnect, route/rule/DNS cleanup, and reconnect. Karing or another tunnel without a supported NetworkManager/API control remains a safe refusal; it is not force stopped. No live egress or release readiness is claimed.
+
 ## Linux follow-up based on PC #604
 
 Code is published as commit `41426071581d780c0932cdfaa8e92781a20461a8`, parent `5075ac6cedf36cd2a3af13a0b1cb5e11ea21db3e`, on a new PC child branch. The transfer kept the published `#604` tree and applied only the helper lease cleanup, safe NetworkManager handover, and recovery changes. No force update was used. GitHub Actions has not been run for this commit and it produced no DEB.
