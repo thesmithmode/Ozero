@@ -56,6 +56,20 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `Linux helper lease readiness does not claim a peer handshake`() {
+        val lease = LinuxHelperSessionLease(
+            leaseId = "12345678-1234-4234-8234-123456789abc",
+            ready = LinuxHelperReady(ready = "READY"),
+            exitSignal = CompletableFuture(),
+            stopAction = {},
+        )
+        val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
+
+        assertTrue(session.isAlive())
+        assertFalse(session.peerHandshakeConfirmed)
+    }
+
+    @Test
     fun `egress target is published only after adapter readiness`() {
         val connection = DesktopWarpConnection().apply {
             egressStartupOutcomeProvider = {

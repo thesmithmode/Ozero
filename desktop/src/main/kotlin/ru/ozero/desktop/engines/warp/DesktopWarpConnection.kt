@@ -382,7 +382,8 @@ class DesktopWarpConnection : AutoCloseable {
                 interfaceName = (active as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?.interfaceName
                     ?: resolved.interfaceName,
                 upstreamHosts = resolved.upstreamHosts,
-                peerHandshakeConfirmed = active is LinuxWarpSessionProvider.LinuxWarpSession,
+                peerHandshakeConfirmed =
+                    (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.peerHandshakeConfirmed ?: false,
                 onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
                 routedSocksAllowed = if (linux) {
                     !egressOnly &&
