@@ -71,6 +71,41 @@ class LinuxStartupWmClassTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate StartupWMClass"):
                 module.set_startup_wm_class(Path(temporary_directory))
 
+    def test_creates_trusted_applications_directory_and_moves_generated_entry(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            package_root = Path(temporary_directory)
+            generated_entry = package_root / "opt/Ozero/share/applications/Ozero.desktop"
+            generated_entry.parent.mkdir(parents=True)
+            generated_entry.write_text("[Desktop Entry]\nName=Ozero\n", encoding="utf-8")
+
+            result = module.set_startup_wm_class(package_root)
+
+            expected = package_root / "usr/share/applications/Ozero.desktop"
+            self.assertEqual(expected, result)
+            self.assertFalse(generated_entry.exists())
+            self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", expected.read_text(encoding="utf-8"))
+
+    def test_rejects_symlinked_trusted_applications_directory(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            package_root = Path(temporary_directory)
+            outside = package_root / "outside"
+            outside.mkdir()
+            applications = package_root / "usr/share/applications"
+            applications.parent.mkdir(parents=True)
+            applications.symlink_to(outside, target_is_directory=True)
+
+            with self.assertRaisesRegex(ValueError, "trusted applications directory"):
+                module.set_startup_wm_class(package_root)
+
+    def test_rejects_package_without_a_desktop_entry(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            package_root = Path(temporary_directory)
+
+            with self.assertRaisesRegex(ValueError, "exactly one desktop entry"):
+                module.set_startup_wm_class(package_root)
+
+            self.assertTrue((package_root / "usr/share/applications").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

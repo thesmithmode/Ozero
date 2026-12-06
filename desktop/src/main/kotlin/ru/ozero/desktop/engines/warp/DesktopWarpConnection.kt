@@ -152,7 +152,11 @@ class DesktopWarpConnection : AutoCloseable {
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
     fun clearRecoverableFailure() = synchronized(lock) {
-        if (closed || operation != null || state != State.FAILED || session != null || routedSocksServer != null ||
+        if (closed ||
+            operation != null ||
+            state != State.FAILED ||
+            session != null ||
+            routedSocksServer != null ||
             activeEgressTarget != null
         ) {
             return@synchronized
