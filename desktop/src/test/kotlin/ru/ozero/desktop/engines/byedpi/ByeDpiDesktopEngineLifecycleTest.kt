@@ -91,6 +91,37 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(2, process.terminateCalls)
     }
 
+    @Test
+    fun `unexpected process exit retains helper lease for explicit stop`() = withExecutable { executable ->
+        val process = FakeManagedProcess(terminateResults = listOf(true))
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
+            .also { it.readinessProbe = { true } }
+        engine.start("{\"socksPort\":0}")
+
+        process.exitUnexpectedly(17)
+
+        assertEquals(ByeDpiDesktopEngine.State.Failed("ByeDPI process exited (exit 17)"), engine.state())
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+        assertEquals(1, process.terminateCalls)
+    }
+
+    @Test
+    fun `reconnect after unexpected exit cleans the old helper lease first`() = withExecutable { executable ->
+        val oldProcess = FakeManagedProcess(terminateResults = listOf(true))
+        val newProcess = FakeManagedProcess(terminateResults = listOf(true))
+        val processes = ArrayDeque(listOf(oldProcess, newProcess))
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() })
+            .also { it.readinessProbe = { true } }
+        engine.start("{\"socksPort\":0}")
+        oldProcess.exitUnexpectedly(17)
+
+        val newSession = engine.start("{\"socksPort\":0}")
+
+        assertEquals(1, oldProcess.terminateCalls)
+        assertEquals(ByeDpiDesktopEngine.State.Running(newProcess.pid, newSession.port), engine.state())
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+    }
+
     private fun engine(executable: Path, launcher: ByeDpiProcessLauncher) = ByeDpiDesktopEngine(
         executable = executable,
         startupTimeoutMillis = 1,
@@ -105,6 +136,7 @@ class ByeDpiDesktopEngineLifecycleTest {
                 reason = "ready",
             )
         }
+        it.portAllocator = { 24_001 }
     }
 
     private fun withExecutable(block: (Path) -> Unit) {
@@ -133,6 +165,11 @@ class ByeDpiDesktopEngineLifecycleTest {
 
         override fun isAlive(): Boolean = alive
         override fun drainOutputWithoutLogging() = Unit
+
+        fun exitUnexpectedly(exitCode: Int) {
+            alive = false
+            exitSignal.complete(exitCode)
+        }
 
         override fun terminate(timeoutMillis: Long): Boolean {
             terminateCalls++
