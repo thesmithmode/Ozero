@@ -1,21 +1,8 @@
 # AGENTS.md — Ozero
 
-Карта проекта. Перед работой открой инструкцию по своей задаче:
+Карта инструкций Ozero. Открой раздел по задаче:
 
-- Desktop: [Linux/Windows, ветки и проверки](docs/agents/desktop.md).
-- Android: [архитектура, движки, native, UI, логи и APK](docs/agents/android.md).
-- Любая правка: [рабочий процесс, диагностика, стиль, проверки и секреты](docs/agents/engineering.md).
-
-Для Desktop: только `PC` и её дочерние ветки; не менять `main`, `dev`, Android production code или `pc/linux-user-test`. Не использовать личный ПК/VPS. Не публиковать секреты и персональные данные.
-
-Новое правило добавляй в тематическую инструкцию без дублей. В этой карте меняй только указатели.
-
-<!-- === rules:start === -->
-## Правила для чистого clone
-- Библиотеки/SDK: использовать Context7 MCP, если он доступен; сверять контракт с исходниками и закреплённой версией.
-- Тесты: AAA, exhaustive edge-cases, целевой coverage ≥95%; исполняемые CI-gates определены в `buildSrc` и workflow. Локальные прогоны помогают разработке, но не заменяют обязательную проверку GitHub Actions.
-- Новый движок = `engine-*` модуль, не файлы в `app/`.
-- Android-разработка: рабочие ветки от `dev`, squash-merge в `dev`, `main` только по команде. Desktop-ограничения перечислены в `Desktop integration gates`.
-- Локализация: сохранять ресурсы поддерживаемых локалей; текущий список — `LocaleApplier.SUPPORTED_TAGS`, дополнительные XML движков — рядом со `strings.xml`.
-- Локальные `.codex/rules/*.md` могут дополнять правила, если присутствуют; в Git их нет.
-<!-- === rules:end === -->
+- [Linux Desktop](docs/agents/linux.md) — туннели, helper, Debian и приёмка на Mint.
+- [Windows Desktop](docs/agents/windows.md) — сетевой сервис, установщик и проверки Windows.
+- [Android](docs/agents/android.md) — движки, native, UI, логи и APK.
+- [Общая разработка](docs/agents/engineering.md) — рабочий процесс, диагностика, тесты, стиль и секреты.
