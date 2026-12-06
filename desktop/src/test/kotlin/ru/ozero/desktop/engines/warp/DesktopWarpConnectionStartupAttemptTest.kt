@@ -57,7 +57,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
-    fun `Linux helper lease readiness does not claim a peer handshake`() {
+    fun `Linux helper readiness follows peer handshake verification`() {
         val lease = LinuxHelperSessionLease(
             leaseId = "12345678-1234-4234-8234-123456789abc",
             ready = LinuxHelperReady(ready = "READY"),
@@ -67,7 +67,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
 
         assertTrue(session.isAlive())
-        assertFalse(session.peerHandshakeConfirmed)
+        assertTrue(session.peerHandshakeConfirmed)
     }
 
     @Test
@@ -349,7 +349,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
             )
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
-            assertTrue(connection.snapshot().sessionPresent)
+            assertFalse(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
 
@@ -384,7 +384,7 @@ class DesktopWarpConnectionStartupAttemptTest {
             connection.clearRecoverableFailure()
 
             assertEquals(DesktopWarpConnection.State.FAILED, connection.snapshot().state)
-            assertTrue(connection.snapshot().errorMessage.orEmpty().contains("cleanup"))
+            assertTrue(connection.snapshot().errorMessage.orEmpty().contains("очистить"))
             assertTrue(connection.stopAndClose())
             assertEquals(1, pendingCleanup.closeCount.get())
         } finally {

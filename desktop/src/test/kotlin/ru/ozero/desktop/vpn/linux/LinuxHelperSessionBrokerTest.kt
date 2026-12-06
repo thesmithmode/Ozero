@@ -34,7 +34,12 @@ class LinuxHelperSessionBrokerTest {
 
         validateLinuxHelperLeaseId(validLeaseId)
 
-        listOf("", "not-a-uuid", validLeaseId.uppercase(), "${validLeaseId}-extra").forEach { invalidLeaseId ->
+        listOf(
+            "",
+            "not-a-uuid",
+            validLeaseId.uppercase(),
+            "$validLeaseId-extra",
+        ).forEach { invalidLeaseId ->
             assertThrows(IllegalArgumentException::class.java) {
                 validateLinuxHelperLeaseId(invalidLeaseId)
             }
@@ -188,6 +193,32 @@ class LinuxHelperSessionBrokerTest {
         client.stop(leaseId)
 
         assertEquals(1, launches.get())
+    }
+
+    @Test
+    fun `stop after a denied start does not invoke orphan recovery`() {
+        val recoveries = AtomicInteger()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { ClosedBeforeReadyProcess(exitCode = 126) },
+            expectedUid = { 1000L },
+            authorizationTimeoutMillis = 250,
+            startupTimeoutMillis = 250,
+            defaultRequestTimeoutMillis = 250,
+            recoverOrphanedLease = { _, _ -> recoveries.incrementAndGet() },
+        )
+        val leaseId = uuid()
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(leaseId, JSONObject().put("mode", "warp"))
+            }
+
+            assertTrue(failure.helperDidNotRun)
+            client.stop(leaseId)
+            assertEquals(0, recoveries.get())
+        } finally {
+            client.close()
+        }
     }
 
     @Test
@@ -629,9 +660,18 @@ class LinuxHelperSessionBrokerTest {
     }
 
     private class PendingReadinessProcess : Process() {
-        private val serverOutput = PipedOutputStream()
-        private val clientInput = PipedInputStream(serverOutput)
         private val exited = CountDownLatch(1)
+        private val clientInput = object : InputStream() {
+            override fun read(): Int {
+                try {
+                    exited.await()
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Fake helper input was interrupted", interrupted)
+                }
+                return -1
+            }
+        }
         val destroyCalls = AtomicInteger()
         val requestBytes = java.io.ByteArrayOutputStream()
         private var resultCode = 0
@@ -650,7 +690,6 @@ class LinuxHelperSessionBrokerTest {
         override fun destroy() {
             destroyCalls.incrementAndGet()
             resultCode = 0
-            runCatching { serverOutput.close() }
             exited.countDown()
         }
 
@@ -700,7 +739,14 @@ class LinuxHelperSessionBrokerTest {
                 if (sendReady) send(JSONObject().put("event", "ready").put("version", 1).put("uid", 1000))
             }
             if (authorizationDelayMillis > 0) {
-                Thread(sendStartupEvents, "fake-linux-helper-startup").apply {
+                Thread({
+                    sendStartupEvents()
+                    try {
+                        exited.await()
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }, "fake-linux-helper-startup").apply {
                     isDaemon = true
                     start()
                 }
