@@ -625,12 +625,14 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(1, len(frames))
         diagnostic = frames[0]
         self.assertEqual(
-            {"event", "version", "operation", "type", "message", "stack"},
+            {"event", "version", "operation", "requestId", "mode", "type", "message", "stack"},
             set(diagnostic),
         )
         self.assertEqual("diagnostic", diagnostic["event"])
         self.assertEqual(1, diagnostic["version"])
         self.assertEqual("start", diagnostic["operation"])
+        self.assertEqual(REQUEST_A, diagnostic["requestId"])
+        self.assertEqual("hev", diagnostic["mode"])
         self.assertEqual("ValueError", diagnostic["type"])
         self.assertIn("[redacted]", diagnostic["message"])
         self.assertNotIn(secret, error_output.getvalue())
@@ -696,6 +698,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         ]
         self.assertEqual(1, len(diagnostics))
         self.assertEqual("request", diagnostics[0]["operation"])
+        self.assertEqual(REQUEST_A, diagnostics[0]["requestId"])
+        self.assertIsNone(diagnostics[0]["mode"])
         self.assertNotIn(secret, error_output.getvalue())
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertEqual(helper.SessionBroker.ERROR_MESSAGE, response["error"])

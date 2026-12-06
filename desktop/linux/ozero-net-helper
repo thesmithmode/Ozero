@@ -91,6 +91,21 @@ MAX_DIAGNOSTIC_STACK_FRAMES = 12
 MAX_DIAGNOSTIC_FILE_CHARS = 160
 MAX_DIAGNOSTIC_FUNCTION_CHARS = 96
 MAX_DIAGNOSTIC_TYPE_CHARS = 64
+DIAGNOSTIC_REQUEST_MODES = {
+    "routes",
+    "warp",
+    "hev",
+    "byedpi",
+    "fptn-tun",
+    "urnetwork-tun",
+    "singbox-tun",
+    "singbox-run",
+    "tgwss-underlay",
+    "tgwss-warp-egress",
+}
+DIAGNOSTIC_REQUEST_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 MAX_EXECUTABLE_SIZE = 16 * 1024 * 1024
 MAX_STATE_BYTES = 131072
 MAX_IP_OUTPUT_BYTES = 1048576
@@ -4852,9 +4867,16 @@ class SessionBroker:
         text = re.sub(r"[^\x20-\x7e]", "?", text)
         return text[:limit]
 
-    def _emit_diagnostic(self, operation, failure):
+    def _emit_diagnostic(self, operation, failure, request_id=None, mode=None):
         if operation not in {"start", "stop", "request"}:
             operation = "request"
+        safe_request_id = (
+            request_id
+            if isinstance(request_id, str)
+            and DIAGNOSTIC_REQUEST_ID.fullmatch(request_id)
+            else None
+        )
+        safe_mode = mode if isinstance(mode, str) and mode in DIAGNOSTIC_REQUEST_MODES else None
         root = self._root_cause(failure)
         type_name = self._diagnostic_text(type(root).__name__, MAX_DIAGNOSTIC_TYPE_CHARS)
         message = self._diagnostic_text(str(root), MAX_DIAGNOSTIC_MESSAGE_CHARS)
@@ -4871,6 +4893,8 @@ class SessionBroker:
             "event": "diagnostic",
             "version": 1,
             "operation": operation,
+            "requestId": safe_request_id,
+            "mode": safe_mode,
             "type": type_name or "Exception",
             "message": message,
             "stack": frames,
@@ -4938,7 +4962,7 @@ class SessionBroker:
                 raise HelperError("The network helper returned an invalid session lease")
         except Exception as failure:
             start_failure = failure
-            self._emit_diagnostic("start", failure)
+            self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
             failed = True
 
         self._before_start_finalize()
@@ -4956,7 +4980,7 @@ class SessionBroker:
                         lease.start_monitor(lambda code: self._on_exit(lease_id, code, lease))
                     except Exception as failure:
                         self._leases.pop(lease_id, None)
-                        self._emit_diagnostic("start", failure)
+                        self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                         failed = True
                     else:
                         self._pending.pop(lease_id, None)
@@ -4970,7 +4994,7 @@ class SessionBroker:
                 self.stop_handler(lease_id, self.uid, lease)
                 lease = None
             except Exception as failure:
-                self._emit_diagnostic("start", failure)
+                self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 cleanup_failed = True
                 if lease is None:
                     lease = SessionBrokerLease({}, lambda: self.stop_handler(lease_id, self.uid, None))
@@ -5007,7 +5031,7 @@ class SessionBroker:
                 for stop_request_id in request_ids:
                     self._respond_success(stop_request_id, {})
         except Exception as failure:
-            self._emit_diagnostic("stop", failure)
+            self._emit_diagnostic("stop", failure, request_id)
             with self._lock:
                 self._stopping.discard(lease_id)
                 request_ids = self._stop_waiters.pop(lease_id, [request_id])
@@ -5043,7 +5067,9 @@ class SessionBroker:
             self._handle_start(request_id, lease_id, payload)
             return True
         except Exception as failure:
-            self._emit_diagnostic("request", failure)
+            payload = value.get("payload")
+            mode = payload.get("mode") if isinstance(payload, dict) else None
+            self._emit_diagnostic("request", failure, request_id, mode)
             self._respond_failure(request_id, self._safe_failure_message(failure))
             return True
 
@@ -5067,7 +5093,7 @@ class SessionBroker:
                 self._respond_failure(request_id)
                 return
             except Exception as failure:
-                self._emit_diagnostic("start", failure)
+                self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 self._pending.pop(lease_id, None)
                 self._respond_failure(request_id)
                 return
@@ -5103,7 +5129,7 @@ class SessionBroker:
                 self._stop_waiters.pop(lease_id, None)
                 self._respond_failure(request_id)
             except Exception as failure:
-                self._emit_diagnostic("stop", failure)
+                self._emit_diagnostic("stop", failure, request_id)
                 self._stopping.discard(lease_id)
                 self._stop_waiters.pop(lease_id, None)
                 self._respond_failure(request_id)
