@@ -29,7 +29,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -460,6 +463,18 @@ private fun HomeConnectionControls(
     showCancelConnect: Boolean,
     onCancelConnect: () -> Unit,
 ) {
+    var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
+    val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
+    LaunchedEffect(currentErrors, suppressedEngineErrors) {
+        val suppressed = suppressedEngineErrors?.second.orEmpty()
+        if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
+            suppressedEngineErrors = null
+        }
+    }
+    val suppressedForSelection = suppressedEngineErrors
+        ?.takeIf { it.first == manualEngineId }
+        ?.second.orEmpty()
+    val visibleErrors = currentErrors.filterNot(suppressedForSelection::contains)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -478,12 +493,16 @@ private fun HomeConnectionControls(
                     ).toSet(),
                     platformSupportedEngineIds = platformSupportedEngineIds,
                 ),
-                onSelect = onManualEngineSelect,
+                onSelect = { engineId ->
+                    if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
+                        suppressedEngineErrors = engineId to currentErrors
+                    }
+                    onManualEngineSelect(engineId)
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        profileError?.let { InfoCard(it) }
-        connectionError?.let { InfoCard(it) }
+        visibleErrors.forEach { InfoCard(it) }
         if (showCancelConnect) {
             OutlinedButton(
                 onClick = onCancelConnect,
@@ -495,6 +514,5 @@ private fun HomeConnectionControls(
                 Text("Отменить подключение")
             }
         }
-        warpSnapshot.errorMessage?.let { InfoCard(it) }
     }
 }
