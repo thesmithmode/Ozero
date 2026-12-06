@@ -1,5 +1,13 @@
 # Desktop engine readiness
 
+## Linux follow-up based on PC #604
+
+Code is published as commit `41426071581d780c0932cdfaa8e92781a20461a8`, parent `5075ac6cedf36cd2a3af13a0b1cb5e11ea21db3e`, on a new PC child branch. The transfer kept the published `#604` tree and applied only the helper lease cleanup, safe NetworkManager handover, and recovery changes. No force update was used. GitHub Actions has not been run for this commit and it produced no DEB.
+
+Local checks were run on the touched helper and test files fetched from `5075ac6`, with the changes applied to that exact snapshot. The targeted Python set passed 75 tests, including managed tunnel handover/refusal, route and TUN lease ordering, cleanup after child exit, and stop through a replacement broker while preserving another UID's lease. The Kotlin broker tests add checks that a replacement broker stops only the crashed lease and clears tracked orphan leases in reverse order before the next start. Kotlin compilation and tests were not run: the Gradle wrapper could not create its Gradle 8.9 cache lock in this environment, and `kotlinc`/`ktlint` are unavailable.
+
+Recovery is exercised with isolated broker/state doubles; it does not prove live cleanup of processes, TUN devices, routes/rules, or DNS. The handover path only deactivates one uniquely identified active NetworkManager VPN/WireGuard profile through `nmcli`; unmanaged, ambiguous, or replaced tunnels fail safely without killing processes or changing their rules. Still open: fresh CI and DEB, Mint installation, real DNS/HTTPS egress and restore checks for each engine, live helper-crash cleanup/reconnect, and UI parity. This is not a release or Mint acceptance.
+
 This matrix records observed checks, not feature claims. Green evidence is Desktop Packages run `47069165289` and CI run `47069165175` for PC commit `f9370dc97c11d02787ee6b7648c03a6acd959a70`. GitHub compare confirms that commit has the same tree as merged PR #595 head `515ce975399f890201cae0a399e4b117eb30440b`. This does not certify integration head `1aa7cf32a438471c05d65934aab511f80444ca4a`: Desktop run `47066032074` has not completed and its Linux FakeIP Bridge smoke failed; CI run `47066032286` is green after rerunning only Maven Central HTTP 429 failures.
 
 | Engine | Linux | Windows |
