@@ -11,19 +11,14 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import ru.ozero.desktop.vpn.core.DesktopProxyEngine
-import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
-internal class ControlledSocksProfileEngine(
-    private val profileJson: String,
+internal class ControlledSocksUpstream(
     private val destination: String,
     private val destinationPort: Int,
     private val marker: String,
-) : DesktopProxyEngine, AutoCloseable {
-    override val id = "ozero-installed-vpn-smoke"
+) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
-    val closed = AtomicBoolean(false)
     val observedDestination = AtomicReference<String?>(null)
     private val request = CompletableFuture<Unit>()
     private val worker = Thread(::serveOneRequest, "ozero-installed-vpn-smoke-endpoint").apply {
@@ -31,10 +26,7 @@ internal class ControlledSocksProfileEngine(
         start()
     }
 
-    override fun start(configJson: String): ProxyEngineSession {
-        check(configJson == profileJson) { "The controlled VPN test profile changed unexpectedly" }
-        return ProxyEngineSession("127.0.0.1", server.localPort) { close() }
-    }
+    val port: Int = server.localPort
 
     fun awaitMarkerRequest() {
         request.get(10, TimeUnit.SECONDS)
@@ -47,30 +39,30 @@ internal class ControlledSocksProfileEngine(
                 client.soTimeout = 10_000
                 val input = client.getInputStream()
                 val output = client.getOutputStream()
-                val hello = readExact(input, 2)
-                check(hello[0].toInt() == 5 && hello[1].toInt() in 1..8) {
-                    "HEV did not use the test profile SOCKS endpoint"
+                val greeting = readExact(input, 2)
+                check(greeting[0].toInt() == 5 && greeting[1].toInt() in 1..8) {
+                    "sing-box did not use the controlled SOCKS upstream"
                 }
-                val methods = readExact(input, hello[1].toInt())
+                val methods = readExact(input, greeting[1].toInt())
                 check(methods.any { it.toInt() == 0 }) {
-                    "The controlled profile endpoint did not receive SOCKS no-auth negotiation"
+                    "The controlled SOCKS upstream did not receive no-auth negotiation"
                 }
                 output.write(byteArrayOf(5, 0))
                 val header = readExact(input, 4)
                 check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
-                    "HEV did not issue a SOCKS CONNECT request"
+                    "sing-box did not issue a SOCKS CONNECT request"
                 }
                 val host = when (header[3].toInt()) {
                     1 -> InetAddress.getByAddress(readExact(input, 4)).hostAddress
                     3 -> String(readExact(input, readExact(input, 1)[0].toInt()), StandardCharsets.US_ASCII)
                     4 -> InetAddress.getByAddress(readExact(input, 16)).hostAddress
-                    else -> error("HEV used an unsupported SOCKS address type")
+                    else -> error("sing-box used an unsupported SOCKS address type")
                 }
                 val portBytes = readExact(input, 2)
                 val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
                 observedDestination.set("$host:$port")
                 check(host == destination && port == destinationPort) {
-                    "The installed VPN routed an unexpected destination through the test endpoint"
+                    "The installed VPN routed an unexpected destination through the controlled upstream"
                 }
                 output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
                 val httpRequest = readHttpHeaders(input)
@@ -78,7 +70,7 @@ internal class ControlledSocksProfileEngine(
                     httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
                         "\r\nHost: ozero.test\r\n" in httpRequest,
                 ) {
-                    "The expected marker request did not reach the controlled SOCKS endpoint"
+                    "The expected marker request did not reach the controlled SOCKS upstream"
                 }
                 val body = marker.toByteArray(StandardCharsets.US_ASCII)
                 output.write(
@@ -95,7 +87,6 @@ internal class ControlledSocksProfileEngine(
     }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
         if (closedServer.compareAndSet(false, true)) server.close()
         if (Thread.currentThread() !== worker) worker.join(2_000)
     }
