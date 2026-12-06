@@ -1475,7 +1475,8 @@ def planned_tgwss_route_operations(interface_name):
 def validate_route_state(value, lease_id):
     old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
-    if not isinstance(value, dict) or set(value) not in (old_fields, fields):
+    handoff_fields = fields | {"handoffConnections"}
+    if not isinstance(value, dict) or set(value) not in (old_fields, fields, handoff_fields):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
@@ -1499,7 +1500,7 @@ def validate_route_state(value, lease_id):
         raise HelperError("The route lease state is invalid")
     if value["phase"] == "active" and applied != expected:
         raise HelperError("The route lease state is invalid")
-    return {
+    result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": value["uid"],
@@ -1509,6 +1510,34 @@ def validate_route_state(value, lease_id):
         "plan": plan,
         "applied": applied,
     }
+    if "handoffConnections" in value:
+        result["handoffConnections"] = validate_handoff_connections(value["handoffConnections"])
+    else:
+        result["handoffConnections"] = []
+    return result
+
+
+def validate_handoff_connections(value):
+    if not isinstance(value, list) or len(value) > 8:
+        raise HelperError("The NetworkManager handover lease is invalid")
+    connections = []
+    seen = set()
+    for connection in value:
+        if not isinstance(connection, dict) or set(connection) != {"uuid", "type", "device"}:
+            raise HelperError("The NetworkManager handover lease is invalid")
+        connection_uuid = validate_uuid(connection["uuid"])
+        connection_type = connection["type"]
+        device = connection["device"]
+        if (
+            connection_uuid in seen
+            or connection_type not in {"vpn", "wireguard"}
+            or not isinstance(device, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device)
+        ):
+            raise HelperError("The NetworkManager handover lease is invalid")
+        seen.add(connection_uuid)
+        connections.append({"uuid": connection_uuid, "type": connection_type, "device": device})
+    return connections
 
 
 def validate_fptn_tun_state(value, lease_id):
@@ -1615,6 +1644,42 @@ def validate_hev_state(value, lease_id):
         "pid",
         "startTicks",
     }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("The HEV lease state is invalid")
+    if (
+        type(value["version"]) is not int
+        or value["version"] != STATE_VERSION
+        or value["uuid"] != lease_id
+        or type(value["uid"]) is not int
+        or value["uid"] <= 0
+        or value["mode"] != "hev"
+        or value["phase"] not in {"starting", "active", "failed", "stopping"}
+    ):
+        raise HelperError("The HEV lease state is invalid")
+    interface_name = validate_interface_name(value["interfaceName"])
+    if value["configName"] != "hev-" + lease_id + ".yaml":
+        raise HelperError("The HEV lease state is invalid")
+    pid = value["pid"]
+    start_ticks = value["startTicks"]
+    if pid is not None and (type(pid) is not int or pid <= 1):
+        raise HelperError("The HEV lease state is invalid")
+    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
+        raise HelperError("The HEV lease state is invalid")
+    if (pid is None) != (start_ticks is None):
+        raise HelperError("The HEV lease state is invalid")
+    if value["phase"] in {"active", "failed"} and pid is None:
+        raise HelperError("The HEV lease state is invalid")
+    return {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": value["uid"],
+        "mode": "hev",
+        "phase": value["phase"],
+        "interfaceName": interface_name,
+        "configName": value["configName"],
+        "pid": pid,
+        "startTicks": start_ticks,
+    }
 
 
 def validate_warp_state(value, lease_id):
@@ -1622,7 +1687,8 @@ def validate_warp_state(value, lease_id):
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "socketName", "pid", "startTicks",
         "plan", "dnsServers", "dnsApplied", "applied",
     }
-    if not isinstance(value, dict) or set(value) != fields:
+    handoff_fields = fields | {"handoffConnections"}
+    if not isinstance(value, dict) or set(value) not in (fields, handoff_fields):
         raise HelperError("The WARP lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -1669,7 +1735,7 @@ def validate_warp_state(value, lease_id):
         pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
     ):
         raise HelperError("The WARP lease state is invalid")
-    return {
+    result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
         "uid": value["uid"],
@@ -1684,42 +1750,8 @@ def validate_warp_state(value, lease_id):
         "dnsApplied": value["dnsApplied"],
         "applied": applied,
     }
-    if not isinstance(value, dict) or set(value) != fields:
-        raise HelperError("The HEV lease state is invalid")
-    if (
-        type(value["version"]) is not int
-        or value["version"] != STATE_VERSION
-        or value["uuid"] != lease_id
-        or type(value["uid"]) is not int
-        or value["uid"] <= 0
-        or value["mode"] != "hev"
-        or value["phase"] not in {"starting", "active", "failed", "stopping"}
-    ):
-        raise HelperError("The HEV lease state is invalid")
-    interface_name = validate_interface_name(value["interfaceName"])
-    if value["configName"] != "hev-" + lease_id + ".yaml":
-        raise HelperError("The HEV lease state is invalid")
-    pid = value["pid"]
-    start_ticks = value["startTicks"]
-    if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The HEV lease state is invalid")
-    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The HEV lease state is invalid")
-    if (pid is None) != (start_ticks is None):
-        raise HelperError("The HEV lease state is invalid")
-    if value["phase"] in {"active", "failed"} and pid is None:
-        raise HelperError("The HEV lease state is invalid")
-    return {
-        "version": STATE_VERSION,
-        "uuid": lease_id,
-        "uid": value["uid"],
-        "mode": "hev",
-        "phase": value["phase"],
-        "interfaceName": interface_name,
-        "configName": value["configName"],
-        "pid": pid,
-        "startTicks": start_ticks,
-    }
+    result["handoffConnections"] = validate_handoff_connections(value.get("handoffConnections", []))
+    return result
 
 
 def validate_bydpi_state(value, lease_id):
@@ -2287,7 +2319,51 @@ def disconnect_network_manager_vpn(connection_uuid, device):
         raise HelperError("The recognized NetworkManager VPN is still active")
 
 
-def validate_route_network_state(interface_name, allow_managed_vpn_handover=False, handed_off=None):
+def restore_network_manager_vpns(state):
+    connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if not connections:
+        return
+    for connection in reversed(connections):
+        active = active_network_manager_vpns()
+        matching = [row for row in active if row[0] == connection["uuid"]]
+        if matching:
+            if matching != [(connection["uuid"], connection["type"], connection["device"])]:
+                raise HelperError("The handed-off NetworkManager VPN identity changed")
+            continue
+        if any(row[2] == connection["device"] for row in active):
+            raise HelperError("another NetworkManager VPN is active on the handed-off interface")
+        try:
+            result = subprocess.run(
+                [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                env=SAFE_ENVIRONMENT,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored") from None
+        if (
+            len(result.stdout) > MAX_IP_OUTPUT_BYTES
+            or len(result.stderr) > MAX_IP_OUTPUT_BYTES
+            or result.returncode != 0
+        ):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored")
+        if (connection["uuid"], connection["type"], connection["device"]) not in active_network_manager_vpns():
+            raise HelperError("The handed-off NetworkManager VPN was not restored")
+    state["handoffConnections"] = []
+    write_state(state)
+
+
+def validate_route_network_state(
+    interface_name,
+    allow_managed_vpn_handover=False,
+    handed_off=None,
+    on_handoff=None,
+):
     if handed_off is None:
         handed_off = set()
     if not os.path.exists("/sys/class/net/" + interface_name):
@@ -2340,6 +2416,12 @@ def validate_route_network_state(interface_name, allow_managed_vpn_handover=Fals
                                 "The conflict remains after handover; Ozero left routes unchanged.",
                             )
                         try:
+                            if on_handoff is not None:
+                                on_handoff({
+                                    "uuid": connection_uuid,
+                                    "type": managed_vpn[1],
+                                    "device": device,
+                                })
                             disconnect_network_manager_vpn(connection_uuid, device)
                         except HelperError:
                             raise RouteConflictError(
@@ -2920,8 +3002,6 @@ def start_routes(lease_id, uid, plan):
     else:
         tunnel_state = find_active_hev_lease(uid, plan["interfaceName"])
     ensure_tun_interface(plan["interfaceName"], plan)
-    validate_route_network_state(plan["interfaceName"], allow_managed_vpn_handover=True)
-    validate_bridge_route_tables_available(plan)
     state = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -2931,8 +3011,36 @@ def start_routes(lease_id, uid, plan):
         "phase": "starting",
         "plan": plan,
         "applied": [],
+        "handoffConnections": [],
     }
-    write_state(state, create=True)
+    state_created = False
+
+    def record_handoff(connection):
+        nonlocal state_created
+        state["handoffConnections"].append(connection)
+        state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
+        write_state(state, create=not state_created)
+        state_created = True
+
+    try:
+        validate_route_network_state(
+            plan["interfaceName"],
+            allow_managed_vpn_handover=True,
+            on_handoff=record_handoff,
+        )
+        validate_bridge_route_tables_available(plan)
+    except HelperError as failure:
+        if state_created:
+            try:
+                restore_network_manager_vpns(state)
+                remove_state(lease_id)
+            except HelperError:
+                raise HelperError(
+                    "Route preflight failed and the previous VPN could not be restored; Stop must be retried"
+                ) from None
+        raise failure
+    if not state_created:
+        write_state(state, create=True)
     try:
         for operation in planned_route_operations(plan):
             if STOP_REQUESTED:
@@ -3078,6 +3186,7 @@ def rollback_routes(state):
         remove_route_operation(operation, state["plan"])
         state["applied"].pop()
         write_state(state)
+    restore_network_manager_vpns(state)
     remove_state(state["uuid"])
 
 
@@ -3254,6 +3363,7 @@ def cleanup_warp_state(state):
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
+    restore_network_manager_vpns(state)
     remove_state(state["uuid"])
 
 
@@ -3420,6 +3530,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         "dnsServers": request["dnsServers"],
         "dnsApplied": False,
         "applied": [],
+        "handoffConnections": [],
     }
     write_state(state, create=True)
     process = None
@@ -3458,7 +3569,16 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             raise HelperError("WARP startup was cancelled")
         if not active_interface(interface_name):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
-        validate_route_network_state(interface_name, allow_managed_vpn_handover=True)
+        def record_handoff(connection):
+            state["handoffConnections"].append(connection)
+            state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
+            write_state(state)
+
+        validate_route_network_state(
+            interface_name,
+            allow_managed_vpn_handover=True,
+            on_handoff=record_handoff,
+        )
 
         apply_warp_routes(state, plan)
 
