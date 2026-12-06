@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +46,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
+
+internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
 
 @Composable
 internal fun WarpProfileSettingsScreen(
@@ -557,7 +560,12 @@ private fun WarpSelectedProfileCard(slot: DesktopWarpProfileSlot) {
             )
             WarpField("PrivateKey", maskSecret(config.privateKey))
             WarpField("Account license", maskSecret(config.accountLicense))
-            WarpField("Endpoint", config.peerEndpoint, monospace = true)
+            WarpField(
+                "Endpoint",
+                config.peerEndpoint,
+                monospace = true,
+                valueModifier = Modifier.testTag(WARP_SELECTED_ENDPOINT_TEST_TAG),
+            )
             WarpField("Address (IPv4)", config.interfaceAddressV4, monospace = true)
             if (config.interfaceAddressV6.isNotBlank()) {
                 WarpField("Address (IPv6)", config.interfaceAddressV6, monospace = true)
@@ -574,6 +582,7 @@ private fun WarpField(
     label: String,
     value: String,
     monospace: Boolean = false,
+    valueModifier: Modifier = Modifier,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -582,7 +591,7 @@ private fun WarpField(
         Text(label, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
         Text(
             text = value,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(valueModifier),
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
             ),

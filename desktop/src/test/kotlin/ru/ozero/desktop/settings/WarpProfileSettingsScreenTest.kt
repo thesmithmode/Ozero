@@ -12,9 +12,11 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -273,8 +275,9 @@ class WarpProfileSettingsScreenTest {
             }
         }
 
-        val endpointNode = onNodeWithText(endpoint)
+        val endpointNode = onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG)
         endpointNode.assertIsDisplayed()
+        endpointNode.assertTextEquals(endpoint)
         assertTrue(
             "Long profile values must wrap instead of being clipped to one line",
             endpointNode.fetchSemanticsNode().boundsInRoot.height > 60f,
