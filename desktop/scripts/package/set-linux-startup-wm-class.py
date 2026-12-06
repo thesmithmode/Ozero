@@ -8,10 +8,28 @@ STARTUP_WM_CLASS = "ru-ozero-desktop-MainKt"
 
 
 def set_startup_wm_class(package_root: Path) -> Path:
+    if package_root.is_symlink() or not package_root.is_dir():
+        raise ValueError("Debian package root is not a trusted directory")
+    usr = package_root / "usr"
+    share = usr / "share"
+    for path in (usr, share):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise ValueError("Debian package has an unsafe applications parent directory")
+    share.mkdir(parents=True, exist_ok=True)
     applications = package_root / "usr" / "share" / "applications"
-    if applications.is_symlink() or not applications.is_dir():
+    if applications.is_symlink() or (applications.exists() and not applications.is_dir()):
         raise ValueError("Debian package has no trusted applications directory")
+    applications.mkdir(mode=0o755, exist_ok=True)
     entries = sorted(applications.glob("*.desktop"))
+    if not entries:
+        generated_entries = sorted(
+            path
+            for path in package_root.rglob("*.desktop")
+            if path != applications / path.name and not path.is_symlink() and path.is_file()
+        )
+        if len(generated_entries) == 1:
+            generated_entries[0].replace(applications / generated_entries[0].name)
+            entries = sorted(applications.glob("*.desktop"))
     if len(entries) != 1:
         raise ValueError("Debian package must contain exactly one desktop entry")
     entry = entries[0]
