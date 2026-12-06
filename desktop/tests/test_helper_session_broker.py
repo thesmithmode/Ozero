@@ -63,6 +63,31 @@ class ResponseOutput(io.StringIO):
 
 
 class HelperSessionBrokerTest(unittest.TestCase):
+    def test_helper_reports_polkit_authorization_before_readiness_work(self):
+        output = io.StringIO()
+
+        def run_broker(broker):
+            broker.output.write(json.dumps({"event": "ready", "version": 1, "uid": broker.uid}) + "\n")
+            return 0
+
+        with mock.patch.object(helper.sys, "stdout", output), \
+             mock.patch.object(helper.sys.stdin, "fileno", return_value=7), \
+             mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)), \
+             mock.patch.object(helper, "validate_installation") as validate_installation, \
+             mock.patch.object(helper.SessionBroker, "run", run_broker):
+            result = helper.main(["ozero-net-helper", "session"])
+
+        self.assertEqual(0, result)
+        frames = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(
+            [
+                {"event": "authorized", "version": 1, "uid": 1000},
+                {"event": "ready", "version": 1, "uid": 1000},
+            ],
+            frames,
+        )
+        validate_installation.assert_called_once_with()
+
     def run_broker(self, input_fd, output, start_handler, stop_handler, error_output=None, start_validator=None):
         broker = helper.SessionBroker(
             uid=1000,
