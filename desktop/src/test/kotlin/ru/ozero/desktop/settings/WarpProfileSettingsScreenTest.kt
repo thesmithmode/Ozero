@@ -281,6 +281,29 @@ class WarpProfileSettingsScreenTest {
         )
     }
 
+    @Test
+    fun `connection failure is not duplicated as a profile error`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = false)
+        render(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(
+                    state = DesktopWarpConnection.State.FAILED,
+                    errorMessage = "The WARP peer did not complete a handshake",
+                ),
+                importError = "The WARP peer did not complete a handshake",
+            ),
+            calls,
+        )
+
+        assertEquals(
+            1,
+            onAllNodesWithText("The WARP peer did not complete a handshake").fetchSemanticsNodes().size,
+        )
+    }
+
     private fun slot(
         id: String,
         name: String,
