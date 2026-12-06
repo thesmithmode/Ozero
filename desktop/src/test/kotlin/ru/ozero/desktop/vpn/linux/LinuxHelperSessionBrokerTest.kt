@@ -29,6 +29,36 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `replacement broker clears orphaned leases before a reconnect`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val routeLeaseId = uuid()
+        val tunnelLeaseId = uuid()
+        val reconnectLeaseId = uuid()
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        registry.track(routeLeaseId)
+        registry.track(tunnelLeaseId)
+
+        registry.brokerFailed(helperMayHaveOwnedLeases = true)
+        registry.recoverOrphaned { client.stopOrphanedLease(it) }
+        val reconnect = client.start(reconnectLeaseId, JSONObject().put("mode", "hev"))
+
+        val requests = process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .map { JSONObject(it) }
+            .toList()
+        assertEquals(listOf("stop", "stop", "start"), requests.map { it.getString("operation") })
+        assertEquals(listOf(tunnelLeaseId, routeLeaseId), requests.take(2).map { it.getString("leaseId") })
+        assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
+        assertFalse(registry.contains(routeLeaseId))
+        assertFalse(registry.contains(tunnelLeaseId))
+
+        reconnect.stop()
+        client.close()
+    }
+
+    @Test
     fun `starts and stops multiple leases through one broker process`() {
         val launches = AtomicInteger()
         val process = FakeBrokerProcess()
@@ -84,6 +114,43 @@ class LinuxHelperSessionBrokerTest {
         } finally {
             client.close()
         }
+    }
+
+    @Test
+    fun `lease stop uses a fresh broker after the privileged broker exits`() {
+        val leaseId = uuid()
+        val crashedBroker = FakeBrokerProcess()
+        val replacementBroker = FakeBrokerProcess()
+        lateinit var replacementClient: LinuxHelperSessionBrokerClient
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { crashedBroker },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            recoverOrphanedLease = { orphanedLeaseId, timeoutMillis ->
+                replacementClient = LinuxHelperSessionBrokerClient(
+                    launchBroker = { replacementBroker },
+                    expectedUid = { 1000L },
+                    startupTimeoutMillis = 2_000,
+                    defaultRequestTimeoutMillis = 2_000,
+                )
+                replacementClient.stopOrphanedLease(orphanedLeaseId, timeoutMillis)
+            },
+        )
+
+        val lease = client.start(leaseId, JSONObject().put("mode", "hev"))
+        crashedBroker.destroy()
+        assertThrows(ExecutionException::class.java) { lease.exitSignal.get(2, TimeUnit.SECONDS) }
+
+        lease.stop()
+
+        assertEquals(1, replacementBroker.requestCount.get())
+        val sent = replacementBroker.requestBytes.toByteArray().toString(Charsets.UTF_8)
+        val stopRequest = JSONObject(sent.trim())
+        assertEquals("stop", stopRequest.getString("operation"))
+        assertEquals(leaseId, stopRequest.getString("leaseId"))
+        replacementClient.close()
+        client.close()
     }
 
     @Test
