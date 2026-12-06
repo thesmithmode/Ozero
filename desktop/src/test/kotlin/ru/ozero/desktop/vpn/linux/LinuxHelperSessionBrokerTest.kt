@@ -121,7 +121,8 @@ class LinuxHelperSessionBrokerTest {
                 process
             },
             expectedUid = { 1000L },
-            startupTimeoutMillis = 25,
+            authorizationTimeoutMillis = 25,
+            startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 100,
             shutdownTimeoutMillis = 100,
             diagnosticLogger = { message, failure ->
@@ -142,6 +143,74 @@ class LinuxHelperSessionBrokerTest {
             val logEntries = store.readRecent()
             assertTrue(logEntries.any { it.contains("TimeoutException") })
             assertTrue(logEntries.any { it.contains("LinuxHelperSessionBrokerClient.ensureReady") })
+            assertTrue(logEntries.any { it.contains("Linux helper authorization timed out") })
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    @Test
+    fun `authorization time does not consume the readiness timeout`() {
+        val process = FakeBrokerProcess(authorizationDelayMillis = 60)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            authorizationTimeoutMillis = 250,
+            startupTimeoutMillis = 25,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+
+        try {
+            val lease = client.start(uuid(), JSONObject().put("mode", "warp"))
+
+            assertEquals("READY", lease.ready.ready)
+            lease.stop()
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `readiness timeout begins after authorization and still terminates an unready helper`() {
+        val process = FakeBrokerProcess(sendReady = false)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            authorizationTimeoutMillis = 250,
+            startupTimeoutMillis = 25,
+            defaultRequestTimeoutMillis = 100,
+            shutdownTimeoutMillis = 100,
+        )
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), JSONObject().put("mode", "warp"), timeoutMillis = 100)
+            }
+
+            assertTrue(failure.helperDidNotRun)
+            assertEquals(1, process.destroyCalls.get())
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    @Test
+    fun `helper cannot report readiness before authorization`() {
+        val process = FakeBrokerProcess(sendAuthorized = false)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            authorizationTimeoutMillis = 250,
+            startupTimeoutMillis = 250,
+            defaultRequestTimeoutMillis = 100,
+        )
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), JSONObject().put("mode", "warp"), timeoutMillis = 100)
+            }
+
+            assertTrue(failure.message.orEmpty().contains("invalid readiness metadata"))
         } finally {
             runCatching { client.close() }
         }
@@ -503,6 +572,9 @@ class LinuxHelperSessionBrokerTest {
         private val ignoreStarts: Boolean = false,
         private val stayAliveOnClose: Boolean = false,
         private val startError: String? = null,
+        private val authorizationDelayMillis: Long = 0,
+        private val sendAuthorized: Boolean = true,
+        private val sendReady: Boolean = true,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -533,7 +605,19 @@ class LinuxHelperSessionBrokerTest {
         val destroyCalls = AtomicInteger()
 
         init {
-            send(JSONObject().put("event", "ready").put("version", 1).put("uid", 1000))
+            val sendStartupEvents = {
+                if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
+                if (sendAuthorized) send(JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000))
+                if (sendReady) send(JSONObject().put("event", "ready").put("version", 1).put("uid", 1000))
+            }
+            if (authorizationDelayMillis > 0) {
+                Thread(sendStartupEvents, "fake-linux-helper-startup").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                sendStartupEvents()
+            }
         }
 
         override fun getOutputStream() = requestOutput
