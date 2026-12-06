@@ -91,8 +91,7 @@ internal fun WarpProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         WarpRuntimeCard(runtimeSupport, connectionSnapshot)
-        importError?.let { WarpMessageCard(it, isError = true) }
-        connectionSnapshot.errorMessage?.let { WarpMessageCard(it, isError = true) }
+        (connectionSnapshot.errorMessage ?: importError)?.let { WarpMessageCard(it, isError = true) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
