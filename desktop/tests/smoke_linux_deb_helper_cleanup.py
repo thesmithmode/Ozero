@@ -396,11 +396,16 @@ def start_broker(namespace, uid, shim):
     )
     broker = BrokerProcess(process)
     try:
+        authorization = broker.read_frame()
         ready = broker.read_frame()
     except BaseException:
         process.kill()
         process.wait(timeout=5)
         raise
+    if authorization != {"event": "authorized", "version": 1, "uid": uid}:
+        process.kill()
+        process.wait(timeout=5)
+        raise RuntimeError("Installed package helper authorization stage is invalid")
     if ready != {"event": "ready", "version": 1, "uid": uid}:
         process.kill()
         process.wait(timeout=5)
