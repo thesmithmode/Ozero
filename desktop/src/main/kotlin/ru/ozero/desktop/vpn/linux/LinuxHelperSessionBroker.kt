@@ -314,9 +314,12 @@ internal class LinuxHelperSessionBrokerClient(
             }
         }
         if (stopState == null) {
-            if (failure.get() != null) {
-                recoverOrphanedLease?.invoke(leaseId, timeoutMillis)
-                    ?: throw (failure.get() ?: LinuxHelperBrokerException("Linux helper session broker failed"))
+            failure.get()?.let { brokerFailure ->
+                // Authorization/startup failures before READY cannot have created this lease.
+                // Do not launch a replacement privileged helper just to stop a nonexistent lease.
+                if ((brokerFailure as? LinuxHelperBrokerException)?.helperDidNotRun != true) {
+                    recoverOrphanedLease?.invoke(leaseId, timeoutMillis) ?: throw brokerFailure
+                }
             }
             return
         }
@@ -631,7 +634,7 @@ internal class LinuxHelperSessionBrokerClient(
                 if (frame.has("event")) handleEvent(frame) else handleResponse(frame)
             }
         } catch (readFailure: Throwable) {
-            val exitCode = if (!readyReceived) {
+            val exitCode = if (!readyReceived && readFailure is EOFException) {
                 runCatching {
                     if (launched.waitFor(EXIT_STATUS_WAIT_MILLIS, TimeUnit.MILLISECONDS)) launched.exitValue() else null
                 }.getOrNull()

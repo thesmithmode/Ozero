@@ -208,7 +208,7 @@ class DesktopHomeScreenTest {
         }
 
         onAllNodesWithText("WARP handshake failed").assertCountEquals(1)
-        onNodeWithText("BYEDPI").performClick()
+        onNodeWithText("ByeDPI").performClick()
         onAllNodesWithText("WARP handshake failed").assertCountEquals(0)
     }
 

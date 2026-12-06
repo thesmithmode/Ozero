@@ -500,8 +500,6 @@ private fun WarpProfileSlotCard(
                         text = slot.profile.config.peerEndpoint,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = OzeroDesktopPalette.Text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

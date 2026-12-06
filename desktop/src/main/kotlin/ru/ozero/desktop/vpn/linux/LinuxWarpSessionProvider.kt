@@ -91,8 +91,8 @@ class LinuxWarpSessionProvider {
         val helperLeaseId: String = lease.leaseId
         val onExit: CompletionStage<Int> = lease.exitSignal
 
-        /** The helper's READY frame confirms a lease, not a peer handshake or routed egress. */
-        val peerHandshakeConfirmed: Boolean = false
+        /** The helper reports READY only after a live AmneziaWG peer handshake. */
+        val peerHandshakeConfirmed: Boolean = true
 
         fun isAlive(): Boolean = !lease.exitSignal.isDone
 
