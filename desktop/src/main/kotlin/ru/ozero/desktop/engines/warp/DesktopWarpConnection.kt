@@ -566,7 +566,7 @@ class DesktopWarpConnection : AutoCloseable {
             "Обнаружено правило маршрутизации другого VPN. " +
                 "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
         currentPlatform() == HostPlatform.LINUX &&
-            failure.message?.contains("peer did not complete a handshake", ignoreCase = true) == true ->
+            failure.causesContain("peer did not complete a handshake") ->
             "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
         else -> safeError()
     }

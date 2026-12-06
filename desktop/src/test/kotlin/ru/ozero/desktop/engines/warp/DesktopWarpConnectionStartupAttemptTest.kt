@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperReady
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
@@ -412,6 +413,32 @@ class DesktopWarpConnectionStartupAttemptTest {
             val snapshot = connection.snapshot()
             assertTrue(snapshot.errorMessage.orEmpty().contains("Отключите другой VPN и повторите подключение"))
             assertEquals(helperFailure.message, snapshot.diagnosticFailure?.message)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `wrapped Linux handshake failure keeps its actionable presentation`() {
+        val failure = LinuxHelperBrokerException(
+            "The network helper could not complete the request",
+            IllegalStateException("The WARP peer did not complete a handshake"),
+        )
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Failed(failure) }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+
+            val message = connection.snapshot().errorMessage.orEmpty()
+            assertTrue(message.contains("peer не ответил на handshake"))
+            assertFalse(message.contains("systemd-resolved"))
+            assertEquals(failure, connection.snapshot().diagnosticFailure)
         } finally {
             assertTrue(connection.stopAndClose())
         }
