@@ -208,10 +208,10 @@ internal class LinuxHelperSessionBrokerClient(
 
     init {
         require(
-            authorizationTimeoutMillis > 0
-                && startupTimeoutMillis > 0
-                && defaultRequestTimeoutMillis > 0
-                && shutdownTimeoutMillis > 0,
+            authorizationTimeoutMillis > 0 &&
+                startupTimeoutMillis > 0 &&
+                defaultRequestTimeoutMillis > 0 &&
+                shutdownTimeoutMillis > 0,
         )
     }
 

@@ -276,8 +276,8 @@ class WarpProfileSettingsScreenTest {
         val endpointNode = onNodeWithText(endpoint)
         endpointNode.assertIsDisplayed()
         assertTrue(
-            "Long profile values must wrap instead of being clipped to one line",
             endpointNode.fetchSemanticsNode().boundsInRoot.height > 60f,
+            "Long profile values must wrap instead of being clipped to one line",
         )
     }
 
