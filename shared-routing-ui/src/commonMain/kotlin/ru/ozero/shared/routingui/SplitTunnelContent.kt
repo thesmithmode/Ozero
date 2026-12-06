@@ -115,6 +115,7 @@ fun SplitTunnelContent(
     iconLoader: suspend (String) -> ImageBitmap? = { null },
     selectedModeDescription: String? = null,
     modePresentation: RoutingModePresentation = RoutingModePresentation.Segmented,
+    showSelectedModeDescription: Boolean = true,
     platformFields: List<RoutingPlatformField> = emptyList(),
     loading: Boolean = false,
     modifier: Modifier = Modifier,
@@ -162,7 +163,7 @@ fun SplitTunnelContent(
                     }
                 }
             }
-        } else {
+        } else if (showSelectedModeDescription) {
             Box(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp)
                     .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
