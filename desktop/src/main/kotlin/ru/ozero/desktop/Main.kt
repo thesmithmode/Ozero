@@ -377,6 +377,7 @@ fun main(args: Array<String>) {
             )
             throw failure
         }
+        recordWindowsHealthcheckStage("health-rpc-returned")
         recordWindowsHealthcheckStage("health-rpc-returned request=$requestId clientPid=$clientProcessId")
         return
     }
