@@ -5666,6 +5666,8 @@ def main(arguments):
             raise HelperError("Usage: ozero-net-helper session")
         STOP_REQUESTED = False
         uid, gid = validate_caller_identity()
+        sys.stdout.write(json.dumps({"event": "authorized", "version": 1, "uid": uid}, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
         validate_installation()
         signal.signal(signal.SIGTERM, signal_stop_requested)
         signal.signal(signal.SIGINT, signal_stop_requested)
