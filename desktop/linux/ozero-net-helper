@@ -4770,9 +4770,9 @@ def validate_singbox_run_request(value):
 
 
 def validate_singbox_run_leases(uid, bridge_interface):
-    find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
+    policy_tun_state = find_active_singbox_tun_lease(uid, POLICY_TUN_INTERFACE)
     if bridge_interface is None:
-        return
+        return policy_tun_state
     for lease_id in lease_files():
         state = read_state(lease_id)
         if (
@@ -4782,8 +4782,36 @@ def validate_singbox_run_leases(uid, bridge_interface):
             and state["phase"] == "active"
             and state.get("interfaceName") == bridge_interface
         ):
-            return
+            return policy_tun_state
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")
+
+
+def cleanup_singbox_policy_tun(policy_lease_id, uid):
+    """Remove only the policy TUN and route leases owned by its recorded lease."""
+    with lease_lock():
+        policy_state = read_state(policy_lease_id)
+        if policy_state is None:
+            return
+        if (
+            policy_state.get("uid") != uid
+            or policy_state.get("mode") != "singbox-tun"
+            or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
+        ):
+            raise HelperError("The sing-box policy TUN lease identity changed")
+        route_lease_ids = []
+        for route_lease_id in lease_files():
+            route_state = read_state(route_lease_id)
+            if (
+                route_state is not None
+                and route_state.get("uid") == uid
+                and route_state.get("mode") == "routes"
+                and route_state.get("tunnelUuid") == policy_lease_id
+                and route_state.get("plan", {}).get("interfaceName") == POLICY_TUN_INTERFACE
+            ):
+                route_lease_ids.append(route_lease_id)
+    for route_lease_id in reversed(route_lease_ids):
+        stop_owned_lease(route_lease_id, uid)
+    stop_owned_lease(policy_lease_id, uid)
 
 
 def validate_session_start_payload(value, uid):
@@ -4852,6 +4880,16 @@ class SessionBrokerLease:
             self._stop_requested.set()
             self._cleanup()
             self._stopped = True
+
+    def cleanup_after_exit(self):
+        """Release this lease when its monitored child exits unexpectedly."""
+        with self._lock:
+            if self._stopped or self._stop_requested.is_set():
+                return False
+            self._stop_requested.set()
+            self._cleanup()
+            self._stopped = True
+            return True
 
 
 class _PendingBrokerStart:
@@ -5018,6 +5056,15 @@ class SessionBroker:
         with self._lock:
             if self._closing or lease.stop_requested or self._leases.get(lease_id) is not lease:
                 return
+        try:
+            should_report_exit = lease.cleanup_after_exit()
+        except Exception as failure:
+            self._emit_diagnostic("stop", failure)
+            self._log_cleanup_failure()
+            self._cleanup_failed = True
+            should_report_exit = True
+        if not should_report_exit:
+            return
         self._write_frame({"event": "exit", "leaseId": lease_id, "exitCode": exit_code})
 
     def _track_worker(self, target, name):
@@ -5470,17 +5517,50 @@ def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_e
 def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
     validate_installation(require_singbox=True)
     with lease_lock():
-        validate_singbox_run_leases(uid, request["bridgeInterface"])
+        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
         process, start_ticks = start_singbox_process(uid, gid, request["config"])
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
             raise HelperError("sing-box exited before its identity could be verified")
-    except BaseException:
-        terminate_started_process(process)
+    except BaseException as start_failure:
+        process_stopped = process.poll() is not None
+        try:
+            terminate_started_process(process)
+        except BaseException as cleanup_failure:
+            start_failure.add_note("sing-box process cleanup also failed")
+            start_failure.__context__ = cleanup_failure
+            process_stopped = process.poll() is not None
+        else:
+            process_stopped = process.poll() is not None
+        if process_stopped:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("Policy TUN cleanup also failed")
+                start_failure.__context__ = cleanup_failure
         raise
+
+    def cleanup_singbox_run():
+        process_failure = None
+        try:
+            terminate_started_process(process)
+        except BaseException as failure:
+            process_failure = failure
+        if process.poll() is not None:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as failure:
+                if process_failure is None:
+                    process_failure = failure
+                else:
+                    process_failure.add_note("Policy TUN cleanup also failed")
+                    process_failure.__context__ = failure
+        if process_failure is not None:
+            raise process_failure
+
     return SessionBrokerLease(
         {"ready": "READY", "pid": process.pid},
-        lambda: terminate_started_process(process),
+        cleanup_singbox_run,
         monitor_managed_process(lease_id, uid, process, "singbox-run"),
     )
 

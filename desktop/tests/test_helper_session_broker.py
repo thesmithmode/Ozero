@@ -499,6 +499,61 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(set(), broker._workers)
         self.assertEqual(0, exit_code)
 
+    def test_unexpected_monitored_process_exit_cleans_its_lease_before_reporting(self):
+        output = io.StringIO()
+        cleanup_calls = []
+        lease = helper.SessionBrokerLease({}, lambda: cleanup_calls.append("cleanup"))
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        broker._leases[LEASE_A] = lease
+
+        broker._on_exit(LEASE_A, 17, lease)
+
+        self.assertEqual(["cleanup"], cleanup_calls)
+        self.assertEqual(
+            [{"event": "exit", "leaseId": LEASE_A, "exitCode": 17}],
+            read_frames(output),
+        )
+        self.assertTrue(lease.stop_requested)
+        lease.stop()
+        self.assertEqual(["cleanup"], cleanup_calls)
+
+    def test_exit_racing_with_an_explicit_stop_does_not_run_cleanup_twice(self):
+        output = io.StringIO()
+        cleanup_calls = []
+        lease = helper.SessionBrokerLease({}, lambda: cleanup_calls.append("cleanup"))
+        broker = helper.SessionBroker(1000, 1000, 0, output)
+        broker._leases[LEASE_A] = lease
+
+        lease.stop()
+        broker._on_exit(LEASE_A, 0, lease)
+
+        self.assertEqual(["cleanup"], cleanup_calls)
+        self.assertEqual([], read_frames(output))
+
+    def test_unexpected_exit_cleanup_failure_is_reported_and_remains_retryable(self):
+        output = io.StringIO()
+        error_output = io.StringIO()
+        attempts = []
+
+        def cleanup():
+            attempts.append("cleanup")
+            if len(attempts) == 1:
+                raise RuntimeError("network cleanup failed")
+
+        lease = helper.SessionBrokerLease({}, cleanup)
+        broker = helper.SessionBroker(1000, 1000, 0, output, error_output=error_output)
+        broker._leases[LEASE_A] = lease
+
+        broker._on_exit(LEASE_A, 17, lease)
+
+        self.assertEqual(["cleanup"], attempts)
+        self.assertTrue(broker._cleanup_failed)
+        self.assertIn("cleanup is incomplete", error_output.getvalue())
+        self.assertEqual("exit", read_frames(output)[0]["event"])
+
+        lease.stop()
+        self.assertEqual(["cleanup", "cleanup"], attempts)
+
     def test_eof_attempts_all_owned_leases_in_reverse_start_order(self):
         output = ResponseOutput()
         calls = []
