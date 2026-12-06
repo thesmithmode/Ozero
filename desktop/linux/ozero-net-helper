@@ -3844,12 +3844,37 @@ def active_interface(interface_name):
     )
 
 
-def stop_lease(lease_id, uid):
+def terminate_started_child(process, start_ticks):
+    if process.poll() is not None:
+        return
+    if proc_start_ticks(process.pid) != start_ticks:
+        if process.poll() is not None:
+            return
+        raise HelperError("The tunnel process identity changed during cleanup")
+    terminate_started_process(process)
+    if process.poll() is None:
+        raise HelperError("The tunnel process did not stop")
+
+
+def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_ticks=None):
     state = read_state(lease_id)
     if state is None:
+        if started_process is not None:
+            terminate_started_child(started_process, start_ticks)
+            if started_mode == "hev":
+                remove_hev_config(lease_id)
         return
     if state["uid"] != uid:
+        if started_process is not None:
+            terminate_started_child(started_process, start_ticks)
         raise HelperError("The route lease belongs to another user")
+    if started_process is not None and (
+        state["mode"] != started_mode
+        or state["pid"] != started_process.pid
+        or state["startTicks"] != start_ticks
+    ):
+        terminate_started_child(started_process, start_ticks)
+        raise HelperError("The route lease identity changed during cleanup")
     if state["mode"] == "routes":
         rollback_routes(state)
         cleanup_failed_hev_for_route(state, uid)
@@ -3946,9 +3971,16 @@ def cleanup_failed_hev_for_route(route_state, uid):
     remove_state(hev_uuid)
 
 
-def stop_current_hev(lease_id, uid):
+def stop_current_hev(lease_id, uid, process=None, start_ticks=None):
     with lease_lock():
-        stop_lease(lease_id, uid)
+        stop_lease(lease_id, uid, process, "hev", start_ticks)
+
+
+def cleanup_started_tunnel_after_failure(stop, lease_id, uid, process, start_ticks, failure):
+    try:
+        stop(lease_id, uid, process, start_ticks)
+    except HelperError as cleanup_error:
+        raise HelperError(str(failure) + "; cleanup also failed: " + str(cleanup_error)) from failure
 
 
 def mark_hev_failed(lease_id, uid):
@@ -4006,9 +4038,9 @@ def supervise_warp(lease_id, uid, process):
             raise HelperError("WARP control input contains unexpected data")
 
 
-def stop_current_bydpi(lease_id, uid):
+def stop_current_bydpi(lease_id, uid, process=None, start_ticks=None):
     with lease_lock():
-        stop_lease(lease_id, uid)
+        stop_lease(lease_id, uid, process, "byedpi", start_ticks)
 
 
 def mark_bydpi_failed(lease_id, uid):
@@ -4029,19 +4061,19 @@ def supervise_bydpi(lease_id, uid, gid, process, start_ticks):
     ready = False
     while not ready:
         if STOP_REQUESTED:
-            stop_current_bydpi(lease_id, uid)
+            stop_current_bydpi(lease_id, uid, process, start_ticks)
             return 0
         exit_code = process.poll()
         if exit_code is not None:
-            stop_current_bydpi(lease_id, uid)
+            stop_current_bydpi(lease_id, uid, process, start_ticks)
             return exit_code if exit_code != 0 else 1
         readable, _, _ = select.select([input_fd], [], [], 0.1)
         if readable:
             data = os.read(input_fd, MAX_PLAN_BYTES + 1)
             if not data:
-                stop_current_bydpi(lease_id, uid)
+                stop_current_bydpi(lease_id, uid, process, start_ticks)
                 return 0
-            stop_current_bydpi(lease_id, uid)
+            stop_current_bydpi(lease_id, uid, process, start_ticks)
             raise HelperError("ByeDPI control input contains unexpected data")
         try:
             identity_verified = verify_bydpi_process_privileges(
@@ -4050,30 +4082,44 @@ def supervise_bydpi(lease_id, uid, gid, process, start_ticks):
                 uid,
                 gid,
             )
-        except HelperError:
-            stop_current_bydpi(lease_id, uid)
+        except HelperError as startup_error:
+            cleanup_started_tunnel_after_failure(
+                stop_current_bydpi, lease_id, uid, process, start_ticks, startup_error,
+            )
             raise
         if identity_verified:
             with lease_lock():
                 state = read_state(lease_id)
-                if state is None or state["mode"] != "byedpi" or state["uid"] != uid:
-                    return process.poll() if process.poll() is not None else 1
-                state["phase"] = "active"
-                write_state(state)
+                ready_state = (
+                    state is not None
+                    and state["mode"] == "byedpi"
+                    and state["uid"] == uid
+                    and state["pid"] == process.pid
+                    and state["startTicks"] == start_ticks
+                )
+                if ready_state:
+                    state["phase"] = "active"
+                    write_state(state)
+            if not ready_state:
+                stop_current_bydpi(lease_id, uid, process, start_ticks)
+                return process.poll() if process.poll() is not None else 1
             try:
                 sys.stdout.write("READY " + str(process.pid) + "\n")
                 sys.stdout.flush()
             except OSError:
-                stop_current_bydpi(lease_id, uid)
+                stop_current_bydpi(lease_id, uid, process, start_ticks)
                 return 1
             ready = True
         elif time.monotonic() >= deadline:
-            stop_current_bydpi(lease_id, uid)
-            raise HelperError("The ByeDPI process did not become ready")
+            startup_error = HelperError("The ByeDPI process did not become ready")
+            cleanup_started_tunnel_after_failure(
+                stop_current_bydpi, lease_id, uid, process, start_ticks, startup_error,
+            )
+            raise startup_error
 
     while True:
         if STOP_REQUESTED:
-            stop_current_bydpi(lease_id, uid)
+            stop_current_bydpi(lease_id, uid, process, start_ticks)
             return 0
         exit_code = process.poll()
         if exit_code is not None:
@@ -4083,9 +4129,9 @@ def supervise_bydpi(lease_id, uid, gid, process, start_ticks):
         if readable:
             data = os.read(input_fd, MAX_PLAN_BYTES + 1)
             if not data:
-                stop_current_bydpi(lease_id, uid)
+                stop_current_bydpi(lease_id, uid, process, start_ticks)
                 return 0
-            stop_current_bydpi(lease_id, uid)
+            stop_current_bydpi(lease_id, uid, process, start_ticks)
             raise HelperError("ByeDPI control input contains unexpected data")
 
 
@@ -4098,19 +4144,19 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
     ready = False
     while not ready:
         if STOP_REQUESTED:
-            stop_current_hev(lease_id, uid)
+            stop_current_hev(lease_id, uid, process, start_ticks)
             return 0
         exit_code = process.poll()
         if exit_code is not None:
-            stop_current_hev(lease_id, uid)
+            stop_current_hev(lease_id, uid, process, start_ticks)
             return exit_code if exit_code != 0 else 1
         readable, _, _ = select.select([input_fd], [], [], 0.1)
         if readable:
             data = os.read(input_fd, MAX_PLAN_BYTES + 1)
             if not data:
-                stop_current_hev(lease_id, uid)
+                stop_current_hev(lease_id, uid, process, start_ticks)
                 return 0
-            stop_current_hev(lease_id, uid)
+            stop_current_hev(lease_id, uid, process, start_ticks)
             raise HelperError("HEV control input contains unexpected data")
         try:
             identity_verified = verify_hev_process_privileges(
@@ -4119,31 +4165,45 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
                 uid,
                 gid,
             )
-        except HelperError:
-            stop_current_hev(lease_id, uid)
+        except HelperError as startup_error:
+            cleanup_started_tunnel_after_failure(
+                stop_current_hev, lease_id, uid, process, start_ticks, startup_error,
+            )
             raise
         if identity_verified and active_interface(interface_name):
             with lease_lock():
                 state = read_state(lease_id)
-                if state is None or state["mode"] != "hev" or state["uid"] != uid:
-                    return process.poll() if process.poll() is not None else 1
-                state["phase"] = "active"
-                write_state(state)
+                ready_state = (
+                    state is not None
+                    and state["mode"] == "hev"
+                    and state["uid"] == uid
+                    and state["pid"] == process.pid
+                    and state["startTicks"] == start_ticks
+                )
+                if ready_state:
+                    state["phase"] = "active"
+                    write_state(state)
+            if not ready_state:
+                stop_current_hev(lease_id, uid, process, start_ticks)
+                return process.poll() if process.poll() is not None else 1
             try:
                 sys.stdout.write("READY\n")
                 sys.stdout.flush()
             except OSError:
-                stop_current_hev(lease_id, uid)
+                stop_current_hev(lease_id, uid, process, start_ticks)
                 return 1
             ready = True
         elif time.monotonic() >= deadline:
-            stop_current_hev(lease_id, uid)
-            raise HelperError("The HEV tunnel interface did not become ready")
+            startup_error = HelperError("The HEV tunnel interface did not become ready")
+            cleanup_started_tunnel_after_failure(
+                stop_current_hev, lease_id, uid, process, start_ticks, startup_error,
+            )
+            raise startup_error
 
     next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
     while True:
         if STOP_REQUESTED:
-            stop_current_hev(lease_id, uid)
+            stop_current_hev(lease_id, uid, process, start_ticks)
             return 0
         exit_code = process.poll()
         if exit_code is not None:
@@ -4153,9 +4213,9 @@ def supervise_hev(lease_id, uid, gid, process, start_ticks, interface_name):
         if readable:
             data = os.read(input_fd, MAX_PLAN_BYTES + 1)
             if not data:
-                stop_current_hev(lease_id, uid)
+                stop_current_hev(lease_id, uid, process, start_ticks)
                 return 0
-            stop_current_hev(lease_id, uid)
+            stop_current_hev(lease_id, uid, process, start_ticks)
             raise HelperError("HEV control input contains unexpected data")
         if time.monotonic() >= next_health_check:
             if not active_interface(interface_name):
