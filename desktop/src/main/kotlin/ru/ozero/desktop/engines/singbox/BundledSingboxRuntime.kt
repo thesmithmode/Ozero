@@ -369,11 +369,16 @@ class SingboxDesktopConnection internal constructor(
                         controller.stop()
                     }
                     val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
+                    val cleanupFailure = diagnosticFailure?.takeIf { it !== failure }
+                    if (cleanupFailure != null && failure.suppressed.none { it === cleanupFailure }) {
+                        failure.addSuppressed(cleanupFailure)
+                    }
                     if (cancelConnectRequested && cleaned) {
                         errorMessage = null
                         diagnosticFailure = null
                         startOutcome = DesktopEngineStartOutcome.Cancelled
                     } else {
+                        diagnosticFailure = failure
                         errorMessage = if (cleaned) {
                             safeConnectError(failure)
                         } else {

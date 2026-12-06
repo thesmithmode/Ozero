@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -17,6 +18,32 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class BundledSingboxRuntimeCancellationTest {
+    @Test
+    fun `failed startup keeps primary diagnostic after successful cleanup`() {
+        val failure = IllegalStateException("synthetic sing-box startup failure")
+        val engine = ImmediateFailureEngine(failure)
+        val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
+        val profile = SingboxDesktopProfile.parse(
+            """
+                {
+                  "inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+                  "outbounds":[{"type":"socks","server":"127.0.0.1","server_port":1080}]
+                }
+            """.trimIndent(),
+        )
+
+        try {
+            val result = connection.connectWithOutcome(profile).get(5, TimeUnit.SECONDS)
+
+            assertTrue(result is DesktopEngineStartOutcome.Failed)
+            assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+            assertSame(failure, connection.snapshot().diagnosticFailure)
+            assertTrue(engine.closed)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     @Test
     fun `cancel during sing-box engine startup returns cancelled and closes engine`() {
         val entered = CountDownLatch(1)
@@ -63,6 +90,21 @@ class BundledSingboxRuntimeCancellationTest {
             check(release.await(5, TimeUnit.SECONDS))
             throw IllegalStateException("synthetic sing-box startup failure")
         }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private class ImmediateFailureEngine(
+        private val failure: Throwable,
+    ) : DesktopProxyEngine, AutoCloseable {
+        override val id = "singbox"
+
+        @Volatile var closed = false
+            private set
+
+        override fun start(configJson: String): ProxyEngineSession = throw failure
 
         override fun close() {
             closed = true
