@@ -144,6 +144,125 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertIn("wireguard-go", raised.exception.safe_message)
         run_ip.assert_not_called()
 
+    def test_connect_handover_disconnects_only_the_unique_networkmanager_profile_for_tunnel(self):
+        karing_rules = [{"priority": 9000, "lookup": 2022}]
+        standard_rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        route_queries = [
+            [], karing_rules,
+            [{"dst": "default", "dev": "karing0"}],
+            [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}],
+            [], standard_rules, [], standard_rules,
+        ]
+        profile_uuid = "12345678-1234-4234-8234-123456789abc"
+        nmcli_results = [
+            subprocess.CompletedProcess([], 0, f"{profile_uuid}:vpn:karing0\n".encode(), b""),
+            subprocess.CompletedProcess([], 0, f"{profile_uuid}:vpn:karing0\n".encode(), b""),
+            subprocess.CompletedProcess([], 0, b"Connection successfully deactivated\n", b""),
+            subprocess.CompletedProcess([], 0, b"", b""),
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=route_queries),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
+            mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results) as run,
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
+
+        self.assertEqual(
+            [helper.NMCLI_PATH, "connection", "down", "uuid", profile_uuid],
+            run.call_args_list[2].args[0],
+        )
+        self.assertEqual(4, run.call_count)
+        run_ip.assert_not_called()
+
+    def test_connect_handover_leaves_non_networkmanager_tunnel_untouched(self):
+        karing_rules = [{"priority": 9000, "lookup": 2022}]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+            ),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
+            mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, b"", b""),
+            ) as run,
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
+
+        self.assertIn("No unique active NetworkManager VPN", raised.exception.safe_message)
+        self.assertEqual(1, run.call_count)
+        run_ip.assert_not_called()
+
+    def test_connect_handover_never_deactivates_ambiguous_networkmanager_profiles(self):
+        profile_one = "12345678-1234-4234-8234-123456789abc"
+        profile_two = "12345678-1234-4234-8234-123456789abd"
+        with mock.patch.object(
+            helper.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                [], 0,
+                f"{profile_one}:vpn:karing0\n{profile_two}:wireguard:karing0\n".encode(),
+                b"",
+            ),
+        ) as run:
+            self.assertIsNone(helper.network_manager_vpn_for_device("karing0"))
+
+        run.assert_called_once()
+
+    def test_connect_handover_does_not_deactivate_a_profile_replaced_after_detection(self):
+        old_uuid = "12345678-1234-4234-8234-123456789abc"
+        new_uuid = "12345678-1234-4234-8234-123456789abd"
+        with (
+            mock.patch.object(
+                helper,
+                "active_network_manager_vpns",
+                return_value=[(new_uuid, "wireguard", "karing0")],
+            ),
+            mock.patch.object(helper.subprocess, "run") as run,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "changed before handover"):
+                helper.disconnect_network_manager_vpn(old_uuid, "karing0")
+
+        run.assert_not_called()
+
+    def test_connect_handover_refuses_failed_manager_deactivation_without_route_changes(self):
+        karing_rules = [{"priority": 9000, "lookup": 2022}]
+        profile_uuid = "12345678-1234-4234-8234-123456789abc"
+        nmcli_results = [
+            subprocess.CompletedProcess([], 0, f"{profile_uuid}:vpn:karing0\n".encode(), b""),
+            subprocess.CompletedProcess([], 0, f"{profile_uuid}:vpn:karing0\n".encode(), b""),
+            subprocess.CompletedProcess([], 1, b"", b"deactivation refused"),
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], karing_rules, [{"dst": "default", "dev": "karing0"}],
+                             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}]],
+            ),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
+            mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
+
+        self.assertIn("could not disconnect it safely", raised.exception.safe_message)
+        run_ip.assert_not_called()
+
     def test_route_preflight_does_not_inspect_owner_for_standard_non_tunnel_routes(self):
         standard_rules = [
             {"priority": 0, "src": "all", "table": "local"},
@@ -609,7 +728,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
             mock.patch.object(helper, "ensure_singbox_tun_interface"),
             mock.patch.object(helper, "ensure_tun_interface"),
-            mock.patch.object(helper, "validate_route_network_state"),
+            mock.patch.object(helper, "validate_route_network_state") as validate_routes,
             mock.patch.object(helper, "validate_bridge_route_tables_available"),
             mock.patch.object(helper, "write_state", side_effect=write_state),
             mock.patch.object(helper, "remove_state") as remove_state,
@@ -628,6 +747,10 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertEqual(list(reversed(expected_attempted)), removed)
         self.assertEqual([], saved_state[0]["applied"])
         remove_state.assert_called_once_with(lease_id)
+        validate_routes.assert_called_once_with(
+            request["interfaceName"],
+            allow_managed_vpn_handover=True,
+        )
 
     def test_failed_start_rollback_keeps_the_route_journal_for_retry(self):
         request = helper.validate_routes_request(self.bridge_route_plan())
