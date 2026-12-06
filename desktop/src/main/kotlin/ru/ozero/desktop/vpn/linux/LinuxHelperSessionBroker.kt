@@ -193,6 +193,7 @@ private val DIAGNOSTIC_MODES = setOf(
 internal class LinuxHelperSessionBrokerClient(
     private val launchBroker: () -> Process,
     private val expectedUid: () -> Long = ::currentLinuxUid,
+    private val authorizationTimeoutMillis: Long = 120_000,
     private val startupTimeoutMillis: Long = 15_000,
     private val defaultRequestTimeoutMillis: Long = 120_000,
     private val shutdownTimeoutMillis: Long = 60_000,
@@ -221,6 +222,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val processLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableFuture<Response>>()
     private val leases = ConcurrentHashMap<String, LeaseState>()
+    private val authorizationReady = CompletableFuture<Unit>()
     private val ready = CompletableFuture<Unit>()
     private val closed = AtomicBoolean(false)
     private val unreadyTerminationStarted = AtomicBoolean(false)
@@ -230,10 +232,18 @@ internal class LinuxHelperSessionBrokerClient(
     private var launchAttempted = false
 
     @Volatile
+    private var authorizationReceived = false
+
+    @Volatile
     private var readyReceived = false
 
     init {
-        require(startupTimeoutMillis > 0 && defaultRequestTimeoutMillis > 0 && shutdownTimeoutMillis > 0)
+        require(
+            authorizationTimeoutMillis > 0 &&
+                startupTimeoutMillis > 0 &&
+                defaultRequestTimeoutMillis > 0 &&
+                shutdownTimeoutMillis > 0,
+        )
     }
 
     fun start(
@@ -498,6 +508,34 @@ internal class LinuxHelperSessionBrokerClient(
             }
         }
         try {
+            val authorization = if (leaseState == null) {
+                authorizationReady
+            } else {
+                CompletableFuture.anyOf(authorizationReady, leaseState.cancelledBeforeRequest).thenApply { Unit }
+            }
+            await(authorization, authorizationTimeoutMillis, "Linux helper authorization")
+        } catch (authorizationFailure: LinuxHelperBrokerException) {
+            synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
+            if (!authorizationReceived) {
+                val noLeaseFailure = if (authorizationFailure.helperDidNotRun) {
+                    authorizationFailure
+                } else {
+                    LinuxHelperBrokerException(
+                        "${authorizationFailure.message ?: "Linux helper authorization failed"}; no lease was created",
+                        authorizationFailure,
+                        helperDidNotRun = true,
+                    )
+                }
+                failBroker(noLeaseFailure)
+                terminateUnreadyBroker()
+                throw noLeaseFailure
+            }
+            throw authorizationFailure
+        }
+        synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
+        checkAvailable()
+
+        try {
             val readiness = if (leaseState == null) {
                 ready
             } else {
@@ -578,25 +616,18 @@ internal class LinuxHelperSessionBrokerClient(
 
     private fun handleEvent(frame: JSONObject) {
         when (frame.optString("event")) {
+            "authorized" -> synchronized(stateLock) {
+                validateIdentityEvent(frame, "authorized")
+                if (authorizationReceived || readyReceived) {
+                    throw LinuxHelperBrokerException("Linux helper returned invalid authorization metadata")
+                }
+                authorizationReceived = true
+                authorizationReady.complete(Unit)
+            }
             "ready" -> synchronized(stateLock) {
-                val version = frame.opt("version")
-                val uid = frame.opt("uid")
-                if (readyReceived ||
-                    !hasExactFields(frame, setOf("event", "version", "uid")) ||
-                    version !is Int ||
-                    version != PROTOCOL_VERSION ||
-                    (uid !is Int && uid !is Long)
-                ) {
+                validateIdentityEvent(frame, "ready")
+                if (!authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
-                }
-                val reportedUid = uid.toLong()
-                val expected = try {
-                    expectedUid()
-                } catch (uidFailure: Throwable) {
-                    throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
-                }
-                if (reportedUid != expected) {
-                    throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
                 }
                 readyReceived = true
                 ready.complete(Unit)
@@ -614,6 +645,27 @@ internal class LinuxHelperSessionBrokerClient(
                 leases[leaseId]?.exitSignal?.complete(rawExitCode)
             }
             else -> throw LinuxHelperBrokerException("Linux helper returned an unknown protocol event")
+        }
+    }
+
+    private fun validateIdentityEvent(frame: JSONObject, eventName: String) {
+        val version = frame.opt("version")
+        val uid = frame.opt("uid")
+        if (!hasExactFields(frame, setOf("event", "version", "uid")) ||
+            frame.optString("event") != eventName ||
+            version !is Int ||
+            version != PROTOCOL_VERSION ||
+            (uid !is Int && uid !is Long)
+        ) {
+            throw LinuxHelperBrokerException("Linux helper returned invalid $eventName metadata")
+        }
+        val expected = try {
+            expectedUid()
+        } catch (uidFailure: Throwable) {
+            throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
+        }
+        if (uid.toLong() != expected) {
+            throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
         }
     }
 
@@ -723,6 +775,7 @@ internal class LinuxHelperSessionBrokerClient(
 
     private fun completeBrokerFailure(failureCause: Throwable, recordDiagnostic: Boolean) {
         if (recordDiagnostic) recordFailure("Linux helper session broker failed", failureCause)
+        authorizationReady.completeExceptionally(failureCause)
         ready.completeExceptionally(failureCause)
         pending.forEach { (_, future) -> future.completeExceptionally(failureCause) }
         pending.clear()
@@ -918,6 +971,7 @@ internal object LinuxHelperSessionBroker {
     internal fun createClient(
         pkexecPath: Path = Path.of(PKEXEC),
         helperPath: Path = Path.of(HELPER),
+        authorizationTimeoutMillis: Long = 120_000,
         startupTimeoutMillis: Long = 15_000,
         defaultRequestTimeoutMillis: Long = 120_000,
         shutdownTimeoutMillis: Long = 60_000,
@@ -936,6 +990,7 @@ internal object LinuxHelperSessionBroker {
             requireTrustedExecutable(helperPath)
             processLauncher(listOf(pkexecPath.toString(), helperPath.toString(), "session"))
         },
+        authorizationTimeoutMillis = authorizationTimeoutMillis,
         startupTimeoutMillis = startupTimeoutMillis,
         defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
         shutdownTimeoutMillis = shutdownTimeoutMillis,
