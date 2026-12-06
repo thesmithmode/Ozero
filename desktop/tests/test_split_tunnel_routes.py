@@ -15,6 +15,157 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def test_hev_state_validator_returns_the_owned_lease_identity(self):
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "version": helper.STATE_VERSION,
+            "uuid": lease_id,
+            "uid": 1000,
+            "mode": "hev",
+            "phase": "active",
+            "interfaceName": "ozero123456789",
+            "configName": "hev-" + lease_id + ".yaml",
+            "pid": 4242,
+            "startTicks": 87,
+        }
+
+        validated = helper.validate_hev_state(state, lease_id)
+
+        self.assertEqual(validated["uuid"], lease_id)
+        self.assertEqual(validated["uid"], 1000)
+        self.assertEqual(validated["interfaceName"], "ozero123456789")
+        self.assertEqual(validated["pid"], 4242)
+
+    def test_restore_handed_off_vpn_only_when_its_interface_is_still_available(self):
+        connection_uuid = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "handoffConnections": [
+                {"uuid": connection_uuid, "type": "vpn", "device": "karing0"},
+            ],
+        }
+        with (
+            mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(connection_uuid, "vpn", "karing0")]]),
+            mock.patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run,
+            mock.patch.object(helper, "write_state"),
+        ):
+            helper.restore_network_manager_vpns(state)
+
+        run.assert_called_once_with(
+            [helper.NMCLI_PATH, "connection", "up", "uuid", connection_uuid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=helper.IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=helper.SAFE_ENVIRONMENT,
+            shell=False,
+        )
+
+    def test_restore_handed_off_vpn_refuses_to_replace_another_active_profile(self):
+        connection_uuid = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "handoffConnections": [
+                {"uuid": connection_uuid, "type": "vpn", "device": "karing0"},
+            ],
+        }
+        with (
+            mock.patch.object(
+                helper,
+                "active_network_manager_vpns",
+                return_value=[("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "wireguard", "karing0")],
+            ),
+            mock.patch.object(helper.subprocess, "run") as run,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "another NetworkManager VPN is active"):
+                helper.restore_network_manager_vpns(state)
+
+        run.assert_not_called()
+
+    def test_route_lease_restores_handed_off_vpn_after_owned_routes_are_removed(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        connection_uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        state = {
+            "version": helper.STATE_VERSION,
+            "uuid": lease_id,
+            "uid": 1000,
+            "tunnelUuid": "87654321-4321-4321-8321-cba987654321",
+            "mode": "routes",
+            "phase": "active",
+            "plan": plan,
+            "applied": [helper.planned_route_operations(plan)[0]],
+            "handoffConnections": [{"uuid": connection_uuid, "type": "vpn", "device": "karing0"}],
+        }
+        events = []
+        with (
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "remove_route_operation", side_effect=lambda *_: events.append("routes")),
+            mock.patch.object(helper, "restore_network_manager_vpns", side_effect=lambda *_: events.append("vpn")),
+            mock.patch.object(helper, "remove_state", side_effect=lambda *_: events.append("lease")),
+        ):
+            helper.rollback_routes(state)
+
+        self.assertEqual(events, ["routes", "vpn", "lease"])
+
+    def test_failed_route_preflight_restores_profile_recorded_before_handover(self):
+        request = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        connection = {"uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "type": "vpn", "device": "karing0"}
+        events = []
+
+        def preflight(_interface_name, *, allow_managed_vpn_handover, on_handoff):
+            self.assertTrue(allow_managed_vpn_handover)
+            on_handoff(connection)
+            events.append("deactivated")
+            raise helper.HelperError("subsequent conflict")
+
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper, "state_path", return_value="/run/ozero-vpn/routes.json"),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_route_network_state", side_effect=preflight),
+            mock.patch.object(helper, "write_state", side_effect=lambda state, create=False: events.append("journalled")),
+            mock.patch.object(helper, "restore_network_manager_vpns", side_effect=lambda state: events.append("restored")),
+            mock.patch.object(helper, "remove_state", side_effect=lambda _lease_id: events.append("lease removed")),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "subsequent conflict"):
+                helper.start_routes(lease_id, 1000, request)
+
+        self.assertEqual(events, ["journalled", "deactivated", "restored", "lease removed"])
+
+    def test_route_lease_remains_retryable_when_handed_off_vpn_cannot_be_restored(self):
+        plan = helper.validate_routes_request(self.bridge_route_plan())
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        state = {
+            "version": helper.STATE_VERSION,
+            "uuid": lease_id,
+            "uid": 1000,
+            "tunnelUuid": "87654321-4321-4321-8321-cba987654321",
+            "mode": "routes",
+            "phase": "active",
+            "plan": plan,
+            "applied": [],
+            "handoffConnections": [{
+                "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "type": "vpn",
+                "device": "karing0",
+            }],
+        }
+        with (
+            mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "restore_network_manager_vpns", side_effect=helper.HelperError("restore failed")),
+            mock.patch.object(helper, "remove_state") as remove_state,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "restore failed"):
+                helper.rollback_routes(state)
+
+        remove_state.assert_not_called()
+
     def test_tunnel_owner_is_mapped_from_the_matching_tun_fd_and_stable_process(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             process_directory = Path(temporary_directory) / "123"
@@ -750,6 +901,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         validate_routes.assert_called_once_with(
             request["interfaceName"],
             allow_managed_vpn_handover=True,
+            on_handoff=mock.ANY,
         )
 
     def test_failed_start_rollback_keeps_the_route_journal_for_retry(self):
