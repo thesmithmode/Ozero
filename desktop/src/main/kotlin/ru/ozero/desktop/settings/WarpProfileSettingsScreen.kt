@@ -577,20 +577,18 @@ private fun WarpField(
     value: String,
     monospace: Boolean = false,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
         Text(
             text = value,
+            modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
             ),
             color = OzeroDesktopPalette.Text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
