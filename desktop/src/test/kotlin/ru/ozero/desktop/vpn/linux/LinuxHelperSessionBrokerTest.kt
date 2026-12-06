@@ -29,21 +29,33 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `failed broker recovery retires owned leases before reconnect and leaves no stale session`() {
+    fun `replacement broker clears orphaned leases before a reconnect`() {
         val registry = LinuxHelperLeaseRecoveryRegistry()
         val routeLeaseId = uuid()
         val tunnelLeaseId = uuid()
+        val reconnectLeaseId = uuid()
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
         registry.track(routeLeaseId)
         registry.track(tunnelLeaseId)
 
         registry.brokerFailed(helperMayHaveOwnedLeases = true)
+        registry.recoverOrphaned { client.stopOrphanedLease(it) }
+        val reconnect = client.start(reconnectLeaseId, JSONObject().put("mode", "hev"))
 
-        assertEquals(listOf(tunnelLeaseId, routeLeaseId), registry.orphanedInCleanupOrder())
-        registry.orphanedInCleanupOrder().forEach(registry::stopped)
-
+        val requests = process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .map { JSONObject(it) }
+            .toList()
+        assertEquals(listOf("stop", "stop", "start"), requests.map { it.getString("operation") })
+        assertEquals(listOf(tunnelLeaseId, routeLeaseId), requests.take(2).map { it.getString("leaseId") })
         assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
         assertFalse(registry.contains(routeLeaseId))
         assertFalse(registry.contains(tunnelLeaseId))
+
+        reconnect.stop()
+        client.close()
     }
 
     @Test

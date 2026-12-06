@@ -235,6 +235,9 @@ internal class LinuxHelperSessionBrokerClient(
     private var launchAttempted = false
 
     @Volatile
+    private var cleanupCompleted = false
+
+    @Volatile
     private var authorizationReceived = false
 
     @Volatile
@@ -793,7 +796,9 @@ internal class LinuxHelperSessionBrokerClient(
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
         if (!failure.compareAndSet(null, failureCause)) return
         completeBrokerFailure(failureCause, recordDiagnostic)
-        runCatching { onBrokerFailure?.invoke(authorizationReceived || readyReceived) }
+        runCatching {
+            onBrokerFailure?.invoke((authorizationReceived || readyReceived) && !cleanupCompleted)
+        }
     }
 
     private fun completeBrokerFailure(failureCause: Throwable, recordDiagnostic: Boolean) {
@@ -841,6 +846,7 @@ internal class LinuxHelperSessionBrokerClient(
                     failBroker(cleanupFailure)
                     throw cleanupFailure
                 }
+                cleanupCompleted = launched.exitValue() == 0 && !helperNeverRan
             } catch (_: InterruptedException) {
                 failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
                 Thread.currentThread().interrupt()
@@ -942,6 +948,13 @@ internal class LinuxHelperLeaseRecoveryRegistry {
 
     fun orphanedInCleanupOrder(): List<String> = synchronized(lock) {
         orphanedLeaseIds.toList().asReversed()
+    }
+
+    fun recoverOrphaned(recoverLease: (String) -> Unit) {
+        orphanedInCleanupOrder().forEach { leaseId ->
+            recoverLease(leaseId)
+            stopped(leaseId)
+        }
     }
 
     fun contains(leaseId: String): Boolean = synchronized(lock) {
@@ -1083,7 +1096,7 @@ internal object LinuxHelperSessionBroker {
     }
 
     private fun recoverOrphanedLeases(timeoutMillis: Long) {
-        recoveryRegistry.orphanedInCleanupOrder().forEach { leaseId ->
+        recoveryRegistry.recoverOrphaned { leaseId ->
             stopOrphanedLease(leaseId, timeoutMillis)
         }
     }
