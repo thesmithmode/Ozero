@@ -73,7 +73,7 @@ internal fun DesktopSplitTunnelScreen(
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         SplitTunnelContent(
-            modifier = Modifier.fillMaxWidth().height(420.dp),
+            modifier = Modifier.fillMaxWidth().height(220.dp),
             options = DesktopSplitTunnelSupport.modes.map { it.option },
             selectedModeId = DesktopSplitTunnelSupport.modes
                 .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
@@ -97,7 +97,7 @@ internal fun DesktopSplitTunnelScreen(
             },
             onQueryChange = {},
             onToggleApp = { _, _ -> },
-            modePresentation = RoutingModePresentation.Cards,
+            modePresentation = RoutingModePresentation.Segmented,
         )
         routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         RoutingPolicyEditorContent(

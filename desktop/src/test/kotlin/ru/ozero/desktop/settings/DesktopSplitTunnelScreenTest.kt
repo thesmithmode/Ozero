@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -35,5 +37,7 @@ class DesktopSplitTunnelScreenTest {
         }
 
         onNodeWithText(description).assertIsDisplayed()
+        onAllNodesWithText(description).assertCountEquals(1)
+        onNodeWithText("Правила маршрутизации").assertIsDisplayed()
     }
 }
