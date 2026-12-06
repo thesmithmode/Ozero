@@ -292,7 +292,100 @@ class DesktopWarpConnectionStartupAttemptTest {
             )
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             assertEquals("startup failed", connection.snapshot().diagnosticFailure?.message)
+            assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `clean WARP startup failure can be retried without restarting the desktop app`() {
+        val attempts = AtomicInteger()
+        val retrySession = RecordingSession()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                if (attempts.incrementAndGet() == 1) {
+                    DesktopWarpConnection.StartupOutcome.Failed(IllegalStateException("authorization timed out"))
+                } else {
+                    DesktopWarpConnection.StartupOutcome.Started(retrySession)
+                }
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            assertFalse(connection.snapshot().sessionPresent)
+
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(2, attempts.get())
+            assertEquals(null, connection.snapshot().errorMessage)
+            assertTrue(connection.snapshot().diagnosticFailure == null)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(1, retrySession.closeCount.get())
+    }
+
+    @Test
+    fun `recoverable WARP failure clears only after cleanup completed`() {
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Failed(IllegalStateException("startup failed"))
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            assertTrue(connection.snapshot().sessionPresent)
+
+            connection.clearRecoverableFailure()
+
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(null, connection.snapshot().errorMessage)
+            assertEquals(null, connection.snapshot().diagnosticFailure)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `pending WARP cleanup cannot be cleared as a recoverable failure`() {
+        val pendingCleanup = RecordingSession()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Failed(
+                    IllegalStateException("startup failed"),
+                    pendingCleanup,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            assertTrue(connection.snapshot().sessionPresent)
+
+            connection.clearRecoverableFailure()
+
+            assertEquals(DesktopWarpConnection.State.FAILED, connection.snapshot().state)
+            assertTrue(connection.snapshot().errorMessage.orEmpty().contains("cleanup"))
+            assertTrue(connection.stopAndClose())
+            assertEquals(1, pendingCleanup.closeCount.get())
         } finally {
             connection.stopAndClose()
         }

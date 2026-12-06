@@ -565,7 +565,12 @@ def start_helper(owner_uid):
         encoding="ascii",
         env=dict(os.environ, PKEXEC_UID=str(owner_uid)),
     )
+    authorization = read_frame(process)
     ready = read_frame(process)
+    if authorization != {"event": "authorized", "version": 1, "uid": owner_uid}:
+        process.stdin.close()
+        process.wait(timeout=5)
+        raise RuntimeError("TGWSS helper authorization stage is invalid")
     if ready != {"event": "ready", "version": 1, "uid": owner_uid}:
         process.stdin.close()
         process.wait(timeout=5)
