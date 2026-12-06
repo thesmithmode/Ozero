@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.shared.routingui.RoutingPolicyModel
@@ -35,5 +37,10 @@ class DesktopSplitTunnelScreenTest {
         }
 
         onNodeWithText(description).assertIsDisplayed()
+        assertEquals(
+            1,
+            onAllNodesWithText(description).fetchSemanticsNodes().size,
+            "Card presentation already includes its description; the selected-mode detail must not repeat it below the cards.",
+        )
     }
 }
