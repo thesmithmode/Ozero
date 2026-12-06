@@ -275,6 +275,37 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertIn(("stop", LEASE_A, 1000), calls)
         self.assertIn(("cleanup", LEASE_B, 1000), calls)
 
+    def test_new_broker_can_stop_only_the_persisted_lease_after_owner_crash(self):
+        persisted = {LEASE_A: {"uid": 1000}, LEASE_B: {"uid": 2000}}
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, frame(REQUEST_A, "stop", LEASE_A, None).encode("utf-8"))
+        os.close(write_fd)
+        output = io.StringIO()
+        cleanup_calls = []
+
+        def stop(lease_id, uid, _lease):
+            self.assertEqual(1000, uid)
+            self.assertEqual(1000, persisted[lease_id]["uid"])
+            cleanup_calls.append(lease_id)
+            del persisted[lease_id]
+
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=read_fd,
+            output=output,
+            error_output=io.StringIO(),
+            stop_handler=stop,
+        )
+        try:
+            self.assertEqual(0, broker.run())
+        finally:
+            os.close(read_fd)
+
+        self.assertEqual([LEASE_A], cleanup_calls)
+        self.assertEqual({LEASE_B: {"uid": 2000}}, persisted)
+        self.assertIn({"requestId": REQUEST_A, "ok": True, "result": {}}, read_frames(output))
+
     def test_invalid_operation_and_stop_payload_are_rejected_with_bounded_errors(self):
         output = io.StringIO()
         calls = []

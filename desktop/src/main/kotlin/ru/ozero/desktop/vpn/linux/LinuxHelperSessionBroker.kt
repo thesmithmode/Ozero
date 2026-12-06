@@ -198,6 +198,8 @@ internal class LinuxHelperSessionBrokerClient(
     private val defaultRequestTimeoutMillis: Long = 120_000,
     private val shutdownTimeoutMillis: Long = 60_000,
     private val diagnosticLogger: (String, Throwable) -> Unit = { _, _ -> },
+    private val recoverOrphanedLease: ((String, Long) -> Unit)? = null,
+    private val onBrokerFailure: (() -> Unit)? = null,
 ) : AutoCloseable {
     private class LeaseState(val mode: String) {
         val exitSignal = CompletableFuture<Int>()
@@ -290,18 +292,31 @@ internal class LinuxHelperSessionBrokerClient(
 
     fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
         validateLeaseId(leaseId)
-        val (leaseState, stopFuture, owner) = synchronized(stateLock) {
-            val leaseState = leases[leaseId] ?: return
-            if (leaseState.stopped) return
-            val existing = leaseState.stopFuture
-            if (existing != null) {
-                Triple(leaseState, existing, false)
+        val stopState = synchronized(stateLock) {
+            val leaseState = leases[leaseId]
+            if (leaseState == null) {
+                null
+            } else if (leaseState.stopped) {
+                return
             } else {
-                val created = CompletableFuture<Unit>()
-                leaseState.stopFuture = created
-                Triple(leaseState, created, true)
+                val existing = leaseState.stopFuture
+                if (existing != null) {
+                    Triple(leaseState, existing, false)
+                } else {
+                    val created = CompletableFuture<Unit>()
+                    leaseState.stopFuture = created
+                    Triple(leaseState, created, true)
+                }
             }
         }
+        if (stopState == null) {
+            if (failure.get() != null) {
+                recoverOrphanedLease?.invoke(leaseId, timeoutMillis)
+                    ?: throw (failure.get() ?: LinuxHelperBrokerException("Linux helper session broker failed"))
+            }
+            return
+        }
+        val (leaseState, stopFuture, owner) = stopState
         if (!owner) {
             await(stopFuture, timeoutMillis, "Linux helper lease stop")
             return
@@ -324,6 +339,11 @@ internal class LinuxHelperSessionBrokerClient(
             stopFuture.completeExceptionally(stopFailure)
             throw stopFailure
         }
+    }
+
+    internal fun stopOrphanedLease(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
+        validateLeaseId(leaseId)
+        request("stop", leaseId, null, timeoutMillis)
     }
 
     fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
@@ -771,6 +791,7 @@ internal class LinuxHelperSessionBrokerClient(
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
         if (!failure.compareAndSet(null, failureCause)) return
         completeBrokerFailure(failureCause, recordDiagnostic)
+        runCatching { onBrokerFailure?.invoke() }
     }
 
     private fun completeBrokerFailure(failureCause: Throwable, recordDiagnostic: Boolean) {
@@ -928,8 +949,12 @@ internal object LinuxHelperSessionBroker {
     }
 
     fun stop(leaseId: String, timeoutMillis: Long = 120_000) {
-        val active = client ?: throw LinuxHelperBrokerException("No Linux helper session is available to stop")
-        active.stop(leaseId, timeoutMillis)
+        val active = client
+        if (active == null) {
+            stopOrphanedLease(leaseId, timeoutMillis)
+        } else {
+            active.stop(leaseId, timeoutMillis)
+        }
     }
 
     fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
@@ -984,18 +1009,33 @@ internal object LinuxHelperSessionBroker {
                 failure,
             )
         },
-    ): LinuxHelperSessionBrokerClient = LinuxHelperSessionBrokerClient(
-        launchBroker = {
-            requireTrustedExecutable(pkexecPath)
-            requireTrustedExecutable(helperPath)
-            processLauncher(listOf(pkexecPath.toString(), helperPath.toString(), "session"))
-        },
-        authorizationTimeoutMillis = authorizationTimeoutMillis,
-        startupTimeoutMillis = startupTimeoutMillis,
-        defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
-        shutdownTimeoutMillis = shutdownTimeoutMillis,
-        diagnosticLogger = diagnosticLogger,
-    )
+    ): LinuxHelperSessionBrokerClient {
+        lateinit var created: LinuxHelperSessionBrokerClient
+        created = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                requireTrustedExecutable(pkexecPath)
+                requireTrustedExecutable(helperPath)
+                processLauncher(listOf(pkexecPath.toString(), helperPath.toString(), "session"))
+            },
+            authorizationTimeoutMillis = authorizationTimeoutMillis,
+            startupTimeoutMillis = startupTimeoutMillis,
+            defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
+            shutdownTimeoutMillis = shutdownTimeoutMillis,
+            diagnosticLogger = diagnosticLogger,
+            recoverOrphanedLease = { leaseId, timeoutMillis ->
+                discardClient(created)
+                stopOrphanedLease(leaseId, timeoutMillis)
+            },
+            onBrokerFailure = { discardClient(created) },
+        )
+        return created
+    }
+
+    private fun stopOrphanedLease(leaseId: String, timeoutMillis: Long) {
+        validateLeaseId(leaseId)
+        val replacement = getClient()
+        replacement.stopOrphanedLease(leaseId, timeoutMillis)
+    }
 
     private fun discardClient(expected: LinuxHelperSessionBrokerClient) {
         synchronized(lock) {

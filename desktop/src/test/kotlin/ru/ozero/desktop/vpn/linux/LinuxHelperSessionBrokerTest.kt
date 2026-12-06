@@ -87,6 +87,43 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `lease stop uses a fresh broker after the privileged broker exits`() {
+        val leaseId = uuid()
+        val crashedBroker = FakeBrokerProcess()
+        val replacementBroker = FakeBrokerProcess()
+        lateinit var replacementClient: LinuxHelperSessionBrokerClient
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { crashedBroker },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            recoverOrphanedLease = { orphanedLeaseId, timeoutMillis ->
+                replacementClient = LinuxHelperSessionBrokerClient(
+                    launchBroker = { replacementBroker },
+                    expectedUid = { 1000L },
+                    startupTimeoutMillis = 2_000,
+                    defaultRequestTimeoutMillis = 2_000,
+                )
+                replacementClient.stopOrphanedLease(orphanedLeaseId, timeoutMillis)
+            },
+        )
+
+        val lease = client.start(leaseId, JSONObject().put("mode", "hev"))
+        crashedBroker.destroy()
+        assertThrows(ExecutionException::class.java) { lease.exitSignal.get(2, TimeUnit.SECONDS) }
+
+        lease.stop()
+
+        assertEquals(1, replacementBroker.requestCount.get())
+        val sent = replacementBroker.requestBytes.toByteArray().toString(Charsets.UTF_8)
+        val stopRequest = JSONObject(sent.trim())
+        assertEquals("stop", stopRequest.getString("operation"))
+        assertEquals(leaseId, stopRequest.getString("leaseId"))
+        replacementClient.close()
+        client.close()
+    }
+
+    @Test
     fun `authorization denial before helper readiness does not retry privileged stop`() {
         val launches = AtomicInteger()
         val client = LinuxHelperSessionBrokerClient(
