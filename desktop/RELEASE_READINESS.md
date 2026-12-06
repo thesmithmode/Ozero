@@ -1,5 +1,17 @@
 # Desktop engine readiness
 
+## Current local Linux follow-up (2026-12-06)
+
+The current local PC child branch is `pc/linux-warp-auth-ui`, with source tree at `5737132bddf3b62f8fd77522ed97730e1c513d15` (parent `59c41971ef05e383508c13b7bf2b34091c12a1ad`, based on local `6d55174953acf4e3418c17864e41113bdb87453d`). This is not a published CI result, fresh DEB, or Mint acceptance.
+
+Commit `59c41971` applies the #1045 Linux helper/Kotlin test fixes: denied authorization no longer triggers recovery for a lease that cannot exist, EOF exit-status inspection remains bounded to 250 ms and only handles EOF, fake helper processes no longer race a dead pipe writer, and tests assert the corrected ByeDPI selection and WARP cleanup contract. It also adds a regression for a ByeDPI child whose lease disappears before READY: cleanup targets only that child and an immediate retry can start. The WARP endpoint field now wraps instead of truncating.
+
+Commit `5737132b` changes the Linux split-tunnel mode selector to the Android-style segmented presentation, removes the duplicated mode description, and reduces the fixed mode area from 420 dp to 220 dp so the routing-policy editor remains visible. A narrow-window Compose regression checks one description and visible routing rules. The pre-existing PC child tree also contains the WARP settings navigation, log-message layout, engine-error reset, Linux icon/WM_CLASS, and WARP handshake-failure presentation fixes; those have not been re-run as Compose tests in this environment.
+
+On the current source tree, `python3 -m py_compile desktop/linux/ozero-net-helper`, `python3 -m unittest discover -s desktop/tests -p 'test_helper_session_broker.py'` (31 tests), `... -p 'test_warp_route_journal.py'` (8 tests), `... -p 'test_split_tunnel_routes.py'` (42 tests), and `git diff --check` passed. Kotlin compilation, Compose tests, and KtLint did not run: the wrapper had no local Gradle 8.9 distribution, and its download from `services.gradle.org` failed with `java.net.SocketException: Operation not permitted`. No workaround or wrapper/repository change was made.
+
+Still open: no fresh DEB or CI run; no live Mint install or real DNS/HTTPS egress test; no proof of full traffic restoration after failure, application/helper crash, or Disconnect on an installed package. WARP helper READY confirms AmneziaWG peer handshake, not successful external DNS/HTTPS. Automatic handover is implemented only for an exact, verified NetworkManager-owned VPN profile. Unmanaged/non-NetworkManager tunnels, including the reported Karing case without a supported control interface, still fail safely; no foreign process, route, or rule is stopped or removed. The requested universal recognition/handover cannot be claimed until a supported owner API is established.
+
 ## Linux follow-up (local, not a release candidate)
 
 The current local patch is commit `8e9a3f8a5c0a7a464ba7e70f5899e43ff1cb78aa` on `pc/linux-warp-auth-ui`, parent `c7636938aa0d7348c4a6c68674a0c754f3aac443`. It remains on this local PC child branch; this copy is not based on published PR #606 head `c504117e860edfcb164800b2bdc7c738a0e8091b`, has not been pushed, and has no GitHub Actions run or DEB.
