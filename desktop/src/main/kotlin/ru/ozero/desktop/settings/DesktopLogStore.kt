@@ -158,6 +158,11 @@ class DesktopLogStore(
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
+        // Keep only the broker's validated correlation ID; opaque UUID-shaped values remain redacted.
+        private val SAFE_LINUX_HELPER_REQUEST_ID = Regex(
+            "\\bRemote helper (?:start|stop|request) mode=[a-z0-9-]+ " +
+                "(requestId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?= failed:)",
+        )
         private val STACK_TRACE_METHOD =
             Regex(
                 "(\\bat )([A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*)" +
@@ -181,11 +186,17 @@ class DesktopLogStore(
             val stackIdentifierRanges = STACK_TRACE_METHOD.findAll(safe).map { match ->
                 match.groups[2]!!.range.first..match.groups[3]!!.range.last
             }.toList()
+            val safeRequestIdRanges = SAFE_LINUX_HELPER_REQUEST_ID.findAll(safe).map { match ->
+                match.groups[1]!!.range
+            }.toList()
             return LONG_TOKEN.replace(safe) { token ->
                 val isStackIdentifier = stackIdentifierRanges.any { range ->
                     token.range.first >= range.first && token.range.last <= range.last
                 }
-                if (isStackIdentifier) token.value else "<redacted-token>"
+                val isSafeRequestId = safeRequestIdRanges.any { range ->
+                    token.range.first >= range.first && token.range.last <= range.last
+                }
+                if (isStackIdentifier || isSafeRequestId) token.value else "<redacted-token>"
             }
         }
 
