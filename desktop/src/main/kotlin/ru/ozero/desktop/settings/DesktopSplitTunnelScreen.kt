@@ -98,6 +98,7 @@ internal fun DesktopSplitTunnelScreen(
             onQueryChange = {},
             onToggleApp = { _, _ -> },
             modePresentation = RoutingModePresentation.Cards,
+            showSelectedModeDescription = false,
         )
         routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         RoutingPolicyEditorContent(
