@@ -193,6 +193,26 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `home deduplicates matching errors and clears stale engine error after selection`() = runComposeUiTest {
+        val selectedEngine = mutableStateOf<String?>("WARP")
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selectedEngine.value,
+                engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
+                platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
+                profileError = "WARP handshake failed",
+                warpErrorMessage = "WARP handshake failed",
+                onManualEngineSelect = { selectedEngine.value = it },
+            )
+        }
+
+        onAllNodesWithText("WARP handshake failed").assertCountEquals(1)
+        onNodeWithText("BYEDPI").performClick()
+        onAllNodesWithText("WARP handshake failed").assertCountEquals(0)
+    }
+
+    @Test
     fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
         setContent {
@@ -283,6 +303,8 @@ class DesktopHomeScreenTest {
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         operationPending: Boolean = false,
         errorMessage: String? = null,
+        profileError: String? = null,
+        warpErrorMessage: String? = null,
         appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
         manualEngineId: String? = null,
         engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
@@ -308,7 +330,7 @@ class DesktopHomeScreenTest {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
-                    profileError = null,
+                    profileError = profileError,
                     connectionSnapshot = SingboxDesktopConnection.Snapshot(
                         state = state,
                         operationPending = operationPending,
@@ -319,7 +341,7 @@ class DesktopHomeScreenTest {
                     warpSnapshot = DesktopWarpConnection.Snapshot(
                         state = warpState,
                         operationPending = false,
-                        errorMessage = null,
+                        errorMessage = warpErrorMessage,
                         activeProfileName = warpProfileName,
                         peerHandshakeConfirmed = peerHandshakeConfirmed,
                         receivedBytes = receivedBytes,
