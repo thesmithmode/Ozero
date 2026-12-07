@@ -195,7 +195,7 @@ jobs:
               if not selected:
                   tail = [line.strip() for line in lines if line.strip()][-24:]
                   if tail:
-                      print("::error title=Desktop Kotlin coverage log tail::" + safe_text("\n".join(tail)[:6000]))
+                      print("::notice title=Desktop Kotlin coverage log tail::" + safe_text("\n".join(tail)[:6000]))
 
           test_reports = list(Path("desktop/build/test-results/test").glob("TEST-*.xml"))
           test_reports += list(Path("shared-routing-ui/build/test-results/jvmTest").glob("TEST-*.xml"))
