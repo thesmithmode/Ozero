@@ -30,7 +30,9 @@ internal class DesktopSingleInstanceLock private constructor(
                     FileChannel.open(
                         path,
                         setOf(CREATE, WRITE, LinkOption.NOFOLLOW_LINKS),
-                        PosixFilePermissions.asFileAttribute(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)),
+                        PosixFilePermissions.asFileAttribute(
+                            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                        ),
                     )
                 } else {
                     FileChannel.open(path, setOf(CREATE, WRITE, LinkOption.NOFOLLOW_LINKS))
