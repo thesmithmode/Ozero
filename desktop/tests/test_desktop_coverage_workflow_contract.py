@@ -31,6 +31,10 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("coverage run --branch --include='desktop/linux/ozero-net-helper'", workflow)
         self.assertIn("coverage report --include='desktop/linux/ozero-net-helper' --fail-under=95", workflow)
 
+    def test_unclassified_coverage_log_tail_is_not_marked_as_an_error(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("::notice title=Desktop Kotlin coverage log tail::", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
