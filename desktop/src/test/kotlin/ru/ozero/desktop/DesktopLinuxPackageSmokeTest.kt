@@ -54,6 +54,7 @@ class DesktopLinuxPackageSmokeTest {
 
     @Test
     fun `WARP broker readiness timeout smoke waits for readiness after authorization`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val directory = Files.createTempDirectory("ozero-warp-timeout-smoke-test-")
         try {
             DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(
