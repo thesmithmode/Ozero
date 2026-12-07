@@ -18,6 +18,19 @@ class DesktopLogStoreTest {
     lateinit var directory: Path
 
     @Test
+    fun `user facing failures are translated while raw details remain available for the log`() {
+        val masque = DesktopConnectionDiagnostics.sanitizeMessage(
+            "MASQUE startup interrupted",
+            "The desktop routing policy failed.",
+        )
+        val generic = DesktopConnectionDiagnostics.sanitizeMessage(null, "The desktop routing policy failed.")
+
+        assertTrue(masque.contains("Не удалось запустить MASQUE"))
+        assertTrue(generic.contains("Не удалось выполнить операцию VPN"))
+        assertFalse(masque.contains("startup interrupted"))
+    }
+
+    @Test
     fun `append stores bounded sanitized events and clear removes log files`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())

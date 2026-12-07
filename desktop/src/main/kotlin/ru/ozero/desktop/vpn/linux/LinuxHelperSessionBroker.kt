@@ -72,7 +72,27 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
 
     companion object {
         fun fromResponse(message: String): LinuxHelperDependency? = entries.firstOrNull { it.response == message }
+
+        fun fromCode(code: String, params: JSONObject): LinuxHelperDependency? {
+            if (code != "DEPENDENCY_MISSING" || params.keys().asSequence().toSet() != setOf("dependency")) {
+                return null
+            }
+            return when (params.optString("dependency")) {
+                "network-manager" -> NETWORK_MANAGER
+                "systemd-resolved" -> DNS_RESOLVER
+                else -> null
+            }
+        }
     }
+}
+
+internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+    "START_CANCELLED" -> "Подключение отменено."
+    "ROUTE_CONFLICT" -> "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение."
+    "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
+    "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
+        ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
+    else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
 }
 
 internal fun linuxHelperInstallHint(failure: Throwable): String? {
@@ -227,6 +247,18 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
     val data = bytes.toByteArray()
     val length = if (data.lastOrNull() == '\r'.code.toByte()) data.size - 1 else data.size
     return String(data, 0, length, Charsets.UTF_8)
+}
+
+private val HELPER_ERROR_CODES = setOf(
+    "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
+)
+
+private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
+    "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
+        params.optString("engine") == "byedpi"
+    "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
+        params.optString("dependency") in setOf("network-manager", "systemd-resolved")
+    else -> params.length() == 0
 }
 
 private const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
@@ -791,16 +823,28 @@ internal class LinuxHelperSessionBrokerClient(
             throw LinuxHelperBrokerException("Linux helper response has no status")
         }
         if (!ok) {
-            if (!hasExactFields(frame, setOf("requestId", "ok", "error"))) {
+            val keys = frame.keys().asSequence().toSet()
+            val legacy = keys == setOf("requestId", "ok", "error")
+            val structured = keys == setOf("requestId", "ok", "error", "error_code", "error_params")
+            if (!legacy && !structured) {
                 throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
             }
             val rawError = frame.opt("error") as? String
                 ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
             val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
-            val dependency = LinuxHelperDependency.fromResponse(error)
+            val code = if (structured) frame.opt("error_code") as? String
+                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+            else "HELPER_FAILED"
+            val params = if (structured) frame.optJSONObject("error_params")
+                ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
+            else JSONObject()
+            if (code !in HELPER_ERROR_CODES || !hasSafeErrorParams(code, params)) {
+                throw LinuxHelperBrokerException("Linux helper returned an unsupported error code")
+            }
+            val dependency = LinuxHelperDependency.fromCode(code, params) ?: LinuxHelperDependency.fromResponse(error)
             responseFuture.completeExceptionally(
                 LinuxHelperBrokerException(
-                    dependency?.installHint ?: error.ifBlank { "Linux helper operation failed" },
+                    dependency?.installHint ?: linuxHelperFailureText(code, params),
                     missingDependency = dependency,
                 ),
             )

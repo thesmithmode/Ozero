@@ -5739,7 +5739,28 @@ class SessionBroker:
     def _respond_failure(self, request_id, message=None):
         safe_message = message or self.ERROR_MESSAGE
         safe_message = re.sub(r"[\x00-\x1f\x7f]", " ", str(safe_message))[:self.MAX_ERROR_CHARS]
-        self._write_frame({"requestId": request_id, "ok": False, "error": safe_message})
+        error_code, error_params = self._safe_error_payload(safe_message)
+        self._write_frame({
+            "requestId": request_id,
+            "ok": False,
+            "error": safe_message,
+            "error_code": error_code,
+            "error_params": error_params,
+        })
+
+    @classmethod
+    def _safe_error_payload(cls, message):
+        if message == cls.START_CANCELLED_MESSAGE:
+            return "START_CANCELLED", {}
+        if message == cls.ROUTE_CONFLICT_MESSAGE or message.startswith("A conflicting VPN route policy"):
+            return "ROUTE_CONFLICT", {}
+        if message == "The ByeDPI SOCKS port is already in use":
+            return "PORT_IN_USE", {"engine": "byedpi"}
+        if message == "nmcli is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
+        if message == "resolvectl is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
+        return "HELPER_FAILED", {}
 
     @classmethod
     def _safe_failure_message(cls, failure):

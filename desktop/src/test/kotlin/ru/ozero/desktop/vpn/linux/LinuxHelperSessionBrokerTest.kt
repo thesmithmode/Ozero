@@ -29,6 +29,19 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `structured helper errors map to safe Russian advice`() {
+        assertEquals(
+            "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение.",
+            linuxHelperFailureText("ROUTE_CONFLICT", JSONObject()),
+        )
+        assertTrue(linuxHelperFailureText("HELPER_FAILED", JSONObject()).startsWith("Сетевой помощник не смог"))
+        assertEquals(
+            LinuxHelperDependency.NETWORK_MANAGER.installHint,
+            linuxHelperFailureText("DEPENDENCY_MISSING", JSONObject().put("dependency", "network-manager")),
+        )
+    }
+
+    @Test
     fun `missing Linux dependencies have Russian package installation hints`() {
         val nmcli = requireNotNull(LinuxHelperDependency.fromResponse("nmcli is unavailable"))
         val resolvectl = requireNotNull(LinuxHelperDependency.fromResponse("resolvectl is unavailable"))
