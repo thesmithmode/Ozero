@@ -403,19 +403,36 @@ fun main(args: Array<String>) {
         return
     }
     val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-    launchDesktopUi(
-        isWindows = isWindows,
-        status = WindowsElevationGate.currentStatus(),
-        showBlockedMessage = {
-            JOptionPane.showMessageDialog(
-                null,
-                "Ozero cannot run elevated. Close this instance and launch normally, without Run as administrator. Windows VPN system changes are handled by the installed Ozero network service.",
-                "Ozero",
-                JOptionPane.WARNING_MESSAGE,
-            )
-        },
-        launch = ::runDesktopApplication,
+    val instanceLock = DesktopSingleInstanceLock.acquire(
+        DesktopPaths.current.log().resolveSibling("ozero-single-instance.lock"),
     )
+    if (instanceLock == null) {
+        runCatching {
+            DesktopLogStore().append(
+                DesktopLogStore.Level.WARN,
+                "Application",
+                "Ozero уже запущен в другом окне.",
+            )
+        }
+        return
+    }
+    try {
+        launchDesktopUi(
+            isWindows = isWindows,
+            status = WindowsElevationGate.currentStatus(),
+            showBlockedMessage = {
+                JOptionPane.showMessageDialog(
+                    null,
+                    "Ozero cannot run elevated. Close this instance and launch normally, without Run as administrator. Windows VPN system changes are handled by the installed Ozero network service.",
+                    "Ozero",
+                    JOptionPane.WARNING_MESSAGE,
+                )
+            },
+            launch = ::runDesktopApplication,
+        )
+    } finally {
+        instanceLock.close()
+    }
 }
 
 private fun recordWindowsHealthcheckStage(stage: String) {
