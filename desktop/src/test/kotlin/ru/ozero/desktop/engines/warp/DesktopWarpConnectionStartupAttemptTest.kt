@@ -191,6 +191,27 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `successful startup future completes after the active snapshot is settled`() {
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(RecordingSession())
+            }
+        }
+
+        try {
+            val attempt = connection.connect(profile(), "Primary")
+            val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
+
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.get(2, TimeUnit.SECONDS))
+            val snapshot = snapshotAtCompletion.get(2, TimeUnit.SECONDS)
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `WARP SOCKS endpoint is stopped before its route lease`() {
         val port = AtomicReference<Int?>()
         val session = AutoCloseable {
@@ -459,12 +480,13 @@ class DesktopWarpConnectionStartupAttemptTest {
 
         try {
             val attempt = connection.connect(profile(), "Primary")
+            val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             release.countDown()
 
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(5, TimeUnit.SECONDS))
-            val snapshot = connection.snapshot()
+            val snapshot = snapshotAtCompletion.get(2, TimeUnit.SECONDS)
             assertEquals(DesktopWarpConnection.State.STOPPED, snapshot.state)
             assertFalse(snapshot.operationPending)
             assertEquals(null, snapshot.errorMessage)
@@ -472,6 +494,76 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertEquals(1, session.closeCount.get())
         } finally {
             release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `already exited native session settles failure before startup future completes`() {
+        val exited = CompletableFuture<Int>().apply { complete(1) }
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = RecordingSession(),
+                    onExit = exited,
+                )
+            }
+        }
+
+        try {
+            val attempt = connection.connect(profile(), "Primary")
+            val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
+
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.get(2, TimeUnit.SECONDS))
+            val snapshot = snapshotAtCompletion.get(2, TimeUnit.SECONDS)
+            assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `cancel racing session publication agrees with the committed startup result`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val startRace = CountDownLatch(1)
+        val session = RecordingSession()
+        val cancelResult = AtomicReference<Boolean>()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                DesktopWarpConnection.StartupOutcome.Started(session)
+            }
+        }
+        val attempt = connection.connect(profile(), "Primary")
+        val cancelThread = Thread {
+            check(startRace.await(5, TimeUnit.SECONDS))
+            cancelResult.set(connection.cancelConnect())
+        }.apply { start() }
+
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            startRace.countDown()
+            release.countDown()
+            cancelThread.join(5_000)
+            assertFalse(cancelThread.isAlive)
+            val result = attempt.get(5, TimeUnit.SECONDS)
+            val snapshot = connection.snapshot()
+            assertFalse(snapshot.operationPending)
+            if (cancelResult.get() == true) {
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, result)
+                assertEquals(DesktopWarpConnection.State.STOPPED, snapshot.state)
+                assertEquals(1, session.closeCount.get())
+            } else {
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, result)
+                assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, snapshot.state)
+                assertEquals(0, session.closeCount.get())
+            }
+        } finally {
+            release.countDown()
+            cancelThread.join(1_000)
             assertTrue(connection.stopAndClose())
         }
     }

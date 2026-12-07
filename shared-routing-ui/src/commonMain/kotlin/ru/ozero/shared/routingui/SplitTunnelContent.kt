@@ -128,7 +128,7 @@ fun SplitTunnelContent(
     }
 
     val selectedMode = options.firstOrNull { it.id == selectedModeId }
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier) {
         if (!editable) DisabledBanner(labels.disabled)
         if (modePresentation == RoutingModePresentation.Segmented) {
             SegmentedModes(options, selectedModeId, editable, onModeChange)

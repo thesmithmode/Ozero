@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -247,11 +248,20 @@ class WarpProfileSettingsScreenTest {
     @Test
     fun `selected profile values wrap in a narrow window`() = runComposeUiTest {
         val endpoint = "${"vpn-endpoint-subdomain.".repeat(7)}cloudflareclient.com:2408"
-        val profile = slot("narrow", "Narrow WARP", ipv6 = false, endpoint = endpoint)
+        val ipv6Address = "2001:0db8:0000:0000:0000:0000:0000:1234"
+        val profile = slot(
+            "narrow",
+            "Narrow WARP",
+            ipv6 = true,
+            endpoint = endpoint,
+            ipv6Address = ipv6Address,
+        )
+        var densityScale = 1f
 
         setContent {
             Box(Modifier.size(360.dp, 1200.dp)) {
                 OzeroDesktopTheme {
+                    densityScale = LocalDensity.current.density
                     WarpProfileSettingsScreen(
                         profiles = listOf(profile),
                         selectedProfileId = profile.id,
@@ -279,11 +289,19 @@ class WarpProfileSettingsScreenTest {
 
         onAllNodesWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertCountEquals(1)
         val endpointNode = onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG)
+        endpointNode.performScrollTo()
         endpointNode.assertIsDisplayed()
         endpointNode.assertTextEquals(endpoint)
         assertTrue(
-            endpointNode.fetchSemanticsNode().boundsInRoot.height > 60f,
+            endpointNode.fetchSemanticsNode().boundsInRoot.height / densityScale > 60f,
             "Long profile values must wrap instead of being clipped to one line",
+        )
+        val ipv6Node = onNodeWithText("$ipv6Address/128")
+        ipv6Node.performScrollTo()
+        ipv6Node.assertIsDisplayed()
+        assertTrue(
+            ipv6Node.fetchSemanticsNode().boundsInRoot.height / densityScale > 40f,
+            "Long IPv6 values must wrap instead of being clipped to one line",
         )
     }
 
@@ -315,6 +333,7 @@ class WarpProfileSettingsScreenTest {
         name: String,
         ipv6: Boolean,
         endpoint: String = "198.51.100.1:2408",
+        ipv6Address: String = "2606:4700:110:8a36::2",
     ): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
         id = id,
         name = name,
@@ -323,7 +342,7 @@ class WarpProfileSettingsScreenTest {
                 """
                 [Interface]
                 PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                Address = 10.64.0.2/32${if (ipv6) ", 2606:4700:110:8a36::2/128" else ""}
+                Address = 10.64.0.2/32${if (ipv6) ", $ipv6Address/128" else ""}
                 DNS = 1.1.1.1
                 MTU = 1280
                 Jc = 5
