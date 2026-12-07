@@ -247,7 +247,14 @@ class FptnDesktopConnection(
                 }
             }
         }
-        val stopped = runCatching { task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS) }.getOrDefault(false)
+        val stopped = try {
+            task.get(STOP_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Exception) {
+            false
+        }
         if (stopped) {
             executor.shutdown()
             tunMonitorExecutor.shutdownNow()

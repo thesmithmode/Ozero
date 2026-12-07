@@ -72,6 +72,9 @@ class DesktopProxyConnection internal constructor(
 
     private var cancelConnectRequested = false
 
+    @Volatile
+    private var startupThread: Thread? = null
+
     private var closed = false
 
     fun snapshot(): Snapshot {
@@ -131,6 +134,9 @@ class DesktopProxyConnection internal constructor(
             diagnosticFailure = null
             cancelConnectRequested = false
             executor.execute {
+                val currentThread = Thread.currentThread()
+                startupThread = currentThread
+                if (cancelConnectRequested) currentThread.interrupt()
                 var startOutcome: StartOutcome? = null
                 try {
                     val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts, bypassLan)
@@ -158,6 +164,7 @@ class DesktopProxyConnection internal constructor(
                     }
                     startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete, failure)
                 } finally {
+                    startupThread = null
                     while (true) {
                         val cancelActiveStart = synchronized(lock) {
                             if (cancelConnectRequested) {
@@ -214,6 +221,7 @@ class DesktopProxyConnection internal constructor(
     fun cancelConnect(): Boolean = synchronized(lock) {
         if (operation != Operation.CONNECT) return@synchronized false
         cancelConnectRequested = true
+        startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(
             setOf("hev", "byedpi", "routes", "tgwss-underlay", "fptn-tun", "urnetwork-tun", "singbox-tun", "warp"),
         )
@@ -225,6 +233,7 @@ class DesktopProxyConnection internal constructor(
             if (closed) return
             if (operation == Operation.CONNECT) {
                 cancelConnectRequested = true
+                startupThread?.interrupt()
                 return
             }
             if (operation != null || !hasPendingCleanup()) return
@@ -252,6 +261,10 @@ class DesktopProxyConnection internal constructor(
         val task = synchronized(lock) {
             if (closed) return true
             closed = true
+            if (operation == Operation.CONNECT) {
+                cancelConnectRequested = true
+                startupThread?.interrupt()
+            }
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
                 try {
@@ -264,7 +277,14 @@ class DesktopProxyConnection internal constructor(
                 }
             }
         }
-        val stopped = runCatching { task.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)
+        val stopped = try {
+            task.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Exception) {
+            false
+        }
         if (stopped) {
             executor.shutdown()
         } else {

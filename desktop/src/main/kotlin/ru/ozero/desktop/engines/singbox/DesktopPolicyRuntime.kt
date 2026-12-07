@@ -406,7 +406,14 @@ internal class DesktopPolicyRuntime(
     }
 
     fun stopAndClose(timeoutSeconds: Long = 20): Boolean {
-        val stopped = runCatching { disconnect().get(timeoutSeconds, TimeUnit.SECONDS) }.getOrDefault(false)
+        val stopped = try {
+            disconnect().get(timeoutSeconds, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Exception) {
+            false
+        }
         if (stopped) {
             synchronized(lock) { closed = true }
             executor.shutdown()

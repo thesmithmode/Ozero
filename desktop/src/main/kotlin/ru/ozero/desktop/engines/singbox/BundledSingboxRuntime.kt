@@ -12,6 +12,7 @@ import java.util.EnumSet
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
@@ -457,7 +458,10 @@ class SingboxDesktopConnection internal constructor(
             }
         }
         val stopped = try {
-            stopTask.get()
+            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         } catch (_: Exception) {
             false
         }
@@ -492,6 +496,10 @@ class SingboxDesktopConnection internal constructor(
     private fun hasPendingCleanup(): Boolean = controller.currentState != DesktopVpnController.State.STOPPED ||
         engine != null ||
         runtime != null
+
+    companion object {
+        private const val STOP_TIMEOUT_SECONDS = 20L
+    }
 
     private fun currentPrivilegedProvider(): HevPrivilegedProvider = when {
         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->

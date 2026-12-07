@@ -26,6 +26,8 @@ internal class UrnetworkDesktopConnection(
 
     @Volatile private var pendingStartupCleanup: AutoCloseable? = null
 
+    @Volatile private var startupThread: Thread? = null
+
     @Synchronized
     fun connect(termsAccepted: Boolean): ConnectResult {
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
@@ -37,6 +39,8 @@ internal class UrnetworkDesktopConnection(
         failureMessage = null
         diagnosticFailure = null
         cancelConnectRequested = false
+        startupThread = Thread.currentThread()
+        if (cancelConnectRequested) startupThread?.interrupt()
         try {
             val started = startSession(termsAccepted)
             if (cancelConnectRequested) {
@@ -68,12 +72,15 @@ internal class UrnetworkDesktopConnection(
             failureMessage = failure.message ?: "URnetwork could not connect"
             state.set(State.FAILED)
             throw failure
+        } finally {
+            startupThread = null
         }
     }
 
     fun cancelConnect(): Boolean {
         if (state.get() != State.STARTING) return false
         cancelConnectRequested = true
+        startupThread?.interrupt()
         return true
     }
 
@@ -127,8 +134,13 @@ internal class UrnetworkDesktopConnection(
 
     fun exitSignal(): CompletableFuture<Throwable>? = egressTarget?.exitSignal() ?: session?.exitSignal()
 
-    fun stopAndClose(): Boolean = runCatching {
+    fun stopAndClose(): Boolean = try {
         disconnect()
         true
-    }.getOrDefault(false)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    } catch (_: Throwable) {
+        false
+    }
 }

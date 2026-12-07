@@ -17,15 +17,15 @@ class LinuxDesktopVpnRuntimeCancellationTest {
     fun `cancel during engine startup closes engine and returns stopped`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val engine = BlockingFailureEngine(entered, release)
+        val interrupted = CountDownLatch(1)
+        val engine = BlockingFailureEngine(entered, interrupted)
         val runtime = LinuxDesktopVpnRuntime(engineFactory = { engine })
 
         try {
             val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(runtime.cancelConnect())
-            release.countDown()
+            assertTrue(interrupted.await(1, TimeUnit.SECONDS))
 
             assertEquals(DesktopVpnController.State.STOPPED, attempt.get(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.STOPPED, runtime.state)
@@ -33,14 +33,13 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             assertTrue(runtime.startupCleanupComplete)
             assertTrue(engine.closed)
         } finally {
-            release.countDown()
             runtime.close()
         }
     }
 
     private class BlockingFailureEngine(
         private val entered: CountDownLatch,
-        private val release: CountDownLatch,
+        private val interrupted: CountDownLatch,
     ) : DesktopProxyEngine, AutoCloseable {
         override val id = "byedpi"
 
@@ -49,7 +48,12 @@ class LinuxDesktopVpnRuntimeCancellationTest {
 
         override fun start(configJson: String): ProxyEngineSession {
             entered.countDown()
-            check(release.await(5, TimeUnit.SECONDS))
+            try {
+                CountDownLatch(1).await()
+            } catch (failure: InterruptedException) {
+                interrupted.countDown()
+                throw failure
+            }
             throw IllegalStateException("synthetic engine startup error")
         }
 

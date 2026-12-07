@@ -66,8 +66,23 @@ internal class ManagedMasqueProcess(
 
     private fun waitForExit(): Boolean {
         val deadline = System.nanoTime() + stopWaitMs * 1_000_000
-        while (alive && System.nanoTime() < deadline) {
-            Thread.sleep(20)
+        try {
+            while (alive && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+            }
+        } catch (interrupted: InterruptedException) {
+            forceStop(process)
+            val stopDeadline = System.nanoTime() + stopWaitMs * 1_000_000
+            while (alive && System.nanoTime() < stopDeadline) {
+                try {
+                    Thread.sleep(20)
+                } catch (retryInterrupted: InterruptedException) {
+                    interrupted.addSuppressed(retryInterrupted)
+                }
+            }
+            if (alive) interrupted.addSuppressed(IllegalStateException("MASQUE process did not stop"))
+            Thread.currentThread().interrupt()
+            throw interrupted
         }
         return !alive
     }

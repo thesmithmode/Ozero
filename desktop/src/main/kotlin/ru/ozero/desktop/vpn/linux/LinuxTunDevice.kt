@@ -14,20 +14,21 @@ import kotlin.concurrent.write
 
 private const val TUNSETIFF = 0x400454CA
 
-class LinuxTunDevice private constructor(
+class LinuxTunDevice internal constructor(
     val interfaceName: String,
     private var descriptor: Int,
-    private val nativeCalls: NativeCalls,
+    private val nativeCalls: LinuxTunCalls,
 ) : PacketTunnelDevice {
     override val name: String get() = interfaceName
     private val lifecycleLock = ReentrantReadWriteLock()
+    private val packetReadBuffer = ThreadLocal.withInitial { ByteArray(MAX_IP_PACKET_SIZE) }
 
     val isOpen: Boolean
         get() = lifecycleLock.read { descriptor >= 0 }
 
     /** Non-blocking packet read for the shared desktop API; null means the TUN queue is empty. */
     override fun readPacket(): ByteArray? {
-        val packet = ByteArray(MAX_IP_PACKET_SIZE)
+        val packet = packetReadBuffer.get()
         val bytesRead = readPacket(packet)
         return if (bytesRead <= 0) null else packet.copyOf(bytesRead)
     }
@@ -46,13 +47,13 @@ class LinuxTunDevice private constructor(
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
-            val packet = ByteArray(length)
+            val packet = if (offset == 0 && length == destination.size) destination else ByteArray(length)
             try {
                 val bytesRead = nativeCalls.read(fd, packet, length)
                 if (bytesRead > length) {
                     throw IOException("TUN read returned an invalid packet length")
                 }
-                System.arraycopy(packet, 0, destination, offset, bytesRead)
+                if (packet !== destination) System.arraycopy(packet, 0, destination, offset, bytesRead)
                 bytesRead
             } catch (failure: NativeCallFailure) {
                 if (failure.errorCode == EAGAIN) 0 else throw ioFailure("read TUN packet", failure)
@@ -181,6 +182,12 @@ class LinuxTunProvider : PacketTunnelProvider {
     }
 }
 
+internal interface LinuxTunCalls {
+    fun read(descriptor: Int, packet: ByteArray, length: Int): Int
+    fun write(descriptor: Int, packet: ByteArray, length: Int): Int
+    fun close(descriptor: Int): Int
+}
+
 private class NativeCalls private constructor(
     private val library: Any,
     private val getFunction: java.lang.reflect.Method,
@@ -188,7 +195,7 @@ private class NativeCalls private constructor(
     private val memoryConstructor: java.lang.reflect.Constructor<*>,
     private val memoryWrite: java.lang.reflect.Method,
     private val lastErrorEnabled: Int,
-) {
+) : LinuxTunCalls {
     fun open(path: String, flags: Int): Int = call("open", path, flags)
 
     fun attach(descriptor: Int, request: ByteArray): String {
@@ -205,11 +212,13 @@ private class NativeCalls private constructor(
         return String(writtenName, 0, if (end < 0) writtenName.size else end, StandardCharsets.US_ASCII)
     }
 
-    fun read(descriptor: Int, packet: ByteArray, length: Int): Int = call("read", descriptor, packet, length.toLong())
+    override fun read(descriptor: Int, packet: ByteArray, length: Int): Int =
+        call("read", descriptor, packet, length.toLong())
 
-    fun write(descriptor: Int, packet: ByteArray, length: Int): Int = call("write", descriptor, packet, length.toLong())
+    override fun write(descriptor: Int, packet: ByteArray, length: Int): Int =
+        call("write", descriptor, packet, length.toLong())
 
-    fun close(descriptor: Int): Int = call("close", descriptor)
+    override fun close(descriptor: Int): Int = call("close", descriptor)
 
     private fun call(functionName: String, vararg arguments: Any): Int {
         val function = getFunction.invoke(library, functionName, lastErrorEnabled)

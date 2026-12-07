@@ -470,7 +470,10 @@ class DesktopWarpConnection : AutoCloseable {
             }
         }
         val stopped = try {
-            stopTask.get()
+            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         } catch (_: Exception) {
             false
         }
@@ -615,6 +618,7 @@ class DesktopWarpConnection : AutoCloseable {
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
+        private const val STOP_TIMEOUT_SECONDS = 20L
         const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
         val FULL_TUNNEL_ROUTE_SET = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
     }

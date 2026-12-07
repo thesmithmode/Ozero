@@ -228,7 +228,11 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("ByeDPI").assertIsEnabled().performClick()
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("BYEDPI")
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
         assertEquals("BYEDPI", selectedEngine)
         onNodeWithText("URnetwork").assertIsNotEnabled()
         onNodeWithText("Авто").performClick()

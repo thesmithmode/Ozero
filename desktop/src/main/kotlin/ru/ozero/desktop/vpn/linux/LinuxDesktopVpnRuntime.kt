@@ -72,6 +72,9 @@ class LinuxDesktopVpnRuntime(
     @Volatile
     private var cancelConnectRequested = false
 
+    @Volatile
+    private var startupThread: Thread? = null
+
     val state: DesktopVpnController.State
         get() = if (activeEngine != null && localState == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
             controller.state
@@ -108,9 +111,12 @@ class LinuxDesktopVpnRuntime(
         localState = DesktopVpnController.State.STARTING
         localFailure = null
         cancelConnectRequested = false
+        startupThread = Thread.currentThread()
+        if (cancelConnectRequested) startupThread?.interrupt()
         val engine = try {
             engineFactory(engineId)
         } catch (failure: Throwable) {
+            startupThread = null
             localState = DesktopVpnController.State.FAILED
             localFailure = failure
             throw failure
@@ -160,6 +166,7 @@ class LinuxDesktopVpnRuntime(
             localState = DesktopVpnController.State.FAILED
             throw startFailure
         } finally {
+            startupThread = null
             cancelConnectRequested = false
         }
     }
@@ -167,6 +174,7 @@ class LinuxDesktopVpnRuntime(
     fun cancelConnect(): Boolean {
         if (localState != DesktopVpnController.State.STARTING) return false
         cancelConnectRequested = true
+        startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev", "byedpi", "routes"))
         return true
     }

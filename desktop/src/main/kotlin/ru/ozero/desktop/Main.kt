@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -87,6 +88,9 @@ import java.util.Arrays
 import java.util.Locale
 import java.util.prefs.Preferences
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.min
 import javax.swing.JPasswordField
 import javax.swing.JLabel
@@ -438,6 +442,13 @@ private fun runDesktopApplication() = application {
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
+    val shutdownExecutor = remember {
+        Executors.newSingleThreadExecutor { task ->
+            Thread(task, "ozero-desktop-shutdown").apply { isDaemon = true }
+        }
+    }
+    val shutdownScope = rememberCoroutineScope()
+    var shutdownState by remember { mutableStateOf(DesktopShutdownUiState.IDLE) }
     val windowExceptionHandlerFactory = remember(desktopLogStore) {
         WindowExceptionHandlerFactory { window ->
             DesktopApplicationExceptionLogging.composeWindowExceptionHandler(
@@ -447,56 +458,118 @@ private fun runDesktopApplication() = application {
         }
     }
     val windowIcon = remember { BitmapPainter(OzeroDesktopLogo.bitmap) }
+
+    fun requestShutdown() {
+        if (shutdownState == DesktopShutdownUiState.STOPPING) return
+        shutdownState = DesktopShutdownUiState.STOPPING
+        val stopTask = shutdownExecutor.submit<Boolean> {
+            DesktopShutdownSequence(
+                stopPolicy = { policyRuntime.stopAndClose() },
+                stopEngines = listOf(
+                    connection::stopAndClose,
+                    warpConnection::stopAndClose,
+                    proxyConnection::stopAndClose,
+                    {
+                        byeDpiRuntime.close()
+                        true
+                    },
+                    fptnConnection::stopAndClose,
+                    urNetworkConnection::stopAndClose,
+                ),
+                finishTrafficHistory = { stopped ->
+                    trafficStatsStore.finishRunningSessions(failed = !stopped)
+                },
+            ).stop()
+        }
+        shutdownScope.launch {
+            val stopped = withContext(Dispatchers.IO) {
+                try {
+                    stopTask.get(DESKTOP_SHUTDOWN_BUDGET_SECONDS, TimeUnit.SECONDS)
+                } catch (_: TimeoutException) {
+                    stopTask.cancel(true)
+                    false
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (stopped) {
+                shutdownExecutor.shutdown()
+                autoConnectCoordinator.close()
+                exitApplication()
+            } else {
+                shutdownState = DesktopShutdownUiState.FAILED
+            }
+        }
+    }
+
+    fun leaveWithLeaseWarning() {
+        shutdownExecutor.shutdownNow()
+        autoConnectCoordinator.close()
+        exitApplication()
+    }
+
     CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory) {
         Window(
             icon = windowIcon,
-            onCloseRequest = {
-                val policyStopped = policyRuntime.stopAndClose()
-                val singboxStopped = policyStopped && connection.stopAndClose()
-                val warpStopped = policyStopped && warpConnection.stopAndClose()
-                val proxyStopped = policyStopped && proxyConnection.stopAndClose()
-                val byeDpiStopped = policyStopped &&
-                    runCatching {
-                        byeDpiRuntime.close()
-                        true
-                    }.getOrDefault(false)
-                val fptnStopped = policyStopped && fptnConnection.stopAndClose()
-                val urNetworkStopped = policyStopped && urNetworkConnection.stopAndClose()
-                val allEnginesStopped =
-                    policyStopped &&
-                        singboxStopped &&
-                        warpStopped &&
-                        proxyStopped &&
-                        byeDpiStopped &&
-                        fptnStopped &&
-                        urNetworkStopped
-                val historyStopped = runCatching {
-                    trafficStatsStore.finishRunningSessions(failed = !allEnginesStopped)
-                    true
-                }.getOrDefault(false)
-                if (allEnginesStopped && historyStopped) {
-                    autoConnectCoordinator.close()
-                    exitApplication()
-                }
-            },
+            onCloseRequest = ::requestShutdown,
             title = "Ozero VPN",
             state = rememberWindowState(width = 460.dp, height = 800.dp),
         ) {
-            OzeroDesktopApp(
-                connection,
-                warpConnection,
-                byeDpiRuntime,
-                fptnConnection,
-                trafficStatsStore,
-                autoConnectCoordinator,
-                urNetworkConnection,
-                policyRuntime,
-                routingPolicyStore,
-                desktopLogStore,
-            )
+            androidx.compose.foundation.layout.Box {
+                OzeroDesktopApp(
+                    connection,
+                    warpConnection,
+                    byeDpiRuntime,
+                    fptnConnection,
+                    trafficStatsStore,
+                    autoConnectCoordinator,
+                    urNetworkConnection,
+                    policyRuntime,
+                    routingPolicyStore,
+                    desktopLogStore,
+                )
+                when (shutdownState) {
+                    DesktopShutdownUiState.IDLE -> Unit
+                    DesktopShutdownUiState.STOPPING -> AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Останавливаю подключения") },
+                        text = { Text("Подождите, пока Ozero отключит туннели и восстановит сетевые настройки.") },
+                        confirmButton = {},
+                    )
+                    DesktopShutdownUiState.FAILED -> AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Не удалось полностью остановить подключения") },
+                        text = {
+                            Text(
+                                "Повторите остановку. Если закрыть приложение сейчас, защитный сетевой lease " +
+                                    "может остаться активным и блокировать интернет до ручной очистки.",
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = ::requestShutdown) { Text("Повторить остановку") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = ::leaveWithLeaseWarning) {
+                                Text("Закрыть приложение")
+                            }
+                        },
+                    )
+                }
+            }
         }
     }
 }
+
+private enum class DesktopShutdownUiState {
+    IDLE,
+    STOPPING,
+    FAILED,
+}
+
+private const val DESKTOP_SHUTDOWN_BUDGET_SECONDS = 60L
 
 @Composable
 internal fun OzeroDesktopApp(
