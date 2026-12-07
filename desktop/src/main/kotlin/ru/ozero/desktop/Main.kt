@@ -236,7 +236,6 @@ internal enum class DesktopAppMode(
 
 internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
-    Language("Язык"),
     Appearance("Внешний вид"),
     ByeDpi("ByeDPI args"),
     Fptn("FPTN"),
@@ -4079,7 +4078,6 @@ private fun SettingsPage(
             "Светлая, тёмная или системная тема",
             onClick = { onNavigate(SettingsDestination.Appearance) },
         )
-        SettingsNavRow("Язык", "Русский", onClick = { onNavigate(SettingsDestination.Language) })
         SettingsDivider()
         OutlinedButton(
             onClick = { onNavigate(SettingsDestination.Logs) },
@@ -4232,9 +4230,6 @@ private fun SettingsDestinationPage(
     modifier: Modifier = Modifier,
 ) {
     val message = when (destination) {
-        SettingsDestination.Language ->
-            "Интерфейс desktop-версии пока доступен только на русском. Полный выбор языка появится после переноса " +
-                "локализации на Windows и Linux."
         SettingsDestination.GfVpn ->
             "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
                 "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
