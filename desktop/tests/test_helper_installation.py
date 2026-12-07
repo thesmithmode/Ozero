@@ -32,14 +32,32 @@ class HelperInstallationTest(unittest.TestCase):
         self.assertNotIn(mock.call(helper.IP_PATH, executable=True), installed_file.call_args_list)
 
     @unittest.skipUnless(
-        os.path.islink(helper.IP_PATH) and os.path.realpath(helper.IP_PATH).startswith("/usr/"),
-        "needs a merged-usr ip symlink",
+        os.path.islink(helper.IP_PATH)
+        and os.path.realpath(helper.IP_PATH).startswith("/usr/")
+        and os.lstat(helper.IP_PATH).st_uid == 0
+        and os.stat(helper.IP_PATH).st_uid == 0,
+        "needs a root-owned merged-usr ip symlink",
     )
     def test_trusted_ip_symlink_on_this_host_is_accepted(self):
         info = os.lstat(helper.IP_PATH)
         self.assertTrue(stat.S_ISLNK(info.st_mode))
 
         helper.validate_installed_executable(helper.IP_PATH)
+
+    def test_root_owned_ip_symlink_to_usr_executable_is_accepted(self):
+        link = mock.Mock(st_mode=stat.S_IFLNK | 0o777, st_uid=0)
+        target = mock.Mock(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+
+        def lstat(path):
+            return link if path == helper.IP_PATH else target
+
+        with mock.patch.object(helper.os, "lstat", side_effect=lstat), \
+                mock.patch.object(helper.os, "stat", return_value=target), \
+                mock.patch.object(helper.os.path, "realpath", return_value="/usr/bin/ip"), \
+                mock.patch.object(helper, "validate_no_file_capabilities") as validate_capabilities:
+            helper.validate_installed_executable(helper.IP_PATH)
+
+        validate_capabilities.assert_called_once_with("/usr/bin/ip")
 
     def test_missing_resolvectl_reaches_the_broker_client_without_local_paths(self):
         with mock.patch.object(helper.os, "lstat", side_effect=FileNotFoundError("/private/location")):

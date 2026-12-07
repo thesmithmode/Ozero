@@ -9,6 +9,7 @@ import unittest
 PACKAGING = Path(__file__).resolve().parents[1] / "scripts/package"
 NATIVE_PAYLOAD = (
     "linux-x86_64/hev-socks5-tunnel",
+    "linux-x86_64/hev-runtime.sha256",
     "warp/linux-x86_64/amneziawg-go",
     "warp/linux-x86_64/awg",
     "warp/linux-x86_64/AMNEZIAWG-GO-LICENSE.txt",
@@ -34,7 +35,8 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 for relative_path in NATIVE_PAYLOAD:
                     target = native / relative_path
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text("package-metadata-test\n")
+                    contents = "0" * 64 if relative_path.endswith(".sha256") else "package-metadata-test\n"
+                    target.write_text(contents)
                 shutil.copytree(PACKAGING.parents[1] / "linux", desktop / "linux")
 
                 files = directory / "input"
