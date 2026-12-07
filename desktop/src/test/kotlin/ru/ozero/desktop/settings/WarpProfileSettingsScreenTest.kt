@@ -9,12 +9,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -275,6 +277,7 @@ class WarpProfileSettingsScreenTest {
             }
         }
 
+        onAllNodesWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertCountEquals(1)
         val endpointNode = onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG)
         endpointNode.assertIsDisplayed()
         endpointNode.assertTextEquals(endpoint)

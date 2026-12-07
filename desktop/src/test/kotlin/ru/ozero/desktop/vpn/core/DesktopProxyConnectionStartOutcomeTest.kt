@@ -122,11 +122,16 @@ class DesktopProxyConnectionStartOutcomeTest {
     @Test
     fun `cancel during connect stops the session and releases engine without an error`() {
         val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
         val controller = FakeController().apply {
             connectBarrier = {
                 entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
+                try {
+                    CountDownLatch(1).await()
+                } catch (failure: InterruptedException) {
+                    interrupted.countDown()
+                    throw failure
+                }
             }
         }
         val engine = FakeEngine()
@@ -136,7 +141,7 @@ class DesktopProxyConnectionStartOutcomeTest {
             val attempt = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
-            release.countDown()
+            assertTrue(interrupted.await(1, TimeUnit.SECONDS))
 
             assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
             val snapshot = connection.snapshot()
@@ -146,7 +151,6 @@ class DesktopProxyConnectionStartOutcomeTest {
             assertEquals(null, snapshot.diagnosticFailure)
             assertTrue(engine.closed)
         } finally {
-            release.countDown()
             assertTrue(connection.stopAndClose())
         }
     }

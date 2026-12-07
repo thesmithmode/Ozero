@@ -16,6 +16,9 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class MasqueProcessTest {
     @Test
@@ -102,6 +105,36 @@ class MasqueProcessTest {
         child.close()
         assertFalse(child.alive)
         verify(atLeast = 1) { process.destroy() }
+    }
+
+    @Test
+    fun `interrupted process wait forces termination before returning`() {
+        val process = mockk<Process>(relaxed = true)
+        val exited = AtomicBoolean(false)
+        val waitStarted = CountDownLatch(1)
+        every { process.exitValue() } answers {
+            waitStarted.countDown()
+            if (exited.get()) 0 else throw IllegalThreadStateException()
+        }
+        every { process.destroyForcibly() } answers {
+            exited.set(true)
+            process
+        }
+        val child = ManagedMasqueProcess(process, stopWaitMs = 10_000)
+        val failure = AtomicReference<Throwable?>()
+        val closer = Thread {
+            runCatching { child.close() }.onFailure(failure::set)
+        }
+
+        closer.start()
+        assertTrue(waitStarted.await(1, java.util.concurrent.TimeUnit.SECONDS))
+        closer.interrupt()
+        closer.join(1_000)
+
+        assertFalse(closer.isAlive)
+        assertTrue(exited.get())
+        assertTrue(failure.get() is InterruptedException)
+        verify(exactly = 1) { process.destroyForcibly() }
     }
 
     @Test
