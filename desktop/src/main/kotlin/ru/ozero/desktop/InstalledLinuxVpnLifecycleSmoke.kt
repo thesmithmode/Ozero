@@ -303,6 +303,10 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
     }
 
+    internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
+        !snapshot.operationPending &&
+            snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.FAILED
+
     private fun awaitDisconnected(connection: SingboxDesktopConnection) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (System.nanoTime() < deadline) {
@@ -312,7 +316,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             ) {
                 return
             }
-            check(snapshot.state != ru.ozero.desktop.vpn.core.DesktopVpnController.State.FAILED) {
+            check(!isTerminalDisconnectFailure(snapshot)) {
                 "Installed VPN disconnect failed: ${snapshot.errorMessage}"
             }
             Thread.sleep(25)
