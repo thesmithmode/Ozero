@@ -259,7 +259,7 @@ jobs:
             toolchain: go-1.25.0-gcc-ubuntu-22.04
             timeout: 35
           - component: masque
-            toolchain: checksum-locked-ubuntu-22.04
+            toolchain: go-1.25.0-ubuntu-22.04
             timeout: 20
           - component: singbox
             toolchain: manifest-locked-ubuntu-22.04
@@ -292,7 +292,7 @@ jobs:
         with:
           python-version: '3.12.16'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp'
+        if: matrix.component == 'warp' || matrix.component == 'masque'
         with:
           go-version: '1.25.0'
       - name: Verify AmneziaWG Linux compiler tools
@@ -355,6 +355,23 @@ jobs:
       - name: Stage usque Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'masque'
         run: bash desktop/scripts/native/masque/stage-linux.sh
+      - name: Verify MASQUE readiness hook in an isolated network namespace
+        if: matrix.component == 'masque'
+        shell: bash
+        run: |
+          set -euo pipefail
+          hook="desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready"
+          hook_directory="$(mktemp -d "$RUNNER_TEMP/masque-hook.XXXXXX")"
+          marker="$hook_directory/ready"
+          cleanup() {
+            sudo rm -f "$marker"
+            rmdir "$hook_directory"
+          }
+          trap cleanup EXIT
+          test -x "$hook"
+          sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"
+          test "$(sudo cat "$marker")" = ready
+          test "$(sudo stat -c '%a' "$marker")" = 600
       - name: Stage sing-box Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'singbox'
         run: python desktop/scripts/native/singbox/stage.py --target linux-x86_64
@@ -415,7 +432,7 @@ jobs:
             toolchain: go-1.25.14-windows-2022
             timeout: 20
           - component: masque
-            toolchain: checksum-locked-windows-2022
+            toolchain: go-1.25.14-windows-2022
             timeout: 20
           - component: singbox
             toolchain: manifest-locked-windows-2022
@@ -448,7 +465,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay'
+        if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay' || matrix.component == 'masque'
         with:
           go-version: '1.25.14'
       - name: Verify Windows TGWSS helper endpoint and socket setup contracts

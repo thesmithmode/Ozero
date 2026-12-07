@@ -53,6 +53,11 @@ object DesktopProxyEngineFactory {
             val binary = workspace.resolve(target.fileName)
             copyResource(target.resource, binary)
             setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+            target.readyHook?.let { hook ->
+                val hookPath = workspace.resolve(hook.fileName)
+                copyResource(hook.resource, hookPath)
+                setPermissions(hookPath, PRIVATE_EXECUTABLE_PERMISSIONS)
+            }
             val delegate = when (engineId) {
                 MASQUE_ID -> DesktopMasqueAdapter(binary, workspace.resolve("masque-data"))
                 MASTER_DNS_ID -> MasterDnsDesktopAdapter(binary, workspace.resolve("masterdns-data"))
@@ -83,7 +88,13 @@ object DesktopProxyEngineFactory {
             OPERA_ID -> if (platform.startsWith("windows")) "opera-proxy.exe" else "opera-proxy"
             else -> error("Unsupported desktop proxy engine")
         }
-        return RuntimeTarget("/native/${engineFolder(engineId)}/$platform/$fileName", fileName)
+        val readyHook = if (engineId == MASQUE_ID) {
+            val hookFileName = if (platform.startsWith("windows")) "ozero-masque-ready.exe" else "ozero-masque-ready"
+            RuntimeTargetHook("/native/masque/$platform/$hookFileName", hookFileName)
+        } else {
+            null
+        }
+        return RuntimeTarget("/native/${engineFolder(engineId)}/$platform/$fileName", fileName, readyHook)
     }
 
     private fun engineFolder(engineId: String): String = when (engineId) {
@@ -134,7 +145,9 @@ object DesktopProxyEngineFactory {
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 
-    private data class RuntimeTarget(val resource: String, val fileName: String)
+    private data class RuntimeTarget(val resource: String, val fileName: String, val readyHook: RuntimeTargetHook? = null)
+
+    private data class RuntimeTargetHook(val resource: String, val fileName: String)
 
     private class ManagedDesktopProxyEngine(
         private val engineId: String,

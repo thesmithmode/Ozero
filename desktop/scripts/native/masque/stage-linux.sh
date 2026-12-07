@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for command_name in curl sha256sum unzip; do
+for command_name in curl sha256sum unzip go; do
     command -v "$command_name" >/dev/null 2>&1 || {
         printf 'Required command not found: %s\n' "$command_name" >&2
         exit 1
@@ -36,6 +36,13 @@ unzip -p "$archive" usque > "$staged_output/usque"
 unzip -p "$archive" LICENSE.md > "$staged_output/LICENSE.md"
 chmod 755 "$staged_output/usque"
 chmod 644 "$staged_output/LICENSE.md"
+(
+    cd -- "$repo_root"
+    GO111MODULE=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+        go build -trimpath -buildvcs=false -o "$staged_output/ozero-masque-ready" \
+        ./desktop/scripts/native/masque/ready-hook/main.go
+)
+chmod 755 "$staged_output/ozero-masque-ready"
 
 if [[ -e "$destination" ]]; then
     mv -- "$destination" "$previous_output"

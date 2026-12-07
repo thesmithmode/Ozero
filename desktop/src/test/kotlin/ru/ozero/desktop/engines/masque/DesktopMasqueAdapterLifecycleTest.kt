@@ -73,6 +73,10 @@ class DesktopMasqueAdapterLifecycleTest {
         adapter.start(config).close()
 
         assertFalse("--no-tunnel-ipv6" in launchedCommand)
+        val readyHookIndex = launchedCommand.indexOf("--on-connect")
+        assertTrue(readyHookIndex >= 0)
+        val expectedHook = if (isWindows()) "ozero-masque-ready.exe" else "ozero-masque-ready"
+        assertTrue(launchedCommand[readyHookIndex + 1].endsWith(expectedHook))
     }
 
     @Test
@@ -315,6 +319,8 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     private fun privateRoot(): Path = directory.resolve("private").also { Files.createDirectories(it) }
+
+    private fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
     private fun runtime(
         process: FakeProcess,
