@@ -255,7 +255,6 @@ class DesktopMasqueAdapter internal constructor(
     private fun launch(command: List<String>, workspace: Path): OutputTail {
         val process = runtime.launch(command, workspace, workspace.resolve(READY_NAME))
         val tail = OutputTail(process)
-        tail.reader.start()
         return tail
     }
 
