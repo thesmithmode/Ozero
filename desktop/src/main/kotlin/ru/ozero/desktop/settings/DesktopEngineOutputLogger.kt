@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.io.BufferedReader
 import java.io.InputStream
 
 /** Bounded WARN/ERROR capture for native engine output streams. */
@@ -10,44 +11,63 @@ internal class DesktopEngineOutputLogger(
     },
 ) {
     fun drain(input: InputStream, onLine: (String) -> Unit = {}): Thread = Thread({
-            var emitted = 0
-            var windowStart = System.nanoTime()
-            runCatching {
-                input.bufferedReader(Charsets.UTF_8).use { reader ->
-                    while (true) {
-                        val line = StringBuilder(MAX_LINE_CHARS)
-                        var overflow = false
-                        var sawCharacter = false
-                        while (true) {
-                            val next = reader.read()
-                            if (next < 0 || next == '\n'.code) break
-                            sawCharacter = true
-                            if (line.length < MAX_LINE_CHARS) line.append(next.toChar()) else overflow = true
-                        }
-                        if (!sawCharacter && line.isEmpty()) break
-                        val message = line.toString().trim()
-                        if (message.isEmpty()) continue
-                        runCatching { onLine(message) }
-                        val now = System.nanoTime()
-                        if (now - windowStart >= RATE_WINDOW_NANOS) {
-                            windowStart = now
-                            emitted = 0
-                        }
-                        if (emitted >= MAX_LINES_PER_WINDOW) continue
-                        emitted++
-                        val suffix = if (overflow) " [строка усечена]" else ""
-                        runCatching { record(DesktopLogStore.Level.WARN, component, message + suffix) }
-                    }
-                }
-            }
-        }, "ozero-$component-output").apply {
-            isDaemon = true
-            start()
+        runCatching {
+            input.bufferedReader(Charsets.UTF_8).use { reader -> capture(reader, onLine) }
         }
+    }, "ozero-$component-output").apply {
+        isDaemon = true
+        start()
+    }
+
+    private fun capture(reader: BufferedReader, onLine: (String) -> Unit) {
+        val rateLimit = EngineOutputRateLimit()
+        while (true) {
+            val line = readBoundedLine(reader) ?: return
+            val message = line.text.trim()
+            if (message.isEmpty()) continue
+            runCatching { onLine(message) }
+            if (rateLimit.tryAcquire()) recordLine(message, line.truncated)
+        }
+    }
+
+    private fun recordLine(message: String, truncated: Boolean) {
+        val suffix = if (truncated) " [строка усечена]" else ""
+        runCatching { record(DesktopLogStore.Level.WARN, component, message + suffix) }
+    }
+
+    private fun readBoundedLine(reader: BufferedReader): BoundedEngineLine? {
+        val line = StringBuilder(MAX_LINE_CHARS)
+        var overflow = false
+        var sawCharacter = false
+        while (true) {
+            val next = reader.read()
+            if (next < 0) return if (sawCharacter) BoundedEngineLine(line.toString(), overflow) else null
+            if (next == '\n'.code) return BoundedEngineLine(line.toString(), overflow)
+            sawCharacter = true
+            if (line.length < MAX_LINE_CHARS) line.append(next.toChar()) else overflow = true
+        }
+    }
+
+    private data class BoundedEngineLine(val text: String, val truncated: Boolean)
 
     private companion object {
         const val MAX_LINE_CHARS = 2048
         const val MAX_LINES_PER_WINDOW = 120
         const val RATE_WINDOW_NANOS = 60_000_000_000L
+    }
+
+    private class EngineOutputRateLimit {
+        private var windowStart = System.nanoTime()
+        private var emitted = 0
+
+        fun tryAcquire(now: Long = System.nanoTime()): Boolean {
+            if (now - windowStart >= RATE_WINDOW_NANOS) {
+                windowStart = now
+                emitted = 0
+            }
+            if (emitted >= MAX_LINES_PER_WINDOW) return false
+            emitted++
+            return true
+        }
     }
 }
