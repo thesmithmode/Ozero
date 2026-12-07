@@ -34,7 +34,8 @@ internal class DesktopWarpProfileStore(
         }
         val root = try {
             JSONObject(Files.readString(profileFile, Charsets.UTF_8))
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("WARP", "Parse stored WARP profile", failure)
             throw IOException("Desktop WARP profile file is invalid")
         }
         if (root.keys().asSequence().toSet() != ROOT_FIELDS ||

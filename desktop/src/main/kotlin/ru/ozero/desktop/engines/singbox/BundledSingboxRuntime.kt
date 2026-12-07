@@ -13,6 +13,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
@@ -462,7 +463,8 @@ class SingboxDesktopConnection internal constructor(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Stop sing-box runtime", failure)
             false
         }
         if (stopped) {

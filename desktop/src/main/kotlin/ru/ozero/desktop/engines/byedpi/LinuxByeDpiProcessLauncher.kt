@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
@@ -71,7 +72,12 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
 
         internal fun isProcessAlive(pid: Long): Boolean = try {
             ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught(
+                "ByeDPI",
+                "Check whether ByeDPI process is running",
+                failure,
+            )
             false
         }
 
@@ -90,7 +96,12 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
                         PosixFilePermission.GROUP_WRITE !in permissions &&
                         PosixFilePermission.OTHERS_WRITE !in permissions
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught(
+                    "ByeDPI",
+                    "Check ByeDPI executable permissions",
+                    failure,
+                )
                 false
             }
         }

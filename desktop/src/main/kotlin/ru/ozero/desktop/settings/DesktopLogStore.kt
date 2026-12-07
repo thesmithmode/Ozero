@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import org.json.JSONException
 import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -45,6 +46,11 @@ class DesktopLogStore(
         }
     }
 
+    internal fun appendCaughtFailure(component: String, operation: String, failure: Throwable) {
+        val detail = exceptionDetail(failure)
+        append(Level.ERROR, component, "$operation: ${failure.javaClass.name}$detail")
+    }
+
     @Throws(IOException::class)
     fun appendFailure(component: String, message: String, failure: Throwable) {
         append(Level.ERROR, component, message)
@@ -56,7 +62,7 @@ class DesktopLogStore(
             val (kind, current) = pending.removeFirst()
             if (!seen.add(current)) continue
             val type = current.javaClass.name
-            val detail = current.message?.let { ": $it" }.orEmpty()
+            val detail = exceptionDetail(current)
             append(Level.ERROR, component, "$kind: $type$detail")
             records++
             current.stackTrace.take(MAX_FAILURE_STACK_FRAMES).forEach { frame ->
@@ -155,6 +161,12 @@ class DesktopLogStore(
         )
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
+        private val EXCEPTION_URI = Regex("""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
+        private val ABSOLUTE_PATH = Regex("""(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\|/|~/)[^\s<>"',;]+""")
+        private val SERVER_ADDRESS = Regex(
+            """(?i)(?<![a-z0-9_.])(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+\.?|""" +
+                """\[[a-f0-9:%_.-]+]|[a-f0-9]*:(?:[a-f0-9]*:)+[a-f0-9]*)(?::[0-9]+)?""",
+        )
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
 
         // Keep only the broker's validated correlation ID; opaque UUID-shaped values remain redacted.
@@ -197,6 +209,22 @@ class DesktopLogStore(
                 }
                 if (isStackIdentifier || isSafeRequestId) token.value else "<redacted-token>"
             }
+        }
+
+        private fun exceptionDetail(failure: Throwable): String {
+            val message = when (failure) {
+                is JSONException -> "Invalid serialized data"
+                is java.net.UnknownHostException -> "Host lookup failed"
+                else -> failure.message ?: return ""
+            }
+            val safe = sanitizeForDisplay(
+                message
+                    .replace(PROXY_URI, "<redacted-uri>")
+                    .replace(EXCEPTION_URI, "<redacted-uri>")
+                    .replace(ABSOLUTE_PATH, "<redacted-path>")
+                    .replace(SERVER_ADDRESS, "<redacted-address>"),
+            )
+            return ": $safe"
         }
 
         private fun supportsPosixPermissions(): Boolean =

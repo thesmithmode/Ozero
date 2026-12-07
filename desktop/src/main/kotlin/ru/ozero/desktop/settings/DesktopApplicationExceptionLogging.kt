@@ -5,6 +5,14 @@ import androidx.compose.ui.window.WindowExceptionHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
 
 internal object DesktopApplicationExceptionLogging {
+    private val caughtFailureStore by lazy { DesktopLogStore() }
+
+    fun recordCaught(component: String, operation: String, failure: Throwable) {
+        if (failure is kotlinx.coroutines.CancellationException) return
+        runCatching { caughtFailureStore.appendCaughtFailure(component, operation, failure) }
+            .onFailure { System.err.println("Desktop diagnostics unavailable: ${it.javaClass.name}") }
+    }
+
     fun installDefaultUncaughtExceptionHandler(store: DesktopLogStore = DesktopLogStore()) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         if (previous is DesktopUncaughtExceptionHandler) return

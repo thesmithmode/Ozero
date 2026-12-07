@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -411,7 +412,8 @@ internal class DesktopPolicyRuntime(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Routing", "Stop routing policy", failure)
             false
         }
         if (stopped) {

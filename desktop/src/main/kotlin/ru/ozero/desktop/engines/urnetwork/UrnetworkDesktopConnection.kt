@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.urnetwork
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
@@ -140,7 +141,8 @@ internal class UrnetworkDesktopConnection(
     } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
         false
-    } catch (_: Throwable) {
+    } catch (failure: Throwable) {
+        DesktopApplicationExceptionLogging.recordCaught("URnetwork", "Stop URnetwork connection", failure)
         false
     }
 }

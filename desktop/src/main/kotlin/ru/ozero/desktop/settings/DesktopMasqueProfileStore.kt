@@ -45,7 +45,8 @@ class DesktopMasqueProfileStore(
         if (Files.size(profileFile) > MAX_FILE_BYTES) throw IOException("MASQUE profile file exceeds the size limit")
         val root = try {
             JSONObject(Files.readString(profileFile, Charsets.UTF_8))
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Read MASQUE settings", failure)
             throw IOException("MASQUE profile file is invalid")
         }
         if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.optInt("version", -1) != FORMAT_VERSION) {
@@ -58,7 +59,8 @@ class DesktopMasqueProfileStore(
         } else {
             try {
                 MasqueProfile.parse(root.getString("profile"))
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Parse stored MASQUE profile", failure)
                 throw IOException("MASQUE profile data is invalid")
             }
         }

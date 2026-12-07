@@ -28,6 +28,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.SocketFactory
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 class WindowsTelegramUnderlayRelay internal constructor(
     private val currentUnderlayInterfaceIndex: () -> Int,
@@ -287,7 +288,12 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val key = FlowKey(flowInterface, flow.localAddress, flow.localPort, flow.remoteAddress, flow.remotePort)
             val permit = try {
                 installFlowPermit(flow)
-            } catch (_: Throwable) {
+            } catch (failure: Throwable) {
+                DesktopApplicationExceptionLogging.recordCaught(
+                    "Telegram WSS",
+                    "Install Windows relay flow permit",
+                    failure,
+                )
                 deny(id.toString())
                 return
             }

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.warp
 
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
@@ -474,7 +475,8 @@ class DesktopWarpConnection : AutoCloseable {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("WARP", "Stop WARP connection", failure)
             false
         }
         if (stopped) {

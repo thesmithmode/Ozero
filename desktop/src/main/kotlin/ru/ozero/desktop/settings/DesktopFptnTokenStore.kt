@@ -41,7 +41,8 @@ class DesktopFptnTokenStore(
         if (!Files.exists(tokenFile, LinkOption.NOFOLLOW_LINKS)) return null
         val bytes = try {
             Files.newInputStream(tokenFile).use { it.readNBytes(MAX_FILE_BYTES + 1) }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Read stored FPTN token", failure)
             throw IOException("FPTN token file is invalid")
         }
         if (bytes.size > MAX_FILE_BYTES) {
@@ -55,7 +56,8 @@ class DesktopFptnTokenStore(
                 .decode(ByteBuffer.wrap(bytes))
                 .toString()
             JSONObject(text)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Read FPTN token settings", failure)
             throw IOException("FPTN token file is invalid")
         } finally {
             java.util.Arrays.fill(bytes, 0.toByte())

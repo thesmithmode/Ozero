@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal sealed interface DesktopEngineStartOutcome {
     data object Started : DesktopEngineStartOutcome
@@ -85,7 +86,12 @@ internal class DesktopAutoConnectCoordinator(
         } else {
             val accepted = try {
                 attempt.cancelEngine(engineId)
-            } catch (_: Throwable) {
+            } catch (failure: Throwable) {
+                DesktopApplicationExceptionLogging.recordCaught(
+                    "Auto connect",
+                    "Cancel automatic connection attempt",
+                    failure,
+                )
                 false
             }
             if (accepted) attempt.cancellationRequested = true

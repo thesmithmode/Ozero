@@ -87,7 +87,8 @@ class DesktopRoutingPolicyStore(
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes))
                 .toString()
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Routing", "Parse stored routing policy", failure)
             throw IOException("Routing policy JSON is not valid UTF-8")
         }
         return try {

@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.fptn
 
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
@@ -240,7 +241,8 @@ class FptnDesktopConnection(
                 try {
                     stopRunner()
                     true
-                } catch (_: Throwable) {
+                } catch (failure: Throwable) {
+                    DesktopApplicationExceptionLogging.recordCaught("FPTN", "Stop FPTN process", failure)
                     false
                 } finally {
                     operation = null
@@ -252,7 +254,8 @@ class FptnDesktopConnection(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Stop FPTN connection", failure)
             false
         }
         if (stopped) {
@@ -664,7 +667,8 @@ internal fun cleanupFptnRunnerAfterUnexpectedExit(
 ): FptnUnexpectedExitCleanup = try {
     cleanup()
     FptnUnexpectedExitCleanup(cleanupComplete = true, reason = reason)
-} catch (_: Throwable) {
+} catch (failure: Throwable) {
+    DesktopApplicationExceptionLogging.recordCaught("FPTN", "Clean up after FPTN process exit", failure)
     FptnUnexpectedExitCleanup(cleanupComplete = false, reason = reason)
 }
 

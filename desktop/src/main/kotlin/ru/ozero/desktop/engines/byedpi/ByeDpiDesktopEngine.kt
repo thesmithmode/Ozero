@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.byedpi
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -83,7 +84,8 @@ class ByeDpiDesktopEngine(
             activeExitSignal = null
             currentState = State.Failed("ByeDPI startup failed; lease cleanup must be retried")
             throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
             currentState = State.Failed("ByeDPI process could not be started")
             throw IllegalStateException("ByeDPI process could not be started")
         }

@@ -491,7 +491,8 @@ private fun runDesktopApplication() = application {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     false
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Wait for shutdown", failure)
                     false
                 }
             }
@@ -790,7 +791,8 @@ internal fun OzeroDesktopApp(
                     desktopLogError = null
                     if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic event", failure)
                 withContext(Dispatchers.Main) {
                     desktopLogError = "Не удалось сохранить журнал на этом устройстве."
                 }
@@ -806,7 +808,8 @@ internal fun OzeroDesktopApp(
                     desktopLogError = null
                     if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic failure", failure)
                 withContext(Dispatchers.Main) {
                     desktopLogError = "Не удалось сохранить журнал на этом устройстве."
                 }
@@ -821,7 +824,8 @@ internal fun OzeroDesktopApp(
                     desktopLogEntries = entries
                     desktopLogError = null
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read diagnostics", failure)
                 withContext(Dispatchers.Main) {
                     desktopLogError = "Не удалось прочитать журнал на этом устройстве."
                 }
@@ -836,7 +840,8 @@ internal fun OzeroDesktopApp(
                     desktopLogEntries = emptyList()
                     desktopLogError = null
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Clear diagnostics", failure)
                 withContext(Dispatchers.Main) {
                     desktopLogError = "Не удалось очистить журнал на этом устройстве."
                 }
@@ -881,7 +886,8 @@ internal fun OzeroDesktopApp(
         try {
             warpProfileStore.save(profiles)
             warpProfileError = null
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile", failure)
             warpProfileError = "Профиль доступен в этом сеансе, но не удалось сохранить его на устройстве."
         }
     }
@@ -895,7 +901,8 @@ internal fun OzeroDesktopApp(
             preferencesStore.save(updatedPreferences)
             userPreferences = updatedPreferences
             warpProfileError = null
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile selection", failure)
             warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
         }
     }
@@ -935,7 +942,12 @@ internal fun OzeroDesktopApp(
                                     warpProfiles = nextProfiles
                                     saveWarpProfileSelection(slot.id)
                                     warpProfileError = null
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    DesktopApplicationExceptionLogging.recordCaught(
+                                        "Desktop",
+                                        "Save generated WARP profile",
+                                        failure,
+                                    )
                                     warpProfileError = "Не удалось безопасно сохранить WARP-профиль на устройстве."
                                 }
                             }
@@ -947,7 +959,8 @@ internal fun OzeroDesktopApp(
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate WARP profile", failure)
                     warpProfileError = "Не удалось получить WARP-конфигурацию."
                 } finally {
                     warpRegistrationInProgress = false
@@ -972,7 +985,8 @@ internal fun OzeroDesktopApp(
                 profile = SingboxDesktopProfile.read(selectedFile.toPath())
             } catch (failure: IllegalArgumentException) {
                 profileError = failure.message ?: "Профиль sing-box не поддерживается."
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
                 profileError = "Не удалось прочитать JSON-файл профиля."
             }
         }
@@ -988,7 +1002,8 @@ internal fun OzeroDesktopApp(
                 preferencesStore.save(updatedPreferences)
                 userPreferences = updatedPreferences
                 profileSaveError = null
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save sing-box selection", failure)
                 profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
             }
         }
@@ -1279,7 +1294,8 @@ internal fun OzeroDesktopApp(
                 preferencesStore.save(updatedPreferences)
                 userPreferences = updatedPreferences
                 desktopServerSelectionError = null
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save gfVPN server selection", failure)
                 desktopServerSelectionError = "Не удалось сохранить выбор сервера в настройках ПК."
             }
         }
@@ -1294,7 +1310,8 @@ internal fun OzeroDesktopApp(
             userPreferences = updatedPreferences
             selectedDesktopServerId = null
             desktopServerSelectionError = null
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Clear gfVPN server selection", failure)
             desktopServerSelectionError = "Не удалось очистить выбор сервера в настройках ПК."
         }
     }
@@ -1343,7 +1360,8 @@ internal fun OzeroDesktopApp(
                     }
                 } catch (_: CharacterCodingException) {
                     warpProfileError = "WARP .conf должен быть в кодировке UTF-8."
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Import WARP profile", failure)
                     warpProfileError = "Не удалось прочитать WARP .conf."
                 }
             }

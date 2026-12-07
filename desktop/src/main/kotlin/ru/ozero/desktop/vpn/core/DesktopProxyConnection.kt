@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.core
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
@@ -247,7 +248,8 @@ class DesktopProxyConnection internal constructor(
                     } else {
                         errorMessage = "Не удалось очистить системный туннель. $CLEANUP_RETRY"
                     }
-                } catch (_: Throwable) {
+                } catch (failure: Throwable) {
+                    DesktopApplicationExceptionLogging.recordCaught("Proxy", "Clean up system tunnel", failure)
                     errorMessage = "Не удалось отключить системный туннель. $CLEANUP_RETRY"
                 } finally {
                     operation = null
@@ -270,7 +272,8 @@ class DesktopProxyConnection internal constructor(
                 try {
                     if (controller.stop() != DesktopVpnController.State.STOPPED) return@submit false
                     closeEngineIfIdle()
-                } catch (_: Throwable) {
+                } catch (failure: Throwable) {
+                    DesktopApplicationExceptionLogging.recordCaught("Proxy", "Stop proxy controller", failure)
                     false
                 } finally {
                     operation = null
@@ -282,7 +285,8 @@ class DesktopProxyConnection internal constructor(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Proxy", "Wait for proxy shutdown", failure)
             false
         }
         if (stopped) {
@@ -307,7 +311,8 @@ class DesktopProxyConnection internal constructor(
             if (engine is AutoCloseable) engine.close()
             activeEngine = null
             true
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Proxy", "Stop proxy", failure)
             false
         }
     }

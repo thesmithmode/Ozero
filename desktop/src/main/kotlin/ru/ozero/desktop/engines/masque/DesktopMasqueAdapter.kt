@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.masque
 
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -517,7 +518,8 @@ class MasqueProfile private constructor(internal val json: String) {
             if (!address.contains(':') || !IPV6_CHARS.matches(address)) return false
             return try {
                 InetAddress.getByName(address) is Inet6Address
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Resolve MASQUE address", failure)
                 false
             }
         }

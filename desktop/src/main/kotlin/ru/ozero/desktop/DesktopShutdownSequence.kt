@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+
 internal class DesktopShutdownSequence(
     private val stopPolicy: () -> Boolean,
     private val stopEngines: List<() -> Boolean>,
@@ -14,7 +16,8 @@ internal class DesktopShutdownSequence(
         val historyStopped = try {
             finishTrafficHistory(allStopped)
             true
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
             false
         }
         return allStopped && historyStopped
@@ -27,7 +30,8 @@ internal class DesktopShutdownSequence(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Stop desktop component", failure)
             false
         }
     }

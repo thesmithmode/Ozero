@@ -396,7 +396,12 @@ internal object DesktopBackupArchive {
                     try {
                         MasqueProfile.parse(value.getString("profileJson"))
                         MasqueTransport.valueOf(value.getString("transport"))
-                    } catch (_: Exception) {
+                    } catch (failure: Exception) {
+                        DesktopApplicationExceptionLogging.recordCaught(
+                            "Backup",
+                            "Validate MASQUE backup profile",
+                            failure,
+                        )
                         throw IOException("Backup MASQUE profile is invalid")
                     }
                     value

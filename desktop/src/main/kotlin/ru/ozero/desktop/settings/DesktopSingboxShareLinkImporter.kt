@@ -33,7 +33,8 @@ internal object DesktopSingboxShareLinkImporter {
 
         val beans = try {
             Base64BundleParser.parse(text).ifEmpty { RawShareLinksParser.parse(text) }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Parse sing-box share link", failure)
             throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")
         }
         if (beans.isEmpty()) {
@@ -82,7 +83,8 @@ internal object DesktopSingboxShareLinkImporter {
                 .toList()
         } catch (failure: DesktopSingboxShareImportException) {
             throw failure
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Decode sing-box share link", failure)
             throw DesktopSingboxShareImportException(
                 ERROR_UNSUPPORTED,
                 "Не удалось преобразовать сервер в desktop-профиль sing-box.",

@@ -44,7 +44,8 @@ class DesktopMasterDnsConfigStore(
         if (Files.size(configFile) > MAX_FILE_BYTES) throw IOException("MasterDNS config file exceeds the size limit")
         val root = try {
             JSONObject(Files.readString(configFile, Charsets.UTF_8))
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("MasterDNS", "Read MasterDNS settings", failure)
             throw IOException("MasterDNS config file is invalid")
         }
         if (root.keys().asSequence().toSet() != ROOT_FIELDS ||
