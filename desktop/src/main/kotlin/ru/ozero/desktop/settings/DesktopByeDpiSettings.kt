@@ -26,7 +26,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -36,17 +35,6 @@ import org.json.JSONObject
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 
 enum class DesktopByeDpiHostsMode { DISABLED, WHITELIST, BLACKLIST }
-
-private fun defaultByeDpiSettingsFile(): Path {
-    val os = System.getProperty("os.name", "").lowercase()
-    val home = Paths.get(System.getProperty("user.home")).toAbsolutePath().normalize()
-    val base = when {
-        os.startsWith("windows") -> Paths.get(System.getenv("APPDATA") ?: home.resolve("AppData/Roaming").toString())
-        os.startsWith("linux") -> Paths.get(System.getenv("XDG_CONFIG_HOME") ?: home.resolve(".config").toString())
-        else -> home.resolve(".config")
-    }
-    return base.resolve("Ozero").resolve("desktop").resolve("byedpi-settings.json")
-}
 
 data class DesktopByeDpiSettings(
     val args: String = DEFAULT_ARGS,
@@ -97,7 +85,7 @@ data class DesktopByeDpiSettings(
 }
 
 internal class DesktopByeDpiSettingsStore(
-    file: Path = defaultByeDpiSettingsFile(),
+    file: Path = DesktopPaths.current.byeDpi(),
 ) {
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent ?: throw IllegalArgumentException("Settings file needs a parent")

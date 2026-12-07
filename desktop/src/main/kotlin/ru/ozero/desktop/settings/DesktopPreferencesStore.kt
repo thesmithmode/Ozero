@@ -10,7 +10,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -105,7 +104,7 @@ data class DesktopUserPreferences(
  * cannot provide one, [save] fails while leaving the previous file intact.
  */
 class DesktopPreferencesStore(
-    file: Path = defaultSettingsFile(),
+    file: Path = DesktopPaths.current.preferences(),
 ) {
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent
@@ -426,7 +425,6 @@ class DesktopPreferencesStore(
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
-        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Roaming"
 
         private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         private val DIRECTORY_PERMISSIONS = setOf(
@@ -437,38 +435,5 @@ class DesktopPreferencesStore(
 
         private fun supportsPosixPermissions(): Boolean =
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
-        private fun defaultSettingsFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")
-                ?.takeIf { it.isNotBlank() }
-                ?.let { Paths.get(it).toAbsolutePath().normalize() }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val configRoot = when {
-                osName.startsWith("windows") -> {
-                    val appData = System.getenv("APPDATA")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                        ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
-                    appData.resolve("Ozero")
-                }
-
-                osName.startsWith("linux") -> {
-                    val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                    (xdgConfigHome ?: home.resolve(".config")).resolve("ozero")
-                }
-
-                else -> throw UnsupportedOperationException(
-                    "Desktop preferences are configured for Windows and Linux only",
-                )
-            }
-            return configRoot.resolve("desktop").resolve(SETTINGS_FILE_NAME)
-        }
-
-        private const val SETTINGS_FILE_NAME = "preferences.properties"
     }
 }

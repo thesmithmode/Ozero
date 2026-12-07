@@ -7,7 +7,6 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -299,15 +298,7 @@ class DesktopSubscriptionStore(
         val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         val PRIVATE_FILE_ATTRIBUTES = PosixFilePermissions.asFileAttribute(PRIVATE_FILE)
 
-        fun defaultDesktopSubscriptionFile(): Path {
-            val os = System.getProperty("os.name").orEmpty().lowercase()
-            val base = if (os.startsWith("windows")) {
-                Paths.get(System.getenv("APPDATA") ?: System.getProperty("user.home"), "OzeroVPN")
-            } else {
-                Paths.get(System.getProperty("user.home"), ".config", "ozero-vpn")
-            }
-            return base.resolve("desktop-subscriptions.json")
-        }
+        fun defaultDesktopSubscriptionFile(): Path = DesktopPaths.current.subscriptions()
 
         fun profileId(groupId: String, profileJson: String): String = MessageDigest.getInstance("SHA-256")
             .digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))

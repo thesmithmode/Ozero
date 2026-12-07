@@ -8,7 +8,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -32,7 +31,7 @@ data class DesktopMasterDnsConfig(
 
 /** Stores MasterDNS TOML, which may contain a client encryption key, in a private file. */
 class DesktopMasterDnsConfigStore(
-    file: Path = defaultMasterDnsConfigFile(),
+    file: Path = DesktopPaths.current.masterDns(),
 ) {
     private val configFile = file.toAbsolutePath().normalize()
     private val directory = configFile.parent
@@ -158,32 +157,6 @@ class DesktopMasterDnsConfigStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
-        private fun defaultMasterDnsConfigFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it).toAbsolutePath().normalize() }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val configRoot = when {
-                osName.startsWith("windows") -> {
-                    val appData = System.getenv("APPDATA")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                        ?: home.resolve(WINDOWS_CONFIG)
-                    appData.resolve("Ozero")
-                }
-                osName.startsWith("linux") -> {
-                    val xdg = System.getenv("XDG_CONFIG_HOME")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                    (xdg ?: home.resolve(".config")).resolve("ozero")
-                }
-                else -> throw UnsupportedOperationException("Desktop MasterDNS config supports Windows and Linux only")
-            }
-            return configRoot.resolve("desktop").resolve("masterdns-config.json")
-        }
     }
 }
 

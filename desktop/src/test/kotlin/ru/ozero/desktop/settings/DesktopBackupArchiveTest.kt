@@ -28,6 +28,29 @@ class DesktopBackupArchiveTest {
     lateinit var directory: Path
 
     @Test
+    fun `archive exports migrated subscriptions and restores them to the current config path`() {
+        val legacy = directory.resolve(".config/ozero-vpn/desktop-subscriptions.json")
+        val group = subscriptionGroup()
+        DesktopSubscriptionStore(legacy).save(listOf(group))
+        val source = DesktopPaths("Linux", directory, emptyMap())
+        val archive = directory.resolve("subscriptions.ozbk")
+        val password = "correct horse battery staple".toCharArray()
+        val data = DesktopBackupData(
+            preferences = DesktopUserPreferences(),
+            warpProfiles = emptyList(),
+            subscriptionGroups = DesktopSubscriptionStore(source.subscriptions()).load(),
+        )
+        val destination = DesktopPaths("Linux", directory.resolve("other"), emptyMap())
+
+        DesktopBackupArchive.write(archive, data, password)
+        val restored = DesktopBackupArchive.read(archive, password)
+        DesktopSubscriptionStore(destination.subscriptions()).save(restored.subscriptionGroups)
+
+        assertEquals(listOf(group), DesktopSubscriptionStore(destination.subscriptions()).load())
+        assertEquals(listOf(group), DesktopSubscriptionStore(legacy).load())
+    }
+
+    @Test
     fun `encrypted backup round trips profiles without exposing credentials`() {
         val password = "correct horse battery staple".toCharArray()
         val subscription = subscriptionGroup()
