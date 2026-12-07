@@ -11,6 +11,10 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
+import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class LinuxDesktopVpnRuntimeCancellationTest {
     @Test
@@ -66,6 +70,58 @@ class LinuxDesktopVpnRuntimeCancellationTest {
         }
     }
 
+    @Test
+    fun `cancel after controller connects but before active publication stops the session`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val connected = CountDownLatch(1)
+        val releasePublication = CountDownLatch(1)
+        val process = RunningHevProcess()
+        val controller = DesktopVpnController(
+            object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {}
+            },
+        )
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+
+            override fun start(configJson: String): ProxyEngineSession = ProxyEngineSession("127.0.0.1", 1080) {}
+        }
+        val runtime = LinuxDesktopVpnRuntime(
+            controller = controller,
+            privilegedProvider = HevPrivilegedProvider { process },
+            engineFactory = { engine },
+        ).apply {
+            afterControllerConnect = {
+                connected.countDown()
+                var interrupted = false
+                while (releasePublication.count > 0) {
+                    try {
+                        releasePublication.await()
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        try {
+            val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STARTING, runtime.state)
+            assertTrue(runtime.cancelConnect())
+            releasePublication.countDown()
+
+            assertEquals(DesktopVpnController.State.STOPPED, attempt.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.state)
+            assertTrue(runtime.startupCleanupComplete)
+            assertTrue(process.closed)
+        } finally {
+            releasePublication.countDown()
+            runtime.close()
+        }
+    }
+
     private class BlockingFailureEngine(
         private val entered: CountDownLatch,
         private val interrupted: CountDownLatch,
@@ -88,6 +144,22 @@ class LinuxDesktopVpnRuntimeCancellationTest {
 
         override fun close() {
             closed = true
+        }
+    }
+
+    private class RunningHevProcess : HevProcessHandle {
+        private val exit = CompletableFuture<Int>()
+        override val onExit = exit
+
+        @Volatile var closed = false
+            private set
+
+        override fun isAlive(): Boolean = !exit.isDone
+        override fun awaitExit(timeoutMillis: Long): Boolean = false
+        override fun exitCodeOrNull(): Int? = null
+        override fun close() {
+            closed = true
+            exit.complete(0)
         }
     }
 }
