@@ -115,6 +115,8 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"externalTunnel\":").append(externalTunnel)
         append(',')
         append("\"bridgeRouteTables\":").append(bridgeRouteTables.joinToString(prefix = "[", postfix = "]"))
+        append(',')
+        append("\"consentHandover\":").append(consentHandover)
         append('}')
     }
 

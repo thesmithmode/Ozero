@@ -619,7 +619,9 @@ def validate_routes_request(value, allow_egress_only=False):
         "tunnelRoutes",
         "bypassRoutes",
     }
-    optional_fields = {"externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables"}
+    optional_fields = {
+        "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
+    }
     if (
         not isinstance(value, dict)
         or not fields.issubset(value)
@@ -679,6 +681,9 @@ def validate_routes_request(value, allow_egress_only=False):
     egress_only = value.get("egressOnly", False)
     if type(egress_only) is not bool:
         raise HelperError("Route plan egress-only setting is invalid")
+    consent_handover = value.get("consentHandover", False)
+    if type(consent_handover) is not bool:
+        raise HelperError("Route plan VPN handover consent is invalid")
     if egress_only and not allow_egress_only:
         raise HelperError("Egress-only route plans are not allowed for this operation")
 
@@ -747,6 +752,7 @@ def validate_routes_request(value, allow_egress_only=False):
         "bypassLan": bypass_lan,
         "externalTunnel": external_tunnel,
         "egressOnly": egress_only,
+        "consentHandover": consent_handover,
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
     }
@@ -1134,15 +1140,18 @@ def validate_warp_request(value):
         "dnsServers",
         "profile",
     }
-    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | {"egressOnly"}):
+    optional_fields = {"egressOnly", "consentHandover"}
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
         raise HelperError("WARP request schema is invalid")
     egress_only = value.get("egressOnly", False)
+    consent_handover = value.get("consentHandover", False)
     if (
         type(value["version"]) is not int
         or value["version"] != PLAN_VERSION
         or value["mode"] != "warp"
         or value["runtimeCommit"] != AWG_GO_COMMIT
         or type(egress_only) is not bool
+        or type(consent_handover) is not bool
     ):
         raise HelperError("WARP runtime identity is unsupported")
     route_value = {
@@ -1155,6 +1164,7 @@ def validate_warp_request(value):
         "tunnelRoutes": value["tunnelRoutes"],
         "bypassRoutes": value["bypassRoutes"],
         "egressOnly": egress_only,
+        "consentHandover": consent_handover,
     }
     plan = validate_routes_request(route_value, allow_egress_only=True)
     raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
@@ -1187,6 +1197,7 @@ def validate_warp_request(value):
         "dnsServers": dns_servers,
         "profile": runtime_config,
         "egressOnly": egress_only,
+        "consentHandover": plan["consentHandover"],
     }
 
 
@@ -3482,12 +3493,12 @@ def start_routes(lease_id, uid, plan):
         state_created = True
 
     try:
+        validate_bridge_route_tables_available(plan)
         validate_route_network_state(
             plan["interfaceName"],
-            allow_managed_vpn_handover=True,
+            allow_managed_vpn_handover=plan["consentHandover"],
             on_handoff=record_handoff,
         )
-        validate_bridge_route_tables_available(plan)
     except HelperError as failure:
         if state_created:
             try:
@@ -4037,7 +4048,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
         validate_route_network_state(
             interface_name,
-            allow_managed_vpn_handover=True,
+            allow_managed_vpn_handover=request.get("consentHandover", False),
             on_handoff=record_handoff,
         )
 

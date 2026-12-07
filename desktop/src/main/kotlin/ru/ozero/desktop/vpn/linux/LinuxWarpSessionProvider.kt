@@ -74,6 +74,7 @@ class LinuxWarpSessionProvider {
             .put("tunnelRoutes", jsonArray(plan.tunnelRoutes))
             .put("bypassRoutes", jsonArray(plan.bypassRoutes))
             .put("egressOnly", plan.egressOnly)
+            .put("consentHandover", plan.consentHandover)
             .put("dnsServers", jsonArray(dnsServers))
             .put("profile", configIni)
 
