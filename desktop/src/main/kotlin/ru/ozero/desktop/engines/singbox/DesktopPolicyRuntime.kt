@@ -19,7 +19,7 @@ internal class DesktopPolicyRuntime(
 ) : AutoCloseable {
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = false }
+        Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
     }
     private var runner: SingboxPolicyTunRunner? = null
     private var pendingTargets: List<PolicyTunTarget> = emptyList()
@@ -33,6 +33,7 @@ internal class DesktopPolicyRuntime(
     private var diagnosticFailure: Throwable? = null
 
     @Volatile private var cancelStartRequested = false
+    @Volatile private var startupThread: Thread? = null
 
     fun snapshot(): DesktopProxyConnection.Snapshot = synchronized(lock) {
         val state = runner?.state()
@@ -88,6 +89,8 @@ internal class DesktopPolicyRuntime(
             cancelStartRequested = false
         }
         executor.execute {
+            val currentThread = Thread.currentThread()
+            startupThread = currentThread
             val liveTargets = mutableListOf<PolicyTunTarget>()
             var activeRunner: SingboxPolicyTunRunner? = null
             var targetOwnershipTransferred = false
@@ -159,6 +162,7 @@ internal class DesktopPolicyRuntime(
                 synchronized(lock) {
                     operationPending = false
                     cancelStartRequested = false
+                    if (startupThread === currentThread) startupThread = null
                 }
             }
             outcome.complete(startupOutcome)
@@ -193,6 +197,8 @@ internal class DesktopPolicyRuntime(
             cancelStartRequested = false
         }
         executor.execute {
+            val currentThread = Thread.currentThread()
+            startupThread = currentThread
             var activeRunner: SingboxPolicyTunRunner? = null
             val liveTargets = targets.toMutableList()
             var targetOwnershipTransferred = false
@@ -262,6 +268,7 @@ internal class DesktopPolicyRuntime(
                 synchronized(lock) {
                     operationPending = false
                     cancelStartRequested = false
+                    if (startupThread === currentThread) startupThread = null
                 }
             }
             outcome.complete(startupOutcome)
@@ -316,6 +323,7 @@ internal class DesktopPolicyRuntime(
     fun cancelConnect(): Boolean = synchronized(lock) {
         if (!operationPending || disconnecting) return@synchronized false
         cancelStartRequested = true
+        startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("singbox-tun", "routes"))
         true
     }

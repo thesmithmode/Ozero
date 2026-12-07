@@ -66,7 +66,7 @@ class DesktopWarpConnection : AutoCloseable {
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "ozero-desktop-warp").apply { isDaemon = false }
+        Thread(task, "ozero-desktop-warp").apply { isDaemon = true }
     }
     private val trafficExecutor = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }

@@ -72,7 +72,7 @@ class DesktopShutdownSequenceTest {
     }
 
     @Test
-    fun `failed policy stop prevents engine cleanup and records failed traffic history`() {
+    fun `failed policy stop still stops engines and records failed traffic history`() {
         var engineStopped = false
         var historyFailed: Boolean? = null
         val sequence = DesktopShutdownSequence(
@@ -85,7 +85,7 @@ class DesktopShutdownSequenceTest {
         )
 
         assertFalse(sequence.stop())
-        assertFalse(engineStopped)
+        assertTrue(engineStopped)
         assertEquals(true, historyFailed)
     }
 }

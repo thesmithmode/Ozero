@@ -229,7 +229,7 @@ class SingboxDesktopConnection internal constructor(
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "ozero-desktop-vpn").apply { isDaemon = false }
+        Thread(task, "ozero-desktop-vpn").apply { isDaemon = true }
     }
 
     @Volatile
