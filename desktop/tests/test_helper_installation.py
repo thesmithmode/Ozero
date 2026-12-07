@@ -41,6 +41,18 @@ class HelperInstallationTest(unittest.TestCase):
 
         helper.validate_installed_executable(helper.IP_PATH)
 
+    def test_missing_resolvectl_reaches_the_broker_client_without_local_paths(self):
+        with mock.patch.object(helper.os, "lstat", side_effect=FileNotFoundError("/private/location")):
+            with self.assertRaises(helper.HelperError) as raised:
+                helper.validate_installed_executable(helper.RESOLVECTL_PATH)
+        self.assertEqual("resolvectl is unavailable", helper.SessionBroker._safe_failure_message(raised.exception))
+
+    def test_missing_nmcli_reaches_the_broker_client_without_local_paths(self):
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError("/private/location")):
+            with self.assertRaises(helper.HelperError) as raised:
+                helper.active_network_manager_vpns()
+        self.assertEqual("nmcli is unavailable", helper.SessionBroker._safe_failure_message(raised.exception))
+
     def test_ip_symlink_outside_usr_is_rejected(self):
         link = mock.Mock(st_mode=stat.S_IFLNK | 0o777, st_uid=0)
         with mock.patch.object(helper.os, "lstat", return_value=link), \

@@ -173,6 +173,10 @@ class ByeDpiPortUnavailable(HelperError):
     pass
 
 
+class MissingHelperDependency(HelperError):
+    pass
+
+
 class RouteConflictError(HelperError):
     def __init__(self, message, safe_message=None):
         super().__init__(message)
@@ -383,6 +387,10 @@ def validate_installed_file(path, executable=False):
 def validate_installed_executable(path):
     try:
         info = os.lstat(path)
+    except FileNotFoundError:
+        if path == RESOLVECTL_PATH:
+            raise MissingHelperDependency("resolvectl is unavailable") from None
+        raise HelperError("A required system component is unavailable") from None
     except OSError:
         raise HelperError("A required system component is unavailable") from None
     if stat.S_ISLNK(info.st_mode):
@@ -2292,6 +2300,8 @@ def active_network_manager_vpns():
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
     except (OSError, subprocess.SubprocessError):
         raise HelperError("NetworkManager active VPNs could not be inspected") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
@@ -2563,6 +2573,8 @@ def validate_route_network_state(
                     if allow_managed_vpn_handover:
                         try:
                             managed_vpn = network_manager_vpn_for_device(device)
+                        except MissingHelperDependency:
+                            raise
                         except HelperError:
                             raise RouteConflictError(
                                 "The active VPN manager could not be safely inspected",
@@ -3475,6 +3487,8 @@ def run_resolvectl(arguments):
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
+    except FileNotFoundError:
+        raise MissingHelperDependency("resolvectl is unavailable") from None
     except (OSError, subprocess.TimeoutExpired):
         raise HelperError("The WARP DNS settings could not be applied") from None
     if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
@@ -5455,6 +5469,8 @@ class SessionBroker:
             return "The ByeDPI SOCKS port is already in use"
         if isinstance(root_cause, RouteConflictError):
             return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
+        if isinstance(root_cause, MissingHelperDependency):
+            return str(root_cause)
         return cls.ERROR_MESSAGE
 
     def _log_cleanup_failure(self):

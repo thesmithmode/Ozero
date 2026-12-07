@@ -29,6 +29,17 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `missing Linux dependencies have Russian package installation hints`() {
+        val nmcli = requireNotNull(LinuxHelperDependency.fromResponse("nmcli is unavailable"))
+        val resolvectl = requireNotNull(LinuxHelperDependency.fromResponse("resolvectl is unavailable"))
+        val cause = LinuxHelperBrokerException(resolvectl.response, missingDependency = resolvectl)
+        val wrapped = IllegalStateException("Wrapped helper failure", cause)
+        assertTrue(nmcli.installHint.contains("sudo apt install network-manager"))
+        assertTrue(requireNotNull(linuxHelperInstallHint(wrapped)).contains("sudo apt install systemd-resolved"))
+        assertEquals(null, LinuxHelperDependency.fromResponse("An unrecognized helper error"))
+    }
+
+    @Test
     fun `lease identifier validation accepts canonical UUIDs and rejects malformed values`() {
         val validLeaseId = uuid()
 

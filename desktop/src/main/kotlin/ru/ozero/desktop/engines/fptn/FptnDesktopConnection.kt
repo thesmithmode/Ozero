@@ -11,6 +11,7 @@ import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
 import ru.ozero.desktop.vpn.routing.LinuxHelperLease
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import java.io.BufferedReader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -597,7 +598,7 @@ class FptnDesktopConnection(
         }
     }
 
-    private fun safeFailure(failure: Throwable): String = when (failure.message) {
+    private fun safeFailure(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when (failure.message) {
         "FPTN authentication failed" -> "Проверьте токен и выбранный сервер FPTN."
         "FPTN server could not be reached" -> "Не удалось подключиться к серверу FPTN."
         "FPTN tunnel could not start" -> "Не удалось запустить FPTN туннель."
