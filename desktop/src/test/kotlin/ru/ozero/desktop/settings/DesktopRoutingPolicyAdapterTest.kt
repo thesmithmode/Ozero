@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 
@@ -31,6 +32,7 @@ class DesktopRoutingPolicyAdapterTest {
                     enabled = false,
                     domains = listOf("blocked.example"),
                     action = DesktopRoutingAction.BLOCK,
+                    matchMode = DesktopRoutingMatchMode.ANY,
                 ),
                 DesktopRoutingRule(
                     id = "direct-rule",
@@ -42,6 +44,8 @@ class DesktopRoutingPolicyAdapterTest {
             ),
         )
 
-        assertEquals(source, DesktopRoutingPolicyAdapter.fromEditor(DesktopRoutingPolicyAdapter.toEditor(source)))
+        val editor = DesktopRoutingPolicyAdapter.toEditor(source)
+
+        assertEquals(source, DesktopRoutingPolicyAdapter.fromEditor(editor, DesktopRoutingPolicyAdapter.matchModes(source)))
     }
 }

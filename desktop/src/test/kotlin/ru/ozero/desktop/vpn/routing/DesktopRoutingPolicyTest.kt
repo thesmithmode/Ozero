@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.routing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.json.JSONObject
 
 class DesktopRoutingPolicyTest {
     @Test
@@ -38,10 +39,10 @@ class DesktopRoutingPolicyTest {
         val json = DesktopRoutingPolicyJson.toJson(emptyPolicy())
 
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopRoutingPolicyJson.fromJson(json.replace("\"version\": 1", "\"version\": 2"))
+            DesktopRoutingPolicyJson.fromJson(json.replace("\"version\": 2", "\"version\": 3"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DesktopRoutingPolicyJson.fromJson(json.replace("\"rules\": []", "\"rules\": [], \"extra\": true"))
+            DesktopRoutingPolicyJson.fromJson(json.replace("\"groups\": []", "\"groups\": [], \"extra\": true"))
         }
         assertThrows(IllegalArgumentException::class.java) {
             DesktopRoutingPolicyJson.fromJson(json.replace("\"defaultAction\": \"DIRECT\"", "\"defaultAction\": 1"))
@@ -176,6 +177,29 @@ class DesktopRoutingPolicyTest {
     }
 
     @Test
+    fun `unsupported engine mapping fails closed instead of becoming direct`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            rules = listOf(
+                rule(
+                    domains = listOf("unsupported.example"),
+                    action = DesktopRoutingAction.ENGINE,
+                    engineId = "missing-engine",
+                ),
+            ),
+        )
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(
+                policy = policy,
+                activeEngine = DesktopRoutingEngineOutbound("active-vpn"),
+            )
+        }
+
+        assertEquals("No sing-box outbound is mapped for the selected engine", failure.message)
+    }
+
+    @Test
     fun `bridge default route excludes local interface destinations`() {
         val compiled = DesktopRoutingPolicySingboxCompiler.compile(
             policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
@@ -204,6 +228,61 @@ class DesktopRoutingPolicyTest {
 
         assertEquals("example.org", policy.rules.single().domainSuffixes.single())
         assertEquals(".example.org", compiled.getJSONObject(0).getJSONArray("domain_suffix").getString(0))
+    }
+
+    @Test
+    fun `ANY groups expand selectors contiguously so first overlapping group wins and final stays last`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.BLOCK,
+            rules = listOf(
+                rule(
+                    id = "first",
+                    priority = 10,
+                    processNames = listOf("browser"),
+                    domains = listOf("example.org"),
+                    ipCidrs = listOf("2001:db8::/32"),
+                    action = DesktopRoutingAction.DIRECT,
+                    matchMode = DesktopRoutingMatchMode.ANY,
+                ),
+                rule(
+                    id = "overlap",
+                    priority = 5,
+                    domains = listOf("example.org"),
+                    action = DesktopRoutingAction.ENGINE,
+                ),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("vpn"),
+        )
+
+        assertEquals(5, compiled.length())
+        assertEquals("browser", compiled.getJSONObject(0).getJSONArray("process_name").getString(0))
+        assertEquals("direct", compiled.getJSONObject(0).getString("outbound"))
+        assertEquals("example.org", compiled.getJSONObject(1).getJSONArray("domain").getString(0))
+        assertEquals("direct", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("2001:db8::/32", compiled.getJSONObject(2).getJSONArray("ip_cidr").getString(0))
+        assertEquals("direct", compiled.getJSONObject(2).getString("outbound"))
+        assertEquals("vpn", compiled.getJSONObject(3).getString("outbound"))
+        assertEquals("block", compiled.getJSONObject(4).getString("outbound"))
+        assertEquals(setOf("action", "outbound"), compiled.getJSONObject(4).keys().asSequence().toSet())
+    }
+
+    @Test
+    fun `version one policies migrate to ordered ALL groups and version two exports groups`() {
+        val versionOne = """
+            {"version":1,"defaultAction":"DIRECT","rules":[{"id":"legacy","priority":1,"enabled":true,"processNames":["curl"],"processPaths":[],"domains":[],"domainSuffixes":[],"ipCidrs":[],"action":"BLOCK"}]}
+        """.trimIndent()
+
+        val migrated = DesktopRoutingPolicyJson.fromJson(versionOne)
+
+        assertEquals(DesktopRoutingMatchMode.ALL, migrated.rules.single().matchMode)
+        val exported = JSONObject(DesktopRoutingPolicyJson.toJson(migrated))
+        assertEquals(2, exported.getInt("version"))
+        assertEquals("legacy", exported.getJSONArray("groups").getJSONObject(0).getString("id"))
+        assertEquals("ALL", exported.getJSONArray("groups").getJSONObject(0).getString("matchMode"))
     }
 
     @Test
@@ -240,6 +319,7 @@ class DesktopRoutingPolicyTest {
         ipCidrs: List<String> = emptyList(),
         action: DesktopRoutingAction,
         engineId: String? = null,
+        matchMode: DesktopRoutingMatchMode = DesktopRoutingMatchMode.ALL,
     ) = DesktopRoutingRule(
         id = id,
         priority = priority,
@@ -251,5 +331,6 @@ class DesktopRoutingPolicyTest {
         ipCidrs = ipCidrs,
         action = action,
         engineId = engineId,
+        matchMode = matchMode,
     )
 }

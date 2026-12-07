@@ -2,18 +2,21 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.shared.routingui.RoutingModeOption
 import ru.ozero.shared.routingui.RoutingModePresentation
 import ru.ozero.shared.routingui.SplitTunnelContent
@@ -55,9 +58,11 @@ internal fun DesktopSplitTunnelScreen(
     selectedMode: DesktopSplitTunnelMode,
     onModeChange: (DesktopSplitTunnelMode) -> Unit,
     routingPolicy: RoutingPolicyModel,
+    routingMatchModes: Map<String, DesktopRoutingMatchMode>,
     availableEngineIds: List<String>,
     routingPolicyError: String?,
     onRoutingPolicyChange: (RoutingPolicyModel) -> Unit,
+    onRoutingMatchModesChange: (Map<String, DesktopRoutingMatchMode>) -> Unit,
     onImportRoutingPolicy: (String) -> Unit,
     onExportRoutingPolicy: (RoutingPolicyModel) -> Unit,
     error: String? = null,
@@ -111,6 +116,54 @@ internal fun DesktopSplitTunnelScreen(
             showSelectedModeDescription = false,
         )
         routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text(
+            "Группы идут по приоритету: первое совпадение выполняет отдельное действие группы. Итоговое действие применяется последним.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        Text(
+            "Условия внутри AND-группы должны выполниться все; OR-группа срабатывает по любому указанному типу условия. Значения одного типа объединяются через OR.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        routingPolicy.rules.forEach { rule ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "${rule.id}:",
+                    modifier = Modifier.weight(1f).padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = {
+                    onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ALL))
+                }) {
+                    Text(
+                        "AND",
+                        fontWeight = if (routingMatchModes[rule.id] != DesktopRoutingMatchMode.ANY) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.Normal
+                        },
+                    )
+                }
+                TextButton(onClick = {
+                    onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ANY))
+                }) {
+                    Text(
+                        "OR",
+                        fontWeight = if (routingMatchModes[rule.id] == DesktopRoutingMatchMode.ANY) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.Normal
+                        },
+                    )
+                }
+            }
+        }
+        Text(
+            "Linux: маршрутизация выполняется sing-box policy router. Если движок не предоставляет поддерживаемый SOCKS/Bridge target или правило нельзя собрать, подключение завершится ошибкой; прямой fallback не используется.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
         RoutingPolicyEditorContent(
             modifier = Modifier.weight(1f),
             policy = routingPolicy,
@@ -131,8 +184,8 @@ internal fun DesktopSplitTunnelScreen(
                 )
             },
             labels = RoutingPolicyEditorLabels(
-                title = "Правила маршрутизации",
-                defaultAction = "Действие по умолчанию",
+                title = "Группы маршрутизации",
+                defaultAction = "Итоговое действие (final)",
                 priority = "Приоритет",
                 enabled = "Включено",
                 processNames = "Имена процессов, по одному в строке",

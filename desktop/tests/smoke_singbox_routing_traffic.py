@@ -18,6 +18,7 @@ import uuid
 INTERFACE_PREFIX = "ozroute-"
 INTERFACE = None
 DESTINATION = "203.0.113.77"
+UNMATCHED_DESTINATION = "203.0.113.78"
 DESTINATION_PORT = 18443
 DOMAIN = "priority.test"
 FAKEIP_RANGE = "198.18.0.0/15"
@@ -176,7 +177,7 @@ def create_windows_tun_adapter(wintun_path, owned_addresses):
 def install_route(owned_routes, owned_addresses):
     if os.name == "nt":
         ensure_windows_tun_address(owned_addresses)
-        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{UNMATCHED_DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             powershell(
                 f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
@@ -185,7 +186,7 @@ def install_route(owned_routes, owned_addresses):
             )
     else:
         run(["ip", "link", "set", "dev", INTERFACE, "up"])
-        for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+        for prefix in (f"{DESTINATION}/32", f"{UNMATCHED_DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
             owned_routes.append(prefix)
             run(["ip", "route", "add", prefix, "dev", INTERFACE])
 
@@ -212,7 +213,7 @@ def remove_owned_windows_addresses(owned_addresses):
 
 
 def assert_route_unused():
-    for prefix in (f"{DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
+    for prefix in (f"{DESTINATION}/32", f"{UNMATCHED_DESTINATION}/32", f"{DNS_TARGET}/32", FAKEIP_RANGE):
         if os.name == "nt":
             result = powershell(
                 f"if (Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0",
@@ -419,11 +420,11 @@ def print_recent_singbox_log(log_file, limit=8000):
     print(output or "<empty>")
 
 
-def assert_blocked(process):
+def assert_blocked(process, address=DESTINATION):
     if process.poll() is not None:
         raise RuntimeError("sing-box exited before the IP blocking check")
     try:
-        response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
+        response = request_to_address(address, DESTINATION_PORT, address)
     except (OSError, TimeoutError):
         if process.poll() is not None:
             raise RuntimeError("sing-box exited during the IP blocking check")
@@ -490,6 +491,7 @@ def main():
                     "action": "engine",
                 },
                 {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
+                {"priority": 20, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "direct"},
                 {"priority": 10, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "block"},
             ]
             policy_rules.sort(key=lambda rule: -rule["priority"])
@@ -555,6 +557,12 @@ def main():
             if route["rules"][process_name_rule].get("outbound") != "engine" or \
                     route["rules"][process_path_rule].get("outbound") != "engine":
                 raise RuntimeError("Both process selectors must independently route through the engine outbound")
+            or_rules = [
+                rule for rule in route["rules"]
+                if rule.get("outbound") == "direct" and ("domain" in rule or "ip_cidr" in rule)
+            ]
+            if len(or_rules) != 2 or route["rules"].index(or_rules[0]) + 1 != route["rules"].index(or_rules[1]):
+                raise RuntimeError("The OR group selectors must remain adjacent and share one action")
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
@@ -605,7 +613,9 @@ def main():
                 except TimeoutError as failure:
                     raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
                 assert_marker(fakeip_response, "domain")
-                assert_blocked(process)
+                raw_ip_response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
+                assert_marker(raw_ip_response, "domain", "overlapping first-match OR group")
+                assert_blocked(process, UNMATCHED_DESTINATION)
             except Exception as failure:
                 print_recent_singbox_log(log_file)
                 log_tail = recent_singbox_log(log_file, 2048).replace("\r", " ").replace("\n", " | ")
