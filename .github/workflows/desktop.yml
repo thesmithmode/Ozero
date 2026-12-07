@@ -949,6 +949,26 @@ jobs:
           ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
+      - name: Verify Telegram WSS underlay against the live service
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_uid="$(id -u)"
+          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
+          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
+            if [[ -z "$diagnostic" ]]; then
+              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
+            fi
+            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
+            exit "$status"
+          fi
+
       - name: Purge installed Debian package and verify removal
         timeout-minutes: 5
         shell: bash
@@ -1000,25 +1020,6 @@ jobs:
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
           retention-days: 7
-      - name: Verify Telegram WSS underlay against the live service
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          set -euo pipefail
-          caller_uid="$(id -u)"
-          log="$RUNNER_TEMP/ozero-tgwss-underlay-smoke.log"
-          if sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid" >"$log" 2>&1; then
-            cat "$log"
-          else
-            status=$?
-            diagnostic="$(grep -F 'TGWSS underlay smoke failed:' "$log" | tail -n 1 || true)"
-            if [[ -z "$diagnostic" ]]; then
-              diagnostic="$(tail -n 8 "$log" | tr '\n' ' ')"
-            fi
-            diagnostic="$(printf '%s' "$diagnostic" | sed -E 's/[A-Za-z0-9_=-]{32,}/[REDACTED]/g; s/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
-            printf '::error title=Linux Telegram WSS underlay::%s\n' "${diagnostic:0:1600}"
-            exit "$status"
-          fi
 
   windows-routing-smokes:
     name: Windows routing smokes
