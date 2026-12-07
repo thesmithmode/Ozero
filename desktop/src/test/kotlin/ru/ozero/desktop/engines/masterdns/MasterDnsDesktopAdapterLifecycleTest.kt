@@ -24,7 +24,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val workRoot = directory.resolve("masterdns-work")
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, _, _ -> throw IllegalStateException("startup rejected") },
+            processLauncher = { _, _, _, _ -> throw IllegalStateException("startup rejected") },
         )
 
         val state = adapter.start(config())
@@ -41,7 +41,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val adapter = createAdapter(
             workRoot = workRoot,
             startupTimeoutMillis = 500,
-            processLauncher = { _, _, _, _, _ -> child },
+            processLauncher = { _, _, _, _ -> child },
             readinessProbe = { _, _, _, _, _ -> false },
             nanoTime = { currentTime },
             waitForStartup = { milliseconds -> currentTime += TimeUnit.MILLISECONDS.toNanos(milliseconds) },
@@ -62,8 +62,8 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val captured = mutableListOf<String>()
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, logFile, _ ->
-                Files.writeString(logFile, "startup error: resolver refused connection\n")
+            processLauncher = { _, _, _, directory ->
+                Files.writeString(directory.resolve("masterdns.log"), "startup error: resolver refused connection\n")
                 child
             },
             readinessProbe = { _, _, _, _, _ -> false },
@@ -74,7 +74,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         assertTrue(state is MasterDnsDesktopState.Failed)
         assertFalse(Files.exists(workRoot) && Files.list(workRoot).use { it.findAny().isPresent })
-        assertTrue(captured.any { it.contains("MasterDNS") && it.contains("resolver refused connection") })
+        assertTrue(captured.any { it.contains("masterdns") && it.contains("resolver refused connection") })
     }
 
     @Test
@@ -82,7 +82,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val workRoot = directory.resolve("masterdns-work")
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, _, _ -> error("Invalid settings must not launch the client") },
+            processLauncher = { _, _, _, _ -> error("Invalid settings must not launch the client") },
         )
 
         val invalidResults = listOf(
@@ -105,7 +105,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val child = FakeProcess(cooperativeStop = false)
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, _, _ -> child },
+            processLauncher = { _, _, _, _ -> child },
             readinessProbe = { _, _, _, _, _ -> true },
         )
 
@@ -128,7 +128,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         val child = FakeProcess(cooperativeStop = true)
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, _, _ -> child },
+            processLauncher = { _, _, _, _ -> child },
             readinessProbe = { _, _, _, _, _ -> true },
         )
 
@@ -149,7 +149,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         var launcherCalls = 0
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, _, _, _, _ ->
+            processLauncher = { _, _, _, _ ->
                 launcherCalls++
                 error("Invalid JSON must not launch the client")
             },
@@ -192,7 +192,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         var writtenResolvers: String? = null
         val adapter = createAdapter(
             workRoot = workRoot,
-            processLauncher = { _, configFile, resolversFile, _, _ ->
+            processLauncher = { _, configFile, resolversFile, _ ->
                 writtenToml = Files.readString(configFile)
                 writtenResolvers = Files.readString(resolversFile)
                 child
@@ -241,7 +241,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
     private fun createAdapter(
         workRoot: Path,
         startupTimeoutMillis: Long = 1_000,
-        processLauncher: (Path, Path, Path, Path, Path) -> Process,
+        processLauncher: (Path, Path, Path, Path) -> Process,
         readinessProbe: (String, Int, String, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
         nanoTime: () -> Long = System::nanoTime,
         waitForStartup: (Long) -> Unit = {},

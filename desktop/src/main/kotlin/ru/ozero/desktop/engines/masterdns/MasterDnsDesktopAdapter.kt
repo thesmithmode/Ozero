@@ -28,7 +28,10 @@ class MasterDnsDesktopAdapter(
     private val readinessHost: String = "1.1.1.1",
     private val readinessPort: Int = 443,
     private val connectTimeoutMillis: Int = 3_000,
-    private val processLauncher: (Path, Path, Path, Path, Path) -> Process = ::launchMasterDnsProcess,
+    private val processLauncher: (Path, Path, Path, Path) -> Process =
+        { executable, config, resolvers, directory ->
+            launchMasterDnsProcess(executable, config, resolvers, directory)
+        },
     private val readinessProbe: (String, Int, String, Int, Int) -> Boolean = ::socksConnectProbe,
     private val engineLog: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
         DesktopLogStore().append(level, component, message)
@@ -42,6 +45,7 @@ class MasterDnsDesktopAdapter(
     private var process: Process? = null
     private var runDirectory: Path? = null
     private val processOutputTail = AtomicReference<String?>(null)
+
     @Volatile private var processOutputReader: Thread? = null
 
     init {
@@ -148,7 +152,7 @@ class MasterDnsDesktopAdapter(
                 resolversFile,
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
-            process = processLauncher(executable, configFile, resolversFile, logFile, dir)
+            process = processLauncher(executable, configFile, resolversFile, dir)
             processOutputTail.set(null)
             processOutputReader = DesktopEngineOutputLogger(id, engineLog).drain(process!!.inputStream) { line ->
                 processOutputTail.set(line.take(MAX_FAILURE_LOG_CHARS))
@@ -311,7 +315,6 @@ private fun launchMasterDnsProcess(
     executable: Path,
     configFile: Path,
     resolversFile: Path,
-    logFile: Path,
     directory: Path,
 ): Process {
     val command = listOf(
