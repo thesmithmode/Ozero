@@ -598,6 +598,11 @@ internal fun OzeroDesktopApp(
             )
         )
     }
+    var routingMatchModes by remember(routingPolicyStore) {
+        mutableStateOf(DesktopRoutingPolicyAdapter.matchModes(loadedRoutingPolicy.getOrElse {
+            DesktopRoutingPolicyStore.defaultPolicy()
+        }))
+    }
     var routingPolicyError by remember {
         mutableStateOf(if (loadedRoutingPolicy.isFailure) "Не удалось загрузить правила маршрутизации." else null)
     }
@@ -3182,6 +3187,7 @@ internal fun OzeroDesktopApp(
                             modifier = Modifier.weight(1f),
                             selectedMode = userPreferences.splitTunnelMode,
                             routingPolicy = routingPolicy,
+                            routingMatchModes = routingMatchModes,
                             availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
                                 .filterNot {
                                     it == "singbox" &&
@@ -3191,7 +3197,7 @@ internal fun OzeroDesktopApp(
                             onRoutingPolicyChange = { editorPolicy ->
                                 routingPolicy = editorPolicy
                                 runCatching {
-                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(editorPolicy)
+                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(editorPolicy, routingMatchModes)
                                     routingPolicyStore.save(desktopPolicy)
                                     routingPolicyError = null
                                     routingPolicyValid = true
@@ -3201,11 +3207,23 @@ internal fun OzeroDesktopApp(
                                         failure.message ?: "Не удалось сохранить правила маршрутизации."
                                 }
                             },
+                            onRoutingMatchModesChange = { matchModes ->
+                                routingMatchModes = matchModes
+                                runCatching {
+                                    routingPolicyStore.save(DesktopRoutingPolicyAdapter.fromEditor(routingPolicy, matchModes))
+                                    routingPolicyError = null
+                                    routingPolicyValid = true
+                                }.onFailure { failure ->
+                                    routingPolicyValid = false
+                                    routingPolicyError = failure.message ?: "Не удалось сохранить группы маршрутизации."
+                                }
+                            },
                             onImportRoutingPolicy = { json ->
                                 runCatching {
                                     val imported = DesktopRoutingPolicyAdapter.parse(json)
                                     routingPolicyStore.save(imported)
                                     routingPolicy = DesktopRoutingPolicyAdapter.toEditor(imported)
+                                    routingMatchModes = DesktopRoutingPolicyAdapter.matchModes(imported)
                                     routingPolicyError = null
                                     routingPolicyValid = true
                                 }.onFailure { failure ->
@@ -3216,7 +3234,7 @@ internal fun OzeroDesktopApp(
                             onExportRoutingPolicy = { editorPolicy ->
                                 runCatching {
                                     val json = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(
-                                        DesktopRoutingPolicyAdapter.fromEditor(editorPolicy),
+                                        DesktopRoutingPolicyAdapter.fromEditor(editorPolicy, routingMatchModes),
                                     )
                                     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
                                     routingPolicyError = "JSON политики скопирован в буфер обмена."

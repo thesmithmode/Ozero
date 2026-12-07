@@ -12,6 +12,11 @@ enum class DesktopRoutingAction {
     BLOCK,
 }
 
+enum class DesktopRoutingMatchMode {
+    ALL,
+    ANY,
+}
+
 data class DesktopRoutingEngineOutbound(
     val tag: String,
     val isBridge: Boolean = false,
@@ -32,6 +37,7 @@ data class DesktopRoutingRule(
     val ipCidrs: List<String> = emptyList(),
     val action: DesktopRoutingAction,
     val engineId: String? = null,
+    val matchMode: DesktopRoutingMatchMode = DesktopRoutingMatchMode.ALL,
 ) {
     init {
         require(DesktopRoutingPolicyJson.isRoutingIdentifier(id)) { "Routing rule ID is invalid" }
@@ -111,7 +117,7 @@ data class DesktopRoutingPolicy(
 }
 
 object DesktopRoutingPolicyJson {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     const val MAX_ROUTING_RULES = 256
     const val MAX_JSON_BYTES = 524_288
     const val MAX_RULE_PRIORITY = 100_000
@@ -131,7 +137,10 @@ object DesktopRoutingPolicyJson {
             throw IllegalArgumentException("Routing policy JSON is invalid")
         }
         val defaultAction = parseAction(root.stringValue("defaultAction"))
-        val defaultKeys = setOf("version", "defaultAction", "rules")
+        val version = root.intValue("version")
+        require(version in 1..SCHEMA_VERSION) { "Routing policy version is unsupported" }
+        val groupField = if (version == 1) "rules" else "groups"
+        val defaultKeys = setOf("version", "defaultAction", groupField)
         requireExactKeys(
             root,
             if (defaultAction == DesktopRoutingAction.ENGINE && root.has("defaultEngineId")) {
@@ -141,9 +150,8 @@ object DesktopRoutingPolicyJson {
             },
             "Routing policy",
         )
-        require(root.intValue("version") == SCHEMA_VERSION) { "Routing policy version is unsupported" }
         val defaultEngineId = if (root.has("defaultEngineId")) root.stringValue("defaultEngineId") else null
-        val rulesJson = root.arrayValue("rules")
+        val rulesJson = root.arrayValue(groupField)
         require(rulesJson.length() <= MAX_ROUTING_RULES) { "Routing policy contains too many rules" }
         val rules = (0 until rulesJson.length()).map { index ->
             val rule = rulesJson.objectValue(index)
@@ -158,7 +166,7 @@ object DesktopRoutingPolicyJson {
                 "domainSuffixes",
                 "ipCidrs",
                 "action",
-            )
+            ) + if (version == 1) emptySet() else setOf("matchMode")
             requireExactKeys(
                 rule,
                 if (action == DesktopRoutingAction.ENGINE && rule.has("engineId")) ruleKeys + "engineId" else ruleKeys,
@@ -175,6 +183,7 @@ object DesktopRoutingPolicyJson {
                 ipCidrs = rule.stringArray("ipCidrs").map(::normalizeIpCidr),
                 action = action,
                 engineId = if (rule.has("engineId")) rule.stringValue("engineId") else null,
+                matchMode = if (version == 1) DesktopRoutingMatchMode.ALL else parseMatchMode(rule.stringValue("matchMode")),
             )
         }
         return DesktopRoutingPolicy(defaultAction, rules, defaultEngineId)
@@ -186,7 +195,7 @@ object DesktopRoutingPolicyJson {
             put("defaultAction", policy.defaultAction.name)
             policy.defaultEngineId?.let { put("defaultEngineId", it) }
             put(
-                "rules",
+                "groups",
                 JSONArray().apply {
                     policy.rules.forEach { rule ->
                         put(
@@ -200,6 +209,7 @@ object DesktopRoutingPolicyJson {
                                 put("domainSuffixes", JSONArray(rule.domainSuffixes))
                                 put("ipCidrs", JSONArray(rule.ipCidrs))
                                 put("action", rule.action.name)
+                                put("matchMode", rule.matchMode.name)
                                 rule.engineId?.let { put("engineId", it) }
                             }
                         )
@@ -280,6 +290,10 @@ object DesktopRoutingPolicyJson {
     internal fun parseAction(value: String): DesktopRoutingAction =
         runCatching { DesktopRoutingAction.valueOf(value) }
             .getOrElse { throw IllegalArgumentException("Routing action is unsupported") }
+
+    private fun parseMatchMode(value: String): DesktopRoutingMatchMode =
+        runCatching { DesktopRoutingMatchMode.valueOf(value) }
+            .getOrElse { throw IllegalArgumentException("Routing group match mode is unsupported") }
 
     private fun requireExactKeys(value: JSONObject, allowed: Set<String>, description: String) {
         val actual = value.keys().asSequence().toSet()
@@ -370,6 +384,10 @@ object DesktopRoutingPolicySingboxCompiler {
             blockOutboundTag,
         )
         val hasBridgeTarget = ruleTargets.any { it.isBridge } || defaultTarget.isBridge
+        val expandedRuleCount = ordered.sumOf { selectorRules(it.value).size }
+        require(expandedRuleCount <= 1_020) {
+            "Routing groups expand beyond the Linux policy router rule limit"
+        }
         require(resolveServerTag == null || SINGBOX_TAG.matches(resolveServerTag)) {
             "The sing-box resolve server tag is invalid"
         }
@@ -383,12 +401,13 @@ object DesktopRoutingPolicySingboxCompiler {
             }
             ordered.forEachIndexed { index, indexed ->
                 val rule = indexed.value
-                val compiled = selectorRule(rule)
-                    .put("action", "route")
-                    .put("outbound", ruleTargets[index].tag)
-                // preferred_by names outbound tags, not outbound types.
-                if (ruleTargets[index].isBridge) compiled.put("preferred_by", JSONArray().put(ruleTargets[index].tag))
-                put(compiled)
+                selectorRules(rule).forEach { selector ->
+                    val compiled = selector
+                        .put("action", "route")
+                        .put("outbound", ruleTargets[index].tag)
+                    if (ruleTargets[index].isBridge) compiled.put("preferred_by", JSONArray().put(ruleTargets[index].tag))
+                    put(compiled)
+                }
             }
             val defaultRule = JSONObject().put("action", "route").put("outbound", defaultTarget.tag)
             if (defaultTarget.isBridge) defaultRule.put("preferred_by", JSONArray().put(defaultTarget.tag))
@@ -396,14 +415,20 @@ object DesktopRoutingPolicySingboxCompiler {
         }
     }
 
-    private fun selectorRule(rule: DesktopRoutingRule): JSONObject = JSONObject().apply {
-        rule.processNames.takeIf { it.isNotEmpty() }?.let { put("process_name", JSONArray(it)) }
-        rule.processPaths.takeIf { it.isNotEmpty() }?.let { put("process_path", JSONArray(it)) }
-        rule.domains.takeIf { it.isNotEmpty() }?.let { put("domain", JSONArray(it)) }
-        rule.domainSuffixes.takeIf { it.isNotEmpty() }?.let { suffixes ->
-            put("domain_suffix", JSONArray(suffixes.map { ".$it" }))
+    private fun selectorRules(rule: DesktopRoutingRule): List<JSONObject> {
+        val predicates = buildList {
+            rule.processNames.takeIf { it.isNotEmpty() }?.let { add("process_name" to it) }
+            rule.processPaths.takeIf { it.isNotEmpty() }?.let { add("process_path" to it) }
+            rule.domains.takeIf { it.isNotEmpty() }?.let { add("domain" to it) }
+            rule.domainSuffixes.takeIf { it.isNotEmpty() }?.let { add("domain_suffix" to it.map { suffix -> ".$suffix" }) }
+            rule.ipCidrs.takeIf { it.isNotEmpty() }?.let { add("ip_cidr" to it) }
         }
-        rule.ipCidrs.takeIf { it.isNotEmpty() }?.let { put("ip_cidr", JSONArray(it)) }
+        return when (rule.matchMode) {
+            DesktopRoutingMatchMode.ALL -> listOf(JSONObject().apply {
+                predicates.forEach { (field, values) -> put(field, JSONArray(values)) }
+            })
+            DesktopRoutingMatchMode.ANY -> predicates.map { (field, values) -> JSONObject().put(field, JSONArray(values)) }
+        }
     }
 
     private fun DesktopRoutingAction.target(

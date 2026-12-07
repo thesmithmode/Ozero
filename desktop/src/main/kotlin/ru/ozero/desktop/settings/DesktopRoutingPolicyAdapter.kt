@@ -4,6 +4,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.shared.routingui.RoutingPolicyActionKind
 import ru.ozero.shared.routingui.RoutingPolicyModel
 import ru.ozero.shared.routingui.RoutingPolicyRuleModel
@@ -45,6 +46,16 @@ internal object DesktopRoutingPolicyAdapter {
             )
         },
     )
+
+    fun matchModes(policy: DesktopRoutingPolicy): Map<String, DesktopRoutingMatchMode> =
+        policy.rules.associate { it.id to it.matchMode }
+
+    fun fromEditor(
+        model: RoutingPolicyModel,
+        matchModes: Map<String, DesktopRoutingMatchMode>,
+    ): DesktopRoutingPolicy = fromEditor(model).let { policy ->
+        policy.copy(rules = policy.rules.map { rule -> rule.copy(matchMode = matchModes[rule.id] ?: DesktopRoutingMatchMode.ALL) })
+    }
 
     fun parse(json: String): DesktopRoutingPolicy = DesktopRoutingPolicyJson.fromJson(json)
 

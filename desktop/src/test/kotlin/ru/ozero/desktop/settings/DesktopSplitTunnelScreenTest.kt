@@ -36,9 +36,11 @@ class DesktopSplitTunnelScreenTest {
                         selectedMode = selectedMode.value,
                         onModeChange = { selectedMode.value = it },
                         routingPolicy = RoutingPolicyModel(),
+                        routingMatchModes = emptyMap(),
                         availableEngineIds = listOf("warp"),
                         routingPolicyError = null,
                         onRoutingPolicyChange = {},
+                        onRoutingMatchModesChange = {},
                         onImportRoutingPolicy = {},
                         onExportRoutingPolicy = {},
                     )
@@ -56,7 +58,7 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(bypassLanDescription)
         onAllNodesWithText(allDescription).assertCountEquals(0)
         onAllNodesWithText(bypassLanDescription).assertCountEquals(1)
-        onNodeWithText("Правила маршрутизации").assertExists()
+        onNodeWithText("Группы маршрутизации").assertExists()
     }
 
     @Test
@@ -71,9 +73,11 @@ class DesktopSplitTunnelScreenTest {
                             selectedMode = DesktopSplitTunnelMode.ALL,
                             onModeChange = {},
                             routingPolicy = RoutingPolicyModel(),
+                            routingMatchModes = emptyMap(),
                             availableEngineIds = listOf("warp"),
                             routingPolicyError = modeError,
                             onRoutingPolicyChange = {},
+                            onRoutingMatchModesChange = {},
                             onImportRoutingPolicy = {},
                             onExportRoutingPolicy = {},
                             error = screenError,
@@ -88,6 +92,6 @@ class DesktopSplitTunnelScreenTest {
         )
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()
-        onNodeWithText("Правила маршрутизации").assertExists()
+        onNodeWithText("Группы маршрутизации").assertExists()
     }
 }
