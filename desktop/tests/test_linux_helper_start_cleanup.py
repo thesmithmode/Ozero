@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 from io import StringIO
 from pathlib import Path
+import io
 import threading
 import unittest
 from unittest import mock
@@ -20,6 +21,7 @@ class StartedProcess:
     def __init__(self):
         self.returncode = None
         self.terminated = False
+        self.stderr = io.BytesIO()
 
     def poll(self):
         return self.returncode
