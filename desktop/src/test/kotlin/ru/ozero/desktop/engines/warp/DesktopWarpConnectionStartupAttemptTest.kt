@@ -322,6 +322,30 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `close after disconnect is idempotent when failed startup left no session`() {
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Failed(IllegalStateException("startup failed"))
+            }
+        }
+
+        assertEquals(
+            DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+            connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+        )
+        awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+
+        try {
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            assertFalse(connection.snapshot().sessionPresent)
+            assertTrue(connection.stopAndClose())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `clean WARP startup failure can be retried without restarting the desktop app`() {
         val attempts = AtomicInteger()
         val retrySession = RecordingSession()

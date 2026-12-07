@@ -478,6 +478,17 @@ class DesktopWarpConnection : AutoCloseable {
         val stopTask = synchronized(lock) {
             if (closed) return true
             closed = true
+            if (operation == null &&
+                state == State.STOPPED &&
+                session == null &&
+                routedSocksServer == null &&
+                activeEgressTarget == null
+            ) {
+                clearTrafficSample()
+                peerHandshakeConfirmed = false
+                activeProfileName = null
+                return@synchronized null
+            }
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
                 state = State.STOPPING
@@ -506,6 +517,12 @@ class DesktopWarpConnection : AutoCloseable {
                     operation = null
                 }
             }
+        }
+        if (stopTask == null) {
+            executor.shutdown()
+            trafficExecutor.shutdownNow()
+            runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
+            return true
         }
         val stopped = try {
             stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
