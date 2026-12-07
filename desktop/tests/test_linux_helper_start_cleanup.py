@@ -1,10 +1,10 @@
 import importlib.machinery
 import importlib.util
-from io import StringIO
-from pathlib import Path
 import io
 import threading
 import unittest
+from io import StringIO
+from pathlib import Path
 from unittest import mock
 
 
@@ -62,7 +62,11 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
              mock.patch.object(helper, "read_state", return_value=None), \
              mock.patch.object(helper, "remove_hev_config"), \
              mock.patch.object(helper, "proc_start_ticks", return_value=987):
-            request = {"mode": "hev", "interfaceName": "ozero-test0"}
+            request = {
+                "mode": "hev",
+                "interfaceName": "ozero-test0",
+                "runtimeSha256": "a" * 64,
+            }
             with self.assertRaisesRegex(helper.HelperError, "lease disappeared before becoming ready"):
                 helper.start_session_lease(
                     "12345678-1234-4234-8234-123456789abc",

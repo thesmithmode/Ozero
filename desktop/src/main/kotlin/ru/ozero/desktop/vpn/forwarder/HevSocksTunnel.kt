@@ -56,7 +56,12 @@ data class HevPrivilegedStartRequest internal constructor(
     val socksCredentials: SocksCredentials? = null,
 ) {
     init {
-        require(runtime.version == "2.20.0")
+        require(
+            runtime.version == when (runtime.platform) {
+                HevRuntimePlatform.LINUX_X86_64 -> "2.20.0-ozero.1"
+                HevRuntimePlatform.WINDOWS_X86_64 -> "2.20.0"
+            }
+        )
         require(runtime.executableSha256.matches(Regex("[a-f0-9]{64}")))
         require(runtime.wintunDllSha256 == null || runtime.wintunDllSha256.matches(Regex("[a-f0-9]{64}")))
         require(socketMark == (if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) 438 else null))

@@ -42,6 +42,7 @@ BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
 SINGBOX_PATH = "/usr/libexec/ozero/sing-box"
 STATE_DIRECTORY = "/run/ozero-vpn"
 HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
+HEV_SHA256_PATH = "/usr/libexec/ozero/hev-runtime.sha256"
 LOCK_PATH = STATE_DIRECTORY + "/lock"
 PLAN_VERSION = 1
 STATE_VERSION = 1
@@ -50,8 +51,9 @@ POLICY_TUN_ADDRESSES = ["10.89.0.1/30", "fd89::1/126"]
 # Equal to the smallest Bridge target MTU (WARP 1280): Bridge answers bigger packets with
 # ICMP from a local address, which Linux drops as martian, so TLS stalls.
 POLICY_TUN_MTU = 1280
-HEV_VERSION = "2.20.0"
-HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
+HEV_VERSION = "2.20.0-ozero.1"
+HEV_ALT_STACK_SIZE = 64 * 1024
+AT_MINSIGSTKSZ = 51
 HEV_PLATFORM = "LINUX_X86_64"
 AWG_GO_COMMIT = "08fe3d33bbb116be09a6183d02609311b8b0c9e8"
 AWG_TOOLS_COMMIT = "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843"
@@ -855,7 +857,8 @@ def parse_hev_request(value):
     if (
         value["runtimeVersion"] != HEV_VERSION
         or value["runtimePlatform"] != HEV_PLATFORM
-        or value["runtimeSha256"] != HEV_SHA256
+        or not isinstance(value["runtimeSha256"], str)
+        or re.fullmatch(r"[a-f0-9]{64}", value["runtimeSha256"]) is None
     ):
         raise HelperError("The HEV runtime identity is unsupported")
     interface_name = validate_interface_name(value["interfaceName"])
@@ -914,7 +917,7 @@ def parse_hev_request(value):
         "mode": "hev",
         "runtimeVersion": HEV_VERSION,
         "runtimePlatform": HEV_PLATFORM,
-        "runtimeSha256": HEV_SHA256,
+        "runtimeSha256": value["runtimeSha256"],
         "interfaceName": interface_name,
         "mtu": mtu,
         "ipv4Address": ipv4_address.compressed,
@@ -3962,8 +3965,32 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         raise
 
 
-def validate_hev_binary():
+def read_hev_runtime_sha256():
+    validate_installed_file(HEV_SHA256_PATH)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(HEV_SHA256_PATH, flags)
+    except OSError:
+        raise HelperError("The pinned HEV runtime identity is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 128:
+            raise HelperError("The pinned HEV runtime identity is not trusted")
+        value = os.read(descriptor, 129).decode("ascii", errors="strict").strip()
+    except (OSError, UnicodeError):
+        raise HelperError("The pinned HEV runtime identity is invalid") from None
+    finally:
+        os.close(descriptor)
+    if re.fullmatch(r"[a-f0-9]{64}", value) is None:
+        raise HelperError("The pinned HEV runtime identity is invalid")
+    return value
+
+
+def validate_hev_binary(request_sha256):
     validate_installed_file(HEV_PATH, executable=True)
+    expected_sha256 = read_hev_runtime_sha256()
+    if request_sha256 != expected_sha256:
+        raise HelperError("The requested HEV runtime identity is unsupported")
     flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(HEV_PATH, flags)
@@ -3986,8 +4013,32 @@ def validate_hev_binary():
             digest.update(chunk)
     finally:
         os.close(descriptor)
-    if digest.hexdigest() != HEV_SHA256:
+    if digest.hexdigest() != expected_sha256:
         raise HelperError("The pinned HEV runtime checksum does not match")
+
+
+def validate_hev_signal_stack_preflight():
+    word_size = struct.calcsize("P")
+    aux_format = "=QQ" if word_size == 8 else "=II"
+    aux_entry_size = struct.calcsize(aux_format)
+    try:
+        with open("/proc/self/auxv", "rb") as auxv:
+            raw = auxv.read(4096)
+    except OSError:
+        raise HelperError("Не удалось проверить поддержку HEV на этом компьютере") from None
+    required_size = None
+    for offset in range(0, len(raw) - aux_entry_size + 1, aux_entry_size):
+        entry_type, entry_value = struct.unpack_from(aux_format, raw, offset)
+        if entry_type == AT_MINSIGSTKSZ:
+            required_size = entry_value
+            break
+        if entry_type == 0:
+            break
+    if required_size is None or required_size > HEV_ALT_STACK_SIZE:
+        raise HelperError(
+            "Требуемый системой размер сигнального стека превышает возможности HEV. "
+            "Обновите приложение до последней версии."
+        )
 
 
 def validate_bydpi_binary():
@@ -6436,7 +6487,8 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
         )
     if mode == "hev":
         validate_installation(require_hev=True)
-        validate_hev_binary()
+        validate_hev_binary(request["runtimeSha256"])
+        validate_hev_signal_stack_preflight()
         with lease_lock():
             process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
         try:

@@ -5,6 +5,7 @@ import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedStartRequest
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -52,8 +53,7 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
             "Linux HEV privileged provider can only run on Linux"
         }
         require(request.runtime.platform == HevRuntimePlatform.LINUX_X86_64)
-        require(request.runtime.version == HEV_VERSION)
-        require(request.runtime.executableSha256 == HEV_SHA256)
+        require(request.runtime == HevRuntimeResolver.current())
         require(request.runtime.wintunDllSha256 == null)
         require(request.proxyEndpoint.port in MIN_SOCKS_PORT..65_535)
         require(request.proxyEndpoint.host == "::1" || isLoopbackIpv4(request.proxyEndpoint.host)) {
@@ -178,7 +178,5 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
         private const val CANCEL_TIMEOUT_MILLIS = READY_TIMEOUT_SECONDS * 2_000
         private const val REQUIRED_FWMARK = 438
         private const val MIN_SOCKS_PORT = 1024
-        private const val HEV_VERSION = "2.20.0"
-        private const val HEV_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
     }
 }

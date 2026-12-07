@@ -12,6 +12,7 @@ repo_root="$(cd -- "$script_dir/../../.." && pwd)"
 deb_dir="$repo_root/desktop/build/compose/binaries/main/deb"
 helper_source="$repo_root/desktop/linux/ozero-net-helper"
 hev_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel"
+hev_sha256_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-runtime.sha256"
 awg_go_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/amneziawg-go"
 awg_tools_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/awg"
 awg_go_license_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/AMNEZIAWG-GO-LICENSE.txt"
@@ -26,11 +27,12 @@ policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
 [[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
-for source in "$helper_source" "$hev_source" "$awg_go_source" "$awg_tools_source" \
+for source in "$helper_source" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
   "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
+[[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
 for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
 done
@@ -258,6 +260,7 @@ chmod 0755 \
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
+  "$package_root/usr/libexec/ozero/hev-runtime.sha256" \
   "$package_root/usr/libexec/ozero/amneziawg-go" \
   "$package_root/usr/libexec/ozero/awg" \
   "$package_root/usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt" \
@@ -273,6 +276,7 @@ for destination in \
 done
 install -m 0755 "$helper_source" "$package_root/usr/libexec/ozero/ozero-net-helper"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
+install -m 0644 "$hev_sha256_source" "$package_root/usr/libexec/ozero/hev-runtime.sha256"
 install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"
 install -m 0755 "$awg_tools_source" "$package_root/usr/libexec/ozero/awg"
 install -m 0644 "$awg_go_license_source" "$package_root/usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt"
@@ -301,6 +305,7 @@ expected = {
     "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/awg": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/AMNEZIAWG-GO-LICENSE.txt": ("-rw-r--r--", "root/root"),
