@@ -6,6 +6,7 @@ import errno
 import fcntl
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
 import pwd
@@ -27,6 +28,8 @@ import uuid
 HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
 IP_PATH = "/usr/sbin/ip"
 NMCLI_PATH = "/usr/bin/nmcli"
+SYSTEMCTL_PATH = "/usr/bin/systemctl"
+OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -1547,6 +1550,10 @@ def validate_route_state(value, lease_id):
 def validate_handoff_connections(value):
     if not isinstance(value, list) or len(value) > 8:
         raise HelperError("The NetworkManager handover lease is invalid")
+    if any(isinstance(connection, dict) and "unit" in connection for connection in value):
+        if len(value) != 1:
+            raise HelperError("A systemd handover can journal only one VPN")
+        return [validate_openvpn_handoff(value[0])]
     connections = []
     seen = set()
     for connection in value:
@@ -2385,6 +2392,133 @@ def restore_network_manager_vpns(state):
     write_state(state)
 
 
+def validate_openvpn_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    if not isinstance(unit, str) or OPENVPN_UNIT.fullmatch(unit) is None:
+        raise HelperError("The systemd VPN unit name is invalid")
+    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+        raise HelperError("The systemd VPN interface name is invalid")
+    return {"unit": unit, "device": device}
+
+
+def run_systemctl(arguments):
+    validate_installed_executable(SYSTEMCTL_PATH)
+    try:
+        result = subprocess.run(
+            [SYSTEMCTL_PATH, "--no-pager", "--no-ask-password", *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The systemd VPN operation failed") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise HelperError("The systemd VPN operation failed")
+    try:
+        return result.stdout.decode("ascii", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("The systemd VPN unit information is invalid") from None
+
+
+def vpn_unit_properties(unit):
+    match = OPENVPN_UNIT.fullmatch(unit)
+    if match is None:
+        raise HelperError("The systemd VPN unit name is invalid")
+    names = {"Id", "FragmentPath", "DropInPaths", "ActiveState", "SubState", "MainPID", "ControlGroup"}
+    properties = {}
+    for line in run_systemctl(["show", "--property=" + ",".join(sorted(names)), "--", unit]).splitlines():
+        name, separator, value = line.partition("=")
+        if separator != "=" or name not in names or name in properties:
+            raise HelperError("The systemd VPN unit information is invalid")
+        properties[name] = value
+    template = match[1] + "@.service"
+    allowed_fragments = {directory + template for directory in ("/lib/systemd/system/", "/usr/lib/systemd/system/")}
+    if (
+        set(properties) != names
+        or properties["Id"] != unit
+        or properties["FragmentPath"] not in allowed_fragments
+        or properties["DropInPaths"]
+    ):
+        raise HelperError("The systemd VPN unit does not match the packaged template")
+    validate_installed_file(properties["FragmentPath"])
+    return properties
+
+
+def systemd_control_group(pid, proc_root="/proc"):
+    try:
+        with open(os.path.join(proc_root, str(pid), "cgroup"), encoding="ascii") as source:
+            contents = source.read(4097)
+    except (OSError, UnicodeError):
+        return None
+    if len(contents) > 4096:
+        return None
+    groups = [
+        entry.split(":", 2)[-1]
+        for entry in contents.splitlines()
+        if re.match(r"^(0::|[0-9]+:name=systemd:)/system\.slice/", entry)
+    ]
+    return groups[0] if len(set(groups)) == 1 else None
+
+
+def openvpn_unit_for_device(device):
+    owners = list(itertools.islice(tunnel_fd_owners(device), 2))
+    if len(owners) != 1:
+        return None
+    pid, uid, name, _start_ticks = owners[0]
+    if uid != 0 or name != "openvpn":
+        return None
+    group = systemd_control_group(pid)
+    unit = group.rsplit("/", 1)[-1] if group else ""
+    if OPENVPN_UNIT.fullmatch(unit) is None:
+        return None
+    try:
+        properties = vpn_unit_properties(unit)
+    except HelperError:
+        return None
+    if (
+        properties["ActiveState"] != "active"
+        or properties["SubState"] != "running"
+        or properties["MainPID"] != str(pid)
+        or properties["ControlGroup"] != group
+    ):
+        return None
+    return {"unit": unit, "device": device}, owners[0]
+
+
+def disconnect_openvpn_unit(connection, owner):
+    if openvpn_unit_for_device(connection["device"]) != (connection, owner):
+        raise HelperError("The systemd VPN identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    if os.path.exists("/sys/class/net/" + connection["device"]):
+        raise HelperError("The systemd VPN interface is still present")
+
+
+def restore_managed_vpns(state):
+    connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if not connections or "unit" not in connections[0]:
+        restore_network_manager_vpns(state)
+        return
+    connection = connections[0]
+    unit, device = connection["unit"], connection["device"]
+    properties = vpn_unit_properties(unit)
+    if properties["ActiveState"] in {"inactive", "failed"}:
+        if os.path.exists("/sys/class/net/" + device):
+            raise HelperError("Another tunnel now owns the systemd VPN interface")
+        run_systemctl(["start", "--", unit])
+    current = openvpn_unit_for_device(device)
+    if current is None or current[0] != connection:
+        raise HelperError("The systemd VPN could not be restored")
+    state["handoffConnections"] = []
+    write_state(state)
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
@@ -2449,6 +2583,26 @@ def validate_route_network_state(
                                 "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
                             ) from None
                         return validate_route_network_state(interface_name)
+                    if (
+                        allow_managed_vpn_handover
+                        and owner == "openvpn uid=0"
+                        and not any(row[2] == device for row in active_network_manager_vpns())
+                    ):
+                        systemd_vpn = openvpn_unit_for_device(device)
+                        if systemd_vpn is not None:
+                            if on_handoff is None:
+                                raise HelperError("A VPN handover requires a recovery journal")
+                            connection, process_owner = systemd_vpn
+                            try:
+                                on_handoff(connection)
+                                disconnect_openvpn_unit(connection, process_owner)
+                            except HelperError:
+                                raise RouteConflictError(
+                                    "The systemd VPN could not be handed over",
+                                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                                    "OpenVPN could not be disconnected safely.",
+                                ) from None
+                            return validate_route_network_state(interface_name)
                     if allow_managed_vpn_handover:
                         safe_message = (
                             f"Active VPN route: table {table} device {device}{owner_text}. "
@@ -2465,6 +2619,11 @@ def validate_route_network_state(
 
 
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owner = next(tunnel_fd_owners(interface_name, proc_root), None)
+    return None if owner is None else (owner[1], owner[2])
+
+
+def tunnel_fd_owners(interface_name, proc_root="/proc"):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface_name):
         return None
     try:
@@ -2474,7 +2633,9 @@ def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
         )
     except OSError:
         return None
-    for process_id in process_ids[:4096]:
+    if len(process_ids) > 4096:
+        return
+    for process_id in process_ids:
         process_directory = os.path.join(proc_root, process_id)
         descriptor_directory = os.path.join(process_directory, "fdinfo")
         start_ticks = proc_start_ticks(int(process_id), proc_root)
@@ -2505,8 +2666,8 @@ def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
                 or proc_start_ticks(int(process_id), proc_root) != start_ticks
             ):
                 continue
-            return int(uid_match.group(1)), process_name
-    return None
+            yield int(process_id), int(uid_match.group(1)), process_name, start_ticks
+            break
 
 
 def describe_conflicting_tunnel(rule, family):
@@ -3046,7 +3207,7 @@ def start_routes(lease_id, uid, plan):
     except HelperError as failure:
         if state_created:
             try:
-                restore_network_manager_vpns(state)
+                restore_managed_vpns(state)
                 remove_state(lease_id)
             except HelperError:
                 raise HelperError(
@@ -3200,7 +3361,7 @@ def rollback_routes(state):
         remove_route_operation(operation, state["plan"])
         state["applied"].pop()
         write_state(state)
-    restore_network_manager_vpns(state)
+    restore_managed_vpns(state)
     remove_state(state["uuid"])
 
 
@@ -3377,7 +3538,7 @@ def cleanup_warp_state(state):
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
-    restore_network_manager_vpns(state)
+    restore_managed_vpns(state)
     remove_state(state["uuid"])
 
 
