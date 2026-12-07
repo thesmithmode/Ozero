@@ -45,6 +45,14 @@ class SingboxPolicyTunConfigBundledCheckTest {
 
     private fun assertBundledCheckAccepts(json: String) {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val missingRuntime = listOf(
+            "/native/singbox/linux-x86_64/sing-box",
+            "/native/singbox/linux-x86_64/libcronet.so",
+        ).filter { javaClass.getResource(it) == null }
+        assumeTrue(
+            missingRuntime.isEmpty(),
+            "Запустите python desktop/scripts/native/singbox/stage.py --target linux-x86_64 перед bundled sing-box проверками.",
+        )
         BundledSingboxRuntime.extract().use { runtime ->
             val config = Files.createTempFile(runtime.runtimeDirectory, "policy-", ".json")
             Files.writeString(config, json)
