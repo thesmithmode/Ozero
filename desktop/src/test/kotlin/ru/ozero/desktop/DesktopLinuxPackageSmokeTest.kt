@@ -158,6 +158,19 @@ class DesktopLinuxPackageSmokeTest {
     }
 
     @Test
+    fun `installed helper request diagnostic wait requires both rejection and remote stack`() {
+        val rejection =
+            "ERROR [Linux helper broker] failure: java.io.IOException: Remote helper request " +
+                "requestId=12345678-1234-1234-1234-123456789abc failed: " +
+                "HelperError: Request mode is unsupported"
+        val stack = "ERROR [Linux helper broker]   at ozero.helper.validate_session_start_payload(ozero-net-helper:5521)"
+
+        assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(rejection)))
+        assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(stack)))
+        assertTrue(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(rejection, stack)))
+    }
+
+    @Test
     fun `authorization denied start and repeated stop never relaunch helper`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
