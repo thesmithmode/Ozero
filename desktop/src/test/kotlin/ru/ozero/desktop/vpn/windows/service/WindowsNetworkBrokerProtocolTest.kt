@@ -200,7 +200,12 @@ class WindowsNetworkBrokerProtocolTest {
             udpMode = false,
             wintunRingCapacityBytes = 4_194_304,
             startupGraceMillis = 250,
-            routePlan = RoutePlan(interfaceName = "ozero", fwmark = null),
+            routePlan = RoutePlan(
+                interfaceName = "ozero",
+                tunnelRoutes = listOf("0.0.0.0/0"),
+                bypassRoutes = listOf("192.0.2.1/32"),
+                fwmark = null,
+            ),
         )
 
         val encoded = WindowsNetworkBrokerProtocol.encode(request)

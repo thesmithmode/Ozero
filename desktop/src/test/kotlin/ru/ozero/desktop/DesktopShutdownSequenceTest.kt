@@ -11,12 +11,21 @@ class DesktopShutdownSequenceTest {
         val events = mutableListOf<String>()
         var historyFailed: Boolean? = null
         val sequence = DesktopShutdownSequence(
-            stopPolicy = { events += "policy"; true },
+            stopPolicy = {
+                events += "policy"
+                true
+            },
             stopEngines = listOf(
-                { events += "first"; false },
-                { events += "second"; true },
+                {
+                    events += "first"
+                    false
+                },
+                {
+                    events += "second"
+                    true
+                },
             ),
-            finishTrafficHistory = { historyFailed = it },
+            finishTrafficHistory = { stopped -> historyFailed = !stopped },
         )
 
         assertFalse(sequence.stop())
@@ -39,13 +48,40 @@ class DesktopShutdownSequenceTest {
     }
 
     @Test
+    fun `interrupted stop restores the interrupt flag and leaves later engines for retry`() {
+        val events = mutableListOf<String>()
+        val sequence = DesktopShutdownSequence(
+            stopPolicy = { true },
+            stopEngines = listOf(
+                { throw InterruptedException("interrupted stop") },
+                {
+                    events += "second"
+                    true
+                },
+            ),
+            finishTrafficHistory = { stopped -> events += "history:$stopped" },
+        )
+
+        try {
+            assertFalse(sequence.stop())
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(listOf("history:false"), events)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `failed policy stop prevents engine cleanup and records failed traffic history`() {
         var engineStopped = false
         var historyFailed: Boolean? = null
         val sequence = DesktopShutdownSequence(
             stopPolicy = { false },
-            stopEngines = listOf { engineStopped = true; true },
-            finishTrafficHistory = { historyFailed = it },
+            stopEngines = listOf {
+                engineStopped = true
+                true
+            },
+            finishTrafficHistory = { stopped -> historyFailed = !stopped },
         )
 
         assertFalse(sequence.stop())

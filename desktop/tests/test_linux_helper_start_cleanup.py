@@ -376,8 +376,11 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
             nonlocal record_exists
             record_exists = True
 
-        def fake_create_config(_lease_id, _request):
+        def fake_create_config(config_lease_id, request, uid, gid):
             nonlocal config_exists
+            self.assertEqual(lease_id, config_lease_id)
+            self.assertEqual("ozero-hev123", request["interfaceName"])
+            self.assertEqual((1000, 1000), (uid, gid))
             if config_exists:
                 raise helper.HelperError("stale HEV config blocks reconnect")
             config_exists = True

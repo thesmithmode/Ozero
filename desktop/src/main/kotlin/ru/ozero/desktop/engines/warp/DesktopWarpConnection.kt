@@ -401,14 +401,14 @@ class DesktopWarpConnection : AutoCloseable {
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
                 )
             }
+            val linuxSession = active as? LinuxWarpSessionProvider.LinuxWarpSession
             StartupOutcome.Started(
                 session = active,
                 interfaceName = (active as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?.interfaceName
                     ?: resolved.interfaceName,
                 upstreamHosts = resolved.upstreamHosts,
-                peerHandshakeConfirmed =
-                    (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.peerHandshakeConfirmed ?: false,
-                onExit = (active as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
+                peerHandshakeConfirmed = linuxSession?.peerHandshakeConfirmed ?: false,
+                onExit = linuxSession?.onExit,
                 routedSocksAllowed = if (linux) {
                     !egressOnly &&
                         !bypassLan &&

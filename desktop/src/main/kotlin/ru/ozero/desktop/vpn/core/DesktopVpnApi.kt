@@ -87,7 +87,8 @@ class SocksCredentials(val username: String, val password: String) {
     override fun toString(): String = "SocksCredentials(<redacted>)"
 
     private fun isValidValue(value: String): Boolean =
-        value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= MAX_CREDENTIAL_BYTES &&
+        value.isNotEmpty() &&
+            value.toByteArray(Charsets.UTF_8).size <= MAX_CREDENTIAL_BYTES &&
             value.codePoints().noneMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 }
 
     private companion object {
