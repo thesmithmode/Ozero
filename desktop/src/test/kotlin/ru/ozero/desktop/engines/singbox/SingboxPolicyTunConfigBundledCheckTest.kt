@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
@@ -49,9 +50,10 @@ class SingboxPolicyTunConfigBundledCheckTest {
             "/native/singbox/linux-x86_64/sing-box",
             "/native/singbox/linux-x86_64/libcronet.so",
         ).filter { javaClass.getResource(it) == null }
-        assumeTrue(
+        assertTrue(
             missingRuntime.isEmpty(),
-            "Запустите python desktop/scripts/native/singbox/stage.py --target linux-x86_64 перед bundled sing-box проверками.",
+            "Не застейджен bundled sing-box runtime (${missingRuntime.joinToString()}); " +
+                "запустите python desktop/scripts/native/singbox/stage.py --target linux-x86_64.",
         )
         BundledSingboxRuntime.extract().use { runtime ->
             val config = Files.createTempFile(runtime.runtimeDirectory, "policy-", ".json")
