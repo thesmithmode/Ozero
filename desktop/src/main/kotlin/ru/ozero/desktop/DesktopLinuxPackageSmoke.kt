@@ -251,27 +251,37 @@ internal object DesktopLinuxPackageSmoke {
         verifyWarpBrokerReadinessTimeoutFinishesConnect(store)
     }
 
-    internal fun verifyWarpBrokerReadinessTimeoutFinishesConnect(store: DesktopLogStore) {
+    internal fun verifyWarpBrokerReadinessTimeoutFinishesConnect(
+        store: DesktopLogStore,
+        brokerClientFactory: (
+            Path,
+            (List<String>) -> Process,
+            (String, Throwable) -> Unit,
+        ) -> LinuxHelperSessionBrokerClient = ::createWarpReadinessTimeoutBrokerClient,
+    ) {
         val helperPath = Path.of("/usr/libexec/ozero/ozero-net-helper")
         val launches = AtomicInteger()
         val commands = mutableListOf<List<String>>()
         val process = AtomicReference<Process?>()
-        val client = LinuxHelperSessionBroker.createClient(
-            helperPath = helperPath,
-            startupTimeoutMillis = 100,
-            defaultRequestTimeoutMillis = 1_000,
-            shutdownTimeoutMillis = 1_000,
-            processLauncher = { command ->
-                launches.incrementAndGet()
-                commands += command
-                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start().also(process::set)
-            },
-            diagnosticLogger = { message, failure ->
-                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
-            },
-        )
+        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+        val processLauncher: (List<String>) -> Process = { command ->
+            launches.incrementAndGet()
+            commands += command
+            val brokerCommand = """
+                printf '{"event":"authorized","version":1,"uid":%s}\n' "${'$'}1"
+                exec sleep 30
+            """.trimIndent()
+            ProcessBuilder("/bin/sh", "-c", brokerCommand, "ozero-broker-smoke", uid.toString())
+                .start()
+                .also(process::set)
+        }
+        val diagnosticLogger: (String, Throwable) -> Unit = { message, failure ->
+            DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+        }
+        val client = brokerClientFactory(helperPath, processLauncher, diagnosticLogger)
         val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
         val connection = DesktopWarpConnection()
+        var primaryFailure: Throwable? = null
         try {
             val profileIni = """
                 [Interface]
@@ -304,7 +314,11 @@ internal object DesktopLinuxPackageSmoke {
                 "The WARP UI exposed an internal dismissed-authorization message"
             }
             check(failedSnapshot.diagnosticFailure?.message.orEmpty().contains("readiness timed out")) {
-                "The WARP connection did not retain the broker readiness failure"
+                val failure = failedSnapshot.diagnosticFailure
+                "The WARP connection did not retain the broker readiness failure " +
+                    "(actual=${failure?.javaClass?.name}: ${failure?.message}; " +
+                    "cause=${failure?.cause?.javaClass?.name}: ${failure?.cause?.message}; " +
+                    "root=${failure?.cause?.cause?.javaClass?.name}: ${failure?.cause?.cause?.message})"
             }
             check(failedSnapshot.diagnosticFailure?.cause?.cause is TimeoutException) {
                 "The WARP startup adapter did not preserve the broker readiness timeout cause"
@@ -336,12 +350,45 @@ internal object DesktopLinuxPackageSmoke {
             check(!log.contains("Request dismissed", ignoreCase = true)) {
                 "A redundant authorization request was logged after the broker timeout"
             }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            check(connection.stopAndClose()) { "The WARP timeout smoke connection did not close" }
-            runCatching { client.close() }
-            brokerScope.close()
+            val cleanupFailures = mutableListOf<Throwable>()
+            runCatching {
+                check(connection.stopAndClose()) { "The WARP timeout smoke connection did not close" }
+            }.onFailure(cleanupFailures::add)
+            runCatching { client.close() }.onFailure(cleanupFailures::add)
+            runCatching { brokerScope.close() }.onFailure(cleanupFailures::add)
+
+            val originalFailure = primaryFailure
+            if (originalFailure != null) {
+                cleanupFailures.forEach { cleanupFailure ->
+                    if (cleanupFailure !== originalFailure) originalFailure.addSuppressed(cleanupFailure)
+                }
+            } else if (cleanupFailures.isNotEmpty()) {
+                val cleanupFailure = IllegalStateException(
+                    "The WARP timeout smoke cleanup failed",
+                    cleanupFailures.first(),
+                )
+                cleanupFailures.drop(1).forEach(cleanupFailure::addSuppressed)
+                throw cleanupFailure
+            }
         }
     }
+
+    private fun createWarpReadinessTimeoutBrokerClient(
+        helperPath: Path,
+        processLauncher: (List<String>) -> Process,
+        diagnosticLogger: (String, Throwable) -> Unit,
+    ): LinuxHelperSessionBrokerClient = LinuxHelperSessionBroker.createClient(
+        helperPath = helperPath,
+        startupTimeoutMillis = 100,
+        defaultRequestTimeoutMillis = 1_000,
+        shutdownTimeoutMillis = 1_000,
+        processLauncher = processLauncher,
+        diagnosticLogger = diagnosticLogger,
+    )
 
     private fun awaitWarpSmokeSnapshot(
         connection: DesktopWarpConnection,
