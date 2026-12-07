@@ -1,7 +1,6 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.Memory
-import com.sun.jna.Pointer
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -18,7 +17,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
     private val packetBridge: UrnetworkPacketTunnelBridge,
     private val packetBridgeFailure: CompletableFuture<Throwable>,
     routeLease: AutoCloseable,
-) : AutoCloseable {
+) : UrnetworkDesktopRuntimeSession {
     private val running = AtomicBoolean(true)
     private val closed = AtomicBoolean(false)
     private var deviceHandle = deviceHandle
@@ -32,7 +31,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
         start()
     }
 
-    fun exitSignal(): CompletableFuture<Throwable> = exit
+    override fun exitSignal(): CompletableFuture<Throwable> = exit
+
+    override fun isReady(): Boolean =
+        running.get() &&
+            !closed.get() &&
+            packetBridge.isHealthy() &&
+            nativeApi.urnet_connect_view_controller_get_connected(connectController) != 0.toByte()
 
     override fun close() {
         if (closed.get()) return
@@ -73,8 +78,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 .onSuccess { managerHandle = 0L }
                 .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
         }
-        if (failure == null) runCatching { nativeApi.urnet_free_memory() }
-            .onFailure { failure = it }
+        if (failure == null) {
+            runCatching { nativeApi.urnet_free_memory() }
+                .onFailure { failure = it }
+        }
         if (failure == null) {
             runCatching { routeLease?.close() }
                 .onSuccess { routeLease = null }
@@ -158,7 +165,13 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 )
                 require(device != 0L) {
                     val detail = UrnetworkNativeLibrary.takeString(api, error.value)
-                    if (detail == null) "URnetwork device could not be created" else "URnetwork device could not be created: $detail"
+                    if (detail ==
+                        null
+                    ) {
+                        "URnetwork device could not be created"
+                    } else {
+                        "URnetwork device could not be created: $detail"
+                    }
                 }
                 controller = api.urnet_device_local_open_connect_view_controller(device)
                 check(controller != 0L) { "URnetwork connection controller could not be opened" }
@@ -171,6 +184,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 while (System.nanoTime() < deadline) {
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
                     if (api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()) {
+                        check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
                         return UrnetworkDesktopSdkSession(
                             api,
                             bootstrap,
@@ -185,13 +199,24 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 }
                 throw IllegalStateException("URnetwork did not establish an authenticated connection")
             } catch (failure: Throwable) {
-                if (bridge == null) runCatching { tunnel.close() }.onFailure(failure::addSuppressed)
-                else runCatching { bridge?.close() }.onFailure(failure::addSuppressed)
+                if (bridge == null) {
+                    runCatching { tunnel.close() }.onFailure(failure::addSuppressed)
+                } else {
+                    runCatching { bridge?.close() }.onFailure(failure::addSuppressed)
+                }
                 if (controller != 0L) {
                     runCatching { api.urnet_connect_view_controller_disconnect(controller) }
-                    runCatching { api.urnet_connect_view_controller_close(controller); api.urnet_release(controller) }
+                    runCatching {
+                        api.urnet_connect_view_controller_close(controller)
+                        api.urnet_release(controller)
+                    }
                 }
-                if (device != 0L) runCatching { api.urnet_device_close(device); api.urnet_release(device) }
+                if (device != 0L) {
+                    runCatching {
+                        api.urnet_device_close(device)
+                        api.urnet_release(device)
+                    }
+                }
                 runCatching {
                     api.urnet_network_space_close(bootstrap.networkSpaceHandle)
                     api.urnet_release(bootstrap.networkSpaceHandle)

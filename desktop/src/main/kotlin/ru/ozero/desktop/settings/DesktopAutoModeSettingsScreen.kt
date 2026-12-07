@@ -61,8 +61,11 @@ fun DesktopAutoModeSettingsScreen(
                     text = autoStartError ?: autoStartUnavailableReason
                         ?: "После входа Ozero подключится через выбранный движок.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (autoStartError != null) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (autoStartError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }
@@ -136,4 +139,3 @@ fun DesktopAutoModeSettingsScreen(
         }
     }
 }
-

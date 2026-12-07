@@ -1,0 +1,164 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+
+/**
+ * Renders the real desktop application root against a temporary user home and walks every
+ * settings destination without starting a VPN session.
+ */
+@OptIn(ExperimentalTestApi::class)
+class OzeroDesktopAppNavigationTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        // Stores prefer these variables over user.home; only run when they cannot redirect
+        // the app away from the temporary home.
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    // The app root runs periodic status effects, so the test clock is advanced in bounded steps
+    // instead of waiting for an idle state that never arrives.
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.clickText(text: String) {
+        onAllNodesWithText(text).filterToOne(hasClickAction() and !isSelectable())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun ComposeUiTest.clickDock(text: String) {
+        onNode(hasText(text) and hasClickAction()).performClick()
+        settle()
+    }
+
+    private fun ComposeUiTest.back() {
+        onNode(hasContentDescription("Назад")).performClick()
+        settle()
+    }
+
+    @Test
+    @Timeout(value = 900, unit = TimeUnit.SECONDS)
+    fun `app root renders home and every settings destination`() {
+        val connection = SingboxDesktopConnection()
+        val warpConnection = DesktopWarpConnection()
+        val routingPolicyStore = DesktopRoutingPolicyStore()
+        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
+        val byeDpiRuntime = LinuxDesktopVpnRuntime()
+        val fptnConnection = FptnDesktopConnection()
+        val urNetworkConnection = UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+        )
+        val trafficStatsStore = DesktopTrafficStatsStore()
+        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
+        val logStore = DesktopLogStore()
+        try {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    Box(Modifier.size(460.dp, 800.dp)) {
+                        OzeroDesktopApp(
+                            connection,
+                            warpConnection,
+                            byeDpiRuntime,
+                            fptnConnection,
+                            trafficStatsStore,
+                            autoConnectCoordinator,
+                            urNetworkConnection,
+                            policyRuntime,
+                            routingPolicyStore,
+                            logStore,
+                        )
+                    }
+                }
+                settle()
+                onNode(hasText("Главная") and hasClickAction()).assertExists()
+
+                val destinations = listOf(
+                    "Auto-режим", "Язык", "Внешний вид", "ByeDPI args", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
+                    "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
+                    "История сессий", "Экспорт / Импорт", "О приложении",
+                )
+                // Auto-mode row is shown only in expert mode, as on Android.
+                clickDock("Настройки")
+                onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                back()
+                for (destination in destinations) {
+                    println("navigation: $destination at ${System.currentTimeMillis()}")
+                    clickDock("Настройки")
+                    clickText(destination)
+                    onAllNodesWithText(destination).fetchSemanticsNodes().let {
+                        assertTrue(it.isNotEmpty(), "$destination page must render its title")
+                    }
+                    back()
+                    if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
+                }
+
+                clickDock("Туннелирование")
+                back()
+            }
+        } finally {
+            autoConnectCoordinator.close()
+            policyRuntime.stopAndClose()
+            connection.stopAndClose()
+            warpConnection.stopAndClose()
+            byeDpiRuntime.close()
+            fptnConnection.stopAndClose()
+            urNetworkConnection.stopAndClose()
+        }
+        assertTrue(Files.isDirectory(home))
+    }
+}

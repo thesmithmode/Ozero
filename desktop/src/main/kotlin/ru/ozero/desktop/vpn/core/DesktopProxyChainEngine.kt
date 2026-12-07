@@ -52,17 +52,13 @@ class DesktopProxyChainEngine(
 
     @Synchronized
     private fun stopSessions() {
-        var failure: Throwable? = null
-        listOf(tailSession, headSession).forEach { session ->
-            if (session != null) {
-                try {
-                    session.close()
-                } catch (stopFailure: Throwable) {
-                    if (failure == null) failure = stopFailure else failure?.addSuppressed(stopFailure)
-                }
-            }
+        val failures = listOfNotNull(tailSession, headSession)
+            .mapNotNull { session -> runCatching(session::close).exceptionOrNull() }
+        if (failures.isNotEmpty()) {
+            val primaryFailure = failures.first()
+            failures.drop(1).forEach(primaryFailure::addSuppressed)
+            throw IllegalStateException("Desktop proxy chain cleanup failed", primaryFailure)
         }
-        if (failure != null) throw IllegalStateException("Desktop proxy chain cleanup failed", failure)
         tailSession = null
         headSession = null
     }

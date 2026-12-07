@@ -242,5 +242,4 @@ class BundledByeDpiRuntime(
             val licenseResource: String,
         )
     }
-
 }

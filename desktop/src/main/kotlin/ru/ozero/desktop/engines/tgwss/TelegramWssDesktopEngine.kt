@@ -1,10 +1,14 @@
 package ru.ozero.desktop.engines.tgwss
 
 import okhttp3.Dns
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.net.Socket
+import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayRelay
+import javax.net.SocketFactory
 
 /**
  * Desktop TGWSS proxy adapter.
@@ -14,28 +18,64 @@ import java.net.Socket
  */
 class TelegramWssDesktopEngine(
     private val directSocketGuard: (Socket) -> Boolean,
-    private val dns: Dns = Dns.SYSTEM,
+    dns: Dns? = null,
 ) : DesktopProxyEngine {
+    private val dns: Dns = dns ?: DnsOverHttpsUpstreamResolver(
+        socketFactory = TelegramSocketFactory(directSocketGuard),
+    ).asOkHttpDns()
+
     override val id: String = "tgwss"
 
     override fun start(configJson: String): ProxyEngineSession {
         require(configJson.length <= MAX_CONFIG_LENGTH) { "TGWSS config is too large" }
         val config = JSONObject(configJson)
         val warpPort = config.optInt(KEY_WARP_SOCKS_PORT, -1)
+        val warpUsername = config.optString(KEY_WARP_SOCKS_USERNAME).takeIf(String::isNotBlank)
+        val warpPassword = config.optString(KEY_WARP_SOCKS_PASSWORD).takeIf(String::isNotBlank)
         val listenPort = config.optInt(KEY_LISTEN_PORT, DEFAULT_LISTEN_PORT)
         require(warpPort in 1..MAX_PORT) {
             "TGWSS requires a running WARP SOCKS endpoint in '$KEY_WARP_SOCKS_PORT'"
         }
+        require(
+            warpUsername?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true &&
+                warpPassword?.matches(Regex("[A-Za-z0-9_-]{1,255}")) == true
+        ) { "TGWSS requires per-session WARP SOCKS credentials" }
         require(listenPort in 0..MAX_PORT) { "Invalid TGWSS listen port" }
         require(listenPort == 0 || listenPort != warpPort) {
             "TGWSS listen port must differ from the WARP SOCKS port"
         }
 
-        val proxy = TelegramWssProxy(
-            warpPort = warpPort,
-            dns = dns,
-            protectSocket = directSocketGuard,
-        )
+        val underlayRelay: AutoCloseable?
+        val directSocketFactory: SocketFactory?
+        when {
+            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> {
+                val session = LinuxTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
+                val session = WindowsTelegramUnderlayRelay().start()
+                underlayRelay = session
+                directSocketFactory = session.socketFactory()
+            }
+            else -> {
+                underlayRelay = null
+                directSocketFactory = null
+            }
+        }
+        val proxy = try {
+            TelegramWssProxy(
+                warpPort = warpPort,
+                warpUsername = warpUsername,
+                warpPassword = warpPassword,
+                dns = dns,
+                protectSocket = directSocketGuard,
+                directSocketFactory = directSocketFactory,
+            )
+        } catch (failure: Throwable) {
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
         try {
             val readyPort = proxy.start(listenPort)
             val exitSignal = proxy.exitSignal()
@@ -44,15 +84,24 @@ class TelegramWssDesktopEngine(
                 "127.0.0.1",
                 readyPort,
                 onExit = exitSignal,
-            ) { proxy.close() }
+            ) {
+                try {
+                    proxy.close()
+                } finally {
+                    underlayRelay?.close()
+                }
+            }
         } catch (failure: Throwable) {
             runCatching { proxy.close() }
+            runCatching { underlayRelay?.close() }.onFailure(failure::addSuppressed)
             throw failure
         }
     }
 
     private companion object {
         const val KEY_WARP_SOCKS_PORT = "warpSocksPort"
+        const val KEY_WARP_SOCKS_USERNAME = "warpSocksUsername"
+        const val KEY_WARP_SOCKS_PASSWORD = "warpSocksPassword"
         const val KEY_LISTEN_PORT = "socksPort"
         const val DEFAULT_LISTEN_PORT = 0
         const val MAX_PORT = 65_535

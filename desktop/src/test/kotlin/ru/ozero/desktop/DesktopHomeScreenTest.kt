@@ -1,0 +1,382 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopHomeScreenTest {
+    @Test
+    fun `available idle home connects and unavailable engine disables the power control`() = runComposeUiTest {
+        val selectedEngineAvailable = mutableStateOf(false)
+        var connectCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = selectedEngineAvailable.value,
+                onConnect = { connectCount++ },
+            )
+        }
+
+        onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+        selectedEngineAvailable.value = true
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+
+        assertEquals(1, connectCount)
+    }
+
+    @Test
+    fun `pending connection shows progress and cancel callback without connect`() = runComposeUiTest {
+        var connectCount = 0
+        var cancelCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.STARTING,
+                operationPending = true,
+                showCancelConnect = true,
+                onConnect = { connectCount++ },
+                onCancelConnect = { cancelCount++ },
+            )
+        }
+
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").assertIsNotEnabled()
+        onNodeWithText("Отменить подключение").assertIsDisplayed().performClick()
+
+        assertEquals(0, connectCount)
+        assertEquals(1, cancelCount)
+    }
+
+    @Test
+    fun `failed connection presents error and routes power action to disconnect`() = runComposeUiTest {
+        var disconnectCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.FAILED,
+                errorMessage = "Connection failed",
+                onDisconnect = { disconnectCount++ },
+            )
+        }
+
+        onNodeWithText("Ошибка").assertIsDisplayed()
+        onNodeWithText("Connection failed").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").performClick()
+
+        assertEquals(1, disconnectCount)
+    }
+
+    @Test
+    fun `connected home shows unverified status and disconnect callback`() = runComposeUiTest {
+        var disconnectCount = 0
+        setContent {
+            home(
+                state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                onDisconnect = { disconnectCount++ },
+            )
+        }
+
+        onNodeWithText("Подключено").assertIsDisplayed()
+        onNodeWithText("sing-box · трафик не проверен").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
+
+        assertEquals(1, disconnectCount)
+    }
+
+    @Test
+    fun `active WARP home announces profile and confirmed peer through accessible status`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+                peerHandshakeConfirmed = true,
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Узел отвечает").assertIsDisplayed()
+        onNodeWithContentDescription("Состояние WARP: WARP · Travel · Узел отвечает").assertIsDisplayed()
+    }
+
+    @Test
+    fun `WARP peer status is omitted when another engine is active`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "FPTN",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+            )
+        }
+
+        onAllNodesWithText("WARP · Travel · Узел отвечает").assertCountEquals(0)
+    }
+
+    @Test
+    fun `active WARP without peer confirmation reports pending response`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Ожидание ответа узла").assertIsDisplayed()
+    }
+
+    @Test
+    fun `active WARP shows received and sent totals when desktop counters are available`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                warpProfileName = "Travel",
+                peerHandshakeConfirmed = true,
+                receivedBytes = 1536,
+                sentBytes = 2048,
+            )
+        }
+
+        onNodeWithText("WARP · Travel · Узел отвечает · ↓ 1.5 KB · ↑ 2.0 KB").assertIsDisplayed()
+    }
+
+    @Test
+    fun `other engine shutdown shows disconnecting while its operation is pending`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.STOPPING,
+                otherSessionOperationPending = true,
+            )
+        }
+
+        onNodeWithText("Отключение…").assertIsDisplayed()
+        onNodeWithText("WARP").assertIsDisplayed()
+    }
+
+    @Test
+    fun `other engine startup keeps connecting status while its operation is pending`() = runComposeUiTest {
+        setContent {
+            home(
+                otherSessionLabel = "WARP",
+                otherSessionState = DesktopVpnController.State.STARTING,
+                otherSessionOperationPending = true,
+            )
+        }
+
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("WARP").assertIsDisplayed()
+    }
+
+    @Test
+    fun `home deduplicates matching errors and clears stale engine error after selection`() = runComposeUiTest {
+        val selectedEngine = mutableStateOf<String?>("WARP")
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selectedEngine.value,
+                engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
+                platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
+                profileError = "WARP handshake failed",
+                warpErrorMessage = "WARP handshake failed",
+                onManualEngineSelect = { selectedEngine.value = it },
+            )
+        }
+
+        onAllNodesWithText("WARP handshake failed").assertCountEquals(1)
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("BYEDPI")
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
+            .assertIsDisplayed()
+            .performClick()
+        onAllNodesWithText("WARP handshake failed").assertCountEquals(0)
+    }
+
+    @Test
+    fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
+        var selectedEngine: String? = "WARP"
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selectedEngine,
+                engineAutoPriority = listOf("BYEDPI", "WARP", "SINGBOX", "URNETWORK"),
+                platformSupportedEngineIds = setOf("BYEDPI", "WARP", "SINGBOX"),
+                onManualEngineSelect = { selectedEngine = it },
+            )
+        }
+
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("BYEDPI")
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals("BYEDPI", selectedEngine)
+        onNodeWithText("URnetwork").assertIsNotEnabled()
+        onNodeWithText("Авто").performClick()
+
+        assertEquals(null, selectedEngine)
+    }
+
+    @Test
+    fun `expert home keeps the Android gfVPN engine visible while desktop runtime is unavailable`() =
+        runComposeUiTest {
+            setContent {
+                home(
+                    appMode = DesktopAppMode.EXPERT,
+                    engineAutoPriority = listOf("WARP", "SINGBOX"),
+                )
+            }
+
+            onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("GFVPN")
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
+                .assertIsDisplayed()
+                .assertIsNotEnabled()
+            // As on Android, home shows no explanatory paragraphs; the reason lives in the engine settings page.
+            onAllNodesWithText("gfVPN сейчас доступен только на Android", substring = true).assertCountEquals(0)
+            onAllNodesWithText("Импортировать JSON-профиль").assertCountEquals(0)
+            onAllNodesWithText("Настроить WARP").assertCountEquals(0)
+        }
+
+    @Test
+    fun `auto connect starts when engine is available`() = runComposeUiTest {
+        var handledCount = 0
+        var connectCount = 0
+        var unavailableCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = true,
+                autoConnectAtLaunch = true,
+                onAutoConnectHandled = { handledCount++ },
+                onAutoConnectUnavailable = { unavailableCount++ },
+                onConnect = { connectCount++ },
+            )
+        }
+        waitForIdle()
+
+        assertEquals(1, handledCount)
+        assertEquals(1, connectCount)
+        assertEquals(0, unavailableCount)
+    }
+
+    @Test
+    fun `auto connect reports unavailable after waiting for an engine`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var handledCount = 0
+        var connectCount = 0
+        var unavailableCount = 0
+        setContent {
+            home(
+                selectedEngineAvailable = false,
+                autoConnectAtLaunch = true,
+                onAutoConnectHandled = { handledCount++ },
+                onAutoConnectUnavailable = { unavailableCount++ },
+                onConnect = { connectCount++ },
+            )
+        }
+
+        mainClock.advanceTimeBy(10_001)
+        waitForIdle()
+
+        assertEquals(1, handledCount)
+        assertEquals(0, connectCount)
+        assertEquals(1, unavailableCount)
+    }
+
+    @Composable
+    private fun home(
+        state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        operationPending: Boolean = false,
+        errorMessage: String? = null,
+        profileError: String? = null,
+        warpErrorMessage: String? = null,
+        appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
+        manualEngineId: String? = null,
+        engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
+        platformSupportedEngineIds: Set<String> = emptySet(),
+        selectedEngineAvailable: Boolean = true,
+        autoConnectAtLaunch: Boolean = false,
+        showCancelConnect: Boolean = false,
+        otherSessionLabel: String? = null,
+        otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
+        otherSessionOperationPending: Boolean = false,
+        warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
+        warpProfileName: String? = null,
+        peerHandshakeConfirmed: Boolean = false,
+        receivedBytes: Long? = null,
+        sentBytes: Long? = null,
+        onAutoConnectHandled: () -> Unit = {},
+        onAutoConnectUnavailable: () -> Unit = {},
+        onManualEngineSelect: (String?) -> Unit = {},
+        onConnect: () -> Unit = {},
+        onDisconnect: () -> Unit = {},
+        onCancelConnect: () -> Unit = {},
+    ) {
+        Box(Modifier.size(460.dp, 800.dp)) {
+            OzeroDesktopTheme {
+                HomePage(
+                    profileError = profileError,
+                    connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                        state = state,
+                        operationPending = operationPending,
+                        disconnecting = false,
+                        errorMessage = errorMessage,
+                    ),
+                    activeProxyEndpoint = null,
+                    warpSnapshot = DesktopWarpConnection.Snapshot(
+                        state = warpState,
+                        operationPending = false,
+                        errorMessage = warpErrorMessage,
+                        activeProfileName = warpProfileName,
+                        peerHandshakeConfirmed = peerHandshakeConfirmed,
+                        receivedBytes = receivedBytes,
+                        sentBytes = sentBytes,
+                    ),
+                    appMode = appMode,
+                    manualEngineId = manualEngineId,
+                    engineAutoPriority = engineAutoPriority,
+                    platformSupportedEngineIds = platformSupportedEngineIds,
+                    selectedEngineAvailable = selectedEngineAvailable,
+                    autoConnectAtLaunch = autoConnectAtLaunch,
+                    onAutoConnectHandled = onAutoConnectHandled,
+                    onAutoConnectUnavailable = onAutoConnectUnavailable,
+                    operaConfigured = false,
+                    masqueConfigured = false,
+                    masterDnsConfigured = false,
+                    onManualEngineSelect = onManualEngineSelect,
+                    otherSessionActive = false,
+                    otherSessionLabel = otherSessionLabel,
+                    otherSessionState = otherSessionState,
+                    otherSessionOperationPending = otherSessionOperationPending,
+                    showCancelConnect = showCancelConnect,
+                    onCancelConnect = onCancelConnect,
+                    onConnect = onConnect,
+                    onDisconnect = onDisconnect,
+                    onDisconnectOther = {},
+                )
+            }
+        }
+    }
+}

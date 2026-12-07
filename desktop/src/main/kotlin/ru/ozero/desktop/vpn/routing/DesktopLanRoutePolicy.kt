@@ -24,8 +24,11 @@ internal object DesktopLanRoutePolicy {
 
     fun bypassRoutes(includeIpv6: Boolean): List<String> = buildList {
         addAll(complement(ipv4TunnelRoutes, 32))
-        if (includeIpv6) addAll(listOf("::/3", "4000::/2", "8000::/1"))
-        else addAll(listOf("fc00::/7", "fe80::/10"))
+        if (includeIpv6) {
+            addAll(listOf("::/3", "4000::/2", "8000::/1"))
+        } else {
+            addAll(listOf("fc00::/7", "fe80::/10"))
+        }
     }
 
     private fun complement(routes: List<String>, bits: Int): List<String> {

@@ -55,6 +55,8 @@ class DesktopMasqueProfileStoreTest {
     }
 
     private companion object {
-        const val MASQUE_PROFILE_JSON = """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2","ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+        const val MASQUE_PROFILE_JSON =
+            """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
     }
 }

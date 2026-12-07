@@ -7,18 +7,30 @@ import org.junit.jupiter.api.Test
 class WindowsDnsLeaseTest {
     @Test
     fun `install applies negotiated servers and close restores both address families`() {
-        val backend = FakeWindowsDnsBackend(
-            WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8:0:0:0:0:0:53")),
-        )
+        val initial = WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8:0:0:0:0:0:53"))
+        val desired = WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111"))
+        val backend = FakeWindowsDnsBackend(initial)
 
         val lease = WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
 
-        assertEquals(
-            WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")),
-            backend.current,
-        )
+        assertEquals(desired, backend.current)
         lease.close()
-        assertEquals(WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8:0:0:0:0:0:53")), backend.current)
+        assertEquals(initial, backend.current)
+        assertEquals(listOf(desired, initial), backend.setCalls)
+    }
+
+    @Test
+    fun `snapshot failure does not mutate tunnel DNS`() {
+        val backend = FakeWindowsDnsBackend(WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList())).apply {
+            failSnapshotCall = 1
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            WindowsDnsLease.install(17, listOf("1.1.1.1"), backend)
+        }
+
+        assertEquals(emptyList<WindowsDnsSnapshot>(), backend.setCalls)
+        assertEquals(WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()), backend.current)
     }
 
     @Test
@@ -29,6 +41,27 @@ class WindowsDnsLeaseTest {
         assertThrows(RouteConfigurationException::class.java) {
             WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
         }
+
+        assertEquals(initial, backend.current)
+    }
+
+    @Test
+    fun `failed install retains rollback lease when rollback set fails`() {
+        val initial = WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"))
+        val backend = FakeWindowsDnsBackend(initial).apply {
+            failAfterNextSet = true
+            failRestore = true
+        }
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
+        }
+
+        assertEquals(1, failure.cause?.suppressed?.size)
+        assertEquals(WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")), backend.current)
+        val pendingCleanup = requireNotNull(failure.pendingCleanup)
+        backend.failRestore = false
+        pendingCleanup.close()
 
         assertEquals(initial, backend.current)
     }
@@ -47,18 +80,62 @@ class WindowsDnsLeaseTest {
         assertEquals(initial, backend.current)
     }
 
+    @Test
+    fun `repeated close restores DNS only once`() {
+        val initial = WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"))
+        val backend = FakeWindowsDnsBackend(initial)
+        val lease = WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
+
+        lease.close()
+        lease.close()
+
+        assertEquals(
+            listOf(
+                WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")),
+                initial,
+            ),
+            backend.setCalls
+        )
+        assertEquals(initial, backend.current)
+    }
+
+    @Test
+    fun `restore snapshot failure keeps close retryable`() {
+        val initial = WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"))
+        val backend = FakeWindowsDnsBackend(initial)
+        val lease = WindowsDnsLease.install(17, listOf("1.1.1.1", "2606:4700:4700::1111"), backend)
+        backend.failSnapshotCall = 3
+
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        backend.failSnapshotCall = null
+        lease.close()
+
+        assertEquals(initial, backend.current)
+        assertEquals(3, backend.setCalls.size)
+    }
+
     private class FakeWindowsDnsBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
+        private val initial = initial
         var current = initial
         var failAfterNextSet = false
         var failRestore = false
+        var failSnapshotCall: Int? = null
+        val setCalls = mutableListOf<WindowsDnsSnapshot>()
+        private var snapshotCalls = 0
 
-        override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = current
+        override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
+            snapshotCalls++
+            if (snapshotCalls == failSnapshotCall) throw IllegalStateException("simulated DNS snapshot failure")
+            return current
+        }
 
         override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
-            if (failRestore && ipv4 == listOf("192.0.2.53")) {
+            val requested = WindowsDnsSnapshot(ipv4, ipv6)
+            setCalls += requested
+            if (failRestore && requested == initial) {
                 throw IllegalStateException("transient DNS restore failure")
             }
-            current = WindowsDnsSnapshot(ipv4, ipv6)
+            current = requested
             if (failAfterNextSet) {
                 failAfterNextSet = false
                 throw IllegalStateException("simulated partial Windows DNS apply")

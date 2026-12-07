@@ -12,20 +12,23 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
-class LinuxTunDevice private constructor(
+private const val TUNSETIFF = 0x400454CA
+
+class LinuxTunDevice internal constructor(
     val interfaceName: String,
     private var descriptor: Int,
-    private val nativeCalls: NativeCalls,
+    private val nativeCalls: LinuxTunCalls,
 ) : PacketTunnelDevice {
     override val name: String get() = interfaceName
     private val lifecycleLock = ReentrantReadWriteLock()
+    private val packetReadBuffer = ThreadLocal.withInitial { ByteArray(MAX_IP_PACKET_SIZE) }
 
     val isOpen: Boolean
         get() = lifecycleLock.read { descriptor >= 0 }
 
     /** Non-blocking packet read for the shared desktop API; null means the TUN queue is empty. */
     override fun readPacket(): ByteArray? {
-        val packet = ByteArray(MAX_IP_PACKET_SIZE)
+        val packet = packetReadBuffer.get()
         val bytesRead = readPacket(packet)
         return if (bytesRead <= 0) null else packet.copyOf(bytesRead)
     }
@@ -44,13 +47,13 @@ class LinuxTunDevice private constructor(
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
-            val packet = ByteArray(length)
+            val packet = if (offset == 0 && length == destination.size) destination else ByteArray(length)
             try {
                 val bytesRead = nativeCalls.read(fd, packet, length)
                 if (bytesRead > length) {
                     throw IOException("TUN read returned an invalid packet length")
                 }
-                System.arraycopy(packet, 0, destination, offset, bytesRead)
+                if (packet !== destination) System.arraycopy(packet, 0, destination, offset, bytesRead)
                 bytesRead
             } catch (failure: NativeCallFailure) {
                 if (failure.errorCode == EAGAIN) 0 else throw ioFailure("read TUN packet", failure)
@@ -63,7 +66,13 @@ class LinuxTunDevice private constructor(
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
-            val packet = if (offset == 0 && length == source.size) source else source.copyOfRange(offset, offset + length)
+            val packet = if (offset == 0 &&
+                length == source.size
+            ) {
+                source
+            } else {
+                source.copyOfRange(offset, offset + length)
+            }
             try {
                 val bytesWritten = nativeCalls.write(fd, packet, length)
                 if (bytesWritten != length) {
@@ -97,7 +106,6 @@ class LinuxTunDevice private constructor(
     companion object {
         private const val IFF_TUN = 0x0001
         private const val IFF_NO_PI = 0x1000
-        private const val TUNSETIFF = 0x400454CA
         private const val O_RDWR = 0x0002
         private const val O_NONBLOCK = 0x0800
         private const val O_CLOEXEC = 0x80000
@@ -147,7 +155,7 @@ class LinuxTunDevice private constructor(
                 19 -> "the Linux TUN device is not supported by this kernel"
                 else -> "native error ${failure.errorCode}"
             }
-            return IOException("${operation} failed: ${detail}", failure)
+            return IOException("$operation failed: $detail", failure)
         }
     }
 }
@@ -174,6 +182,12 @@ class LinuxTunProvider : PacketTunnelProvider {
     }
 }
 
+internal interface LinuxTunCalls {
+    fun read(descriptor: Int, packet: ByteArray, length: Int): Int
+    fun write(descriptor: Int, packet: ByteArray, length: Int): Int
+    fun close(descriptor: Int): Int
+}
+
 private class NativeCalls private constructor(
     private val library: Any,
     private val getFunction: java.lang.reflect.Method,
@@ -181,13 +195,13 @@ private class NativeCalls private constructor(
     private val memoryConstructor: java.lang.reflect.Constructor<*>,
     private val memoryWrite: java.lang.reflect.Method,
     private val lastErrorEnabled: Int,
-) {
+) : LinuxTunCalls {
     fun open(path: String, flags: Int): Int = call("open", path, flags)
 
     fun attach(descriptor: Int, request: ByteArray): String {
         val memory = memoryConstructor.newInstance(request.size.toLong())
         memoryWrite.invoke(memory, 0L, request, 0, request.size)
-        call("ioctl", descriptor, 0x400454CA, memory)
+        call("ioctl", descriptor, TUNSETIFF, memory)
         val getByteArray = memory.javaClass.getMethod(
             "getByteArray",
             Long::class.javaPrimitiveType,
@@ -198,11 +212,13 @@ private class NativeCalls private constructor(
         return String(writtenName, 0, if (end < 0) writtenName.size else end, StandardCharsets.US_ASCII)
     }
 
-    fun read(descriptor: Int, packet: ByteArray, length: Int): Int = call("read", descriptor, packet, length.toLong())
+    override fun read(descriptor: Int, packet: ByteArray, length: Int): Int =
+        call("read", descriptor, packet, length.toLong())
 
-    fun write(descriptor: Int, packet: ByteArray, length: Int): Int = call("write", descriptor, packet, length.toLong())
+    override fun write(descriptor: Int, packet: ByteArray, length: Int): Int =
+        call("write", descriptor, packet, length.toLong())
 
-    fun close(descriptor: Int): Int = call("close", descriptor)
+    override fun close(descriptor: Int): Int = call("close", descriptor)
 
     private fun call(functionName: String, vararg arguments: Any): Int {
         val function = getFunction.invoke(library, functionName, lastErrorEnabled)
@@ -212,12 +228,13 @@ private class NativeCalls private constructor(
             val cause = failure.targetException
             val errorCode = try {
                 cause.javaClass.getMethod("getErrorCode").invoke(cause) as Int
-            } catch (_: Throwable) {
+            } catch (errorLookupFailure: Throwable) {
+                cause.addSuppressed(errorLookupFailure)
                 -1
             }
             throw NativeCallFailure(functionName, errorCode, cause)
         } catch (failure: ReflectiveOperationException) {
-            throw IllegalStateException("Could not call Linux system function ${functionName}", failure)
+            throw IllegalStateException("Could not call Linux system function $functionName", failure)
         }
     }
 
@@ -228,7 +245,11 @@ private class NativeCalls private constructor(
                 val functionClass = Class.forName("com.sun.jna.Function")
                 val memoryClass = Class.forName("com.sun.jna.Memory")
                 val library = libraryClass.getMethod("getInstance", String::class.java).invoke(null, "c")
-                val getFunction = libraryClass.getMethod("getFunction", String::class.java, Int::class.javaPrimitiveType)
+                val getFunction = libraryClass.getMethod(
+                    "getFunction",
+                    String::class.java,
+                    Int::class.javaPrimitiveType,
+                )
                 val invokeInt = functionClass.getMethod("invokeInt", Array<Any>::class.java)
                 val memoryConstructor = memoryClass.getConstructor(Long::class.javaPrimitiveType)
                 val memoryWrite = memoryClass.getMethod(
@@ -254,4 +275,4 @@ private class NativeCallFailure(
     val functionName: String,
     val errorCode: Int,
     cause: Throwable,
-) : RuntimeException("Linux system call ${functionName} failed with errno ${errorCode}", cause)
+) : RuntimeException("Linux system call $functionName failed with errno $errorCode", cause)
