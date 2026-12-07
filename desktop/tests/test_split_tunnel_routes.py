@@ -315,6 +315,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             subprocess.CompletedProcess([], 0, b"Connection successfully deactivated\n", b""),
             subprocess.CompletedProcess([], 0, b"", b""),
         ]
+        journal = mock.Mock()
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
             mock.patch.object(helper, "query_ip_json", side_effect=route_queries),
@@ -322,14 +323,41 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results) as run,
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
-            helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
+            helper.validate_route_network_state(
+                "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=journal,
+            )
 
         self.assertEqual(
             [helper.NMCLI_PATH, "connection", "down", "uuid", profile_uuid],
             run.call_args_list[2].args[0],
         )
+        journal.assert_called_once_with({"uuid": profile_uuid, "type": "vpn", "device": "karing0"})
         self.assertEqual(4, run.call_count)
         run_ip.assert_not_called()
+
+    def test_connect_handover_does_not_disable_a_second_discovered_vpn(self):
+        first = ("12345678-1234-4234-8234-123456789abc", "vpn", "tun0")
+        second = ("12345678-1234-4234-8234-123456789abd", "wireguard", "wg0")
+        rule = {"priority": 9000, "lookup": 2022}
+        journal = []
+
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [rule], [], [], [], []]),
+            mock.patch.object(
+                helper, "describe_conflicting_tunnel",
+                side_effect=[("2022", first[2], None), ("2022", second[2], None)],
+            ),
+            mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=[first, second]),
+            mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
+        ):
+            with self.assertRaises(helper.RouteConflictError):
+                helper.validate_route_network_state(
+                    "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=journal.append,
+                )
+
+        disconnect.assert_called_once_with(first[0], first[2])
+        self.assertEqual([{"uuid": first[0], "type": "vpn", "device": first[2]}], journal)
 
     def test_connect_handover_leaves_non_networkmanager_tunnel_untouched(self):
         karing_rules = [{"priority": 9000, "lookup": 2022}]
@@ -409,7 +437,9 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
             with self.assertRaises(helper.RouteConflictError) as raised:
-                helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
+                helper.validate_route_network_state(
+                    "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=mock.Mock(),
+                )
 
         self.assertIn("could not disconnect it safely", raised.exception.safe_message)
         run_ip.assert_not_called()

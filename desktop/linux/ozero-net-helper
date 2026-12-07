@@ -2388,11 +2388,8 @@ def restore_network_manager_vpns(state):
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
-    handed_off=None,
     on_handoff=None,
 ):
-    if handed_off is None:
-        handed_off = set()
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
     for family in FAMILIES:
@@ -2436,19 +2433,14 @@ def validate_route_network_state(
                             ) from None
                     if managed_vpn is not None:
                         connection_uuid = managed_vpn[0]
-                        if connection_uuid in handed_off or len(handed_off) >= 8:
-                            raise RouteConflictError(
-                                "A managed VPN handover did not clear the conflicting policy",
-                                f"Active VPN route: table {table} device {device}{owner_text}. "
-                                "The conflict remains after handover; Ozero left routes unchanged.",
-                            )
+                        if on_handoff is None:
+                            raise HelperError("A VPN handover requires a recovery journal")
                         try:
-                            if on_handoff is not None:
-                                on_handoff({
-                                    "uuid": connection_uuid,
-                                    "type": managed_vpn[1],
-                                    "device": device,
-                                })
+                            on_handoff({
+                                "uuid": connection_uuid,
+                                "type": managed_vpn[1],
+                                "device": device,
+                            })
                             disconnect_network_manager_vpn(connection_uuid, device)
                         except HelperError:
                             raise RouteConflictError(
@@ -2456,12 +2448,7 @@ def validate_route_network_state(
                                 f"Active VPN route: table {table} device {device}{owner_text}. "
                                 "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
                             ) from None
-                        handed_off.add(connection_uuid)
-                        return validate_route_network_state(
-                            interface_name,
-                            allow_managed_vpn_handover=True,
-                            handed_off=handed_off,
-                        )
+                        return validate_route_network_state(interface_name)
                     if allow_managed_vpn_handover:
                         safe_message = (
                             f"Active VPN route: table {table} device {device}{owner_text}. "
