@@ -36,11 +36,15 @@ internal object DesktopLinuxPackageSmoke {
         installedPackageSmoke: Boolean = false,
         installedHelperSmoke: (DesktopLogStore) -> Unit = ::runInstalledHelperSessionSmoke,
     ) {
+        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=started")
+        System.err.flush()
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux package smoke is available only on Linux"
         }
         runBlocking {
             withContext(Dispatchers.Main) { Unit }
+            System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=main-dispatcher-ready")
+            System.err.flush()
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = true)
             val directory = Files.createTempDirectory("ozero-package-smoke-")
             val store = DesktopLogStore(directory.resolve("desktop.log"))
@@ -85,7 +89,13 @@ internal object DesktopLinuxPackageSmoke {
                 check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
                 check(entries.none { it.contains("package-smoke-secret") })
 
-                if (installedPackageSmoke) installedHelperSmoke(store)
+                if (installedPackageSmoke) {
+                    System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
+                    System.err.flush()
+                    installedHelperSmoke(store)
+                    System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-complete")
+                    System.err.flush()
+                }
             } catch (failure: Throwable) {
                 val logEntries = runCatching { store.readRecent() }.getOrDefault(emptyList())
                 System.err.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
@@ -96,6 +106,9 @@ internal object DesktopLinuxPackageSmoke {
             }
         }
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
+        System.out.flush()
+        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=complete")
+        System.err.flush()
     }
 
     internal fun failureDiagnostic(failure: Throwable, logEntries: List<String>): String {
@@ -139,6 +152,7 @@ internal object DesktopLinuxPackageSmoke {
                 DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
             },
         )
+        reportPhase("installed-helper-client-ready")
         try {
             val unknownLeaseId = newLeaseId()
             client.stop(unknownLeaseId)
@@ -159,10 +173,12 @@ internal object DesktopLinuxPackageSmoke {
             first.stop()
             client.stop(first.leaseId)
             second.stop()
+            reportPhase("installed-helper-leases-cleaned")
 
             check(cancelPendingSmokeStart(client, uid)) {
                 "Installed helper did not accept cancellation of a pending TGWSS lease"
             }
+            reportPhase("installed-helper-cancel-complete")
             check(launches.get() == 1) { "Network operations launched more than one helper broker" }
             check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath, "session")) {
                 "The production broker factory did not build the exact installed pkexec session command"
@@ -197,6 +213,7 @@ internal object DesktopLinuxPackageSmoke {
             check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
                 "Helper diagnostics exposed the smoke caller identity"
             }
+            reportPhase("installed-helper-invalid-request-logged")
 
             runCatching {
                 client.start(
@@ -219,10 +236,15 @@ internal object DesktopLinuxPackageSmoke {
             check(logEntries.any { it.contains("validate_routes_request") }) {
                 "Installed helper route validation stack was not persisted"
             }
+            reportPhase("installed-helper-route-validation-logged")
             verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
+            reportPhase("authorization-denial-cleanup-complete")
             verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
+            reportPhase("authorization-timeout-cleanup-complete")
             verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
+            reportPhase("authorization-cancellation-cleanup-complete")
             verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(Path.of(helperPath), uid)
+            reportPhase("installed-pkexec-cancellation-cleanup-complete")
         } finally {
             client.close()
         }
@@ -604,6 +626,11 @@ internal object DesktopLinuxPackageSmoke {
         .put("socketMark", 438)
 
     private fun newLeaseId(): String = UUID.randomUUID().toString()
+
+    private fun reportPhase(phase: String) {
+        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=$phase")
+        System.err.flush()
+    }
 
     private val INSTALLED_HELPER_REQUEST_DIAGNOSTIC = Regex(
         "Remote helper request(?: mode=[a-z0-9-]+)? " +

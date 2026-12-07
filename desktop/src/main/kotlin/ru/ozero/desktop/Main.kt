@@ -358,7 +358,9 @@ fun main(args: Array<String>) {
     }
     if (args.contentEquals(arrayOf("--linux-package-smoke"))) {
         DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
-        return
+        System.out.flush()
+        System.err.flush()
+        kotlin.system.exitProcess(0)
     }
     if (args.contentEquals(arrayOf("--linux-installed-vpn-smoke"))) {
         try {
