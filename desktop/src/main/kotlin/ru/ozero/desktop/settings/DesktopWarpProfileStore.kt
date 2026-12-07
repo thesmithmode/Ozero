@@ -12,44 +12,14 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
-private fun defaultWarpProfileFile(): Path {
-    val osName = System.getProperty("os.name", "").lowercase()
-    val home = System.getProperty("user.home")
-        ?.takeIf(String::isNotBlank)
-        ?.let { Paths.get(it).toAbsolutePath().normalize() }
-        ?: throw IllegalStateException("The user home directory is not configured")
-    val configRoot = when {
-        osName.startsWith("windows") -> {
-            val appData = System.getenv("APPDATA")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it) }
-                ?.takeIf { it.isAbsolute }
-                ?: home.resolve("AppData/Roaming")
-            appData.resolve("Ozero")
-        }
-
-        osName.startsWith("linux") -> {
-            val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it) }
-                ?.takeIf { it.isAbsolute }
-            (xdgConfigHome ?: home.resolve(".config")).resolve("ozero")
-        }
-
-        else -> throw UnsupportedOperationException("Desktop WARP profiles are configured for Windows and Linux only")
-    }
-    return configRoot.resolve("desktop").resolve("warp-profiles.json")
-}
-
 internal class DesktopWarpProfileStore(
-    file: Path = defaultWarpProfileFile(),
+    file: Path = DesktopPaths.current.warpProfiles(),
 ) {
     private val profileFile = file.toAbsolutePath().normalize()
     private val directory = profileFile.parent

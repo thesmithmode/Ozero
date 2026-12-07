@@ -10,7 +10,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -29,7 +28,7 @@ data class FptnStoredToken internal constructor(
 
 /** Private, bounded persistence for FPTN credentials. Token values are never included in errors. */
 class DesktopFptnTokenStore(
-    file: Path = defaultFptnTokenFile(),
+    file: Path = DesktopPaths.current.fptnToken(),
 ) {
     private val tokenFile = file.toAbsolutePath().normalize()
     private val directory = tokenFile.parent
@@ -167,32 +166,5 @@ class DesktopFptnTokenStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
-
-        private fun defaultFptnTokenFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it).toAbsolutePath().normalize() }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val configRoot = when {
-                osName.startsWith("windows") -> {
-                    val appData = System.getenv("APPDATA")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                        ?: home.resolve(WINDOWS_CONFIG)
-                    appData.resolve("Ozero")
-                }
-                osName.startsWith("linux") -> {
-                    val xdg = System.getenv("XDG_CONFIG_HOME")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                    (xdg ?: home.resolve(".config")).resolve("ozero")
-                }
-                else -> throw UnsupportedOperationException("Desktop FPTN tokens support Windows and Linux only")
-            }
-            return configRoot.resolve("desktop").resolve("fptn-token.json")
-        }
     }
 }

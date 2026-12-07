@@ -9,7 +9,6 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.AclEntry
@@ -25,7 +24,7 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
 
 class DesktopRoutingPolicyStore(
-    file: Path = defaultRoutingPolicyFile(),
+    file: Path = DesktopPaths.current.routingPolicy(),
 ) {
     private val policyFile = file.toAbsolutePath().normalize()
     private val directory = policyFile.parent
@@ -254,7 +253,6 @@ class DesktopRoutingPolicyStore(
         private const val MAX_FILE_BYTES = DesktopRoutingPolicyJson.MAX_JSON_BYTES.toLong()
         private const val TEMP_FILE_PREFIX = ".ozero-routing-policy-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
-        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Roaming"
         private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         private val DIRECTORY_PERMISSIONS = setOf(
             PosixFilePermission.OWNER_READ,
@@ -266,32 +264,5 @@ class DesktopRoutingPolicyStore(
             defaultAction = DesktopRoutingAction.ENGINE,
             rules = emptyList(),
         )
-
-        private fun defaultRoutingPolicyFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it).toAbsolutePath().normalize() }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val configRoot = when {
-                osName.startsWith("windows") -> {
-                    val appData = System.getenv("APPDATA")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                        ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
-                    appData.resolve("Ozero")
-                }
-                osName.startsWith("linux") -> {
-                    val xdg = System.getenv("XDG_CONFIG_HOME")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                    (xdg ?: home.resolve(".config")).resolve("ozero")
-                }
-                else -> throw UnsupportedOperationException("Desktop routing policy supports Windows and Linux only")
-            }
-            return configRoot.resolve("desktop").resolve("routing-policy.json")
-        }
     }
 }

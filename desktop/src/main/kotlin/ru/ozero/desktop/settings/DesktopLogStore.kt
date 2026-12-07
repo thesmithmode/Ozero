@@ -5,7 +5,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
@@ -15,7 +14,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 class DesktopLogStore(
-    file: Path = defaultLogFile(),
+    file: Path = DesktopPaths.current.log(),
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val logFile = file.toAbsolutePath().normalize()
@@ -145,7 +144,6 @@ class DesktopLogStore(
         private const val MAX_FAILURE_CAUSES = 4
         private const val MAX_COMPONENT_LENGTH = 48
         private const val MAX_MESSAGE_LENGTH = 2_048
-        private const val WINDOWS_FALLBACK_CONFIG = "AppData/Local"
         private val FILE_LOCK = Any()
         private val TIMESTAMP = DateTimeFormatter.ISO_INSTANT
         private val CONTROL_CHARACTERS = Regex("[\\p{Cc}]")
@@ -203,36 +201,5 @@ class DesktopLogStore(
 
         private fun supportsPosixPermissions(): Boolean =
             FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
-        private fun defaultLogFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")
-                ?.takeIf(String::isNotBlank)
-                ?.let { Paths.get(it).toAbsolutePath().normalize() }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val stateRoot = when {
-                osName.startsWith("windows") -> {
-                    val localAppData = System.getenv("LOCALAPPDATA")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                        ?: home.resolve(WINDOWS_FALLBACK_CONFIG)
-                    localAppData.resolve("Ozero")
-                }
-
-                osName.startsWith("linux") -> {
-                    val xdgStateHome = System.getenv("XDG_STATE_HOME")
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { Paths.get(it) }
-                        ?.takeIf { it.isAbsolute }
-                    (xdgStateHome ?: home.resolve(".local/state")).resolve("ozero")
-                }
-
-                else -> throw UnsupportedOperationException("Desktop logs are configured for Windows and Linux only")
-            }
-            return stateRoot.resolve("logs").resolve(LOG_FILE_NAME)
-        }
-
-        private const val LOG_FILE_NAME = "desktop.log"
     }
 }

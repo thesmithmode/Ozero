@@ -162,6 +162,7 @@ import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
@@ -436,9 +437,7 @@ private fun runDesktopApplication() = application {
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
-        val base = System.getenv("APPDATA")?.takeIf(String::isNotBlank)?.let { java.nio.file.Path.of(it) }
-            ?: java.nio.file.Path.of(System.getProperty("user.home"), ".config")
-        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(base.resolve("Ozero").resolve("urnetwork"), "desktop-1"))
+        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(DesktopPaths.current.urNetwork(), "desktop-1"))
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }

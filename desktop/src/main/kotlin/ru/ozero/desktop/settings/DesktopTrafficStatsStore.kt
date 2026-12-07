@@ -6,7 +6,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.charset.CodingErrorAction
 import java.nio.file.attribute.PosixFilePermission
@@ -15,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class DesktopTrafficStatsStore(
-    private val file: Path = defaultFile(),
+    private val file: Path = DesktopPaths.current.trafficHistory(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val normalizedFile = file.toAbsolutePath().normalize()
@@ -313,21 +312,5 @@ internal class DesktopTrafficStatsStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
-
-        fun defaultFile(): Path {
-            val osName = System.getProperty("os.name", "").lowercase()
-            val home = System.getProperty("user.home")?.takeIf(String::isNotBlank)?.let { Paths.get(it) }
-                ?: throw IllegalStateException("The user home directory is not configured")
-            val root = when {
-                osName.startsWith("windows") -> System.getenv("LOCALAPPDATA")
-                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
-                    ?: home.resolve("AppData/Local")
-                osName.startsWith("linux") -> System.getenv("XDG_STATE_HOME")
-                    ?.takeIf(String::isNotBlank)?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
-                    ?: home.resolve(".local/state")
-                else -> throw UnsupportedOperationException("Traffic history is configured for Windows and Linux only")
-            }
-            return root.resolve("ozero").resolve("traffic-history.json")
-        }
     }
 }

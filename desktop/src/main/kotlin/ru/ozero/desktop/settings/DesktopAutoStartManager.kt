@@ -137,10 +137,7 @@ internal class DesktopAutoStartManager(
             return candidate.takeIf { Files.isRegularFile(it) && Files.isExecutable(it) }
         }
 
-        fun defaultXdgConfigHome(): Path = System.getenv("XDG_CONFIG_HOME")
-            ?.takeIf(String::isNotBlank)
-            ?.let(Path::of)
-            ?: Path.of(System.getProperty("user.home"), ".config")
+        fun defaultXdgConfigHome(): Path = DesktopPaths.current.configHome
 
         const val APP_VALUE_NAME = "Ozero VPN"
         const val DESKTOP_FILE_NAME = "ozero.desktop"
