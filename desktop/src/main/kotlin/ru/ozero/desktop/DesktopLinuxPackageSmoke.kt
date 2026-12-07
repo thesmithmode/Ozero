@@ -371,6 +371,7 @@ internal object DesktopLinuxPackageSmoke {
                 ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
             },
             expectedUid = { uid },
+            authorizationTimeoutMillis = 100,
             startupTimeoutMillis = 100,
             defaultRequestTimeoutMillis = 1_000,
             shutdownTimeoutMillis = 1_000,
