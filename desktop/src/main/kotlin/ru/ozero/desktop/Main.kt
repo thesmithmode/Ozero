@@ -2611,25 +2611,33 @@ internal fun OzeroDesktopApp(
                         if (selected == null) {
                             failedBeforeStart("Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN.")
                         } else {
-                            val byeDpiConfig = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
-                                return@future failedBeforeStart("Параметры ByeDPI некорректны.").await()
-                            }
-                            val additionalTargets = runCatching {
-                                configuredProxyTargetFactories(
-                                    requiredPolicyEngineIds("byedpi-singbox"),
-                                    setOf("byedpi-singbox", "singbox"),
-                                )
-                            }.getOrElse {
-                                return@future failedBeforeStart(
-                                    it.message ?: "Правила требуют недоступный target.",
-                                ).await()
-                            }
-                            startByeDpiSingboxChainWithOutcome(
-                                selected,
-                                policyRuntime,
-                                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                byeDpiConfig,
-                                additionalTargets,
+                            runCatching { byeDpiSettings.runtimeConfig() }.fold(
+                                onSuccess = { byeDpiConfig ->
+                                    runCatching {
+                                        configuredProxyTargetFactories(
+                                            requiredPolicyEngineIds("byedpi-singbox"),
+                                            setOf("byedpi-singbox", "singbox"),
+                                        )
+                                    }.fold(
+                                        onSuccess = { additionalTargets ->
+                                            startByeDpiSingboxChainWithOutcome(
+                                                selected,
+                                                policyRuntime,
+                                                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                                byeDpiConfig,
+                                                additionalTargets,
+                                            )
+                                        },
+                                        onFailure = { failure ->
+                                            failedBeforeStart(
+                                                failure.message ?: "Правила требуют недоступный target.",
+                                            )
+                                        },
+                                    )
+                                },
+                                onFailure = {
+                                    failedBeforeStart("Параметры ByeDPI некорректны.")
+                                },
                             )
                         }
                     } else {
