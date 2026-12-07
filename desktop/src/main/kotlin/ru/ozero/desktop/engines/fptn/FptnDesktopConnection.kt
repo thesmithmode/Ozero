@@ -297,7 +297,7 @@ class FptnDesktopConnection(
                 pendingTunLease = tunLease
             }
             val runnerPath = stageRuntime(workspace)
-            val builder = ProcessBuilder(runnerPath.toString())
+            val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
                 .directory(workspace.toFile())
                 .redirectErrorStream(false)
             if (isWindows()) {

@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.parentBoundCommand
 
 /**
  * Process-level adapter for a separately installed or bundled sing-box CLI.
@@ -236,7 +237,7 @@ class DesktopSingboxProcess(
     }
 
     private fun configuredProcessBuilder(workingDirectory: Path, vararg command: String): ProcessBuilder {
-        val builder = ProcessBuilder(*command)
+        val builder = ProcessBuilder(*parentBoundCommand(command.toList()).toTypedArray())
             .directory(workingDirectory.toAbsolutePath().normalize().toFile())
             .redirectErrorStream(true)
         if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
