@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 
 class DesktopLinuxPackageSmokeTest {
     @Test
@@ -48,6 +50,32 @@ class DesktopLinuxPackageSmokeTest {
 
         assertEquals(1, invocationCount)
         assertTrue(diagnosticsPersistedBeforeHelper)
+    }
+
+    @Test
+    fun `WARP broker readiness timeout smoke waits for readiness after authorization`() {
+        val directory = Files.createTempDirectory("ozero-warp-timeout-smoke-test-")
+        try {
+            DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(
+                DesktopLogStore(directory.resolve("desktop.log")),
+                brokerClientFactory = { helperPath, processLauncher, diagnosticLogger ->
+                    val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number)
+                        .toLong()
+                    LinuxHelperSessionBrokerClient(
+                        launchBroker = {
+                            processLauncher(listOf("/usr/bin/pkexec", helperPath.toString(), "session"))
+                        },
+                        expectedUid = { uid },
+                        startupTimeoutMillis = 100,
+                        defaultRequestTimeoutMillis = 1_000,
+                        shutdownTimeoutMillis = 1_000,
+                        diagnosticLogger = diagnosticLogger,
+                    )
+                },
+            )
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 
     @Test
