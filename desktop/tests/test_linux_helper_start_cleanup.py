@@ -106,7 +106,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
                     lease_id,
                     1000,
                     1000,
-                    {"mode": "byedpi"},
+                    {"mode": "byedpi", "listenPort": 1080},
                     threading.Event(),
                     lambda _code: None,
                 )

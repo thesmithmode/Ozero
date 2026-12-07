@@ -73,7 +73,9 @@ class ByeDpiDesktopEngine(
         val port = if (config.socksPort == AUTO_PORT) {
             portAllocator()
         } else {
-            check(isPortAvailable(config.socksPort)) { "ByeDPI SOCKS port is unavailable" }
+            if (processLauncher !is LinuxByeDpiProcessLauncher) {
+                check(isPortAvailable(config.socksPort)) { "ByeDPI SOCKS port is unavailable" }
+            }
             config.socksPort
         }
         val hostArgs = buildHostsArguments(config)
@@ -86,8 +88,13 @@ class ByeDpiDesktopEngine(
             throw IllegalStateException("ByeDPI startup failed; lease cleanup must be retried", failure)
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Start ByeDPI engine", failure)
-            currentState = State.Failed("ByeDPI process could not be started")
-            throw IllegalStateException("ByeDPI process could not be started")
+            val message = if (failure.message == "The ByeDPI SOCKS port is already in use") {
+                "Порт SOCKS для ByeDPI ($port) уже занят. Освободите порт и повторите подключение."
+            } else {
+                "ByeDPI process could not be started"
+            }
+            currentState = State.Failed(message)
+            throw IllegalStateException(message, failure)
         }
 
         val exitSignal = CompletableFuture<Int>()

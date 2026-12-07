@@ -205,7 +205,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                     LEASE_A,
                     1000,
                     1000,
-                    {"mode": "byedpi"},
+                    {"mode": "byedpi", "listenPort": 1080},
                     threading.Event(),
                     lambda _code: None,
                 )
@@ -258,7 +258,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             mock.patch.object(helper, "write_state") as write_state,
             mock.patch.object(helper, "remove_state") as remove_state,
         ):
-            request = {"mode": "byedpi"}
+            request = {"mode": "byedpi", "listenPort": 1080}
             with self.assertRaisesRegex(helper.HelperError, "lease disappeared"):
                 helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
 
