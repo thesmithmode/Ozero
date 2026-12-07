@@ -2589,16 +2589,44 @@ internal fun OzeroDesktopApp(
                     }
                 }
                 DesktopEngineOption.BYEDPI.name -> {
-                    startStandaloneByeDpi(
-                        capabilities = byeDpiCapabilities,
-                        settings = byeDpiSettings,
-                        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                        connectRuntime = { id, config, bypassLan ->
-                            byeDpiRuntime.connect(id, config, bypassLan)
-                        },
-                        startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
-                        failure = { byeDpiRuntime.failure },
-                    )
+                    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                        val selected = profile
+                        if (selected == null) {
+                            failedBeforeStart("Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN.")
+                        } else {
+                            val byeDpiConfig = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
+                                return@future failedBeforeStart("Параметры ByeDPI некорректны.").await()
+                            }
+                            val additionalTargets = runCatching {
+                                configuredProxyTargetFactories(
+                                    requiredPolicyEngineIds("byedpi-singbox"),
+                                    setOf("byedpi-singbox", "singbox"),
+                                )
+                            }.getOrElse {
+                                return@future failedBeforeStart(
+                                    it.message ?: "Правила требуют недоступный target.",
+                                ).await()
+                            }
+                            startByeDpiSingboxChainWithOutcome(
+                                selected,
+                                policyRuntime,
+                                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                byeDpiConfig,
+                                additionalTargets,
+                            )
+                        }
+                    } else {
+                        startStandaloneByeDpi(
+                            capabilities = byeDpiCapabilities,
+                            settings = byeDpiSettings,
+                            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            connectRuntime = { id, config, bypassLan ->
+                                byeDpiRuntime.connect(id, config, bypassLan)
+                            },
+                            startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                            failure = { byeDpiRuntime.failure },
+                        )
+                    }
                 }
                 DesktopEngineOption.SINGBOX.name -> profile?.let { singboxProfile ->
                     val wrapperIds = if (selectedSubscriptionProfileId == null) {
