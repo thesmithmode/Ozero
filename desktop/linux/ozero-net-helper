@@ -2342,7 +2342,10 @@ def active_network_manager_vpns():
 
 
 def network_manager_service_active():
-    validate_installed_executable(SYSTEMCTL_PATH)
+    try:
+        validate_installed_executable(SYSTEMCTL_PATH)
+    except HelperError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
     try:
         result = subprocess.run(
             [
@@ -2363,6 +2366,8 @@ def network_manager_service_active():
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
     except (OSError, subprocess.SubprocessError):
         raise HelperError("NetworkManager service state could not be verified") from None
     if len(result.stdout) > 128 or len(result.stderr) > 8192:
