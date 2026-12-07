@@ -71,8 +71,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
     def test_linux_warp_build_uses_preinstalled_compiler_tools_without_apt_network_access(self):
         native_linux = job_block(".github/workflows/desktop.yml", "native-linux")
 
-        self.assertIn("Verify AmneziaWG Linux compiler tools", native_linux)
-        self.assertIn('for tool in gcc g++ make; do', native_linux)
+        self.assertIn("Verify Linux native compiler tools", native_linux)
+        self.assertIn('for tool in gcc g++ make git; do', native_linux)
         self.assertIn('command -v "$tool"', native_linux)
         self.assertNotIn("apt-get update", native_linux)
         self.assertNotIn("apt-get install", native_linux)

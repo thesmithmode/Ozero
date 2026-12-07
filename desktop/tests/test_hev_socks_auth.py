@@ -21,7 +21,7 @@ class HevSocksAuthTest(unittest.TestCase):
             "mode": "hev",
             "runtimeVersion": helper.HEV_VERSION,
             "runtimePlatform": helper.HEV_PLATFORM,
-            "runtimeSha256": helper.HEV_SHA256,
+            "runtimeSha256": "a" * 64,
             "interfaceName": "ozero",
             "mtu": 1500,
             "ipv4Address": "198.18.0.1",
@@ -49,6 +49,12 @@ class HevSocksAuthTest(unittest.TestCase):
         self.assertNotIn("password:", tunnel_config)
         self.assertIn("  username: 'sdk''user'", socks_config)
         self.assertIn("  password: 'sdk-pass'", socks_config)
+
+    def test_runtime_digest_must_use_sha256_hex(self):
+        request = self.request() | {"runtimeSha256": "not-a-sha256"}
+
+        with self.assertRaises(helper.HelperError):
+            helper.parse_hev_request(request)
 
     def test_authentication_requires_both_bounded_printable_credentials(self):
         base = self.request()

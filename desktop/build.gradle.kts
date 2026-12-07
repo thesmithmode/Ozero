@@ -203,6 +203,8 @@ val desktopRuntimeFiles = when {
     )
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> listOf(
         "native/linux-x86_64/hev-socks5-tunnel",
+        "native/linux-x86_64/hev-runtime.sha256",
+        "native/linux-x86_64/hev-runtime-version.txt",
         "native/linux-x86_64/HEV-LICENSE.txt",
         "native/warp/linux-x86_64/amneziawg-go",
         "native/warp/linux-x86_64/awg",

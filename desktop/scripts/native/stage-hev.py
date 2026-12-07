@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -15,8 +16,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-LINUX_URL = "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-linux-x86_64"
-LINUX_SHA256 = "e41895a668b2c1d3f80d3e84ea4f1280cd2c54dd8adfadc59d29351d1a76c528"
+LINUX_SOURCE_COMMIT = "75dbc1e9ace6c70d3d1b94df7c283efe1de7effc"
+LINUX_RUNTIME_VERSION = "2.20.0-ozero.1"
+LINUX_ALT_STACK_BYTES = 64 * 1024
+LINUX_STACK_DETECTOR = "third-part/hev-task-system/src/lib/misc/hev-task-stack-detector.c"
 WINDOWS_URL = "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel-win-x64.zip"
 WINDOWS_SHA256 = "34fb2bef8000c2c6f948694caeaaf90ee0c307a124e8e436485953804b06c99d"
 LICENSE = """Copyright (c) 2022 hev
@@ -76,18 +79,54 @@ def download(url: str, expected_hash: str, destination: Path) -> None:
         return
 
 
+def build_linux_runtime(build_root: Path) -> Path:
+    source = build_root / "hev-socks5-tunnel-source"
+    shutil.rmtree(source, ignore_errors=True)
+    subprocess.run(
+        ["git", "clone", "--no-checkout", "https://github.com/heiher/hev-socks5-tunnel.git", str(source)],
+        check=True,
+        timeout=180,
+    )
+    subprocess.run(["git", "-C", str(source), "checkout", "--detach", LINUX_SOURCE_COMMIT], check=True, timeout=60)
+    subprocess.run(
+        ["git", "-C", str(source), "submodule", "update", "--init", "--recursive"],
+        check=True,
+        timeout=300,
+    )
+    detector = source / LINUX_STACK_DETECTOR
+    contents = detector.read_text(encoding="utf-8")
+    original = "    char stack[SIGSTKSZ];"
+    replacement = f"    char stack[{LINUX_ALT_STACK_BYTES}];"
+    if contents.count(original) != 1:
+        raise RuntimeError("Pinned HEV task-system signal stack source changed unexpectedly.")
+    contents = contents.replace(original, replacement)
+    original_size = "    ss.ss_size = SIGSTKSZ;"
+    replacement_size = "    ss.ss_size = sizeof (self->stack);"
+    if contents.count(original_size) != 1:
+        raise RuntimeError("Pinned HEV signal stack setup changed unexpectedly.")
+    detector.write_text(contents.replace(original_size, replacement_size), encoding="utf-8")
+    subprocess.run(["make", "-C", str(source), "-j2"], check=True, timeout=600)
+    executable = source / "bin" / "hev-socks5-tunnel"
+    if not executable.is_file() or executable.stat().st_size == 0:
+        raise RuntimeError("Pinned HEV source build did not produce its runtime.")
+    return executable
+
+
 def stage(target: str) -> None:
     temporary = ROOT / ".gradle" / "hev-stage"
     temporary.mkdir(parents=True, exist_ok=True)
     archive_path = temporary / ("hev-windows.zip" if target == "windows-x86_64" else "hev-linux")
     destination = ROOT / "desktop" / "src" / "main" / "resources" / "native"
     if target == "linux-x86_64":
-        download(LINUX_URL, LINUX_SHA256, archive_path)
+        runtime_source = build_linux_runtime(temporary)
         output = destination / target
         output.mkdir(parents=True, exist_ok=True)
         runtime = output / "hev-socks5-tunnel"
-        shutil.copyfile(archive_path, runtime)
+        shutil.copyfile(runtime_source, runtime)
         runtime.chmod(0o755)
+        digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
+        (output / "hev-runtime.sha256").write_text(digest + "\n", encoding="ascii")
+        (output / "hev-runtime-version.txt").write_text(LINUX_RUNTIME_VERSION + "\n", encoding="ascii")
     elif target == "windows-x86_64":
         download(WINDOWS_URL, WINDOWS_SHA256, archive_path)
         expected = {
