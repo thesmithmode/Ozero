@@ -17,6 +17,7 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn('if: needs.desktop-coverage-scope.outputs.required == \'true\'', workflow)
         self.assertIn('required=true', workflow)
         self.assertIn("jacocoTestCoverageVerification)", workflow)
+        self.assertIn("ktlintCheck detekt jacocoTestReport", workflow)
 
     def test_push_and_pull_request_runs_enforce_coverage_when_scope_matches(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

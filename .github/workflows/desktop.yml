@@ -161,7 +161,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          tasks=(test :shared-routing-ui:jvmTest ktlintCheck jacocoTestReport jacocoTestCoverageVerification)
+          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport jacocoTestCoverageVerification)
           bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Summarize desktop Kotlin test and coverage results
