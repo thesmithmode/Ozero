@@ -63,9 +63,21 @@ class DesktopSingboxProcess(
      * Validates and starts sing-box with JSON config. Call off the UI thread: validation
      * waits up to startupTimeoutSeconds. Keep privateDataDirectory inside app-private data.
      */
-    fun start(configJson: String, privateDataDirectory: Path): State {
-        val reservation = synchronized(lock) {
-            if (stopping || startupOperation != null || activeProcess?.isAlive == true) return currentState
+    fun start(configJson: String, privateDataDirectory: Path): State =
+        startupCoordinator.start(configJson, privateDataDirectory)
+
+    private val startupCoordinator = StartupCoordinator()
+
+    private inner class StartupCoordinator {
+        fun start(configJson: String, privateDataDirectory: Path): State {
+            val reservation = reserveStart() ?: return currentStateSnapshot()
+            reservation.staleExitSignal?.cancel(false)
+            reservation.staleConfig?.let(::deleteConfig)
+            return startReserved(reservation.operation, configJson, privateDataDirectory)
+        }
+
+        private fun reserveStart(): StartReservation? = synchronized(lock) {
+            if (stopping || startupOperation != null || activeProcess?.isAlive == true) return@synchronized null
             generation += 1
             val staleConfig = activeConfig
             activeConfig = null
@@ -78,97 +90,120 @@ class DesktopSingboxProcess(
             }
             StartReservation(operation, staleConfig, staleExitSignal)
         }
-        reservation.staleExitSignal?.cancel(false)
-        reservation.staleConfig?.let(::deleteConfig)
-        val operation = reservation.operation
 
-        val availability = availability()
-        if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
-        if (configJson.isBlank()) return failStartup(operation, "sing-box configuration is empty.")
-
-        val config = try {
-            writePrivateConfig(configJson, privateDataDirectory)
-        } catch (error: Exception) {
-            return failStartup(operation, "Could not create config (${error.javaClass.simpleName}).")
-        }
-        if (!attachConfig(operation, config)) {
-            deleteConfig(config)
-            return currentStateSnapshot()
+        private fun startReserved(operation: StartupOperation, configJson: String, privateDataDirectory: Path): State {
+            val availability = availability()
+            if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
+            val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return currentStateSnapshot()
+            if (!validateConfig(operation, config)) return currentStateSnapshot()
+            val process = launchProcess(operation, config, privateDataDirectory) ?: return currentStateSnapshot()
+            return activateProcess(operation, process, config)
         }
 
-        val check = try {
-            runCheck(config, operation)
-        } catch (error: Exception) {
-            return failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
-        }
-        if (!isCurrent(operation)) {
-            deleteConfig(config)
-            return currentStateSnapshot()
-        }
-        if (check == null) return currentStateSnapshot()
-        if (check.timedOut || check.exitCode != 0) {
-            val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
-            return failStartup(operation, "sing-box $reason.", config)
-        }
-
-        val process = try {
-            processStarter(
-                configuredProcessBuilder(
-                    privateDataDirectory,
-                    executable.toString(),
-                    "run",
-                    "-c",
-                    config.toString(),
-                ),
-            )
-        } catch (error: Exception) {
-            return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
-        }
-        if (!attachProcess(operation, process)) {
-            terminateProcess(process)
-            deleteConfig(config)
-            return currentStateSnapshot()
-        }
-        drainWithoutLogging(process)
-
-        val exitedDuringStartup = try {
-            process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive
-        } catch (error: Exception) {
-            terminateProcess(process)
-            return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
-        }
-        if (exitedDuringStartup) {
-            val exitCode = runCatching { process.exitValue() }.getOrNull()
-            terminateProcess(process)
-            return failStartup(
-                operation,
-                "sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.",
-                config,
-            )
-        }
-
-        val exitSignal = CompletableFuture<Int>()
-        val started = synchronized(lock) {
-            if (startupOperation !== operation || generation != operation.generation || stopping) {
-                false
-            } else {
-                operation.process = null
-                operation.config = null
-                startupOperation = null
-                activeProcess = process
-                activeConfig = config
-                activeExitSignal = exitSignal
-                currentState = State.ProcessRunning(process.pid())
-                true
+        private fun prepareConfig(operation: StartupOperation, configJson: String, privateDataDirectory: Path): Path? {
+            if (configJson.isBlank()) {
+                failStartup(operation, "sing-box configuration is empty.")
+                return null
             }
+            val config = try {
+                writePrivateConfig(configJson, privateDataDirectory)
+            } catch (error: Exception) {
+                failStartup(operation, "Could not create config (${error.javaClass.simpleName}).")
+                return null
+            }
+            if (!attachConfig(operation, config)) {
+                deleteConfig(config)
+                return null
+            }
+            return config
         }
-        if (!started) {
-            terminateProcess(process)
-            deleteConfig(config)
+
+        private fun validateConfig(operation: StartupOperation, config: Path): Boolean {
+            val check = try {
+                runCheck(config, operation)
+            } catch (error: Exception) {
+                failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
+                return false
+            }
+            if (!isCurrent(operation)) {
+                deleteConfig(config)
+                return false
+            }
+            if (check == null) return false
+            if (check.timedOut || check.exitCode != 0) {
+                val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
+                failStartup(operation, "sing-box $reason.", config)
+                return false
+            }
+            return true
+        }
+
+        private fun launchProcess(operation: StartupOperation, config: Path, privateDataDirectory: Path): Process? {
+            val process = try {
+                processStarter(
+                    configuredProcessBuilder(
+                        privateDataDirectory,
+                        executable.toString(),
+                        "run",
+                        "-c",
+                        config.toString(),
+                    ),
+                )
+            } catch (error: Exception) {
+                failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
+                return null
+            }
+            if (!attachProcess(operation, process)) {
+                terminateProcess(process)
+                deleteConfig(config)
+                return null
+            }
+            drainWithoutLogging(process)
+            return process
+        }
+
+        private fun activateProcess(operation: StartupOperation, process: Process, config: Path): State {
+            val exitedDuringStartup = try {
+                process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive
+            } catch (error: Exception) {
+                terminateProcess(process)
+                failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
+                return currentStateSnapshot()
+            }
+            if (exitedDuringStartup) {
+                val exitCode = runCatching { process.exitValue() }.getOrNull()
+                terminateProcess(process)
+                failStartup(
+                    operation,
+                    "sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.",
+                    config,
+                )
+                return currentStateSnapshot()
+            }
+
+            val exitSignal = CompletableFuture<Int>()
+            val started = synchronized(lock) {
+                if (startupOperation !== operation || generation != operation.generation || stopping) {
+                    false
+                } else {
+                    operation.process = null
+                    operation.config = null
+                    startupOperation = null
+                    activeProcess = process
+                    activeConfig = config
+                    activeExitSignal = exitSignal
+                    currentState = State.ProcessRunning(process.pid())
+                    true
+                }
+            }
+            if (!started) {
+                terminateProcess(process)
+                deleteConfig(config)
+                return currentStateSnapshot()
+            }
+            watchExit(process, exitSignal)
             return currentStateSnapshot()
         }
-        watchExit(process, exitSignal)
-        return currentStateSnapshot()
     }
 
     fun stop(): State {
@@ -373,10 +408,6 @@ class DesktopSingboxProcess(
 
     private fun deleteConfig(path: Path) {
         runCatching { Files.deleteIfExists(path) }
-    }
-
-    private fun fail(message: String): State.Failed {
-        return State.Failed(message).also { currentState = it }
     }
 
     private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
