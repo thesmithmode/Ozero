@@ -38,37 +38,6 @@ sealed interface FptnTokenParseResult {
     data object InvalidToken : FptnTokenParseResult
 }
 
-enum class FptnDesktopRuntimeState { TOKEN_PARSE_ONLY }
-
-/** Desktop capability contract; token parsing does not make a packet tunnel available. */
-data class FptnDesktopRuntimeAvailability(
-    val state: FptnDesktopRuntimeState,
-    val connectionUnavailableReason: String,
-) {
-    val tokenParsingAvailable: Boolean
-        get() = true
-
-    val hostPacketRuntimeAvailable: Boolean
-        get() = false
-
-    val canConnect: Boolean
-        get() = false
-
-    override fun toString(): String =
-        "FptnDesktopRuntimeAvailability(state=$state, tokenParsingAvailable=true, " +
-            "hostPacketRuntimeAvailable=false, canConnect=false)"
-
-    companion object {
-        val TOKEN_PARSE_ONLY = FptnDesktopRuntimeAvailability(
-            state = FptnDesktopRuntimeState.TOKEN_PARSE_ONLY,
-            connectionUnavailableReason =
-            "No host packet runtime/API is staged. The available CLI passes token credentials " +
-                "in argv, and the Android GPL JNI/TUN runtime is not a desktop packet API and is not used here.",
-        )
-    }
-}
-
-/** Parser only; this does not imply that the FPTN transport is supported on desktop. */
 object FptnDesktopTokenParser {
     private const val MAX_ENCODED_CHARS = 2 * 1024 * 1024
     private const val MAX_DECOMPRESSED_BYTES = 1024 * 1024

@@ -126,12 +126,13 @@ class OzeroDesktopAppNavigationTest {
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
-                    "Auto-режим", "Язык", "Внешний вид", "ByeDPI args", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
+                    "Auto-режим", "Внешний вид", "ByeDPI args", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
                     "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
                     "История сессий", "Экспорт / Импорт", "О приложении",
                 )
                 // Auto-mode row is shown only in expert mode, as on Android.
                 clickDock("Настройки")
+                assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isEmpty())
                 onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
