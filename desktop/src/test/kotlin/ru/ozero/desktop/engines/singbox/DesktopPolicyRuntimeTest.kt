@@ -206,7 +206,10 @@ class DesktopPolicyRuntimeTest {
             val snapshot = runtime.snapshot()
             assertSame(stopFailure, snapshot.diagnosticFailure)
             assertSame(stopCause, snapshot.diagnosticFailure?.cause)
-            assertTrue(snapshot.errorMessage.orEmpty().contains("Protected routes could not be released"))
+            assertEquals(
+                "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                snapshot.errorMessage,
+            )
             assertFalse(snapshot.errorMessage.orEmpty().contains("/private/routes"))
             assertFalse(snapshot.errorMessage.orEmpty().contains("adapter-secret"))
 
@@ -230,7 +233,11 @@ class DesktopPolicyRuntimeTest {
             override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
                 events += "process:start"
                 runnerEntered.countDown()
-                check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                try {
+                    check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                } catch (_: InterruptedException) {
+                    check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                }
                 return PolicyTunProcess.State.Running(77).also { current = it }
             }
 
@@ -308,7 +315,10 @@ class DesktopPolicyRuntimeTest {
 
             val failed = result as? DesktopProxyConnection.StartOutcome.Failed
             assertTrue(failed != null)
-            assertEquals("Target startup failed", failed?.message)
+            assertEquals(
+                "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                failed?.message,
+            )
             assertFalse(failed?.cleanupComplete ?: true)
             assertEquals(targetFailure, failed?.failure)
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)

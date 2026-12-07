@@ -352,10 +352,11 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
-    fun `safe route conflict response is preserved for the connection error mapper`() {
+    fun `structured route conflict response is mapped to a safe Russian message`() {
         val process = FakeBrokerProcess(
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
                 "Ozero left existing routes unchanged.",
+            startErrorCode = "ROUTE_CONFLICT",
         )
         val client = newClient(process)
 
@@ -364,8 +365,8 @@ class LinuxHelperSessionBrokerTest {
                 client.start(uuid(), JSONObject().put("mode", "routes"))
             }
 
-            assertTrue(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
-            assertTrue(failure.message.orEmpty().contains("Ozero left existing routes unchanged"))
+            assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутов"))
+            assertFalse(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
         } finally {
             client.close()
         }
@@ -572,12 +573,13 @@ class LinuxHelperSessionBrokerTest {
         val streamFailure = IOException("stderr pipe failed password=diagnostic-secret")
 
         drainLinuxHelperDiagnostics(
-            object : InputStream() {
+            input = object : InputStream() {
                 override fun read(): Int = throw streamFailure
             },
-        ) { message, failure ->
-            DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
-        }
+            recordFailure = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
 
         val log = store.readRecent().joinToString("\n")
         assertTrue(log.contains("Linux helper diagnostic stream failed"))
@@ -600,7 +602,7 @@ class LinuxHelperSessionBrokerTest {
 
         drainLinuxHelperDiagnostics(
             ByteArrayInputStream(frame.toByteArray() + byteArrayOf('\n'.code.toByte())),
-            { _, _ -> fail("An engine log must not be handled as a broker failure") },
+            { _, _ -> throw AssertionError("An engine log must not be handled as a broker failure") },
         ) { level, component, message ->
             events += "$level [$component] $message"
             store.append(level, component, message)
@@ -811,6 +813,7 @@ class LinuxHelperSessionBrokerTest {
         private val ignoreStarts: Boolean = false,
         private val stayAliveOnClose: Boolean = false,
         private val startError: String? = null,
+        private val startErrorCode: String? = null,
         private val authorizationDelayMillis: Long = 0,
         private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
@@ -878,12 +881,14 @@ class LinuxHelperSessionBrokerTest {
             requestSeen.countDown()
             val request = JSONObject(line)
             if (request.optString("operation") == "start" && startError != null) {
-                send(
-                    JSONObject()
-                        .put("requestId", request.getString("requestId"))
-                        .put("ok", false)
-                        .put("error", startError),
-                )
+                val response = JSONObject()
+                    .put("requestId", request.getString("requestId"))
+                    .put("ok", false)
+                    .put("error", startError)
+                startErrorCode?.let { code ->
+                    response.put("error_code", code).put("error_params", JSONObject())
+                }
+                send(response)
                 return
             }
             if (request.getString("operation") == "start" && ignoreStarts) {
