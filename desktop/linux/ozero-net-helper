@@ -4051,6 +4051,12 @@ def build_hev_config(request):
     ]
     if request["ipv6Address"] is not None:
         lines.append("  ipv6: " + yaml_scalar(request["ipv6Address"]))
+    lines.extend(
+        [
+            "  icmp: 'off'",
+            "socks5:",
+        ]
+    )
     if "socksUsername" in request:
         lines.extend(
             [
@@ -4060,8 +4066,6 @@ def build_hev_config(request):
         )
     lines.extend(
         [
-            "  icmp: 'off'",
-            "socks5:",
             "  address: " + yaml_scalar(request["socksHost"]),
             "  port: " + str(request["socksPort"]),
             "  udp: " + yaml_scalar(request["udpMode"]),
