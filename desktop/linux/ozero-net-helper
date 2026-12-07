@@ -44,6 +44,7 @@ STATE_DIRECTORY = "/run/ozero-vpn"
 HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
 HEV_SHA256_PATH = "/usr/libexec/ozero/hev-runtime.sha256"
 LOCK_PATH = STATE_DIRECTORY + "/lock"
+BROKER_MANIFEST_PREFIX = "broker-"
 PLAN_VERSION = 1
 STATE_VERSION = 1
 POLICY_TUN_INTERFACE = "ozero-sbox"
@@ -92,6 +93,7 @@ MAX_PLAN_BYTES = 262144
 MAX_SINGBOX_CONFIG_BYTES = 196608
 MAX_SESSION_WORKERS = 32
 MAX_SESSION_LEASES = 32
+MAX_WORKER_JOIN_SECONDS = 30
 MAX_STOP_WAITERS_PER_START = 16
 MAX_DIAGNOSTIC_FRAME_BYTES = 8192
 MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
@@ -1489,6 +1491,97 @@ def read_state(lease_id):
         os.close(descriptor)
     value = parse_json_bytes(data, MAX_STATE_BYTES)
     return validate_state(value, lease_id)
+
+
+def broker_manifest_path(pid):
+    if type(pid) is not int or pid <= 1:
+        raise HelperError("The helper session identity is invalid")
+    return STATE_DIRECTORY + "/" + BROKER_MANIFEST_PREFIX + str(pid) + ".json"
+
+
+def write_broker_manifest(pid, uid, start_ticks, lease_ids):
+    state = {
+        "version": STATE_VERSION,
+        "pid": pid,
+        "uid": uid,
+        "startTicks": start_ticks,
+        "leaseIds": list(lease_ids),
+    }
+    data = serialize_json(state)
+    temporary_path = STATE_DIRECTORY + "/.broker-" + secrets.token_hex(12)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(temporary_path, flags, 0o600)
+    except OSError:
+        raise HelperError("The helper session state could not be written") from None
+    try:
+        write_all(descriptor, data)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    try:
+        os.replace(temporary_path, broker_manifest_path(pid))
+        fsync_state_directory()
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
+        raise HelperError("The helper session state could not be written") from None
+
+
+def read_broker_manifest(pid):
+    path = broker_manifest_path(pid)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise HelperError("The helper session state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > MAX_STATE_BYTES:
+            raise HelperError("The helper session state is not trusted")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            value = parse_json_bytes(stream.read(MAX_STATE_BYTES + 1), MAX_STATE_BYTES)
+    finally:
+        os.close(descriptor)
+    if not isinstance(value, dict) or set(value) != {"version", "pid", "uid", "startTicks", "leaseIds"}:
+        raise HelperError("The helper session state is invalid")
+    if (
+        type(value["version"]) is not int or value["version"] != STATE_VERSION
+        or type(value["pid"]) is not int or value["pid"] != pid
+        or type(value["uid"]) is not int or value["uid"] <= 0
+        or type(value["startTicks"]) is not int or value["startTicks"] < 0
+        or not isinstance(value["leaseIds"], list) or len(value["leaseIds"]) > MAX_SESSION_LEASES
+    ):
+        raise HelperError("The helper session state is invalid")
+    lease_ids = [validate_uuid(lease_id) for lease_id in value["leaseIds"]]
+    if len(set(lease_ids)) != len(lease_ids):
+        raise HelperError("The helper session state is invalid")
+    return {**value, "leaseIds": lease_ids}
+
+
+def recover_orphaned_broker_manifests():
+    ensure_state_directory()
+    try:
+        names = os.listdir(STATE_DIRECTORY)
+    except OSError:
+        raise HelperError("The helper session state is unavailable") from None
+    for name in sorted(names):
+        match = re.fullmatch(r"broker-([1-9][0-9]{0,9})\.json", name)
+        if match is None:
+            continue
+        pid = int(match.group(1))
+        manifest = read_broker_manifest(pid)
+        if manifest is None:
+            continue
+        if proc_start_ticks(pid) == manifest["startTicks"]:
+            continue
+        for lease_id in reversed(manifest["leaseIds"]):
+            stop_owned_lease(lease_id, manifest["uid"])
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(broker_manifest_path(pid))
+        fsync_state_directory()
 
 
 def planned_route_operations(plan):
@@ -5707,6 +5800,7 @@ class SessionBroker:
         start_handler=None,
         stop_handler=None,
         start_validator=None,
+        persistent_recovery=True,
     ):
         self.uid = uid
         self.gid = gid
@@ -5716,6 +5810,11 @@ class SessionBroker:
         self.start_handler = start_handler or start_session_lease
         self.stop_handler = stop_handler or stop_session_lease
         self.start_validator = start_validator or validate_session_start_payload
+        self.persistent_recovery = persistent_recovery
+        self._manifest_lock = threading.Lock()
+        self._manifest_lease_ids = set()
+        self._manifest_pid = None
+        self._manifest_start_ticks = None
         self._output_lock = threading.Lock()
         self._error_lock = threading.Lock()
         self._lock = threading.RLock()
@@ -5732,6 +5831,39 @@ class SessionBroker:
         with self._output_lock:
             self.output.write(encoded)
             self.output.flush()
+
+    def _write_manifest(self):
+        if self._manifest_pid is not None:
+            write_broker_manifest(
+                self._manifest_pid,
+                self.uid,
+                self._manifest_start_ticks,
+                sorted(self._manifest_lease_ids),
+            )
+
+    def _manifest_track(self, lease_id):
+        if not self.persistent_recovery:
+            return
+        with self._manifest_lock:
+            self._manifest_lease_ids.add(lease_id)
+            self._write_manifest()
+
+    def _manifest_stopped(self, lease_id):
+        if not self.persistent_recovery:
+            return
+        with self._manifest_lock:
+            self._manifest_lease_ids.discard(lease_id)
+            self._write_manifest()
+
+    def _remove_manifest(self):
+        if not self.persistent_recovery or self._manifest_pid is None:
+            return
+        path = broker_manifest_path(self._manifest_pid)
+        try:
+            os.unlink(path)
+            fsync_state_directory()
+        except FileNotFoundError:
+            pass
 
     def _respond_success(self, request_id, result):
         self._write_frame({"requestId": request_id, "ok": True, "result": result})
@@ -5880,7 +6012,7 @@ class SessionBroker:
         self._write_frame({"event": "exit", "leaseId": lease_id, "exitCode": exit_code})
 
     def _track_worker(self, target, name):
-        thread = threading.Thread(target=target, name=name, daemon=False)
+        thread = threading.Thread(target=target, name=name, daemon=True)
         with self._lock:
             if len(self._workers) >= MAX_SESSION_WORKERS:
                 raise SessionCapacityError("The network helper session is at capacity")
@@ -5948,6 +6080,7 @@ class SessionBroker:
         if not committed:
             try:
                 self.stop_handler(lease_id, self.uid, lease)
+                self._manifest_stopped(lease_id)
                 lease = None
             except Exception as failure:
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
@@ -5979,6 +6112,7 @@ class SessionBroker:
         current_thread = threading.current_thread()
         try:
             self.stop_handler(lease_id, self.uid, lease)
+            self._manifest_stopped(lease_id)
             with self._lock:
                 self._leases.pop(lease_id, None)
                 self._stopping.discard(lease_id)
@@ -6040,17 +6174,20 @@ class SessionBroker:
             pending = _PendingBrokerStart(request_id, lease_id)
             self._pending[lease_id] = pending
             try:
+                self._manifest_track(lease_id)
                 thread = self._track_worker(
                     lambda: self._start_worker(request_id, lease_id, payload, pending),
                     "ozero-helper-session-start",
                 )
             except SessionCapacityError:
                 self._pending.pop(lease_id, None)
+                self._manifest_stopped(lease_id)
                 self._respond_failure(request_id)
                 return
             except Exception as failure:
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 self._pending.pop(lease_id, None)
+                self._manifest_stopped(lease_id)
                 self._respond_failure(request_id)
                 return
             pending.thread = thread
@@ -6138,13 +6275,17 @@ class SessionBroker:
                 pending.cancel_event.set()
             workers = list(self._workers)
         for worker in workers:
-            worker.join()
+            worker.join(timeout=MAX_WORKER_JOIN_SECONDS)
+            if worker.is_alive():
+                self._cleanup_failed = True
+                self._log_cleanup_failure()
         with self._lock:
             self._closing = True
             leases = list(reversed(list(self._leases.items())))
         for lease_id, lease in leases:
             try:
                 self.stop_handler(lease_id, self.uid, lease)
+                self._manifest_stopped(lease_id)
                 with self._lock:
                     self._leases.pop(lease_id, None)
             except Exception as failure:
@@ -6153,8 +6294,22 @@ class SessionBroker:
                 self._cleanup_failed = True
             if lease.monitor_thread is not None and lease.monitor_thread is not threading.current_thread():
                 lease.monitor_thread.join(timeout=2)
+        if not self._cleanup_failed:
+            try:
+                self._remove_manifest()
+            except Exception as failure:
+                self._emit_diagnostic("stop", failure)
+                self._cleanup_failed = True
 
     def run(self):
+        if self.persistent_recovery:
+            recover_orphaned_broker_manifests()
+            self._manifest_pid = os.getpid()
+            self._manifest_start_ticks = proc_start_ticks(self._manifest_pid)
+            if self._manifest_start_ticks is None:
+                raise HelperError("The helper session identity is unavailable")
+            with self._manifest_lock:
+                self._write_manifest()
         self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
         try:
             self._read_and_dispatch()
