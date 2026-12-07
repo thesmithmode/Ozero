@@ -31,7 +31,8 @@ internal fun editDesktopWarpProfile(
             DesktopWarpProfileResult.InvalidProfile,
             DesktopWarpProfileResult.TooLarge -> null
         }
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("WARP", "Validate edited WARP profile", failure)
         null
     }
 }

@@ -5,6 +5,7 @@ import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.PacketTunnelProvider
 import ru.ozero.desktop.vpn.core.TunnelOptions
@@ -142,7 +143,8 @@ class LinuxTunDevice internal constructor(
             } catch (failure: Throwable) {
                 try {
                     calls.close(descriptor)
-                } catch (_: Throwable) {
+                } catch (failure: Throwable) {
+                    DesktopApplicationExceptionLogging.recordCaught("Linux TUN", "Close tunnel descriptor", failure)
                 }
                 throw failure
             }

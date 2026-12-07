@@ -180,7 +180,8 @@ internal class DesktopTrafficStatsStore(
                 .decode(java.nio.ByteBuffer.wrap(bytes))
                 .toString()
             JSONObject(decoded)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Traffic history", "Decode traffic history", failure)
             throw IOException("Desktop traffic history file is malformed")
         }
         if (root.optInt("version", -1) != FILE_VERSION) {

@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 /** Parsed FPTN credentials. Do not log or persist token values as plaintext. */
 data class FptnDesktopToken(
@@ -97,7 +98,8 @@ object FptnDesktopTokenParser {
             parseJson(String(jsonBytes, StandardCharsets.UTF_8))
                 ?.let(FptnTokenParseResult::Parsed)
                 ?: FptnTokenParseResult.InvalidToken
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Decode FPTN token", failure)
             FptnTokenParseResult.InvalidToken
         }
     }
@@ -122,7 +124,8 @@ object FptnDesktopTokenParser {
                     servers = servers,
                 )
             }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("FPTN", "Parse FPTN token payload", failure)
             null
         }
     }

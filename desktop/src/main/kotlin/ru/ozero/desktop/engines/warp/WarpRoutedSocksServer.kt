@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 
 private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
@@ -260,7 +261,8 @@ internal class WarpRoutedSocksServer(
                 if (scopedConnection != null) warpConnections[connectedSocket] = scopedConnection
                 upstream = connectedSocket
                 break
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                DesktopApplicationExceptionLogging.recordCaught("WARP SOCKS", "Connect SOCKS upstream", failure)
                 candidate?.let(::release)
             }
         }
@@ -548,7 +550,8 @@ internal class WarpRoutedSocksServer(
                 hostnameResolver(host).toList()
             }
             addresses.filter(destinationAllowed).map { InetSocketAddress(it, port) }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("WARP SOCKS", "Resolve SOCKS destination", failure)
             emptyList()
         }
     }

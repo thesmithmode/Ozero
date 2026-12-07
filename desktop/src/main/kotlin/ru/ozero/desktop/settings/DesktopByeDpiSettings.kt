@@ -107,7 +107,8 @@ internal class DesktopByeDpiSettingsStore(
             val array = root.optJSONArray("hosts") ?: throw IllegalArgumentException()
             val hosts = (0 until array.length()).map { array.get(it) as? String ?: throw IllegalArgumentException() }
             DesktopByeDpiSettings(args, mode, DesktopByeDpiSettings.validateHosts(hosts)).also { it.runtimeConfig() }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("ByeDPI", "Read ByeDPI settings", failure)
             throw IOException("ByeDPI settings file is invalid")
         }
     }

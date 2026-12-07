@@ -139,6 +139,30 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `caught exceptions redact local paths credentials and remote addresses`() {
+        val file = directory.resolve("desktop.log")
+        val store = DesktopLogStore(file, fixedClock())
+        val secrets = listOf(
+            "/home/example/.config/ozero/private.json",
+            "C:\\Users\\example\\private.json",
+            "private-token-value",
+            "private.example",
+            "192.0.2.10",
+            "2001:db8::1",
+        )
+        val failure = IOException(
+            "Read failed for ${secrets[0]} and ${secrets[1]} token=${secrets[2]} " +
+                "server https://${secrets[3]}/path at ${secrets[4]} and [${secrets[5]}]:443",
+        )
+
+        store.appendCaughtFailure("Desktop", "Load profile", failure)
+
+        val recorded = Files.readString(file)
+        assertTrue(recorded.contains("Load profile: java.io.IOException: Read failed"))
+        secrets.forEach { assertFalse(recorded.contains(it)) }
+    }
+
+    @Test
     fun `append rotates files at the size limit and keeps recent entries bounded`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
