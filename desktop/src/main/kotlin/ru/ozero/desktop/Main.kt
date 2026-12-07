@@ -599,9 +599,13 @@ internal fun OzeroDesktopApp(
         )
     }
     var routingMatchModes by remember(routingPolicyStore) {
-        mutableStateOf(DesktopRoutingPolicyAdapter.matchModes(loadedRoutingPolicy.getOrElse {
-            DesktopRoutingPolicyStore.defaultPolicy()
-        }))
+        mutableStateOf(
+            DesktopRoutingPolicyAdapter.matchModes(
+                loadedRoutingPolicy.getOrElse {
+                    DesktopRoutingPolicyStore.defaultPolicy()
+                }
+            )
+        )
     }
     var routingPolicyError by remember {
         mutableStateOf(if (loadedRoutingPolicy.isFailure) "Не удалось загрузить правила маршрутизации." else null)
@@ -3197,7 +3201,10 @@ internal fun OzeroDesktopApp(
                             onRoutingPolicyChange = { editorPolicy ->
                                 routingPolicy = editorPolicy
                                 runCatching {
-                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(editorPolicy, routingMatchModes)
+                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(
+                                        editorPolicy,
+                                        routingMatchModes,
+                                    )
                                     routingPolicyStore.save(desktopPolicy)
                                     routingPolicyError = null
                                     routingPolicyValid = true
@@ -3210,7 +3217,9 @@ internal fun OzeroDesktopApp(
                             onRoutingMatchModesChange = { matchModes ->
                                 routingMatchModes = matchModes
                                 runCatching {
-                                    routingPolicyStore.save(DesktopRoutingPolicyAdapter.fromEditor(routingPolicy, matchModes))
+                                    routingPolicyStore.save(
+                                        DesktopRoutingPolicyAdapter.fromEditor(routingPolicy, matchModes)
+                                    )
                                     routingPolicyError = null
                                     routingPolicyValid = true
                                 }.onFailure { failure ->

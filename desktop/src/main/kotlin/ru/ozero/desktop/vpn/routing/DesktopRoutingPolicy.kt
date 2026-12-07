@@ -156,6 +156,11 @@ object DesktopRoutingPolicyJson {
         val rules = (0 until rulesJson.length()).map { index ->
             val rule = rulesJson.objectValue(index)
             val action = parseAction(rule.stringValue("action"))
+            val matchMode = if (version == 1) {
+                DesktopRoutingMatchMode.ALL
+            } else {
+                parseMatchMode(rule.stringValue("matchMode"))
+            }
             val ruleKeys = setOf(
                 "id",
                 "priority",
@@ -183,7 +188,7 @@ object DesktopRoutingPolicyJson {
                 ipCidrs = rule.stringArray("ipCidrs").map(::normalizeIpCidr),
                 action = action,
                 engineId = if (rule.has("engineId")) rule.stringValue("engineId") else null,
-                matchMode = if (version == 1) DesktopRoutingMatchMode.ALL else parseMatchMode(rule.stringValue("matchMode")),
+                matchMode = matchMode,
             )
         }
         return DesktopRoutingPolicy(defaultAction, rules, defaultEngineId)
@@ -405,7 +410,9 @@ object DesktopRoutingPolicySingboxCompiler {
                     val compiled = selector
                         .put("action", "route")
                         .put("outbound", ruleTargets[index].tag)
-                    if (ruleTargets[index].isBridge) compiled.put("preferred_by", JSONArray().put(ruleTargets[index].tag))
+                    if (ruleTargets[index].isBridge) {
+                        compiled.put("preferred_by", JSONArray().put(ruleTargets[index].tag))
+                    }
                     put(compiled)
                 }
             }
@@ -420,14 +427,20 @@ object DesktopRoutingPolicySingboxCompiler {
             rule.processNames.takeIf { it.isNotEmpty() }?.let { add("process_name" to it) }
             rule.processPaths.takeIf { it.isNotEmpty() }?.let { add("process_path" to it) }
             rule.domains.takeIf { it.isNotEmpty() }?.let { add("domain" to it) }
-            rule.domainSuffixes.takeIf { it.isNotEmpty() }?.let { add("domain_suffix" to it.map { suffix -> ".$suffix" }) }
+            rule.domainSuffixes.takeIf {
+                it.isNotEmpty()
+            }?.let { add("domain_suffix" to it.map { suffix -> ".$suffix" }) }
             rule.ipCidrs.takeIf { it.isNotEmpty() }?.let { add("ip_cidr" to it) }
         }
         return when (rule.matchMode) {
-            DesktopRoutingMatchMode.ALL -> listOf(JSONObject().apply {
-                predicates.forEach { (field, values) -> put(field, JSONArray(values)) }
-            })
-            DesktopRoutingMatchMode.ANY -> predicates.map { (field, values) -> JSONObject().put(field, JSONArray(values)) }
+            DesktopRoutingMatchMode.ALL -> listOf(
+                JSONObject().apply {
+                    predicates.forEach { (field, values) -> put(field, JSONArray(values)) }
+                }
+            )
+            DesktopRoutingMatchMode.ANY -> predicates.map { (field, values) ->
+                JSONObject().put(field, JSONArray(values))
+            }
         }
     }
 

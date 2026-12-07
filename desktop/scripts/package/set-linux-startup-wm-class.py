@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 from pathlib import Path
+import shutil
 import sys
 
 
@@ -21,6 +22,7 @@ def set_startup_wm_class(package_root: Path) -> Path:
         raise ValueError("Debian package has no trusted applications directory")
     applications.mkdir(mode=0o755, exist_ok=True)
     entries = sorted(applications.glob("*.desktop"))
+    generated_entry = None
     if not entries:
         generated_entries = sorted(
             path
@@ -28,8 +30,8 @@ def set_startup_wm_class(package_root: Path) -> Path:
             if path != applications / path.name and not path.is_symlink() and path.is_file()
         )
         if len(generated_entries) == 1:
-            generated_entries[0].replace(applications / generated_entries[0].name)
-            entries = sorted(applications.glob("*.desktop"))
+            generated_entry = generated_entries[0]
+            entries = [generated_entry]
     if len(entries) != 1:
         raise ValueError("Debian package must contain exactly one desktop entry")
     entry = entries[0]
@@ -58,7 +60,11 @@ def set_startup_wm_class(package_root: Path) -> Path:
     else:
         lines.insert(section_end, value)
     entry.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    return entry
+    if generated_entry is None:
+        return entry
+    installed_entry = applications / generated_entry.name
+    shutil.copy2(entry, installed_entry)
+    return installed_entry
 
 
 if __name__ == "__main__":

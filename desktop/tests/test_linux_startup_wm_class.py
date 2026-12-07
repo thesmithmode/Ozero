@@ -71,7 +71,7 @@ class LinuxStartupWmClassTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate StartupWMClass"):
                 module.set_startup_wm_class(Path(temporary_directory))
 
-    def test_creates_trusted_applications_directory_and_moves_generated_entry(self):
+    def test_copies_generated_entry_and_keeps_maintainer_script_source(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             package_root = Path(temporary_directory)
             generated_entry = package_root / "opt/Ozero/share/applications/Ozero.desktop"
@@ -82,8 +82,9 @@ class LinuxStartupWmClassTest(unittest.TestCase):
 
             expected = package_root / "usr/share/applications/Ozero.desktop"
             self.assertEqual(expected, result)
-            self.assertFalse(generated_entry.exists())
+            self.assertTrue(generated_entry.is_file())
             self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", expected.read_text(encoding="utf-8"))
+            self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", generated_entry.read_text(encoding="utf-8"))
 
     def test_rejects_symlinked_trusted_applications_directory(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

@@ -52,11 +52,15 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 )
                 for name in ("postinst", "prerm"):
                     script = metadata / name
-                    script.write_text("#!/bin/sh\nxdg-desktop-menu --help\n")
+                    command = "install" if name == "postinst" else "uninstall"
+                    script.write_text(
+                        "#!/bin/sh\n"
+                        f"xdg-desktop-menu {command} /opt/ozero/lib/ozero-Ozero.desktop\n"
+                    )
                     script.chmod(0o755)
-                applications = files / "usr/share/applications"
-                applications.mkdir(parents=True)
-                (applications / "ozero.desktop").write_text("[Desktop Entry]\nType=Application\nName=Ozero\n")
+                generated_entry = files / "opt/ozero/lib/ozero-Ozero.desktop"
+                generated_entry.parent.mkdir(parents=True)
+                generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\n")
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
 
@@ -69,6 +73,22 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 )
                 depends = self.package_entries(package, "Depends")
                 recommends = self.package_entries(package, "Recommends")
+                with tempfile.TemporaryDirectory() as extracted_directory:
+                    subprocess.run(["dpkg-deb", "--extract", str(package), extracted_directory], check=True)
+                    control_directory = Path(extracted_directory) / "control"
+                    subprocess.run(["dpkg-deb", "--control", str(package), str(control_directory)], check=True)
+                    self.assertTrue((Path(extracted_directory) / "opt/ozero/lib/ozero-Ozero.desktop").is_file())
+                    self.assertTrue(
+                        (Path(extracted_directory) / "usr/share/applications/ozero-Ozero.desktop").is_file()
+                    )
+                    self.assertIn(
+                        "xdg-desktop-menu install /opt/ozero/lib/ozero-Ozero.desktop",
+                        (control_directory / "postinst").read_text(encoding="utf-8"),
+                    )
+                    self.assertIn(
+                        "xdg-desktop-menu uninstall /opt/ozero/lib/ozero-Ozero.desktop",
+                        (control_directory / "prerm").read_text(encoding="utf-8"),
+                    )
 
                 self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux"}, set(depends))
                 expected_nm = "network-manager (>= 1.20)" if recommendations else "network-manager"
