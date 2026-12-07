@@ -151,10 +151,51 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
         .apply { stackTrace = remoteStack.toTypedArray() }
 }.getOrNull()
 
-internal fun drainLinuxHelperDiagnostics(input: InputStream, recordFailure: (String, Throwable) -> Unit) {
+private data class LinuxHelperEngineLog(
+    val level: DesktopLogStore.Level,
+    val component: String,
+    val message: String,
+)
+
+private fun parseLinuxHelperEngineLogFrame(line: String): LinuxHelperEngineLog? = runCatching {
+    if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES || line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES) {
+        return null
+    }
+    val frame = JSONObject(line)
+    if (frame.keys().asSequence().toSet() != ENGINE_LOG_FIELDS ||
+        frame.optString("event") != "engine_log" || frame.optInt("version") != 1
+    ) {
+        return null
+    }
+    val level = when (frame.optString("level")) {
+        "WARN" -> DesktopLogStore.Level.WARN
+        "ERROR" -> DesktopLogStore.Level.ERROR
+        else -> return null
+    }
+    val component = frame.optString("component")
+    if (!ENGINE_LOG_COMPONENT.matches(component)) return null
+    val rawMessage = frame.opt("message") as? String ?: return null
+    if (rawMessage.length !in 1..MAX_DIAGNOSTIC_MESSAGE_LENGTH) return null
+    LinuxHelperEngineLog(
+        level,
+        component,
+        DesktopLogStore.sanitizeForDisplay(rawMessage).take(MAX_DIAGNOSTIC_MESSAGE_LENGTH),
+    )
+}.getOrNull()
+
+internal fun drainLinuxHelperDiagnostics(
+    input: InputStream,
+    recordFailure: (String, Throwable) -> Unit,
+    recordEngineLog: (DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
+) {
     try {
         while (true) {
             val line = readLinuxHelperDiagnosticLine(input) ?: return
+            val engineLog = parseLinuxHelperEngineLogFrame(line)
+            if (engineLog != null) {
+                runCatching { recordEngineLog(engineLog.level, engineLog.component, engineLog.message) }
+                continue
+            }
             val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
             recordFailure("Linux helper reported a failed operation", remoteFailure)
         }
@@ -190,6 +231,8 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 
 private const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
 private const val MAX_DIAGNOSTIC_MESSAGE_LENGTH = 512
+private val ENGINE_LOG_FIELDS = setOf("event", "version", "level", "component", "message")
+private val ENGINE_LOG_COMPONENT = Regex("[A-Za-z0-9][A-Za-z0-9 _-]{0,47}")
 private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
 private const val MAX_DIAGNOSTIC_TYPE_LENGTH = 64
 private const val MAX_DIAGNOSTIC_FILE_LENGTH = 160
@@ -224,6 +267,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val defaultRequestTimeoutMillis: Long = 120_000,
     private val shutdownTimeoutMillis: Long = 60_000,
     private val diagnosticLogger: (String, Throwable) -> Unit = { _, _ -> },
+    private val engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
     private val recoverOrphanedLease: ((String, Long) -> Unit)? = null,
     private val onLeaseStopped: ((String) -> Unit)? = null,
     private val onBrokerFailure: ((Boolean) -> Unit)? = null,
@@ -910,7 +954,7 @@ internal class LinuxHelperSessionBrokerClient(
         )
 
     private fun drainDiagnostics(input: InputStream) {
-        drainLinuxHelperDiagnostics(input, ::recordFailure)
+        drainLinuxHelperDiagnostics(input, ::recordFailure, engineLogLogger)
     }
 
     private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T {
@@ -1103,6 +1147,9 @@ internal object LinuxHelperSessionBroker {
                 failure,
             )
         },
+        engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
+            DesktopLogStore().append(level, component, message)
+        },
     ): LinuxHelperSessionBrokerClient {
         lateinit var created: LinuxHelperSessionBrokerClient
         created = LinuxHelperSessionBrokerClient(
@@ -1116,6 +1163,7 @@ internal object LinuxHelperSessionBroker {
             defaultRequestTimeoutMillis = defaultRequestTimeoutMillis,
             shutdownTimeoutMillis = shutdownTimeoutMillis,
             diagnosticLogger = diagnosticLogger,
+            engineLogLogger = engineLogLogger,
             recoverOrphanedLease = { leaseId, timeoutMillis ->
                 discardClient(created)
                 stopOrphanedLease(leaseId, timeoutMillis)

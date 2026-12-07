@@ -574,6 +574,32 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `engine log frames reach the log store with bounded sanitized severity`() {
+        val store = DesktopLogStore(tempDir.resolve("engine-log.log"))
+        val frame = JSONObject()
+            .put("event", "engine_log")
+            .put("version", 1)
+            .put("level", "WARN")
+            .put("component", "sing-box")
+            .put("message", "outbound failed token=engine-secret")
+            .toString()
+        val events = mutableListOf<String>()
+
+        drainLinuxHelperDiagnostics(
+            ByteArrayInputStream(frame.toByteArray() + byteArrayOf('\n'.code.toByte())),
+            { _, _ -> fail("An engine log must not be handled as a broker failure") },
+        ) { level, component, message ->
+            events += "$level [$component] $message"
+            store.append(level, component, message)
+        }
+
+        assertEquals(listOf("WARN [sing-box] outbound failed token=<redacted>"), events)
+        val savedLog = store.readRecent().single()
+        assertTrue(savedLog.contains(" WARN [sing-box] outbound failed token=<redacted>"))
+        assertFalse(savedLog.contains("engine-secret"))
+    }
+
+    @Test
     fun `shutdown timeout leaves helper alive instead of killing before cleanup`() {
         val process = FakeBrokerProcess(stayAliveOnClose = true)
         val client = LinuxHelperSessionBrokerClient(

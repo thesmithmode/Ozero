@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.masque
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -260,20 +261,9 @@ class DesktopMasqueAdapter internal constructor(
     /** Keeps only the last usque log line so startup failures can name their cause. */
     private class OutputTail(val process: Process) {
         private val last = AtomicReference<String?>(null)
-        val reader = Thread(
-            {
-                try {
-                    process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line ->
-                            line.trim().takeIf { it.isNotEmpty() }?.let { last.set(it.take(MAX_LINE)) }
-                        }
-                    }
-                } catch (_: IOException) {
-                    // The stream closes when the process is stopped.
-                }
-            },
-            "ozero-masque-output",
-        ).apply { isDaemon = true }
+        val reader = DesktopEngineOutputLogger("MASQUE").drain(process.inputStream) { line ->
+            last.set(line.take(MAX_LINE))
+        }
 
         fun lastLine(): String? {
             reader.join(OUTPUT_DRAIN_MS)

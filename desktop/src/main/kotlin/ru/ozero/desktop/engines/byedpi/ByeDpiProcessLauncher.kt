@@ -1,10 +1,10 @@
 package ru.ozero.desktop.engines.byedpi
 
 import java.io.IOException
-import java.io.OutputStream
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 
 internal interface ByeDpiManagedProcess {
     val pid: Long
@@ -51,12 +51,7 @@ private class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMana
     override fun isAlive(): Boolean = process.isAlive
 
     override fun drainOutputWithoutLogging() {
-        Thread({
-            runCatching { process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) } }
-        }, "ozero-byedpi-output").apply {
-            isDaemon = true
-            start()
-        }
+        DesktopEngineOutputLogger("ByeDPI").drain(process.inputStream)
     }
 
     override fun terminate(timeoutMillis: Long): Boolean {

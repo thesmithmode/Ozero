@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import fcntl
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -43,6 +44,7 @@ def fakeip_server():
 
 def socks_config():
     return {
+        "log": {"level": "warn"},
         "inbounds": [tun_inbound()],
         "outbounds": [
             {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": 24000},
@@ -78,6 +80,7 @@ def socks_config():
 
 def bridge_config():
     return {
+        "log": {"level": "warn"},
         "inbounds": [tun_inbound()],
         "outbounds": [
             {
@@ -136,6 +139,35 @@ class SingboxRunValidationTest(unittest.TestCase):
         self.assertEqual(BRIDGE_INTERFACE, bridge["bridgeInterface"])
         self.assertEqual(bridge_config(), json.loads(bridge["config"]))
         self.assertEqual("singbox-run", socks["mode"])
+
+    def test_log_level_is_whitelisted_and_output_is_not_allowed(self):
+        config = socks_config()
+        config["log"] = {"level": "debug"}
+        self.assert_rejected(config)
+        config = socks_config()
+        config["log"]["output"] = "/tmp/sing-box.log"
+        self.assert_rejected(config)
+
+    def test_singbox_stderr_emits_only_bounded_sanitized_warning_and_error_frames(self):
+        class Process:
+            stderr = io.BytesIO(
+                b"WARN[0001] route: token=private-value\n"
+                b"INFO[0002] routine startup\n"
+                b"ERROR[0003] outbound failed\n"
+                + b"x" * (helper.MAX_ENGINE_LOG_LINE_BYTES + 1)
+                + b"\n"
+            )
+
+        output = io.StringIO()
+        with mock.patch.object(helper.sys, "stderr", output):
+            capture = helper.BoundedSingboxLog(Process())
+            capture._reader.join(timeout=1)
+
+        frames = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(["WARN", "ERROR"], [frame["level"] for frame in frames])
+        self.assertEqual("sing-box", frames[0]["component"])
+        self.assertIn("token=[redacted]", frames[0]["message"])
+        self.assertNotIn("private-value", output.getvalue())
 
     def test_socks_active_with_secondary_bridge_is_accepted(self):
         config = socks_config()
@@ -506,7 +538,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
             captured["config"] = os.pread(descriptor, 1 << 16, 0).decode()
             captured["seals"] = fcntl.fcntl(descriptor, fcntl.F_GET_SEALS)
             captured["inheritable"] = os.get_inheritable(descriptor)
-            return mock.Mock(pid=55)
+            return mock.Mock(pid=55, stderr=io.BytesIO())
 
         with mock.patch.object(helper, "launch_parent_bound_process", side_effect=launch), \
                 mock.patch.object(helper, "proc_start_ticks", return_value=99):
@@ -539,6 +571,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
         self.assertEqual("/", captured["options"]["cwd"])
         self.assertEqual(dict(helper.SAFE_ENVIRONMENT), captured["options"]["env"])
         self.assertFalse(captured["options"]["shell"])
+        self.assertIs(captured["options"]["stderr"], helper.subprocess.PIPE)
         with self.assertRaises(OSError):
             os.fstat(descriptor)
 
@@ -546,7 +579,7 @@ class SingboxRunLeaseTest(unittest.TestCase):
         with mock.patch.object(helper, "launch_parent_bound_process", side_effect=OSError("missing")):
             with self.assertRaises(helper.HelperError):
                 helper.start_singbox_process(1000, 1000, "{}")
-        process = mock.Mock(pid=55)
+        process = mock.Mock(pid=55, stderr=io.BytesIO())
         with mock.patch.object(helper, "launch_parent_bound_process", return_value=process), \
                 mock.patch.object(helper, "proc_start_ticks", return_value=None), \
                 mock.patch.object(helper, "terminate_started_process") as terminate:

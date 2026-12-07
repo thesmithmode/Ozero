@@ -309,13 +309,7 @@ class FptnDesktopConnection(
             }
             val child = builder.start()
             process = child
-            Thread({
-                child.errorStream.use { input -> input.transferTo(java.io.OutputStream.nullOutputStream()) }
-            }, "ozero-fptn-stderr")
-                .apply {
-                    isDaemon = true
-                    start()
-                }
+            ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
             val request = JSONObject()
                 .put("version", 1)
                 .put("serverHost", serverIpv4)

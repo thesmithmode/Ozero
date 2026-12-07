@@ -56,6 +56,28 @@ class MasterDnsDesktopAdapterLifecycleTest {
     }
 
     @Test
+    fun `startup failure records MasterDNS output before deleting its private log`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val child = FakeProcess(cooperativeStop = true).also { it.exitUnexpectedly() }
+        val captured = mutableListOf<String>()
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, logFile, _ ->
+                Files.writeString(logFile, "startup error: resolver refused connection\n")
+                child
+            },
+            readinessProbe = { _, _, _, _, _ -> false },
+            engineLog = { _, component, message -> captured += "$component $message" },
+        )
+
+        val state = adapter.start(config())
+
+        assertTrue(state is MasterDnsDesktopState.Failed)
+        assertFalse(Files.exists(workRoot) && Files.list(workRoot).use { it.findAny().isPresent })
+        assertTrue(captured.any { it.contains("MasterDNS") && it.contains("resolver refused connection") })
+    }
+
+    @Test
     fun `invalid endpoint and resolver inputs fail before creating a session directory`() {
         val workRoot = directory.resolve("masterdns-work")
         val adapter = createAdapter(
@@ -223,6 +245,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         readinessProbe: (String, Int, String, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
         nanoTime: () -> Long = System::nanoTime,
         waitForStartup: (Long) -> Unit = {},
+        engineLog: (ru.ozero.desktop.settings.DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
     ): MasterDnsDesktopAdapter {
         val executable = directory.resolve("masterdnsvpn-client")
         Files.write(executable, byteArrayOf())
@@ -246,6 +269,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
             readinessProbe = readinessProbe,
             nanoTime = nanoTime,
             waitForStartup = waitForStartup,
+            engineLog = engineLog,
         )
     }
 

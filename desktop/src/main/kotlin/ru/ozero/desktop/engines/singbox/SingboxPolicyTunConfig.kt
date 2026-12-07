@@ -137,6 +137,7 @@ internal class SingboxPolicyTunConfig private constructor(
             )
             for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
             return JSONObject()
+                .put("log", JSONObject().put("level", "warn"))
                 .put("dns", dns)
                 .put(
                     "inbounds",
@@ -191,6 +192,11 @@ internal class SingboxPolicyTunConfig private constructor(
                 JSONObject(sourceJson)
             } catch (_: JSONException) {
                 throw IllegalArgumentException("sing-box policy TUN configuration is not valid JSON.")
+            }
+            val log = root.optJSONObject("log")
+                ?: throw IllegalArgumentException("sing-box policy TUN log settings are required.")
+            require(log.length() == 1 && log.opt("level") is String && log.optString("level") in setOf("warn", "error")) {
+                "sing-box policy TUN log settings are invalid."
             }
             val inbounds = root.optJSONArray("inbounds")
                 ?: throw IllegalArgumentException("sing-box policy TUN configuration must contain inbounds.")
