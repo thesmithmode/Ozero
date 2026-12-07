@@ -7,6 +7,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
 
@@ -54,9 +55,11 @@ object LinuxDesktopEngineRegistry {
 class LinuxDesktopVpnRuntime(
     private val controller: DesktopVpnController = DesktopVpnController(PlatformRouteConfigurator()),
     private val tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
-    private val privilegedProvider: LinuxHevPrivilegedProvider = LinuxHevPrivilegedProvider(),
+    private val privilegedProvider: HevPrivilegedProvider = LinuxHevPrivilegedProvider(),
     private val engineFactory: (String) -> DesktopProxyEngine = LinuxDesktopEngineRegistry::create,
 ) : AutoCloseable {
+    internal var afterControllerConnect: () -> Unit = {}
+
     @Volatile
     private var activeEngine: DesktopProxyEngine? = null
 
@@ -140,11 +143,19 @@ class LinuxDesktopVpnRuntime(
                 routePlan = routePlan,
                 privilegedProvider = privilegedProvider,
             )
-            if (cancelConnectRequested) {
-                localState = DesktopVpnController.State.STOPPING
+            afterControllerConnect()
+            val cancelled = synchronized(startupLock) {
+                if (cancelConnectRequested) {
+                    localState = DesktopVpnController.State.STOPPING
+                    true
+                } else {
+                    localState = controller.state
+                    false
+                }
+            }
+            if (cancelled) {
                 return stopLocked()
             }
-            localState = controller.state
             localState
         } catch (startFailure: Throwable) {
             localFailure = startFailure

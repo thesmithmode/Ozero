@@ -4369,6 +4369,53 @@ def terminate_owned_process(state):
         os.close(pidfd)
 
 
+class BoundedProcessStderr:
+    def __init__(self, process):
+        self._stream = process.stderr
+        self._lock = threading.Lock()
+        self._tail = bytearray()
+        self._reader = threading.Thread(target=self._drain, name="ozero-hev-stderr", daemon=True)
+        self._reader.start()
+
+    def _drain(self):
+        try:
+            while True:
+                chunk = self._stream.read(1024)
+                if not chunk:
+                    return
+                with self._lock:
+                    self._tail.extend(chunk)
+                    if len(self._tail) > 4096:
+                        del self._tail[:-4096]
+        finally:
+            self._stream.close()
+
+    def diagnostic(self, secrets_to_redact=()):
+        self._reader.join(timeout=1)
+        with self._lock:
+            text = bytes(self._tail).decode("utf-8", "replace")
+        for secret in secrets_to_redact:
+            if secret:
+                text = text.replace(secret, "[redacted]")
+                text = text.replace(secret.replace("'", "''"), "[redacted]")
+        text = " ".join(text.split())
+        return text[-1024:]
+
+
+def tunnel_process_exit_error(process):
+    exit_code = process.poll()
+    message = "The tunnel process exited before becoming ready"
+    if exit_code is not None:
+        message += " (exit code " + str(exit_code) + ")"
+    capture = getattr(process, "_ozero_stderr_capture", None)
+    if capture is not None:
+        secrets_to_redact = getattr(process, "_ozero_diagnostic_secrets", ())
+        detail = capture.diagnostic(secrets_to_redact)
+        if detail:
+            message += ": " + detail
+    return HelperError(message)
+
+
 def create_bydpi_lease(lease_id, uid, gid, request):
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A ByeDPI lease with this ID already exists")
@@ -4500,13 +4547,15 @@ def create_hev_lease(lease_id, uid, gid, request):
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             close_fds=True,
             env=SAFE_ENVIRONMENT,
             shell=False,
             start_new_session=True,
             cwd="/",
         )
+        process._ozero_stderr_capture = BoundedProcessStderr(process)
+        process._ozero_diagnostic_secrets = (request.get("socksUsername"), request.get("socksPassword"))
         start_ticks = proc_start_ticks(process.pid)
         if start_ticks is None:
             raise HelperError("The HEV process could not be tracked")
@@ -6115,9 +6164,8 @@ def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mod
         listener = bydpi_listener_state(process.pid, start_ticks, endpoint) if mode == "byedpi" else None
         if listener == "occupied":
             raise ByeDpiPortUnavailable("The ByeDPI SOCKS port is already in use")
-        exit_code = process.poll()
-        if exit_code is not None:
-            raise HelperError("The tunnel process exited before becoming ready")
+        if process.poll() is not None:
+            raise tunnel_process_exit_error(process)
         if mode == "hev":
             ready = verify_hev_process_privileges(process.pid, start_ticks, uid, gid) and active_interface(endpoint)
         else:
