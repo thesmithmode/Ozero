@@ -178,12 +178,15 @@ private data class LinuxHelperEngineLog(
 )
 
 private fun parseLinuxHelperEngineLogFrame(line: String): LinuxHelperEngineLog? = runCatching {
-    if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES || line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES) {
+    if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES ||
+        line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES
+    ) {
         return null
     }
     val frame = JSONObject(line)
     if (frame.keys().asSequence().toSet() != ENGINE_LOG_FIELDS ||
-        frame.optString("event") != "engine_log" || frame.optInt("version") != 1
+        frame.optString("event") != "engine_log" ||
+        frame.optInt("version") != 1
     ) {
         return null
     }
@@ -832,12 +835,18 @@ internal class LinuxHelperSessionBrokerClient(
             val rawError = frame.opt("error") as? String
                 ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
             val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
-            val code = if (structured) frame.opt("error_code") as? String
-                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
-            else "HELPER_FAILED"
-            val params = if (structured) frame.optJSONObject("error_params")
-                ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
-            else JSONObject()
+            val code = if (structured) {
+                frame.opt("error_code") as? String
+                    ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+            } else {
+                "HELPER_FAILED"
+            }
+            val params = if (structured) {
+                frame.optJSONObject("error_params")
+                    ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
+            } else {
+                JSONObject()
+            }
             if (code !in HELPER_ERROR_CODES || !hasSafeErrorParams(code, params)) {
                 throw LinuxHelperBrokerException("Linux helper returned an unsupported error code")
             }

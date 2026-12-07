@@ -145,7 +145,11 @@ object DesktopProxyEngineFactory {
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 
-    private data class RuntimeTarget(val resource: String, val fileName: String, val readyHook: RuntimeTargetHook? = null)
+    private data class RuntimeTarget(
+        val resource: String,
+        val fileName: String,
+        val readyHook: RuntimeTargetHook? = null,
+    )
 
     private data class RuntimeTargetHook(val resource: String, val fileName: String)
 
