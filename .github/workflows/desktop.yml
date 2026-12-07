@@ -793,6 +793,10 @@ jobs:
           test "$applications_directory" = /usr/share/applications
           test -d "$applications_directory"
           sudo test -w "$applications_directory"
+          source_desktop=/opt/ozero/lib/ozero-Ozero.desktop
+          test -f "$source_desktop"
+          grep -Fqx "$package_name: $source_desktop" < <(dpkg-query -S "$source_desktop")
+          grep -Fqx 'StartupWMClass=ru-ozero-desktop-MainKt' "$source_desktop"
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
           helper=/usr/libexec/ozero/ozero-net-helper
@@ -939,6 +943,27 @@ jobs:
           ' bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"
       - name: Stage third-party source directions with Debian package
         run: install -m 0644 desktop/src/main/resources/THIRD-PARTY-SOURCE.txt desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
+      - name: Purge installed Debian package and verify removal
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          package="$(dpkg-deb --field desktop/build/compose/binaries/main/deb/*.deb Package)"
+          sudo apt-get purge --yes "$package"
+          if dpkg-query -W -f='${db:Status-Status}' "$package" >/dev/null 2>&1; then
+            echo "::error::Debian package remains registered after purge"
+            exit 1
+          fi
+          for path in \
+            /opt/ozero/lib/ozero-Ozero.desktop \
+            /usr/share/applications/ozero-Ozero.desktop \
+            /usr/libexec/ozero/ozero-net-helper \
+            /usr/share/polkit-1/actions/org.ozero.vpn.policy; do
+            if sudo test -e "$path"; then
+              echo "::error::Debian purge left a package-owned path: $path"
+              exit 1
+            fi
+          done
       - name: Upload desktop unit test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

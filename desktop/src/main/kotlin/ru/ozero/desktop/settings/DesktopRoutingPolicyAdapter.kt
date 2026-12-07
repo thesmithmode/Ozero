@@ -54,7 +54,12 @@ internal object DesktopRoutingPolicyAdapter {
         model: RoutingPolicyModel,
         matchModes: Map<String, DesktopRoutingMatchMode>,
     ): DesktopRoutingPolicy = fromEditor(model).let { policy ->
-        policy.copy(rules = policy.rules.map { rule -> rule.copy(matchMode = matchModes[rule.id] ?: DesktopRoutingMatchMode.ALL) })
+        policy.copy(
+            rules = policy.rules.map { rule ->
+                val matchMode = matchModes[rule.id] ?: DesktopRoutingMatchMode.ALL
+                rule.copy(matchMode = matchMode)
+            },
+        )
     }
 
     fun parse(json: String): DesktopRoutingPolicy = DesktopRoutingPolicyJson.fromJson(json)
