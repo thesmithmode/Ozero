@@ -163,7 +163,9 @@ class DesktopLinuxPackageSmokeTest {
             "ERROR [Linux helper broker] failure: java.io.IOException: Remote helper request " +
                 "requestId=12345678-1234-1234-1234-123456789abc failed: " +
                 "HelperError: Request mode is unsupported"
-        val stack = "ERROR [Linux helper broker]   at ozero.helper.validate_session_start_payload(ozero-net-helper:5521)"
+        val stack =
+            "ERROR [Linux helper broker]   at " +
+                "ozero.helper.validate_session_start_payload(ozero-net-helper:5521)"
 
         assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(rejection)))
         assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(stack)))

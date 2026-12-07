@@ -46,6 +46,9 @@ class DesktopRoutingPolicyAdapterTest {
 
         val editor = DesktopRoutingPolicyAdapter.toEditor(source)
 
-        assertEquals(source, DesktopRoutingPolicyAdapter.fromEditor(editor, DesktopRoutingPolicyAdapter.matchModes(source)))
+        assertEquals(
+            source,
+            DesktopRoutingPolicyAdapter.fromEditor(editor, DesktopRoutingPolicyAdapter.matchModes(source)),
+        )
     }
 }
