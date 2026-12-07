@@ -80,7 +80,7 @@ internal class SingboxPolicyTunRunner(
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         val active = targets.first()
-        val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets, bypassLan)
+        val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets)
         startLocked(sourceJson, targets, bypassLan)
     }
 
