@@ -23,6 +23,7 @@ import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
+import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 
 class BundledSingboxRuntime private constructor(
     internal val executable: Path,
@@ -511,7 +512,7 @@ class SingboxDesktopConnection internal constructor(
         else -> throw UnsupportedOperationException("The desktop tunnel supports Windows and Linux only.")
     }
 
-    private fun safeConnectError(failure: Throwable): String = when (failure) {
+    private fun safeConnectError(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when (failure) {
         is UnsupportedOperationException ->
             failure.message
                 ?: "Подключение на этой платформе недоступно."

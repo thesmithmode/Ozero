@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
@@ -565,7 +566,7 @@ class DesktopWarpConnection : AutoCloseable {
         HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
     }
 
-    private fun safeError(failure: Throwable): String = when {
+    private fun safeError(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when {
         failure.causesContain("A conflicting VPN route policy is active") ||
             failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->
             "Обнаружено правило маршрутизации другого VPN. " +

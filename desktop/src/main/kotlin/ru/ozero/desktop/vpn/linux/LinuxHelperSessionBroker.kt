@@ -57,7 +57,33 @@ internal class LinuxHelperBrokerException(
     cause: Throwable? = null,
     val helperDidNotRun: Boolean = false,
     val discardBroker: Boolean = helperDidNotRun,
+    val missingDependency: LinuxHelperDependency? = null,
 ) : IOException(message, cause)
+
+internal enum class LinuxHelperDependency(val response: String, val installHint: String) {
+    NETWORK_MANAGER(
+        "nmcli is unavailable",
+        "Для передачи управления VPN нужен NetworkManager. Установите пакет: sudo apt install network-manager.",
+    ),
+    DNS_RESOLVER(
+        "resolvectl is unavailable",
+        "Для настройки DNS нужен resolvectl. Установите пакет: sudo apt install systemd-resolved.",
+    );
+
+    companion object {
+        fun fromResponse(message: String): LinuxHelperDependency? = entries.firstOrNull { it.response == message }
+    }
+}
+
+internal fun linuxHelperInstallHint(failure: Throwable): String? {
+    val visited = mutableSetOf<Throwable>()
+    var cause: Throwable? = failure
+    while (cause != null && visited.add(cause)) {
+        (cause as? LinuxHelperBrokerException)?.missingDependency?.let { return it.installHint }
+        cause = cause.cause
+    }
+    return null
+}
 
 internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatching {
     if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES) return null
@@ -727,8 +753,12 @@ internal class LinuxHelperSessionBrokerClient(
             val rawError = frame.opt("error") as? String
                 ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
             val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
+            val dependency = LinuxHelperDependency.fromResponse(error)
             responseFuture.completeExceptionally(
-                LinuxHelperBrokerException(error.ifBlank { "Linux helper operation failed" }),
+                LinuxHelperBrokerException(
+                    dependency?.installHint ?: error.ifBlank { "Linux helper operation failed" },
+                    missingDependency = dependency,
+                ),
             )
             return
         }
