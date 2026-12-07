@@ -1,6 +1,5 @@
 package ru.ozero.desktop.engines.opera
 
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -9,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
@@ -44,12 +44,7 @@ class OperaDesktopEngine internal constructor(
             val command = buildCommand(config, port, serverCsv)
             val launched = runtime.launch(command, workDir)
             process = launched
-            Thread({
-                runCatching { launched.inputStream.use { it.transferTo(OutputStream.nullOutputStream()) } }
-            }, "opera-desktop-output").apply {
-                isDaemon = true
-                start()
-            }
+            DesktopEngineOutputLogger(id).drain(launched.inputStream)
             awaitSocksReady(launched, port)
             return ProxyEngineSession(
                 "127.0.0.1",

@@ -99,6 +99,11 @@ MAX_DIAGNOSTIC_STACK_FRAMES = 12
 MAX_DIAGNOSTIC_FILE_CHARS = 160
 MAX_DIAGNOSTIC_FUNCTION_CHARS = 96
 MAX_DIAGNOSTIC_TYPE_CHARS = 64
+MAX_ENGINE_LOG_LINE_BYTES = 4096
+MAX_ENGINE_LOG_TAIL_BYTES = 4096
+MAX_ENGINE_LOGS_PER_MINUTE = 120
+SINGBOX_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR)(?:\[[^]]{1,32}\])?\s+")
+HELPER_DIAGNOSTIC_OUTPUT_LOCK = threading.Lock()
 DIAGNOSTIC_REQUEST_MODES = {
     "routes",
     "warp",
@@ -5397,7 +5402,10 @@ def validate_singbox_policy_config(config):
     engines, at most one Bridge on a leased Ozero interface with the reserved table
     and rule indexes, and the generated FakeIP/real-DNS/route-rule vocabulary.
     """
-    require_exact_keys(config, {"dns", "inbounds", "outbounds", "route"}, "sing-box policy schema is invalid")
+    require_exact_keys(config, {"dns", "inbounds", "log", "outbounds", "route"}, "sing-box policy schema is invalid")
+    log_config = require_exact_keys(config["log"], {"level"}, "sing-box policy log settings are invalid")
+    if not isinstance(log_config["level"], str) or log_config["level"] not in {"warn", "error"}:
+        raise HelperError("sing-box policy log level is unsupported")
     inbounds = config["inbounds"]
     if not isinstance(inbounds, list) or len(inbounds) != 1:
         raise HelperError("sing-box policy must have one TUN inbound")
@@ -6259,6 +6267,77 @@ def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     return monitor
 
 
+def emit_singbox_log_frame(level, message):
+    safe_message = SessionBroker._diagnostic_text(message, MAX_DIAGNOSTIC_MESSAGE_CHARS)
+    if not safe_message:
+        return
+    frame = {
+        "event": "engine_log",
+        "version": 1,
+        "level": level,
+        "component": "sing-box",
+        "message": safe_message,
+    }
+    encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=True) + "\n"
+    if len(encoded.encode("utf-8")) > MAX_DIAGNOSTIC_FRAME_BYTES:
+        return
+    try:
+        with HELPER_DIAGNOSTIC_OUTPUT_LOCK:
+            sys.stderr.write(encoded)
+            sys.stderr.flush()
+    except Exception:
+        pass
+
+
+class BoundedSingboxLog:
+    def __init__(self, process):
+        self._stream = process.stderr
+        self._lock = threading.Lock()
+        self._tail = bytearray()
+        self._window_started = time.monotonic()
+        self._window_count = 0
+        self._reader = threading.Thread(target=self._drain, name="ozero-singbox-stderr", daemon=True)
+        self._reader.start()
+
+    def _retain(self, data):
+        with self._lock:
+            self._tail.extend(data)
+            if len(self._tail) > MAX_ENGINE_LOG_TAIL_BYTES:
+                del self._tail[:-MAX_ENGINE_LOG_TAIL_BYTES]
+
+    def _drain(self):
+        try:
+            while True:
+                line = self._stream.readline(MAX_ENGINE_LOG_LINE_BYTES + 1)
+                if not line:
+                    return
+                self._retain(line)
+                if len(line) > MAX_ENGINE_LOG_LINE_BYTES:
+                    while line and not line.endswith(b"\n"):
+                        line = self._stream.readline(MAX_ENGINE_LOG_LINE_BYTES + 1)
+                        self._retain(line)
+                    continue
+                match = SINGBOX_LOG_LEVEL.match(line.decode("utf-8", "replace").strip())
+                if match is None:
+                    continue
+                now = time.monotonic()
+                if now - self._window_started >= 60:
+                    self._window_started = now
+                    self._window_count = 0
+                if self._window_count >= MAX_ENGINE_LOGS_PER_MINUTE:
+                    continue
+                self._window_count += 1
+                emit_singbox_log_frame(match.group(1).replace("WARNING", "WARN"), line.decode("utf-8", "replace").strip())
+        finally:
+            self._stream.close()
+
+    def diagnostic(self):
+        self._reader.join(timeout=1)
+        with self._lock:
+            text = bytes(self._tail).decode("utf-8", "replace")
+        return " ".join(text.split())[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
+
+
 def start_singbox_process(uid, gid, config_json):
     """Run the packaged sing-box as the caller with only CAP_NET_ADMIN.
 
@@ -6296,7 +6375,7 @@ def start_singbox_process(uid, gid, config_json):
                 ],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 close_fds=True,
                 pass_fds=(descriptor,),
                 env=dict(SAFE_ENVIRONMENT),
@@ -6304,6 +6383,7 @@ def start_singbox_process(uid, gid, config_json):
                 start_new_session=True,
                 cwd="/",
             )
+            process._ozero_log_capture = BoundedSingboxLog(process)
         except (OSError, subprocess.SubprocessError):
             raise HelperError("The packaged sing-box runtime could not be started") from None
     finally:
@@ -6336,7 +6416,13 @@ def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
         process, start_ticks = start_singbox_process(uid, gid, request["config"])
     try:
         if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
-            raise HelperError("sing-box exited before its identity could be verified")
+            failure_message = "sing-box exited before its identity could be verified"
+            capture = getattr(process, "_ozero_log_capture", None)
+            if isinstance(capture, BoundedSingboxLog):
+                detail = capture.diagnostic()
+                if detail:
+                    failure_message += ": " + detail
+            raise HelperError(failure_message)
     except BaseException as start_failure:
         process_stopped = process.poll() is not None
         try:

@@ -1,7 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.io.File
-import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -11,6 +10,7 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 
 /**
  * Process-level adapter for a separately installed or bundled sing-box CLI.
@@ -232,12 +232,7 @@ class DesktopSingboxProcess(
     }
 
     private fun drainWithoutLogging(process: Process) {
-        Thread({
-            process.inputStream.use { it.copyTo(OutputStream.nullOutputStream()) }
-        }, "ozero-singbox-output").apply {
-            isDaemon = true
-            start()
-        }
+        DesktopEngineOutputLogger("sing-box").drain(process.inputStream)
     }
 
     private fun configuredProcessBuilder(workingDirectory: Path, vararg command: String): ProcessBuilder {

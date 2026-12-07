@@ -152,7 +152,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             mock.patch.object(helper, "proc_start_ticks", return_value=111),
             mock.patch.object(helper, "remove_hev_config") as remove_config,
         ):
-            request = {"mode": "hev", "interfaceName": "ozero-test0"}
+            request = {"mode": "hev", "interfaceName": "ozero-test0", "runtimeSha256": "a" * 64}
             with self.assertRaisesRegex(helper.HelperError, "lease disappeared"):
                 helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
 

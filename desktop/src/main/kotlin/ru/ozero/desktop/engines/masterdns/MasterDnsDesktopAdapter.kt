@@ -2,6 +2,8 @@ package ru.ozero.desktop.engines.masterdns
 
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
@@ -9,6 +11,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Comparator
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 
 /**
@@ -26,6 +29,9 @@ class MasterDnsDesktopAdapter(
     private val connectTimeoutMillis: Int = 3_000,
     private val processLauncher: (Path, Path, Path, Path, Path) -> Process = ::launchMasterDnsProcess,
     private val readinessProbe: (String, Int, String, Int, Int) -> Boolean = ::socksConnectProbe,
+    private val engineLog: (DesktopLogStore.Level, String, String) -> Unit = { level, component, message ->
+        DesktopLogStore().append(level, component, message)
+    },
     private val nanoTime: () -> Long = System::nanoTime,
     private val waitForStartup: (Long) -> Unit = { Thread.sleep(it) },
 ) : DesktopProxyEngine, AutoCloseable {
@@ -34,6 +40,8 @@ class MasterDnsDesktopAdapter(
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
     private var process: Process? = null
     private var runDirectory: Path? = null
+    private val processOutputTail = AtomicReference<String?>(null)
+    @Volatile private var processOutputReader: Thread? = null
 
     init {
         require(startupTimeoutMillis > 0)
@@ -48,6 +56,8 @@ class MasterDnsDesktopAdapter(
         if (currentState is MasterDnsDesktopState.Running && active != null && !active.isAlive) {
             val exitCode = runCatching { active.exitValue() }.getOrNull()
             val logFile = (currentState as MasterDnsDesktopState.Running).logFile
+            recordLogFile(logFile)
+            recordProcessTail()
             process = null
             cleanupFiles()
             currentState = MasterDnsDesktopState.Failed("MasterDNS exited after readiness (exit=$exitCode)")
@@ -138,6 +148,10 @@ class MasterDnsDesktopAdapter(
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
             process = processLauncher(executable, configFile, resolversFile, logFile, dir)
+            processOutputTail.set(null)
+            processOutputReader = DesktopEngineOutputLogger(id, engineLog).drain(process!!.inputStream) { line ->
+                processOutputTail.set(line.take(MAX_FAILURE_LOG_CHARS))
+            }
         } catch (e: Exception) {
             cleanupFiles()
             return fail("Cannot start MasterDNS subprocess: ${e.message}")
@@ -156,6 +170,8 @@ class MasterDnsDesktopAdapter(
         while (nanoTime() < deadline) {
             if (!child.isAlive) {
                 val exitCode = runCatching { child.exitValue() }.getOrNull()
+                recordLogFile(logFile)
+                recordProcessTail()
                 process = null
                 cleanupFiles()
                 return fail("MasterDNS exited during startup (exit=$exitCode)")
@@ -169,10 +185,13 @@ class MasterDnsDesktopAdapter(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 stopLocked()
+                recordProcessTail()
                 return fail("Interrupted waiting for MasterDNS readiness")
             }
         }
+        recordLogFile(logFile)
         stopProcess()
+        recordProcessTail()
         cleanupFiles()
         return fail("MasterDNS SOCKS readiness timed out")
     }
@@ -209,6 +228,30 @@ class MasterDnsDesktopAdapter(
             Files.walk(dir).use { paths ->
                 paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
+        }
+    }
+
+    private fun recordLogFile(logFile: Path) {
+        runCatching {
+            if (!Files.isRegularFile(logFile)) return
+            val size = Files.size(logFile)
+            val start = (size - MAX_FAILURE_LOG_BYTES).coerceAtLeast(0)
+            val bytes = Files.newByteChannel(logFile).use { channel ->
+                channel.position(start)
+                val buffer = java.nio.ByteBuffer.allocate((size - start).toInt())
+                while (buffer.hasRemaining() && channel.read(buffer) >= 0) Unit
+                buffer.array()
+            }
+            val detail = bytes.toString(Charsets.UTF_8).takeLast(MAX_FAILURE_LOG_CHARS).trim()
+            if (detail.isNotEmpty()) engineLog(DesktopLogStore.Level.WARN, id, detail)
+        }
+    }
+
+    private fun recordProcessTail() {
+        runCatching { processOutputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS) }
+        processOutputReader = null
+        processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)?.let {
+            runCatching { engineLog(DesktopLogStore.Level.WARN, id, it) }
         }
     }
 
@@ -251,6 +294,9 @@ class MasterDnsDesktopAdapter(
     private fun isWindows(): Boolean = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
 
     private companion object {
+        const val MAX_FAILURE_LOG_BYTES = 4096L
+        const val MAX_FAILURE_LOG_CHARS = 2048
+        const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 1_000L
         val PORT_RANGE = 1..65535
         val OVERRIDDEN_KEYS = setOf(
             "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
@@ -274,7 +320,6 @@ private fun launchMasterDnsProcess(
     )
         .directory(directory.toFile())
         .redirectErrorStream(true)
-        .redirectOutput(logFile.toFile())
     clearProxyEnvironment(builder.environment())
     return builder.start()
 }
