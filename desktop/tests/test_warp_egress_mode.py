@@ -15,6 +15,19 @@ loader.exec_module(helper)
 
 
 class WarpEgressModeTest(unittest.TestCase):
+    def test_vpn_handover_consent_defaults_to_false_and_is_strictly_boolean(self):
+        request = warp_egress_request(
+            addresses=["10.64.0.2/32"],
+            allowed_ips="0.0.0.0/0",
+        )
+
+        self.assertFalse(helper.validate_warp_request(request)["consentHandover"])
+        request["consentHandover"] = True
+        self.assertTrue(helper.validate_warp_request(request)["consentHandover"])
+        request["consentHandover"] = 1
+        with self.assertRaisesRegex(helper.HelperError, "runtime identity is unsupported"):
+            helper.validate_warp_request(request)
+
     def test_warp_egress_accepts_ipv4_only_profile_and_interface_address(self):
         request = warp_egress_request(
             addresses=["10.64.0.2/32"],
@@ -170,7 +183,7 @@ class WarpEgressModeTest(unittest.TestCase):
             helper.validate_routes_request(request)
 
 
-def warp_egress_request(addresses, allowed_ips):
+def warp_egress_request(addresses, allowed_ips, consent_handover=False):
     profile = "\n".join((
         "[Interface]",
         "PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
@@ -196,6 +209,7 @@ def warp_egress_request(addresses, allowed_ips):
         "dnsServers": ["1.1.1.1"],
         "profile": profile,
         "egressOnly": True,
+        "consentHandover": consent_handover,
     }
 
 if __name__ == "__main__":

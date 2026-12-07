@@ -15,6 +15,15 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def test_route_plan_handover_consent_defaults_to_false_and_accepts_only_booleans(self):
+        self.assertFalse(helper.validate_routes_request(self.bridge_route_plan())["consentHandover"])
+        consented = helper.validate_routes_request(self.bridge_route_plan(consentHandover=True))
+        self.assertTrue(consented["consentHandover"])
+
+        for invalid in (None, 0, 1, "yes"):
+            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                helper.validate_routes_request(self.bridge_route_plan(consentHandover=invalid))
+
     def test_hev_state_validator_returns_the_owned_lease_identity(self):
         lease_id = "12345678-1234-4234-8234-123456789abc"
         state = {
@@ -109,7 +118,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertEqual(events, ["routes", "vpn", "lease"])
 
     def test_failed_route_preflight_restores_profile_recorded_before_handover(self):
-        request = helper.validate_routes_request(self.bridge_route_plan())
+        request = helper.validate_routes_request(self.bridge_route_plan(consentHandover=True))
         lease_id = "12345678-1234-4234-8234-123456789abc"
         tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
         connection = {"uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "type": "vpn", "device": "karing0"}
@@ -846,15 +855,16 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
             mock.patch.object(helper, "ensure_singbox_tun_interface"),
             mock.patch.object(helper, "ensure_tun_interface"),
-            mock.patch.object(helper, "validate_route_network_state"),
+            mock.patch.object(helper, "validate_route_network_state") as validate_routes,
             mock.patch.object(helper, "validate_bridge_route_tables_available", side_effect=helper.HelperError("foreign table")),
             mock.patch.object(helper, "write_state") as write_state,
         ):
             with self.assertRaisesRegex(helper.HelperError, "foreign table"):
                 helper.start_routes(lease_id, 1000, request)
         write_state.assert_not_called()
+        validate_routes.assert_not_called()
 
-    def test_preexisting_bridge_priority_failure_does_not_journal_a_tunnel_route_lease(self):
+    def test_route_conflict_after_bridge_preflight_does_not_journal_a_lease(self):
         request = helper.validate_routes_request(self.bridge_route_plan())
         lease_id = "12345678-1234-4234-8234-123456789abc"
         tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
@@ -878,7 +888,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 "An earlier routing policy rule can bypass the Ozero tunnel",
             ):
                 helper.start_routes(lease_id, 1000, request)
-        validate_bridge.assert_not_called()
+        validate_bridge.assert_called_once_with(request)
         write_state.assert_not_called()
 
     def test_mid_start_routing_failure_rolls_back_bridge_and_tunnel_operations_in_reverse(self):
@@ -931,7 +941,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         remove_state.assert_called_once_with(lease_id)
         validate_routes.assert_called_once_with(
             request["interfaceName"],
-            allow_managed_vpn_handover=True,
+            allow_managed_vpn_handover=False,
             on_handoff=mock.ANY,
         )
 

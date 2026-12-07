@@ -20,7 +20,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
     lease_id = "12345678-1234-1234-1234-123456789abc"
 
     def test_starts_process_configures_routes_and_journals_active_state(self):
-        request = warp_request()
+        request = warp_request(consent_handover=True)
         process = mock.Mock(pid=4242)
         process.poll.return_value = None
         with self.prepared_start(request, process) as (writes, listeners):
@@ -156,7 +156,7 @@ class _PreparedStart:
         return self.stack.__exit__(*exception)
 
 
-def warp_request(egress_only=False):
+def warp_request(egress_only=False, consent_handover=False):
     return {
         "interfaceName": "ozero123456789",
         "plan": {
@@ -165,6 +165,7 @@ def warp_request(egress_only=False):
             "egressOnly": egress_only,
         },
         "dnsServers": ["1.1.1.1"],
+        "consentHandover": consent_handover,
         "profile": "[Interface]\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n",
     }
 

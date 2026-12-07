@@ -28,6 +28,8 @@ data class RoutePlan(
     val bridgeRouteTables: List<Int> = emptyList(),
     /** Exact allowlisted Telegram /32 routes owned by a protected Windows WARP lease. */
     val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
+    /** Explicit user consent to temporarily hand over an identified managed VPN on Linux. */
+    val consentHandover: Boolean = false,
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
