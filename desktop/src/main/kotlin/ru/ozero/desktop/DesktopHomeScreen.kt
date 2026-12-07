@@ -90,6 +90,7 @@ internal fun HomePage(
     onDisconnect: () -> Unit,
     onDisconnectOther: () -> Unit,
     liveTraffic: DesktopLiveTraffic = DesktopLiveTraffic.EMPTY,
+    showSwitchEngine: Boolean = false,
 ) {
     val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
     val latestOnConnect by rememberUpdatedState(onConnect)
@@ -167,6 +168,7 @@ internal fun HomePage(
                     onManualEngineSelect = onManualEngineSelect,
                     showCancelConnect = showCancelConnect,
                     onCancelConnect = onCancelConnect,
+                    onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
         } else {
@@ -225,6 +227,7 @@ internal fun HomePage(
                     onManualEngineSelect = onManualEngineSelect,
                     showCancelConnect = showCancelConnect,
                     onCancelConnect = onCancelConnect,
+                    onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
         }
@@ -462,6 +465,7 @@ private fun HomeConnectionControls(
     onManualEngineSelect: (String?) -> Unit,
     showCancelConnect: Boolean,
     onCancelConnect: () -> Unit,
+    onSwitchEngine: (() -> Unit)?,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
     val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
@@ -501,6 +505,11 @@ private fun HomeConnectionControls(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (onSwitchEngine != null) {
+            OutlinedButton(onClick = onSwitchEngine, modifier = Modifier.fillMaxWidth()) {
+                Text("Переключить движок")
+            }
         }
         visibleErrors.forEach { InfoCard(it) }
         if (showCancelConnect) {

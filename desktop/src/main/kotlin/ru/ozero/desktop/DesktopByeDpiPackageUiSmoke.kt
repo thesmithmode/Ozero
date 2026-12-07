@@ -77,7 +77,6 @@ private fun ByeDpiPackageUiSmokeContent() {
             modifier = Modifier.fillMaxSize(),
             available = true,
             unavailableReason = "",
-            anotherSessionActive = false,
             state = DesktopVpnController.State.STOPPED,
             failure = null,
             operationPending = false,

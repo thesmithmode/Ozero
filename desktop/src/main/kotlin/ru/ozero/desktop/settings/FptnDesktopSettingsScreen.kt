@@ -32,7 +32,6 @@ fun FptnDesktopSettingsScreen(
     sni: String,
     state: DesktopVpnController.State,
     operationPending: Boolean,
-    anotherSessionActive: Boolean,
     failure: String?,
     importError: String?,
     onImport: () -> Unit,
@@ -45,8 +44,7 @@ fun FptnDesktopSettingsScreen(
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
-        !operationPending &&
-        !anotherSessionActive
+        !operationPending
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -88,9 +86,6 @@ fun FptnDesktopSettingsScreen(
             )
         }
         failure?.let { StatusCard(it) }
-        if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
-            StatusCard("Перед подключением FPTN отключите другой VPN-сеанс.")
-        }
         Button(
             onClick = if (connected || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
             modifier = Modifier.fillMaxWidth(),
