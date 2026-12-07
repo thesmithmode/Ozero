@@ -101,8 +101,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.future.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
@@ -2104,68 +2107,6 @@ internal fun OzeroDesktopApp(
         DesktopVpnController.State.STOPPED
     }
     val masterDnsOperationPending = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
-    val masterDnsAnotherSessionActive = connectionSnapshot.operationPending ||
-        connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-        fptnSnapshot.operationPending ||
-        fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-        byeDpiOperationPending ||
-        byeDpiState != DesktopVpnController.State.STOPPED ||
-        warpConnectionSnapshot.operationPending ||
-        warpConnectionSnapshot.sessionPresent ||
-        (
-            proxyConnectionSnapshot.operationPending ||
-                proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
-            ) &&
-        !masterDnsSessionActive
-    val connectMasterDns: () -> Unit = {
-        if (!routingPolicyValid) {
-            masterDnsError = routingPolicyError ?: "Исправьте ошибки правил маршрутизации перед подключением."
-        } else if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
-            selectedTab = DesktopTab.Settings
-            settingsDestination = SettingsDestination.MasterDns
-            masterDnsError = "Добавьте клиентский TOML и upstream resolvers."
-        } else if (masterDnsAnotherSessionActive || masterDnsConnectionState != DesktopVpnController.State.STOPPED) {
-            masterDnsError = "Сначала отключите другой VPN-сеанс."
-        } else {
-            masterDnsError = null
-            runCatching {
-                val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
-                val config = org.json.JSONObject()
-                    .put("configToml", masterDnsConfig.configToml)
-                    .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
-                    .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
-                    .toString()
-                val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
-                policyRuntime.connectWithOutcome(
-                    engine,
-                    config,
-                    upstreamHosts,
-                    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                    routingEngineId = "masterdns",
-                ).whenComplete { result, failure ->
-                    SwingUtilities.invokeLater {
-                        if (failure != null) {
-                            masterDnsError = failure.message ?: "MasterDNS не удалось запустить сейчас."
-                        } else {
-                            when (result) {
-                                DesktopProxyConnection.StartOutcome.Started -> masterDnsError = null
-                                DesktopProxyConnection.StartOutcome.Cancelled -> masterDnsError = null
-                                DesktopProxyConnection.StartOutcome.Rejected -> {
-                                    runCatching { (engine as? AutoCloseable)?.close() }
-                                    masterDnsError = "MasterDNS не удалось запустить сейчас."
-                                }
-                                is DesktopProxyConnection.StartOutcome.Failed -> masterDnsError = result.message
-                                null -> masterDnsError = "MasterDNS не удалось запустить сейчас."
-                            }
-                        }
-                        proxyConnectionSnapshot = policyRuntime.snapshot()
-                    }
-                }
-            }.onFailure {
-                masterDnsError = "MasterDNS недоступен в этом desktop-пакете."
-            }
-        }
-    }
     val disconnectMasterDns: () -> Unit = { policyRuntime.disconnect() }
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
@@ -2463,38 +2404,82 @@ internal fun OzeroDesktopApp(
             }
         }
     }
-    fun desktopSessionIsIdle(): Boolean =
-        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            !connectionSnapshot.operationPending &&
-            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-            !proxyConnectionSnapshot.operationPending &&
-            !warpSessionBusy &&
-            fptnSnapshot.state == DesktopVpnController.State.STOPPED &&
-            !fptnSnapshot.operationPending &&
-            byeDpiState == DesktopVpnController.State.STOPPED &&
-            !byeDpiOperationPending &&
-            urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STOPPED
-    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+    val engineSwitch = remember { DesktopEngineSwitch() }
+    val switchSessions = remember(
+        policyRuntime, connection, warpConnection, fptnConnection, byeDpiRuntime, urNetworkConnection,
+    ) {
+        listOf(
+            DesktopEngineSwitch.Session(
+                readState = { policyRuntime.snapshot().state },
+                cancelStart = { policyRuntime.cancelConnect() },
+                stop = { policyRuntime.disconnect().await() },
+            ),
+            DesktopEngineSwitch.Session(
+                readState = {
+                    val current = connection.snapshot()
+                    when {
+                        current.disconnecting -> DesktopVpnController.State.STOPPING
+                        current.operationPending -> DesktopVpnController.State.STARTING
+                        else -> current.state
+                    }
+                },
+                cancelStart = { connection.cancelConnect() },
+                stop = { connection.disconnect() },
+            ),
+            DesktopEngineSwitch.Session(
+                readState = {
+                    val current = warpConnection.snapshot()
+                    when {
+                        current.operationPending && current.state == DesktopWarpConnection.State.STOPPED ->
+                            DesktopVpnController.State.STOPPING
+                        current.sessionPresent && current.state == DesktopWarpConnection.State.STOPPED ->
+                            DesktopVpnController.State.FAILED
+                        else -> current.state.toVpnControllerState()
+                    }
+                },
+                cancelStart = { warpConnection.cancelConnect() },
+                stop = { warpConnection.disconnect() },
+            ),
+            DesktopEngineSwitch.Session(
+                readState = {
+                    val current = fptnConnection.snapshot()
+                    if (current.operationPending && current.state == DesktopVpnController.State.STOPPED) {
+                        DesktopVpnController.State.STOPPING
+                    } else {
+                        current.state
+                    }
+                },
+                cancelStart = { fptnConnection.cancelConnect() },
+                stop = { fptnConnection.disconnect() },
+            ),
+            DesktopEngineSwitch.Session(
+                readState = { byeDpiRuntime.state },
+                cancelStart = { byeDpiRuntime.cancelConnect() },
+                stop = { runInterruptible(Dispatchers.IO) { byeDpiRuntime.stop() } },
+            ),
+            DesktopEngineSwitch.Session(
+                readState = {
+                    when (urNetworkConnection.snapshot().state) {
+                        UrnetworkDesktopConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
+                        UrnetworkDesktopConnection.State.STARTING -> DesktopVpnController.State.STARTING
+                        UrnetworkDesktopConnection.State.CONNECTED -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+                        UrnetworkDesktopConnection.State.STOPPING -> DesktopVpnController.State.STOPPING
+                        UrnetworkDesktopConnection.State.FAILED -> DesktopVpnController.State.FAILED
+                    }
+                },
+                cancelStart = { urNetworkConnection.cancelConnect() },
+                stop = { runInterruptible(Dispatchers.IO) { urNetworkConnection.disconnect() } },
+            ),
+        )
+    }
+    val startIdleDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
         if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
-        } else if (!desktopSessionIsIdle()) {
-            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
         } else {
             when (engineId) {
                 DesktopEngineOption.URNETWORK.name -> {
                     CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
-                        val anotherSessionActive = connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                            connectionSnapshot.operationPending ||
-                            warpSessionBusy ||
-                            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                            proxyConnectionSnapshot.operationPending ||
-                            fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-                            fptnSnapshot.operationPending ||
-                            byeDpiState != DesktopVpnController.State.STOPPED ||
-                            byeDpiOperationPending
-                        if (anotherSessionActive) {
-                            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
-                        } else if (!userPreferences.urNetworkTermsAccepted) {
+                        if (!userPreferences.urNetworkTermsAccepted) {
                             CompletableFuture.completedFuture(
                                 DesktopEngineStartOutcome.Failed(
                                     true,
@@ -2804,11 +2789,43 @@ internal fun OzeroDesktopApp(
             }
         }
     }
+    val activeEngineId = when {
+        proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ->
+            proxyConnectionSnapshot.engineId?.uppercase()?.let { id ->
+                if (id == "BYEDPI-SINGBOX") DesktopEngineOption.BYEDPI.name else id
+            }
+        connectionSnapshot.state != DesktopVpnController.State.STOPPED -> DesktopEngineOption.SINGBOX.name
+        warpSessionBusy -> DesktopEngineOption.WARP.name
+        fptnSnapshot.state != DesktopVpnController.State.STOPPED -> DesktopEngineOption.FPTN.name
+        byeDpiState != DesktopVpnController.State.STOPPED -> DesktopEngineOption.BYEDPI.name
+        urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
+        else -> null
+    }
+    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+        coroutineScope.future {
+            if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
+                return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+            }
+            engineSwitch.connect(engineId, switchSessions) { startIdleDesktopEngine(engineId).await() }
+        }
+    }
+    val connectMasterDns: () -> Unit = {
+        masterDnsError = null
+        startDesktopEngine(DesktopEngineOption.MASTERDNS.name).whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                masterDnsError = when {
+                    failure != null -> failure.message ?: "Не удалось подключить MasterDNS."
+                    result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    else -> "Не удалось подключить MasterDNS."
+                }
+                proxyConnectionSnapshot = policyRuntime.snapshot()
+            }
+        }
+    }
     val connectByeDpi: () -> Unit = {
         byeDpiFailure = null
         val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
-        // startDesktopEngine checks desktopSessionIsIdle synchronously, so set
-        // this UI-only flag only after it has accepted/rejected the operation.
         byeDpiOperationPending = true
         start.whenComplete { result, failure ->
             SwingUtilities.invokeLater {
@@ -2823,7 +2840,7 @@ internal fun OzeroDesktopApp(
                     result is DesktopEngineStartOutcome.Started -> null
                     result == DesktopEngineStartOutcome.Cancelled -> null
                     result is DesktopEngineStartOutcome.Failed -> result.message
-                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
                     else -> "Не удалось запустить ByeDPI."
                 }
             }
@@ -2838,7 +2855,7 @@ internal fun OzeroDesktopApp(
                     result is DesktopEngineStartOutcome.Started -> null
                     result == DesktopEngineStartOutcome.Cancelled -> null
                     result is DesktopEngineStartOutcome.Failed -> result.message
-                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
                     else -> "Не удалось подключить FPTN."
                 }
             }
@@ -2875,19 +2892,20 @@ internal fun OzeroDesktopApp(
                 allowFallback = manualEngineId == null,
                 start = startDesktopEngine,
                 cancelEngine = { engineId ->
-                    when (engineId) {
-                        DesktopEngineOption.WARP.name ->
-                            warpConnection.cancelConnect() || policyRuntime.cancelConnect()
-                        DesktopEngineOption.FPTN.name ->
-                            fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
-                        DesktopEngineOption.BYEDPI.name ->
-                            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
-                        DesktopEngineOption.URNETWORK.name ->
-                            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
-                        DesktopEngineOption.SINGBOX.name ->
-                            policyRuntime.cancelConnect() || connection.cancelConnect()
-                        else -> policyRuntime.cancelConnect()
-                    }
+                    engineSwitch.cancelDuringCleanup() ||
+                        when (engineId) {
+                            DesktopEngineOption.WARP.name ->
+                                warpConnection.cancelConnect() || policyRuntime.cancelConnect()
+                            DesktopEngineOption.FPTN.name ->
+                                fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+                            DesktopEngineOption.BYEDPI.name ->
+                                policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+                            DesktopEngineOption.URNETWORK.name ->
+                                policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                            DesktopEngineOption.SINGBOX.name ->
+                                policyRuntime.cancelConnect() || connection.cancelConnect()
+                            else -> policyRuntime.cancelConnect()
+                        }
                 },
             ).whenComplete { result, failure ->
                 SwingUtilities.invokeLater {
@@ -3008,6 +3026,7 @@ internal fun OzeroDesktopApp(
                             onCancelConnect = {
                                 val cancelled = when {
                                     autoConnectPending -> autoConnectCoordinator.cancel()
+                                    engineSwitch.cancelDuringCleanup() -> true
                                     proxyConnectionSnapshot.operationPending &&
                                         !proxyConnectionSnapshot.disconnecting ->
                                         when (proxyConnectionSnapshot.engineId) {
@@ -3111,6 +3130,11 @@ internal fun OzeroDesktopApp(
                                     UrnetworkDesktopConnection.State.STOPPING,
                                 ),
                             onConnect = connectDesktopEngine,
+                            showSwitchEngine = activeEngineId != null &&
+                                !autoConnectPending &&
+                                userPreferences.manualEngineId?.let {
+                                    it != activeEngineId && desktopEngineAvailable(it)
+                                } == true,
                             onDisconnect = { policyRuntime.disconnect() },
                             liveTraffic = liveTraffic,
                             onDisconnectOther = {
@@ -3328,13 +3352,6 @@ internal fun OzeroDesktopApp(
                                 sni = fptnSni,
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
-                                anotherSessionActive = connectionSnapshot.operationPending ||
-                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpSessionBusy ||
-                                    proxyConnectionSnapshot.operationPending ||
-                                    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    byeDpiOperationPending ||
-                                    byeDpiState != DesktopVpnController.State.STOPPED,
                                 failure = fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
@@ -3351,13 +3368,6 @@ internal fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 available = byeDpiCapabilities.availableForFullTunnel,
                                 unavailableReason = byeDpiCapabilities.reason,
-                                anotherSessionActive = connectionSnapshot.operationPending ||
-                                    connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    fptnSnapshot.operationPending ||
-                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    warpSessionBusy ||
-                                    proxyConnectionSnapshot.operationPending ||
-                                    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
                                 state = byeDpiScreenState,
                                 failure =
                                 if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
@@ -3407,7 +3417,7 @@ internal fun OzeroDesktopApp(
                                                 result == DesktopEngineStartOutcome.Cancelled -> null
                                                 result is DesktopEngineStartOutcome.Failed -> result.message
                                                 result == DesktopEngineStartOutcome.Rejected ->
-                                                    "Сначала отключите другой VPN-сеанс."
+                                                    "Другое переключение уже выполняется."
                                                 else -> "Не удалось подключить WARP."
                                             }
                                         }
@@ -3537,7 +3547,6 @@ internal fun OzeroDesktopApp(
                                     .takeIf { masterDnsSessionActive },
                                 state = masterDnsConnectionState,
                                 operationPending = masterDnsOperationPending,
-                                anotherSessionActive = masterDnsAnotherSessionActive,
                                 onSave = saveMasterDnsConfig,
                                 onAutoEnabled = setMasterDnsAutoEnabled,
                                 onConnect = connectMasterDns,
@@ -3654,7 +3663,6 @@ internal fun ByeDpiDesktopSettingsScreen(
     modifier: Modifier = Modifier,
     available: Boolean,
     unavailableReason: String,
-    anotherSessionActive: Boolean,
     state: DesktopVpnController.State,
     failure: String?,
     operationPending: Boolean,
@@ -3685,9 +3693,6 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.titleMedium,
         )
         if (!available) InfoCard(unavailableReason)
-        if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
-            InfoCard("Сначала отключите другой VPN-сеанс.")
-        }
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
         InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
         DesktopByeDpiSettingsEditor(
@@ -3699,7 +3704,7 @@ internal fun ByeDpiDesktopSettingsScreen(
         if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
-                enabled = available && !anotherSessionActive && !operationPending,
+                enabled = available && !operationPending,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
             ) {

@@ -31,7 +31,6 @@ fun DesktopMasterDnsSettingsScreen(
     error: String?,
     state: DesktopVpnController.State,
     operationPending: Boolean,
-    anotherSessionActive: Boolean,
     onSave: (String, List<String>) -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
     onConnect: () -> Unit,
@@ -64,14 +63,11 @@ fun DesktopMasterDnsSettingsScreen(
             },
             style = MaterialTheme.typography.titleMedium,
         )
-        if (anotherSessionActive && state == DesktopVpnController.State.STOPPED) {
-            Text("Сначала отключите другой VPN-сеанс.", color = MaterialTheme.colorScheme.error)
-        }
         when (connectionPresentation.action) {
             DesktopMasterDnsConnectionAction.CONNECT -> {
                 Button(
                     onClick = onConnect,
-                    enabled = configured && !unsavedChanges && !anotherSessionActive && !operationPending,
+                    enabled = configured && !unsavedChanges && !operationPending,
                 ) {
                     Text(connectionPresentation.actionLabel)
                 }

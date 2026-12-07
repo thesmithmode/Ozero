@@ -1,0 +1,121 @@
+package ru.ozero.desktop
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+
+internal class DesktopEngineSwitch(
+    private val timeoutMillis: Long = 30_000,
+    private val pollMillis: Long = 50,
+) {
+    class Session(
+        val readState: () -> State,
+        val cancelStart: () -> Unit,
+        val stop: suspend () -> Unit,
+    )
+
+    private class Attempt(val engineId: String) {
+        var starting = false
+        var cancelled = false
+        var finished = false
+    }
+
+    private val lock = Any()
+    private var active: Attempt? = null
+    private var pending: Attempt? = null
+
+    fun cancelDuringCleanup(): Boolean = synchronized(lock) {
+        val attempt = pending ?: active?.takeUnless { it.starting } ?: return false
+        if (attempt.cancelled) return false
+        attempt.cancelled = true
+        true
+    }
+
+    suspend fun connect(
+        engineId: String,
+        sessions: List<Session>,
+        start: suspend () -> DesktopEngineStartOutcome,
+    ): DesktopEngineStartOutcome {
+        val attempt = Attempt(engineId)
+        val predecessor = synchronized(lock) {
+            val existing = active
+            if (pending != null || existing?.engineId == engineId) return DesktopEngineStartOutcome.Rejected
+            if (existing == null) {
+                active = attempt
+            } else if (existing.starting) {
+                pending = attempt
+            } else {
+                return DesktopEngineStartOutcome.Rejected
+            }
+            existing
+        }
+        return try {
+            val stopped = withTimeoutOrNull(timeoutMillis) {
+                if (predecessor != null) {
+                    waitForPreviousStart(attempt, predecessor, sessions)
+                }
+                !isCancelled(attempt) && sessions.all { stop(it) }
+            }
+            when {
+                isCancelled(attempt) && stopped != null -> DesktopEngineStartOutcome.Cancelled
+                stopped == null -> DesktopEngineStartOutcome.Failed(
+                    false,
+                    "Прежний VPN-сеанс не успел отключиться. Дождитесь отключения и повторите подключение.",
+                )
+
+                !stopped -> DesktopEngineStartOutcome.Failed(
+                    false,
+                    "Не удалось отключить прежний VPN-сеанс. Повторите отключение.",
+                )
+
+                else -> {
+                    val cancelled = synchronized(lock) {
+                        attempt.cancelled.also { attempt.starting = !it }
+                    }
+                    if (cancelled) DesktopEngineStartOutcome.Cancelled else start()
+                }
+            }
+        } finally {
+            synchronized(lock) {
+                if (active === attempt) active = null
+                if (pending === attempt) pending = null
+                attempt.finished = true
+            }
+        }
+    }
+
+    private fun isCancelled(attempt: Attempt): Boolean = synchronized(lock) { attempt.cancelled }
+
+    private suspend fun waitForPreviousStart(attempt: Attempt, predecessor: Attempt, sessions: List<Session>) {
+        while (true) {
+            synchronized(lock) {
+                if (attempt.cancelled) return
+                if (predecessor.finished) {
+                    pending = null
+                    active = attempt
+                    return
+                }
+            }
+            sessions.filter { it.readState() == State.STARTING }.forEach { it.cancelStart() }
+            delay(pollMillis)
+        }
+    }
+
+    private suspend fun stop(session: Session): Boolean {
+        if (session.readState() == State.STARTING) session.cancelStart()
+        val settled = awaitStableState(session)
+        if (settled == State.STOPPED) return true
+        session.stop()
+        return awaitStableState(session) == State.STOPPED
+    }
+
+    private suspend fun awaitStableState(session: Session): State {
+        var state = session.readState()
+        while (state == State.STARTING || state == State.STOPPING) {
+            delay(pollMillis)
+            state = session.readState()
+        }
+        return state
+    }
+}
