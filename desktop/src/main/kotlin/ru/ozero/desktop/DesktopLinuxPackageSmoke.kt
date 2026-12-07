@@ -129,6 +129,10 @@ internal object DesktopLinuxPackageSmoke {
     internal fun hasInstalledHelperRequestDiagnostic(logEntries: List<String>): Boolean =
         logEntries.any { INSTALLED_HELPER_REQUEST_DIAGNOSTIC.containsMatchIn(it) }
 
+    internal fun hasInstalledHelperRequestStackDiagnostic(logEntries: List<String>): Boolean =
+        hasInstalledHelperRequestDiagnostic(logEntries) &&
+            logEntries.any { it.contains("validate_session_start_payload") }
+
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
         val helperPath = "/usr/libexec/ozero/ozero-net-helper"
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
@@ -199,7 +203,7 @@ internal object DesktopLinuxPackageSmoke {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             var logEntries = store.readRecent()
             while (System.nanoTime() < deadline &&
-                !hasInstalledHelperRequestDiagnostic(logEntries)
+                !hasInstalledHelperRequestStackDiagnostic(logEntries)
             ) {
                 Thread.sleep(25)
                 logEntries = store.readRecent()
