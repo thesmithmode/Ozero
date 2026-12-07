@@ -41,7 +41,6 @@ internal class SingboxPolicyTunConfig private constructor(
             policy: DesktopRoutingPolicy,
             activeTarget: DesktopPolicyTunOutboundTarget,
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(activeTarget),
-            bypassLan: Boolean = false,
         ): String {
             val targets = normalizeTargets(activeTarget, availableTargets)
             targets.forEach { target ->
@@ -195,7 +194,9 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val log = root.optJSONObject("log")
                 ?: throw IllegalArgumentException("sing-box policy TUN log settings are required.")
-            require(log.length() == 1 && log.opt("level") is String && log.optString("level") in setOf("warn", "error")) {
+            require(
+                log.length() == 1 && log.opt("level") is String && log.optString("level") in setOf("warn", "error"),
+            ) {
                 "sing-box policy TUN log settings are invalid."
             }
             val inbounds = root.optJSONArray("inbounds")

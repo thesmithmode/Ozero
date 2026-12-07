@@ -33,6 +33,7 @@ internal class DesktopPolicyRuntime(
     private var diagnosticFailure: Throwable? = null
 
     @Volatile private var cancelStartRequested = false
+
     @Volatile private var startupThread: Thread? = null
 
     fun snapshot(): DesktopProxyConnection.Snapshot = synchronized(lock) {
@@ -108,7 +109,7 @@ internal class DesktopPolicyRuntime(
                 }
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()
-                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets, bypassLan)
+                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
                 targetOwnershipTransferred = true
                 val result = activeRunner.start(config, liveTargets, bypassLan)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
@@ -216,7 +217,7 @@ internal class DesktopPolicyRuntime(
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()
-                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets, bypassLan)
+                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
                 targetOwnershipTransferred = true
                 val result = activeRunner.start(config, liveTargets, bypassLan)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
