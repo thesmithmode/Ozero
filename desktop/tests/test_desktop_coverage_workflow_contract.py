@@ -25,6 +25,12 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn('changed_paths="$(git diff --name-only "$PUSH_BEFORE_SHA" "$HEAD_SHA")"', workflow)
         self.assertNotIn("outputs.enforce", workflow)
 
+    def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("coverage==7.6.12", workflow)
+        self.assertIn("coverage run --branch --include='desktop/linux/ozero-net-helper'", workflow)
+        self.assertIn("coverage report --include='desktop/linux/ozero-net-helper' --fail-under=95", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
