@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 import threading
 import unittest
@@ -340,6 +342,87 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertIn(("start", LEASE_A, 1000, 1000, "routes"), calls)
         self.assertIn(("stop", LEASE_A, 1000), calls)
         self.assertIn(("cleanup", LEASE_B, 1000), calls)
+
+    def test_application_sigkill_releases_tun_lease_and_next_broker_can_connect(self):
+        requests = (
+            {"version": helper.PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"},
+            {
+                "version": helper.PLAN_VERSION,
+                "mode": "urnetwork-tun",
+                "interfaceName": "ozero-urnet",
+                "addresses": ["198.18.0.1/30"],
+                "mtu": 1500,
+            },
+        )
+        for request in requests:
+            with self.subTest(mode=request["mode"]):
+                journal = {}
+                interfaces = set()
+
+                def write_state(state, create=False):
+                    if create:
+                        self.assertNotIn(state["uuid"], journal)
+                    journal[state["uuid"]] = dict(state)
+
+                def path_exists(path):
+                    if path.startswith("/sys/class/net/"):
+                        return path.rsplit("/", 1)[-1] in interfaces
+                    return any(path == helper.state_path(lease_id) for lease_id in journal)
+
+                def run_ip(arguments, **_options):
+                    if arguments[:2] == ["tuntap", "add"]:
+                        self.assertNotIn(arguments[3], interfaces)
+                        interfaces.add(arguments[3])
+                    elif arguments[:2] == ["tuntap", "del"]:
+                        interfaces.remove(arguments[3])
+
+                with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                     mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext), \
+                     mock.patch.object(helper, "lease_files", side_effect=lambda: list(journal)), \
+                     mock.patch.object(helper, "write_state", side_effect=write_state), \
+                     mock.patch.object(helper, "read_state", side_effect=journal.get), \
+                     mock.patch.object(helper, "remove_state", side_effect=journal.pop), \
+                     mock.patch.object(helper.os.path, "lexists", side_effect=path_exists), \
+                     mock.patch.object(helper, "run_ip", side_effect=run_ip):
+                    for lease_id in (LEASE_A, LEASE_B):
+                        self.assert_tun_broker_disconnects_on_application_death(
+                            lease_id, request, journal, interfaces,
+                        )
+
+    def assert_tun_broker_disconnects_on_application_death(self, lease_id, request, journal, interfaces):
+        read_fd, write_fd = os.pipe()
+        output = ResponseOutput()
+        broker_exit_codes = []
+        broker = helper.SessionBroker(1000, 1000, read_fd, output, error_output=io.StringIO())
+        thread = threading.Thread(target=lambda: broker_exit_codes.append(broker.run()), daemon=True)
+        try:
+            application = subprocess.Popen(
+                [sys.executable, "-c", "import signal; signal.pause()"],
+                pass_fds=(write_fd,),
+            )
+            try:
+                os.write(write_fd, frame(REQUEST_A, "start", lease_id, request).encode("utf-8"))
+                os.close(write_fd)
+                write_fd = -1
+                thread.start()
+
+                self.assertTrue(output.wait_for(REQUEST_A, timeout=3), broker.error_output.getvalue())
+                self.assertIn({"requestId": REQUEST_A, "ok": True, "result": {}}, read_frames(output))
+                self.assertEqual("active", journal[lease_id]["phase"])
+                self.assertEqual({request["interfaceName"]}, interfaces)
+            finally:
+                application.kill()
+                application.wait(timeout=3)
+
+            thread.join(timeout=3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual([0], broker_exit_codes, broker.error_output.getvalue())
+            self.assertEqual({}, journal)
+            self.assertEqual(set(), interfaces)
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            os.close(read_fd)
 
     def test_new_broker_can_stop_only_the_persisted_lease_after_owner_crash(self):
         persisted = {LEASE_A: {"uid": 1000}, LEASE_B: {"uid": 2000}}
