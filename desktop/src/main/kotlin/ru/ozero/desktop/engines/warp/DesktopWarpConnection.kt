@@ -82,6 +82,8 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     private var cancelConnectRequested = false
 
+    private var connectPublicationStarted = false
+
     @Volatile
     private var errorMessage: String? = null
 
@@ -127,17 +129,19 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
 
-    fun snapshot(): Snapshot = Snapshot(
-        state = state,
-        operationPending = operation != null,
-        errorMessage = errorMessage,
-        activeProfileName = activeProfileName,
-        peerHandshakeConfirmed = peerHandshakeConfirmed,
-        receivedBytes = trafficSample?.receivedBytes,
-        sentBytes = trafficSample?.sentBytes,
-        diagnosticFailure = diagnosticFailure,
-        sessionPresent = session != null || routedSocksServer != null || activeEgressTarget != null,
-    )
+    fun snapshot(): Snapshot = synchronized(lock) {
+        Snapshot(
+            state = state,
+            operationPending = operation != null,
+            errorMessage = errorMessage,
+            activeProfileName = activeProfileName,
+            peerHandshakeConfirmed = peerHandshakeConfirmed,
+            receivedBytes = trafficSample?.receivedBytes,
+            sentBytes = trafficSample?.sentBytes,
+            diagnosticFailure = diagnosticFailure,
+            sessionPresent = session != null || routedSocksServer != null || activeEgressTarget != null,
+        )
+    }
 
     fun connect(
         profile: DesktopWarpProfile,
@@ -235,6 +239,7 @@ class DesktopWarpConnection : AutoCloseable {
             val startupResult = CompletableFuture<StartupAttemptResult>()
             operation = Operation.CONNECT
             cancelConnectRequested = false
+            connectPublicationStarted = false
             state = State.STARTING
             errorMessage = null
             diagnosticFailure = null
@@ -243,13 +248,23 @@ class DesktopWarpConnection : AutoCloseable {
             activeProfileName = profileName
             val sessionGeneration = ++generation
             executor.execute {
+                var result: StartupAttemptResult = StartupAttemptResult.FailedCleanupComplete
                 try {
                     val startupOutcome = if (egressOnly) {
                         egressStartupOutcomeProvider(profile)
                     } else {
                         startupOutcomeProvider(profile, bypassLan)
                     }
-                    if (cancelConnectRequested) {
+                    val cancelPublication = synchronized(lock) {
+                        val currentAttempt = generation == sessionGeneration &&
+                            operation == Operation.CONNECT &&
+                            !connectPublicationStarted
+                        if (currentAttempt && !cancelConnectRequested) {
+                            connectPublicationStarted = true
+                        }
+                        currentAttempt && cancelConnectRequested
+                    }
+                    if (cancelPublication) {
                         val cleanup = when (startupOutcome) {
                             is StartupOutcome.Started -> startupOutcome.session
                             is StartupOutcome.Failed -> startupOutcome.pendingCleanup
@@ -258,122 +273,143 @@ class DesktopWarpConnection : AutoCloseable {
                             runCatching { resource.close() }.exceptionOrNull()
                         }
                         synchronized(lock) {
-                            routedSocksAllowed = false
-                            peerHandshakeConfirmed = false
-                            activeEgressTarget = null
-                            clearTrafficSample()
-                            if (cleanupFailure == null) {
-                                session = null
-                                activeProfileName = null
-                                errorMessage = null
-                                diagnosticFailure = null
-                                state = State.STOPPED
-                                startupResult.complete(StartupAttemptResult.Cancelled)
-                            } else {
-                                session = cleanup
-                                errorMessage = safeStopError()
-                                diagnosticFailure = cleanupFailure
-                                state = State.FAILED
-                                startupResult.complete(StartupAttemptResult.FailedCleanupLeasePending)
-                            }
-                        }
-                        return@execute
-                    }
-                    when (val outcome = startupOutcome) {
-                        is StartupOutcome.Started -> {
-                            synchronized(lock) {
-                                session = outcome.session
-                                routedSocksAllowed = outcome.routedSocksAllowed
-                                state = State.ACTIVE_UNVERIFIED
-                                peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
-                                if (egressOnly) {
-                                    val interfaceName = outcome.interfaceName
-                                        ?: throw IllegalStateException(
-                                            "WARP egress interface identity was not reported",
-                                        )
-                                    activeEgressTarget = DesktopWarpEgressTarget(
-                                        interfaceName = interfaceName,
-                                        mtu = profile.config.mtu,
-                                        addresses = listOfNotNull(
-                                            profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
-                                            profile.config.interfaceAddressV6.takeIf(String::isNotBlank),
-                                        ),
-                                        upstreamHosts = outcome.upstreamHosts,
-                                        parentHelperLeaseId =
-                                        (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)
-                                            ?.helperLeaseId,
-                                        ready = true,
-                                        peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
-                                    )
-                                }
-                                outcome.onExit?.whenComplete { exitCode, failure ->
-                                    onLinuxSessionExit(sessionGeneration, exitCode, failure)
-                                }
-                                outcome.interfaceName?.let(::startTrafficSampling)
-                                startupResult.complete(StartupAttemptResult.Active)
-                            }
-                        }
-                        is StartupOutcome.Failed -> {
-                            synchronized(lock) {
+                            if (generation == sessionGeneration && operation == Operation.CONNECT) {
                                 routedSocksAllowed = false
                                 peerHandshakeConfirmed = false
                                 activeEgressTarget = null
-                                if (outcome.pendingCleanup != null) {
-                                    session = outcome.pendingCleanup
-                                    errorMessage = safeStopError()
-                                } else {
+                                clearTrafficSample()
+                                if (cleanupFailure == null) {
+                                    session = null
                                     activeProfileName = null
-                                    errorMessage = safeError(outcome.failure)
+                                    errorMessage = null
+                                    diagnosticFailure = null
+                                    state = State.STOPPED
+                                    result = StartupAttemptResult.Cancelled
+                                } else {
+                                    session = cleanup
+                                    errorMessage = safeStopError()
+                                    diagnosticFailure = cleanupFailure
+                                    state = State.FAILED
+                                    result = StartupAttemptResult.FailedCleanupLeasePending
                                 }
-                                diagnosticFailure = outcome.failure
-                                state = State.FAILED
-                                startupResult.complete(
-                                    if (outcome.pendingCleanup == null) {
-                                        StartupAttemptResult.FailedCleanupComplete
-                                    } else {
-                                        StartupAttemptResult.FailedCleanupLeasePending
-                                    },
-                                )
+                            }
+                        }
+                    } else {
+                        when (val outcome = startupOutcome) {
+                            is StartupOutcome.Started -> {
+                                synchronized(lock) {
+                                    if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                                        session = outcome.session
+                                        routedSocksAllowed = outcome.routedSocksAllowed
+                                        peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
+                                        if (egressOnly) {
+                                            val interfaceName = outcome.interfaceName
+                                                ?: throw IllegalStateException(
+                                                    "WARP egress interface identity was not reported",
+                                                )
+                                            activeEgressTarget = DesktopWarpEgressTarget(
+                                                interfaceName = interfaceName,
+                                                mtu = profile.config.mtu,
+                                                addresses = listOfNotNull(
+                                                    profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
+                                                    profile.config.interfaceAddressV6.takeIf(String::isNotBlank),
+                                                ),
+                                                upstreamHosts = outcome.upstreamHosts,
+                                                parentHelperLeaseId =
+                                                (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)
+                                                    ?.helperLeaseId,
+                                                ready = true,
+                                                peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
+                                            )
+                                        }
+                                        state = State.ACTIVE_UNVERIFIED
+                                        outcome.onExit?.whenComplete { exitCode, failure ->
+                                            onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                                        }
+                                        outcome.interfaceName?.let(::startTrafficSampling)
+                                        result = StartupAttemptResult.Active
+                                    }
+                                }
+                            }
+                            is StartupOutcome.Failed -> {
+                                synchronized(lock) {
+                                    if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                                        routedSocksAllowed = false
+                                        peerHandshakeConfirmed = false
+                                        activeEgressTarget = null
+                                        if (outcome.pendingCleanup != null) {
+                                            session = outcome.pendingCleanup
+                                            errorMessage = safeStopError()
+                                        } else {
+                                            activeProfileName = null
+                                            errorMessage = safeError(outcome.failure)
+                                        }
+                                        diagnosticFailure = outcome.failure
+                                        state = State.FAILED
+                                        result = if (outcome.pendingCleanup == null) {
+                                            StartupAttemptResult.FailedCleanupComplete
+                                        } else {
+                                            StartupAttemptResult.FailedCleanupLeasePending
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 } catch (failure: Throwable) {
-                    diagnosticFailure = failure
                     val uncommittedSession = synchronized(lock) {
-                        session.also { session = null }
+                        if (generation != sessionGeneration || operation != Operation.CONNECT) {
+                            null
+                        } else {
+                            session.also { session = null }
+                        }
                     }
                     val cleaned = uncommittedSession != null && runCatching { uncommittedSession.close() }.isSuccess
                     synchronized(lock) {
-                        routedSocksAllowed = false
-                        peerHandshakeConfirmed = false
-                        activeEgressTarget = null
-                        clearTrafficSample()
-                        if (cleaned) {
-                            activeProfileName = null
-                            errorMessage = safeError(failure)
-                            state = State.STOPPED
-                            startupResult.complete(StartupAttemptResult.FailedCleanupComplete)
-                        } else {
-                            if (uncommittedSession != null) session = uncommittedSession
-                            errorMessage = safeStopError()
-                            state = State.FAILED
-                            startupResult.complete(StartupAttemptResult.FailedCleanupLeasePending)
+                        if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                            diagnosticFailure = failure
+                            routedSocksAllowed = false
+                            peerHandshakeConfirmed = false
+                            activeEgressTarget = null
+                            clearTrafficSample()
+                            if (cleaned || uncommittedSession == null) {
+                                activeProfileName = null
+                                errorMessage = safeError(failure)
+                                state = State.STOPPED
+                                result = StartupAttemptResult.FailedCleanupComplete
+                            } else {
+                                session = uncommittedSession
+                                errorMessage = safeStopError()
+                                state = State.FAILED
+                                result = StartupAttemptResult.FailedCleanupLeasePending
+                            }
                         }
                     }
                 } finally {
-                    operation = null
-                    cancelConnectRequested = false
+                    synchronized(lock) {
+                        if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                            operation = null
+                            cancelConnectRequested = false
+                            connectPublicationStarted = false
+                        }
+                    }
                 }
+                startupResult.complete(result)
             }
             return startupResult
         }
     }
 
-    fun cancelConnect(): Boolean = synchronized(lock) {
-        if (operation != Operation.CONNECT) return@synchronized false
-        cancelConnectRequested = true
-        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp", "routes"))
-        true
+    fun cancelConnect(): Boolean {
+        val accepted = synchronized(lock) {
+            if (operation != Operation.CONNECT || state != State.STARTING || connectPublicationStarted) {
+                return@synchronized false
+            }
+            cancelConnectRequested = true
+            true
+        }
+        if (accepted) LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp", "routes"))
+        return accepted
     }
 
     private fun startPlatformSession(

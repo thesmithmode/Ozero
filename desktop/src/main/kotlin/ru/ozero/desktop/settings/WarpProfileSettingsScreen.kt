@@ -34,6 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -588,11 +592,19 @@ private fun WarpField(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+        val displayValue = if (monospace && value.length > 32 && ':' in value) {
+            value.replace(":", ":\n")
+        } else {
+            value
+        }
         Text(
-            text = value,
-            modifier = Modifier.fillMaxWidth().then(valueModifier),
+            text = displayValue,
+            modifier = Modifier.fillMaxWidth().then(valueModifier).clearAndSetSemantics {
+                text = AnnotatedString(value)
+            },
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                lineBreak = LineBreak.Simple,
             ),
             color = OzeroDesktopPalette.Text,
         )
