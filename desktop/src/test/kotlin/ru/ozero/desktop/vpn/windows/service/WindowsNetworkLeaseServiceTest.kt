@@ -725,9 +725,18 @@ class WindowsNetworkLeaseServiceTest {
         )
         val leaseId = UUID.randomUUID()
         val request = WindowsNetworkBrokerProtocol.Request.StartHev(
-            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
-            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
-            plan.copy(interfaceName = "ozero"),
+            requestId = UUID.randomUUID(),
+            leaseId = leaseId,
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            interfaceName = "ozero",
+            mtu = 1500,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = "fc00::1",
+            udpMode = true,
+            wintunRingCapacityBytes = 4_194_304,
+            startupGraceMillis = 250,
+            routePlan = plan.copy(interfaceName = "ozero"),
         )
 
         service.startHev(caller, request)
@@ -777,9 +786,18 @@ class WindowsNetworkLeaseServiceTest {
         )
         val leaseId = UUID.randomUUID()
         val request = WindowsNetworkBrokerProtocol.Request.StartHev(
-            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
-            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
-            plan.copy(interfaceName = "ozero"),
+            requestId = UUID.randomUUID(),
+            leaseId = leaseId,
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            interfaceName = "ozero",
+            mtu = 1500,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = "fc00::1",
+            udpMode = true,
+            wintunRingCapacityBytes = 4_194_304,
+            startupGraceMillis = 250,
+            routePlan = plan.copy(interfaceName = "ozero"),
         )
 
         assertThrows(RouteConfigurationException::class.java) { service.startHev(caller, request) }
@@ -823,9 +841,18 @@ class WindowsNetworkLeaseServiceTest {
         )
         val leaseId = UUID.randomUUID()
         val request = WindowsNetworkBrokerProtocol.Request.StartHev(
-            UUID.randomUUID(), leaseId, "127.0.0.1", 1080, "ozero", 1500,
-            "198.18.0.1", "fc00::1", true, 4_194_304, 250,
-            plan.copy(interfaceName = "ozero"),
+            requestId = UUID.randomUUID(),
+            leaseId = leaseId,
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            interfaceName = "ozero",
+            mtu = 1500,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = "fc00::1",
+            udpMode = true,
+            wintunRingCapacityBytes = 4_194_304,
+            startupGraceMillis = 250,
+            routePlan = plan.copy(interfaceName = "ozero"),
         )
         service.startHev(caller, request)
         alive = false
