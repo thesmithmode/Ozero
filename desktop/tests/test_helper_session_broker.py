@@ -4,8 +4,12 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import types
 from pathlib import Path
 import threading
 import unittest
@@ -76,6 +80,47 @@ class HelperSessionBrokerTest(unittest.TestCase):
         )
         self.assertEqual(("HELPER_FAILED", {}), helper.SessionBroker._safe_error_payload("sensitive detail"))
 
+    def test_dead_broker_manifest_recovery_stops_leases_in_reverse_order(self):
+        state_directory = tempfile.mkdtemp(prefix="ozero-broker-recovery-")
+        old_directory = helper.STATE_DIRECTORY
+        helper.STATE_DIRECTORY = state_directory
+        try:
+            helper.write_broker_manifest(4321, 1000, 77, [LEASE_A, LEASE_B])
+            stat_result = types.SimpleNamespace(
+                st_mode=stat.S_IFREG | 0o600,
+                st_uid=0,
+                st_size=256,
+            )
+            stopped = []
+            with mock.patch.object(helper, "ensure_state_directory"), \
+                 mock.patch.object(helper, "fsync_state_directory"), \
+                 mock.patch.object(helper.os, "fstat", return_value=stat_result), \
+                 mock.patch.object(helper, "proc_start_ticks", return_value=None), \
+                 mock.patch.object(helper, "stop_owned_lease", side_effect=lambda lease_id, _uid: stopped.append(lease_id)):
+                helper.recover_orphaned_broker_manifests()
+            self.assertEqual([LEASE_B, LEASE_A], stopped)
+            self.assertFalse(os.path.exists(helper.broker_manifest_path(4321)))
+        finally:
+            helper.STATE_DIRECTORY = old_directory
+            shutil.rmtree(state_directory)
+
+    def test_clean_session_removes_its_persistent_manifest(self):
+        state_directory = tempfile.mkdtemp(prefix="ozero-broker-cleanup-")
+        old_directory = helper.STATE_DIRECTORY
+        helper.STATE_DIRECTORY = state_directory
+        read_fd, write_fd = os.pipe()
+        os.close(write_fd)
+        try:
+            broker = helper.SessionBroker(1000, 1000, read_fd, io.StringIO())
+            with mock.patch.object(helper, "recover_orphaned_broker_manifests"), \
+                 mock.patch.object(helper, "proc_start_ticks", return_value=77):
+                self.assertEqual(0, broker.run())
+            self.assertFalse(os.path.exists(helper.broker_manifest_path(os.getpid())))
+        finally:
+            os.close(read_fd)
+            helper.STATE_DIRECTORY = old_directory
+            shutil.rmtree(state_directory)
+
     def test_helper_reports_polkit_authorization_before_readiness_work(self):
         output = io.StringIO()
 
@@ -111,6 +156,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             start_handler=start_handler,
             stop_handler=stop_handler,
             start_validator=start_validator or (lambda payload, _uid: payload),
+            persistent_recovery=False,
         )
         return broker.run()
 
@@ -325,6 +371,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             start_handler=start,
             stop_handler=stop,
             start_validator=lambda payload, _uid: payload,
+            persistent_recovery=False,
         )
         broker_thread = threading.Thread(target=broker.run, daemon=True)
         broker_thread.start()
@@ -404,7 +451,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
         read_fd, write_fd = os.pipe()
         output = ResponseOutput()
         broker_exit_codes = []
-        broker = helper.SessionBroker(1000, 1000, read_fd, output, error_output=io.StringIO())
+        broker = helper.SessionBroker(
+            1000, 1000, read_fd, output, error_output=io.StringIO(), persistent_recovery=False,
+        )
         thread = threading.Thread(target=lambda: broker_exit_codes.append(broker.run()), daemon=True)
         try:
             application = subprocess.Popen(
@@ -456,6 +505,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             output=output,
             error_output=io.StringIO(),
             stop_handler=stop,
+            persistent_recovery=False,
         )
         try:
             self.assertEqual(0, broker.run())
@@ -627,6 +677,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             start_handler=start,
             stop_handler=stop,
             start_validator=lambda payload, _uid: payload,
+            persistent_recovery=False,
         )
 
         def pause_before_finalize():
@@ -677,6 +728,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             1000, 1000, fd, output, error_output=error_output,
             start_handler=start, stop_handler=stop,
             start_validator=lambda payload, _uid: payload,
+            persistent_recovery=False,
         )
         try:
             exit_code = broker.run()
@@ -769,6 +821,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             start_handler=start,
             stop_handler=stop,
             start_validator=lambda payload, _uid: payload,
+            persistent_recovery=False,
         )
         broker_thread = threading.Thread(target=broker.run, daemon=True)
         broker_thread.start()
@@ -981,6 +1034,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
             start_handler=fail_with_cause,
             stop_handler=lambda *_args: None,
             start_validator=lambda payload, _uid: payload,
+            persistent_recovery=False,
         )
         worker_finished = threading.Event()
         original_worker_finished = broker._worker_finished
