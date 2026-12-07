@@ -169,6 +169,10 @@ class HelperError(Exception):
     pass
 
 
+class ByeDpiPortUnavailable(HelperError):
+    pass
+
+
 class RouteConflictError(HelperError):
     def __init__(self, message, safe_message=None):
         super().__init__(message)
@@ -4192,7 +4196,7 @@ def create_bydpi_lease(lease_id, uid, gid, request):
             and existing["listenPort"] == request["listenPort"]
             and existing["phase"] != "stopping"
         ):
-            raise HelperError("The requested ByeDPI listener port is already leased")
+            raise ByeDpiPortUnavailable("The ByeDPI SOCKS port is already in use")
 
     state = {
         "version": STATE_VERSION,
@@ -5447,6 +5451,8 @@ class SessionBroker:
     @classmethod
     def _safe_failure_message(cls, failure):
         root_cause = cls._root_cause(failure)
+        if isinstance(root_cause, ByeDpiPortUnavailable):
+            return "The ByeDPI SOCKS port is already in use"
         if isinstance(root_cause, RouteConflictError):
             return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
         return cls.ERROR_MESSAGE
@@ -5876,18 +5882,59 @@ def cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks):
             FAILED_START_CLEANUPS.pop(lease_id, None)
 
 
-def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mode, interface_name, cancel_event):
+def bydpi_listener_state(pid, start_ticks, port, proc_root="/proc"):
+    inodes = set()
+    port_hex = f"{port:04X}"
+    endpoints = {f"0100007F:{port_hex}", f"00000000:{port_hex}"}
+    try:
+        with open(os.path.join(proc_root, "net/tcp"), encoding="ascii") as table:
+            for index, row in enumerate(table):
+                if index > 65_536:
+                    raise HelperError("The TCP listener table is too large")
+                fields = row.split()
+                if len(fields) >= 10 and fields[1] in endpoints and fields[3] == "0A":
+                    inodes.add(fields[9])
+    except (OSError, UnicodeError):
+        raise HelperError("The ByeDPI listener could not be verified") from None
+    if not inodes:
+        return "absent"
+    if proc_start_ticks(pid, proc_root) != start_ticks:
+        return "occupied"
+
+    descriptors = os.path.join(proc_root, str(pid), "fd")
+    expected = {f"socket:[{inode}]" for inode in inodes}
+    owned = set()
+    try:
+        with os.scandir(descriptors) as entries:
+            for entry in entries:
+                try:
+                    descriptor = os.readlink(entry.path)
+                except FileNotFoundError:
+                    continue
+                if descriptor in expected:
+                    owned.add(descriptor)
+    except FileNotFoundError:
+        return "occupied"
+    except OSError:
+        raise HelperError("The ByeDPI listener could not be verified") from None
+    return "owned" if owned == expected and proc_start_ticks(pid, proc_root) == start_ticks else "occupied"
+
+
+def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mode, endpoint, cancel_event):
     deadline = time.monotonic() + HEV_STARTUP_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if STOP_REQUESTED or cancel_event.is_set():
             raise HelperError("Start cancelled")
+        listener = bydpi_listener_state(process.pid, start_ticks, endpoint) if mode == "byedpi" else None
+        if listener == "occupied":
+            raise ByeDpiPortUnavailable("The ByeDPI SOCKS port is already in use")
         exit_code = process.poll()
         if exit_code is not None:
             raise HelperError("The tunnel process exited before becoming ready")
         if mode == "hev":
-            ready = verify_hev_process_privileges(process.pid, start_ticks, uid, gid) and active_interface(interface_name)
+            ready = verify_hev_process_privileges(process.pid, start_ticks, uid, gid) and active_interface(endpoint)
         else:
-            ready = verify_bydpi_process_privileges(process.pid, start_ticks, uid, gid)
+            ready = listener == "owned" and verify_bydpi_process_privileges(process.pid, start_ticks, uid, gid)
         if ready:
             with lease_lock():
                 state = read_state(lease_id)
@@ -6138,7 +6185,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
             process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
         try:
             ready = wait_for_managed_process_ready(
-                lease_id, uid, gid, process, start_ticks, mode, None, cancel_event,
+                lease_id, uid, gid, process, start_ticks, mode, request["listenPort"], cancel_event,
             )
         except BaseException as start_failure:
             try:
