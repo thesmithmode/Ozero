@@ -41,6 +41,9 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertLess(smoke_dispatch, smoke_return)
         self.assertLess(smoke_return, normal_ui_launch)
         self.assertIn("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)", main_entry)
+        package_smoke_dispatch = main_entry[
+            main_entry.index('args.contentEquals(arrayOf("--linux-package-smoke"))'):]
+        self.assertIn("kotlin.system.exitProcess(0)", package_smoke_dispatch)
         self.assertIn('args.contentEquals(arrayOf("--windows-network-service"))', main_entry)
         self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", main)
         self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
@@ -77,6 +80,12 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn(': "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"', render_step)
         self.assertIn('test -x "$OZERO_INSTALLED_LAUNCHER"', render_step)
         self.assertIn('bash "$OZERO_INSTALLED_LAUNCHER" "$success_marker" "$failure_marker"', render_step)
+        self.assertIn(
+            'timeout --signal=TERM --kill-after=10s 180s xvfb-run -a "$launcher" --linux-package-smoke',
+            install_step,
+        )
+        self.assertIn("Linux Debian launcher smoke log (redacted)", install_step)
+        self.assertIn("Upload Linux Debian smoke diagnostics", workflow)
 
 
 if __name__ == "__main__":
