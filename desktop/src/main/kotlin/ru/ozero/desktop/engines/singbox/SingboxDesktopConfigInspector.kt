@@ -38,8 +38,11 @@ object SingboxDesktopConfigInspector {
         require(socksInbounds.size == 1) { "Exactly one SOCKS inbound is required" }
 
         val socksInbound = socksInbounds.single()
-        require(!socksInbound.has("users") && !socksInbound.has("auth") &&
-            !socksInbound.has("username") && !socksInbound.has("password")
+        require(
+            !socksInbound.has("users") &&
+                !socksInbound.has("auth") &&
+                !socksInbound.has("username") &&
+                !socksInbound.has("password")
         ) { "SOCKS authentication is not supported by the desktop tunnel" }
         val socksHost = normalizeLoopbackListen(socksInbound.opt("listen"))
         val socksPort = parsePort(socksInbound.opt("listen_port"))
@@ -147,11 +150,14 @@ object SingboxDesktopConfigInspector {
             // Some IDN error messages include the invalid input hostname.
             throw IllegalArgumentException("Invalid sing-box outbound server")
         }
-        require(ascii.length <= 253 && ascii.split('.').all { label ->
-            label.length in 1..63 &&
-                label.first().isLetterOrDigit() &&
-                label.last().isLetterOrDigit()
-        }) { "Invalid sing-box outbound server" }
+        require(
+            ascii.length <= 253 &&
+                ascii.split('.').all { label ->
+                    label.length in 1..63 &&
+                        label.first().isLetterOrDigit() &&
+                        label.last().isLetterOrDigit()
+                }
+        ) { "Invalid sing-box outbound server" }
         return ascii
     }
 

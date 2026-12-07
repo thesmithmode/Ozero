@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.routing
 
 import java.net.Inet6Address
 import java.net.InetAddress
+import ru.ozero.desktop.engines.tgwss.TelegramDestination
 
 /** Versioned, validated route input shared by the Linux helper and Windows backend. */
 data class RoutePlan(
@@ -20,25 +21,87 @@ data class RoutePlan(
     val externalTunnel: Boolean = false,
     /** DNS servers configured on the tunnel link by the platform route provider. */
     val dnsServers: List<String> = emptyList(),
+    val egressOnly: Boolean = false,
+    /** Exact egress-only engine interfaces accepted by the Windows packet kill-switch. */
+    val permittedEgressInterfaces: List<String> = emptyList(),
+    /** Bridge tables whose lifecycle is covered by this helper route lease on Linux. */
+    val bridgeRouteTables: List<Int> = emptyList(),
+    /** Exact allowlisted Telegram /32 routes owned by a protected Windows WARP lease. */
+    val warpTelegramRoutes: List<WarpTelegramRoute> = emptyList(),
 ) {
     init {
         require(version == CURRENT_VERSION) { "Unsupported route plan version $version" }
         require(interfaceName.isNotBlank() && interfaceName == interfaceName.trim() && '\u0000' !in interfaceName) {
             "Interface name must be a non-empty literal"
         }
-        require(!externalTunnel || interfaceName == "ozero-fptn" || interfaceName == "ozero-urnet") {
+        require(
+            !externalTunnel ||
+                interfaceName == "ozero-fptn" ||
+                interfaceName == "ozero-urnet" ||
+                interfaceName == SINGBOX_LINUX_INTERFACE
+        ) {
             "External tunnel routes require a helper-owned Ozero interface"
         }
         require(mtu in MIN_MTU..MAX_MTU) { "MTU must be between $MIN_MTU and $MAX_MTU" }
         require(fwmark == null || fwmark > 0) { "fwmark must be a positive signed 32-bit integer" }
+        require(
+            bridgeRouteTables.size <= 1 &&
+                bridgeRouteTables.distinct().size == bridgeRouteTables.size &&
+                bridgeRouteTables.all { it == SINGBOX_BRIDGE_TABLE_INDEX_BASE }
+        ) { "Bridge route tables must use the reserved sing-box table range." }
+        require(
+            bridgeRouteTables.isEmpty() ||
+                (
+                    externalTunnel && interfaceName == SINGBOX_LINUX_INTERFACE && !egressOnly
+                    )
+        ) { "Bridge route tables require a full sing-box TUN route lease." }
         require(addresses.size <= MAX_PLAN_ENTRIES) { "Too many tunnel addresses" }
-        require(tunnelRoutes.size in 1..MAX_PLAN_ENTRIES) { "Tunnel route count is outside the supported limit" }
+        require(tunnelRoutes.size in (if (egressOnly) 0..MAX_PLAN_ENTRIES else 1..MAX_PLAN_ENTRIES)) {
+            "Tunnel route count is outside the supported limit"
+        }
+        require(!egressOnly || (!bypassLan && dnsServers.isEmpty() && tunnelRoutes.isEmpty())) {
+            "Egress-only route plans cannot own system tunnel routes, LAN policy, or DNS"
+        }
+        require(!egressOnly || bypassRoutes.isNotEmpty()) {
+            "Egress-only route plans require explicit upstream endpoint bypasses"
+        }
         // Marked CIADPI sockets use a main-table fwmark rule, so there is no fixed upstream host route.
         val minimumBypassRoutes = if (fwmark == MARKED_PROXY_FWMARK) 0 else 1
         require(bypassRoutes.size in minimumBypassRoutes..MAX_PLAN_ENTRIES) {
             "Bypass route count is outside the supported limit"
         }
         require(dnsServers.size <= MAX_DNS_SERVERS) { "Too many tunnel DNS servers" }
+        require(
+            permittedEgressInterfaces.size <= 16 &&
+                permittedEgressInterfaces.distinct().size == permittedEgressInterfaces.size
+        ) {
+            "Permitted egress interface list is invalid"
+        }
+        permittedEgressInterfaces.forEach { name ->
+            require(name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,10}"))) {
+                "Permitted egress interfaces must use reserved Ozero names"
+            }
+        }
+        require(
+            warpTelegramRoutes.size <= 64 &&
+                warpTelegramRoutes.map(WarpTelegramRoute::destinationPrefix).distinct().size ==
+                warpTelegramRoutes.size &&
+                warpTelegramRoutes.map(WarpTelegramRoute::interfaceName).distinct().size <= 1
+        ) {
+            "WARP Telegram route list is invalid"
+        }
+        warpTelegramRoutes.forEach { route ->
+            require(route.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
+                "WARP Telegram routes require a reserved Ozero adapter"
+            }
+            val network = RouteInputs.network(route.destinationPrefix)
+            require(
+                network.prefix == route.destinationPrefix &&
+                    network.address.family == 4 &&
+                    network.prefix.substringAfterLast('/').toInt() == 32 &&
+                    TelegramDestination.resolve(network.address.literal, 443) != null
+            ) { "WARP Telegram route must be an allowlisted IPv4 /32" }
+        }
         require(dnsServers.isEmpty() || externalTunnel || interfaceName == FPTN_WINDOWS_INTERFACE) {
             "Tunnel DNS configuration is reserved for the external FPTN interface"
         }
@@ -65,10 +128,25 @@ data class RoutePlan(
         const val MAX_DNS_SERVERS = 8
         const val MARKED_PROXY_FWMARK = 438
         const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
+        const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"
+        const val SINGBOX_BRIDGE_TABLE_INDEX_BASE = 20_300
+        const val SINGBOX_WINDOWS_INTERFACE = "ozero-sbox"
+
+        // sing-box system/mixed stacks need a second address inside the first prefix.
+        val SINGBOX_TUN_ADDRESSES = listOf("10.89.0.1/30", "fd89::1/126")
+
+        // Equal to the smallest Bridge target MTU (WARP 1280). Larger packets get ICMP
+        // "fragmentation needed" from a local address, which Linux drops, so TLS stalls.
+        const val SINGBOX_TUN_MTU = 1280
         const val MIN_MTU = 576
         const val MAX_MTU = 9000
     }
 }
+
+data class WarpTelegramRoute(
+    val interfaceName: String,
+    val destinationPrefix: String,
+)
 
 /** Creates a native OS route lease. close() restores only state owned by that lease. */
 interface RouteConfigurator {
@@ -89,6 +167,7 @@ class RouteConfigurationException(
     message: String,
     cause: Throwable? = null,
     val pendingCleanup: AutoCloseable? = null,
+    val helperDidNotRun: Boolean = false,
 ) : IllegalStateException(message, cause)
 
 internal data class IpAddress(val literal: String, val family: Int, val prefixBits: Int)
@@ -96,7 +175,9 @@ internal data class IpNetwork(val prefix: String, val address: IpAddress)
 
 internal object RouteInputs {
     fun addressPrefix(value: String): IpNetwork {
-        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Interface address must be numeric CIDR" }
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) {
+            "Interface address must be numeric CIDR"
+        }
         val parts = value.split('/')
         require(parts.size == 2) { "Interface address must be in CIDR notation" }
         val address = ip(parts[0])
@@ -106,7 +187,9 @@ internal object RouteInputs {
     }
 
     fun network(value: String): IpNetwork {
-        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) { "Route must be a numeric CIDR prefix" }
+        require(value.isNotBlank() && value == value.trim() && '\u0000' !in value) {
+            "Route must be a numeric CIDR prefix"
+        }
         val parts = value.split('/')
         require(parts.size == 2) { "Route must be in CIDR notation" }
         val address = ip(parts[0])

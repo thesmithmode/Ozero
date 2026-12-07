@@ -52,18 +52,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 
-private val ENGINE_ORDER = listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
-private val ENGINE_COLORS = listOf(
-    OzeroDesktopPalette.Aqua,
-    OzeroDesktopPalette.Amber,
-    OzeroDesktopPalette.Violet,
-    OzeroDesktopPalette.Teal,
-    OzeroDesktopPalette.StateConnected,
-    OzeroDesktopPalette.StateDanger,
-)
-private val ALL_COLOR = OzeroDesktopPalette.Text
+private val ENGINE_ORDER =
+    listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
 
 @Composable
 internal fun DesktopTrafficStatsScreen(
@@ -93,7 +86,9 @@ internal fun DesktopTrafficStatsScreen(
                 if (liveWarpSnapshot.receivedBytes != null && liveWarpSnapshot.sentBytes != null) {
                     LiveTrafficRow(liveWarpSnapshot.receivedBytes, liveWarpSnapshot.sentBytes)
                 } else {
-                    TrafficInfoCard("Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.")
+                    TrafficInfoCard(
+                        "Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.",
+                    )
                 }
             }
         }
@@ -105,7 +100,12 @@ internal fun DesktopTrafficStatsScreen(
                 )
             }
         }
-        item { TimeframeRow(timeframe) { selected -> timeframe = selected; engineFilter = emptySet() } }
+        item {
+            TimeframeRow(timeframe) { selected ->
+                timeframe = selected
+                engineFilter = emptySet()
+            }
+        }
         if (stats.availableEngines.size > 1) {
             item {
                 EngineFilterRow(
@@ -217,7 +217,11 @@ private fun EngineFilterRow(
                 colors = FilterChipDefaults.filterChipColors(),
             )
         }
-        if (selected.isNotEmpty()) TextButton(onClick = onClear) { Text("Сбросить фильтры") }
+        if (selected.isNotEmpty()) {
+            TextButton(onClick = onClear, colors = desktopSurfaceTextButtonColors()) {
+                Text("Сбросить фильтры")
+            }
+        }
     }
 }
 
@@ -228,9 +232,21 @@ private fun SummaryRow(stats: DesktopTrafficStats) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("↓ ${formatTrafficBytes(stats.totalRxBytes)}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Aqua)
-        Text("↑ ${formatTrafficBytes(stats.totalTxBytes)}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Amber)
-        Text("${stats.sessionCount} сессий", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+        Text(
+            "↓ ${formatTrafficBytes(stats.totalRxBytes)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = OzeroDesktopPalette.Aqua,
+        )
+        Text(
+            "↑ ${formatTrafficBytes(stats.totalTxBytes)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = OzeroDesktopPalette.Amber,
+        )
+        Text(
+            "${stats.sessionCount} сессий",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text3,
+        )
     }
 }
 
@@ -246,7 +262,14 @@ private fun LiveTrafficRow(receivedBytes: Long, sentBytes: Long) {
 }
 
 @Composable
-private fun TrafficLineChart(stats: DesktopTrafficStats, timeframe: DesktopTrafficTimeframe, modifier: Modifier = Modifier) {
+private fun TrafficLineChart(
+    stats: DesktopTrafficStats,
+    timeframe: DesktopTrafficTimeframe,
+    modifier: Modifier = Modifier,
+) {
+    val allColor = OzeroDesktopPalette.Text
+    val chartGridColor = OzeroDesktopPalette.Text3
+    val chartColorByEngine = stats.chartLines.keys.associateWith { engine -> engineColor(engine) }
     val dataMax = stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0
     val niceMax = niceMaximum(dataMax)
     val axes = 5
@@ -271,9 +294,9 @@ private fun TrafficLineChart(stats: DesktopTrafficStats, timeframe: DesktopTraff
                     val linePx = 1.dp.toPx()
                     for (i in 1 until axes) {
                         val y = height * i / axes.toFloat()
-                        drawLine(OzeroDesktopPalette.Text3.copy(alpha = 0.2f), Offset(0f, y), Offset(width, y), linePx)
+                        drawLine(chartGridColor.copy(alpha = 0.2f), Offset(0f, y), Offset(width, y), linePx)
                     }
-                    drawRect(OzeroDesktopPalette.Text3.copy(alpha = 0.3f), style = Stroke(width = linePx))
+                    drawRect(chartGridColor.copy(alpha = 0.3f), style = Stroke(width = linePx))
                     if (stats.chartBuckets.size < 2 || niceMax <= 0.0) return@Canvas
                     val step = width / (stats.chartBuckets.size - 1)
                     stats.chartLines.forEach { (engine, values) ->
@@ -285,7 +308,11 @@ private fun TrafficLineChart(stats: DesktopTrafficStats, timeframe: DesktopTraff
                         }
                         drawPath(
                             path,
-                            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) ALL_COLOR else engineColor(engine),
+                            if (engine == DesktopTrafficStatsModel.ALL_ENGINES) {
+                                allColor
+                            } else {
+                                chartColorByEngine.getValue(engine)
+                            },
                             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter),
                         )
                     }
@@ -310,7 +337,7 @@ private fun ChartLegend(engineIds: List<String>, showAll: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showAll) LegendItem(ALL_COLOR, "Все")
+        if (showAll) LegendItem(OzeroDesktopPalette.Text, "Все")
         engineIds.forEach { LegendItem(engineColor(it), it) }
     }
 }
@@ -334,13 +361,24 @@ private fun EngineBreakdown(summaries: List<DesktopTrafficEngineSummary>) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Surface(Modifier.size(8.dp), CircleShape, engineColor(summary.engineId), content = {})
                         Text(summary.engineId, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("↓ ${formatTrafficBytes(summary.rxBytes)}", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Aqua)
-                        Text("↑ ${formatTrafficBytes(summary.txBytes)}", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Amber)
+                        Text(
+                            "↓ ${formatTrafficBytes(summary.rxBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Aqua,
+                        )
+                        Text(
+                            "↑ ${formatTrafficBytes(summary.txBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Amber,
+                        )
                     }
                 }
             }
@@ -358,13 +396,26 @@ private fun SessionsHeader(
     onClear: () -> Unit,
 ) {
     var showClearConfirm by remember { mutableStateOf(false) }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onToggle) {
-            Text("${if (expanded) "⌃" else "⌄"} История сессий${if (sessions.isNotEmpty()) " (${sessions.size})" else ""}")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onToggle, colors = desktopSurfaceTextButtonColors()) {
+            Text(
+                "${if (expanded) "⌃" else "⌄"} История сессий" +
+                    "${if (sessions.isNotEmpty()) " (${sessions.size})" else ""}",
+            )
         }
         if (expanded) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (sessions.isNotEmpty()) TextButton(onClick = { showClearConfirm = true }) { Text("Очистить", color = OzeroDesktopPalette.StateDanger) }
+                if (sessions.isNotEmpty()) {
+                    TextButton(onClick = {
+                        showClearConfirm = true
+                    }, colors = desktopSurfaceTextButtonColors()) {
+                        Text("Очистить", color = OzeroDesktopPalette.StateDanger)
+                    }
+                }
                 SessionSortMenu(sort, onSortSelect)
             }
         }
@@ -375,7 +426,10 @@ private fun SessionsHeader(
             title = { Text("Очистить историю сессий?") },
             text = { Text("Все завершённые сессии будут удалены из истории.") },
             confirmButton = {
-                TextButton(onClick = { showClearConfirm = false; onClear() }) {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClear()
+                }) {
                     Text("Очистить", color = OzeroDesktopPalette.StateDanger)
                 }
             },
@@ -388,12 +442,17 @@ private fun SessionsHeader(
 private fun SessionSortMenu(current: DesktopSessionSort, onSelect: (DesktopSessionSort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("↕ Сортировка") }
+        TextButton(onClick = { expanded = true }, colors = desktopSurfaceTextButtonColors()) {
+            Text("↕ Сортировка")
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DesktopSessionSort.entries.forEach { sort ->
                 DropdownMenuItem(
                     text = { Text("${if (sort == current) "✓ " else "    "}${sortLabel(sort)}") },
-                    onClick = { onSelect(sort); expanded = false },
+                    onClick = {
+                        onSelect(sort)
+                        expanded = false
+                    },
                 )
             }
         }
@@ -402,7 +461,10 @@ private fun SessionSortMenu(current: DesktopSessionSort, onSelect: (DesktopSessi
 
 @Composable
 private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
-    val date = remember(session.startedAt) { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(session.startedAt)) }
+    val date =
+        remember(session.startedAt) {
+            SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(session.startedAt))
+        }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
@@ -414,7 +476,10 @@ private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("$date · ${session.engineId} · ${formatDuration(session.durationMs)}", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "$date · ${session.engineId} · ${formatDuration(session.durationMs)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 val traffic = if (session.hasTraffic) {
                     "↓ ${formatTrafficBytes(session.rxBytes!!)}   ↑ ${formatTrafficBytes(session.txBytes!!)}"
                 } else {
@@ -422,10 +487,16 @@ private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
                 }
                 Text(traffic, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
                 if (session.status == DesktopSessionStatus.FAILED) {
-                    Text("Сеанс завершился с ошибкой или приложение было закрыто.", style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Amber)
+                    Text(
+                        "Сеанс завершился с ошибкой или приложение было закрыто.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OzeroDesktopPalette.Amber,
+                    )
                 }
             }
-            TextButton(onClick = onDelete) { Text("×", color = OzeroDesktopPalette.StateDanger) }
+            TextButton(onClick = onDelete, colors = desktopSurfaceTextButtonColors()) {
+                Text("×", color = OzeroDesktopPalette.StateDanger)
+            }
         }
     }
 }
@@ -438,14 +509,21 @@ private fun TrafficInfoCard(message: String) {
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
         border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
     ) {
-        Text(message, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text2)
+        Text(
+            message,
+            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = OzeroDesktopPalette.Text2,
+        )
     }
 }
 
+@Composable
 private fun engineColor(engineId: String): Color {
+    val engineColors = OzeroDesktopPalette.EngineChartColors
     val index = ENGINE_ORDER.indexOfFirst { it.equals(engineId, ignoreCase = true) }
-        .takeIf { it >= 0 } ?: engineId.hashCode().and(0x7FFFFFFF).rem(ENGINE_COLORS.size)
-    return ENGINE_COLORS[index % ENGINE_COLORS.size]
+        .takeIf { it >= 0 } ?: engineId.hashCode().and(0x7FFFFFFF).rem(engineColors.size)
+    return engineColors[index % engineColors.size]
 }
 
 private fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {
@@ -504,5 +582,11 @@ private fun formatDuration(valueMs: Long): String {
     val hours = seconds / 3_600L
     val minutes = (seconds % 3_600L) / 60L
     val remainder = seconds % 60L
-    return if (hours > 0L) "%02d:%02d:%02d".format(hours, minutes, remainder) else "%02d:%02d".format(minutes, remainder)
+    return if (hours >
+        0L
+    ) {
+        "%02d:%02d:%02d".format(hours, minutes, remainder)
+    } else {
+        "%02d:%02d".format(minutes, remainder)
+    }
 }

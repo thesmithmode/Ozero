@@ -1,0 +1,345 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.DesktopWarpSupport
+import ru.ozero.enginewarp.WarpEditDraft
+
+@OptIn(ExperimentalTestApi::class)
+class WarpProfileSettingsScreenTest {
+    private val stopped = DesktopWarpConnection.Snapshot(
+        state = DesktopWarpConnection.State.STOPPED,
+        operationPending = false,
+        errorMessage = null,
+        activeProfileName = null,
+        peerHandshakeConfirmed = false,
+        receivedBytes = null,
+        sentBytes = null,
+    )
+
+    private class Calls {
+        val events = mutableListOf<String>()
+        val edits = mutableListOf<WarpEditDraft>()
+        var acceptEdit = false
+    }
+
+    private data class State(
+        val profiles: List<DesktopWarpProfileSlot>,
+        val selected: String?,
+        val snapshot: DesktopWarpConnection.Snapshot,
+        val importError: String? = null,
+        val registering: Boolean = false,
+        val progress: String? = null,
+        val current: Int = 0,
+        val total: Int = 0,
+        val cooldownMs: Long = 0L,
+    )
+
+    private fun ComposeUiTest.render(initial: State, calls: Calls): (State) -> Unit {
+        var state by mutableStateOf(initial)
+        setContent {
+            Box(Modifier.size(900.dp, 1400.dp)) {
+                OzeroDesktopTheme {
+                    WarpProfileSettingsScreen(
+                        profiles = state.profiles,
+                        selectedProfileId = state.selected,
+                        importError = state.importError,
+                        connectionSnapshot = state.snapshot,
+                        registrationInProgress = state.registering,
+                        registrationProgress = state.progress,
+                        registrationCurrent = state.current,
+                        registrationTotal = state.total,
+                        cooldownRemainingMs = state.cooldownMs,
+                        onGenerate = { calls.events += "generate" },
+                        onCancelGenerate = { calls.events += "cancel" },
+                        onImport = { calls.events += "import" },
+                        onConnect = { calls.events += "connect" },
+                        onDisconnect = { calls.events += "disconnect" },
+                        onCreateCopy = { calls.events += "copy" },
+                        onSelect = { calls.events += "select:$it" },
+                        onRename = { id, name -> calls.events += "rename:$id:$name" },
+                        onEdit = { draft ->
+                            calls.edits += draft
+                            calls.acceptEdit
+                        },
+                        onDelete = { calls.events += "delete:$it" },
+                    )
+                }
+            }
+        }
+        return { next ->
+            state = next
+            waitForIdle()
+        }
+    }
+
+    private fun ComposeUiTest.click(
+        text: String,
+        index: Int = 0,
+        substring: Boolean = false,
+    ): SemanticsNodeInteraction =
+        onAllNodesWithText(text, substring = substring)[index].also {
+            it.performScrollTo()
+            it.performClick()
+            waitForIdle()
+        }
+
+    @Test
+    fun `profile list supports selection, rename, edit, delete, copy, generate, and import`() = runComposeUiTest {
+        val calls = Calls()
+        val first = slot("first", "Home WARP", ipv6 = false)
+        val second = slot("second", "Travel WARP", ipv6 = true)
+        render(State(listOf(first, second), "second", stopped, importError = "Файл не распознан"), calls)
+
+        onNodeWithText("Файл не распознан").assertIsDisplayed()
+        onNodeWithText("Профили").assertIsDisplayed()
+
+        click("Home WARP")
+        assertTrue("select:first" in calls.events)
+
+        click("Переименовать", index = 1)
+        onNodeWithText("Переименовать профиль").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("Travel WARP")).performTextReplacement("Roaming")
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        assertTrue("rename:second:Roaming" in calls.events)
+
+        click("Переименовать", index = 0)
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+
+        click("Изменить", index = 1)
+        onNodeWithText("Редактировать WARP-профиль").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        onNodeWithText("Проверьте значения и сохранение профиля.").assertIsDisplayed()
+        calls.acceptEdit = true
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        assertEquals(2, calls.edits.size)
+        assertEquals("1360", calls.edits.last().mtu)
+        assertEquals("second", calls.edits.last().slotId)
+
+        click("Изменить", index = 0)
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+
+        click("Удалить", index = 0)
+        onNodeWithText("Удалить профиль?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        click("Удалить", index = 1)
+        onAllNodesWithText("Удалить").let { nodes ->
+            nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
+        }
+        waitForIdle()
+        assertTrue("delete:second" in calls.events)
+
+        click("Создать копию")
+        click("Сгенерировать")
+        click("Импорт .conf")
+        assertTrue(calls.events.containsAll(listOf("copy", "generate", "import")))
+    }
+
+    @Test
+    fun `runtime, registration, cooldown, and empty states are rendered`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = true)
+        val update = render(State(emptyList(), null, stopped), calls)
+
+        onNodeWithText("Конфиг ещё не добавлен").assertIsDisplayed()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+
+        update(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(state = DesktopWarpConnection.State.STARTING, operationPending = true),
+                registering = true,
+                progress = "Регистрация устройства",
+                current = 2,
+                total = 5,
+            ),
+        )
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("Регистрация устройства", substring = true).assertExists()
+        click("Отменить генерацию")
+        assertTrue("cancel" in calls.events)
+
+        update(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(state = DesktopWarpConnection.State.STOPPING, operationPending = true),
+                cooldownMs = 95_000L,
+            ),
+        )
+        onNodeWithText("Отключение…").assertIsDisplayed()
+        onNodeWithText("Следующая генерация через", substring = true).assertExists()
+        onNodeWithText("Сгенерировать").assertIsNotEnabled()
+
+        update(
+            State(
+                listOf(profile),
+                "missing",
+                stopped.copy(
+                    state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                    activeProfileName = "Only WARP",
+                    peerHandshakeConfirmed = true,
+                    errorMessage = "Туннель потерял handshake",
+                ),
+            ),
+        )
+        onNodeWithText("Туннель потерял handshake").assertIsDisplayed()
+        onNodeWithText("Отключить").assertIsEnabled()
+        click("Отключить")
+        assertTrue("disconnect" in calls.events)
+
+        update(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED, peerHandshakeConfirmed = false),
+            ),
+        )
+        update(State(listOf(profile), "only", stopped))
+        val connect = onNodeWithText("Подключить")
+        if (DesktopWarpSupport.current().canConnect) {
+            connect.assertIsEnabled()
+            click("Подключить")
+            assertTrue("connect" in calls.events)
+        } else {
+            connect.assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun `selected profile values wrap in a narrow window`() = runComposeUiTest {
+        val endpoint = "${"vpn-endpoint-subdomain.".repeat(7)}cloudflareclient.com:2408"
+        val profile = slot("narrow", "Narrow WARP", ipv6 = false, endpoint = endpoint)
+
+        setContent {
+            Box(Modifier.size(360.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    WarpProfileSettingsScreen(
+                        profiles = listOf(profile),
+                        selectedProfileId = profile.id,
+                        importError = null,
+                        connectionSnapshot = stopped,
+                        registrationInProgress = false,
+                        registrationProgress = null,
+                        registrationCurrent = 0,
+                        registrationTotal = 0,
+                        cooldownRemainingMs = 0L,
+                        onGenerate = {},
+                        onCancelGenerate = {},
+                        onImport = {},
+                        onConnect = {},
+                        onDisconnect = {},
+                        onCreateCopy = {},
+                        onSelect = {},
+                        onRename = { _, _ -> },
+                        onEdit = { false },
+                        onDelete = {},
+                    )
+                }
+            }
+        }
+
+        onAllNodesWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertCountEquals(1)
+        val endpointNode = onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG)
+        endpointNode.assertIsDisplayed()
+        endpointNode.assertTextEquals(endpoint)
+        assertTrue(
+            endpointNode.fetchSemanticsNode().boundsInRoot.height > 60f,
+            "Long profile values must wrap instead of being clipped to one line",
+        )
+    }
+
+    @Test
+    fun `connection failure is not duplicated as a profile error`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = false)
+        render(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(
+                    state = DesktopWarpConnection.State.FAILED,
+                    errorMessage = "The WARP peer did not complete a handshake",
+                ),
+                importError = "The WARP peer did not complete a handshake",
+            ),
+            calls,
+        )
+
+        assertEquals(
+            1,
+            onAllNodesWithText("The WARP peer did not complete a handshake").fetchSemanticsNodes().size,
+        )
+    }
+
+    private fun slot(
+        id: String,
+        name: String,
+        ipv6: Boolean,
+        endpoint: String = "198.51.100.1:2408",
+    ): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
+        id = id,
+        name = name,
+        profile = when (
+            val parsed = DesktopWarpProfile.parse(
+                """
+                [Interface]
+                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                Address = 10.64.0.2/32${if (ipv6) ", 2606:4700:110:8a36::2/128" else ""}
+                DNS = 1.1.1.1
+                MTU = 1280
+                Jc = 5
+                Jmin = 100
+                Jmax = 200
+
+                [Peer]
+                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+                AllowedIPs = 0.0.0.0/0
+                Endpoint = $endpoint
+                PersistentKeepalive = 25
+                """.trimIndent(),
+            )
+        ) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile
+            else -> error("Test profile must parse")
+        },
+    )
+}

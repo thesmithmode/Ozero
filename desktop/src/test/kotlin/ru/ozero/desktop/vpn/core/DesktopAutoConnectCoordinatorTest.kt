@@ -1,7 +1,12 @@
 package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopAutoConnectCoordinatorTest {
@@ -58,6 +63,34 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
+    fun `no eligible engine reports what to configure without starting anything`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val attempted = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "OPERA"),
+                eligible = { false },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+            ).join()
+
+            assertEquals(emptyList<String>(), attempted)
+            assertEquals(
+                DesktopAutoConnectCoordinator.Result.Exhausted(
+                    "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
+                        "либо импортируйте профиль.",
+                ),
+                result,
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun `manual selection never falls back`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val attempted = mutableListOf<String>()
@@ -104,10 +137,148 @@ class DesktopAutoConnectCoordinatorTest {
             assertEquals(
                 DesktopAutoConnectCoordinator.Result.Blocked(
                     "WARP",
-                    "The startup result is unknown; cleanup could not be confirmed (IllegalStateException).",
+                    "Результат запуска неизвестен, очистка не подтверждена (IllegalStateException).",
                 ),
                 result,
             )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `cancel before engine selection does not start or cancel an engine`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val coordinator = DesktopAutoConnectCoordinator(worker)
+        val eligibilityEntered = CountDownLatch(1)
+        val continueEligibility = CountDownLatch(1)
+        val attempted = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "FPTN"),
+                eligible = {
+                    eligibilityEntered.countDown()
+                    continueEligibility.await(5, TimeUnit.SECONDS)
+                },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+                cancelEngine = cancelled::add,
+            )
+
+            assertTrue(eligibilityEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(coordinator.cancel())
+            assertFalse(result.isDone)
+            continueEligibility.countDown()
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+
+            assertEquals(emptyList<String>(), attempted)
+            assertEquals(emptyList<String>(), cancelled)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, result.join())
+        } finally {
+            continueEligibility.countDown()
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `callback failure does not mask a started engine`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val coordinator = DesktopAutoConnectCoordinator(worker)
+        val startEntered = CountDownLatch(1)
+        val pendingStart = CompletableFuture<DesktopEngineStartOutcome>()
+        val attempted = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "FPTN"),
+                eligible = { true },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    startEntered.countDown()
+                    pendingStart
+                },
+                cancelEngine = { engine ->
+                    cancelled += engine
+                    throw IllegalStateException("cancellation callback failed")
+                },
+            )
+
+            assertTrue(startEntered.await(5, TimeUnit.SECONDS))
+            assertFalse(coordinator.cancel())
+            assertFalse(result.isDone)
+            pendingStart.complete(DesktopEngineStartOutcome.Started)
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+
+            assertEquals(listOf("WARP"), attempted)
+            assertEquals(listOf("WARP"), cancelled)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Connected("WARP"), result.join())
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `accepted cancel waits for engine cleanup before completing cancelled`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val coordinator = DesktopAutoConnectCoordinator(worker)
+        val startEntered = CountDownLatch(1)
+        val pendingStart = CompletableFuture<DesktopEngineStartOutcome>()
+        val attempted = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "FPTN"),
+                eligible = { true },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    startEntered.countDown()
+                    pendingStart
+                },
+                cancelEngine = { engine ->
+                    cancelled += engine
+                    true
+                },
+            )
+
+            assertTrue(startEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(coordinator.cancel())
+            assertFalse(result.isDone)
+            pendingStart.complete(
+                DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = "startup stopped"),
+            )
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+
+            assertEquals(listOf("WARP"), attempted)
+            assertEquals(listOf("WARP"), cancelled)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, result.join())
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `engine cancellation outcome completes as cancelled without fallback`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val attempted = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "FPTN"),
+                eligible = { true },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                },
+            ).join()
+
+            assertEquals(listOf("WARP"), attempted)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, result)
         } finally {
             coordinator.close()
         }

@@ -28,7 +28,11 @@ class UrnetworkDesktopSessionConfigTest {
         val rejected = assertInstanceOf(UrnetworkDesktopSessionConfig.Validation.Rejected::class.java, result)
         assertEquals(UrnetworkDesktopSessionConfig.DiagnosticCode.MISSING_AUTH_FIELDS, rejected.diagnostic.code)
         assertEquals(listOf("clientJwt"), rejected.diagnostic.missingAuthenticationFields)
-        assertTrue(rejected.diagnostic.missingRuntimeFields.containsAll(listOf("networkSpaceJson", "instanceId", "appVersion")))
+        assertTrue(
+            rejected.diagnostic.missingRuntimeFields.containsAll(
+                listOf("networkSpaceJson", "instanceId", "appVersion"),
+            ),
+        )
         assertFalse(rejected.diagnostic.canStart)
     }
 

@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -55,6 +56,28 @@ class MasterDnsDesktopAdapterLifecycleTest {
     }
 
     @Test
+    fun `invalid endpoint and resolver inputs fail before creating a session directory`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _, _ -> error("Invalid settings must not launch the client") },
+        )
+
+        val invalidResults = listOf(
+            adapter.start(config().copy(socksPort = 0)) to "SOCKS port out of range",
+            adapter.start(config().copy(resolvers = listOf(""))) to
+                "Resolver entries must be non-empty single-line values",
+            adapter.start(config().copy(resolvers = listOf("resolver\nextra"))) to
+                "Resolver entries must be non-empty single-line values",
+        )
+
+        invalidResults.forEach { (state, reason) ->
+            assertEquals(MasterDnsDesktopState.Failed(reason), state)
+        }
+        assertFalse(Files.exists(workRoot))
+    }
+
+    @Test
     fun `stop terminates ready child and removes its private session directory`() {
         val workRoot = directory.resolve("masterdns-work")
         val child = FakeProcess(cooperativeStop = false)
@@ -74,6 +97,122 @@ class MasterDnsDesktopAdapterLifecycleTest {
         assertEquals(1, child.destroyCalls)
         assertEquals(1, child.destroyForciblyCalls)
         assertFalse(Files.exists(runDirectory))
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `state reports and cleans a child that exits after readiness`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val child = FakeProcess(cooperativeStop = true)
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _, _ -> child },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+
+        val running = adapter.start(config()) as MasterDnsDesktopState.Running
+        assertTrue(Files.exists(running.logFile))
+        child.exitUnexpectedly()
+
+        val failed = adapter.state() as MasterDnsDesktopState.Failed
+
+        assertEquals("MasterDNS exited after readiness (exit=0)", failed.reason)
+        assertFalse(Files.exists(running.logFile.parent))
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `desktop config json rejects malformed and unsupported fields before launching`() {
+        val workRoot = directory.resolve("masterdns-work")
+        var launcherCalls = 0
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _, _ ->
+                launcherCalls++
+                error("Invalid JSON must not launch the client")
+            },
+        )
+        val invalidPayloads = listOf(
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\",\"extra\":true}",
+            "{\"configToml\":\"x\",\"configToml\":\"y\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":018000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":2147483648,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"} trailing",
+            "{\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000}",
+            "{\"configToml\":\"x\",\"resolvers\":[1],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\\q\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\u0001\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\\u12ZZ\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
+            "{\"configToml\":\"x\\u12",
+            "{\"configToml\":\"x\\",
+            "not a JSON object",
+            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${directory.resolve("other-client")}\"}",
+        )
+
+        invalidPayloads.forEach { payload ->
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                adapter.start(payload)
+            }
+        }
+
+        assertEquals(0, launcherCalls)
+        assertFalse(Files.exists(workRoot))
+    }
+
+    @Test
+    fun `desktop config json starts with preserved settings and authoritative local endpoint`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val child = FakeProcess(cooperativeStop = true)
+        var writtenToml: String? = null
+        var writtenResolvers: String? = null
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, configFile, resolversFile, _, _ ->
+                writtenToml = Files.readString(configFile)
+                writtenResolvers = Files.readString(resolversFile)
+                child
+            },
+            readinessProbe = { host, port, target, targetPort, timeout ->
+                assertEquals("127.0.0.1", host)
+                assertEquals(18_000, port)
+                assertEquals("1.1.1.1", target)
+                assertEquals(443, targetPort)
+                assertEquals(3_000, timeout)
+                true
+            },
+        )
+        val payload = """
+            {
+              "configToml":"ENCRYPTION_KEY = \"safe\"\nEXTRA = \"a\/b\\c\u0021\"\nlisten_ip = \"0.0.0.0\"\nLISTEN_PORT = 9\nLOCAL_DNS_ENABLED = true\nOZERO_READINESS_HOST = \"invalid\"",
+              "resolvers":["1.1.1.1","2001:4860:4860::8888"],
+              "socksPort":18000,
+              "executable":"${jsonEscaped(adapterExecutable().toString())}"
+            }
+        """.trimIndent()
+
+        val session = adapter.start(payload)
+
+        assertEquals("127.0.0.1", session.host)
+        assertEquals(18_000, session.port)
+        assertTrue(session.isAlive())
+        val toml = requireNotNull(writtenToml)
+        assertTrue(toml.contains("ENCRYPTION_KEY = \"safe\""))
+        assertTrue(toml.contains("EXTRA = \"a/b\\c!\""))
+        assertFalse(toml.contains("0.0.0.0"))
+        assertFalse(toml.contains("LISTEN_PORT = 9"))
+        assertFalse(toml.contains("LOCAL_DNS_ENABLED = true"))
+        assertFalse(toml.contains("OZERO_READINESS_HOST"))
+        assertTrue(toml.contains("LISTEN_IP = \"127.0.0.1\""))
+        assertTrue(toml.contains("LISTEN_PORT = 18000"))
+        assertTrue(toml.contains("LOCAL_DNS_ENABLED = false"))
+        assertEquals("1.1.1.1\n2001:4860:4860::8888\n", writtenResolvers)
+
+        session.close()
+
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
         assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
 
@@ -116,10 +255,15 @@ class MasterDnsDesktopAdapterLifecycleTest {
         socksPort = 18_000,
     )
 
+    private fun jsonEscaped(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
+
     private class FakeProcess(
         private val cooperativeStop: Boolean,
     ) : Process() {
         private var alive = true
+        private val exitFuture = CompletableFuture<Process>()
         var destroyCalls = 0
             private set
         var destroyForciblyCalls = 0
@@ -138,6 +282,8 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
 
+        override fun onExit(): CompletableFuture<Process> = exitFuture
+
         override fun exitValue(): Int {
             if (alive) throw IllegalThreadStateException("Process is still running")
             return 0
@@ -145,13 +291,18 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         override fun destroy() {
             destroyCalls++
-            if (cooperativeStop) alive = false
+            if (cooperativeStop) exitUnexpectedly()
         }
 
         override fun destroyForcibly(): Process {
             destroyForciblyCalls++
-            alive = false
+            exitUnexpectedly()
             return this
+        }
+
+        fun exitUnexpectedly() {
+            alive = false
+            exitFuture.complete(this)
         }
 
         override fun isAlive(): Boolean = alive

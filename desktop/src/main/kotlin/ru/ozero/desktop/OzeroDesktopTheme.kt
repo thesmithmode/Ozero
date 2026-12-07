@@ -8,12 +8,16 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -24,64 +28,178 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.settings.DesktopColorMode
 
 @Composable
-internal fun OzeroDesktopTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = OzeroDesktopPalette.StateConnected,
-            onPrimary = OzeroDesktopPalette.Ink,
-            secondary = OzeroDesktopPalette.Aqua,
-            background = OzeroDesktopPalette.Bg0,
-            surface = OzeroDesktopPalette.Bg1,
-            surfaceVariant = OzeroDesktopPalette.Ink2,
-            onSurface = OzeroDesktopPalette.Text,
-            onSurfaceVariant = OzeroDesktopPalette.Text2,
-            error = OzeroDesktopPalette.StateDanger,
+internal fun OzeroDesktopTheme(
+    mode: DesktopColorMode = DesktopColorMode.DARK,
+    content: @Composable () -> Unit,
+) {
+    val dark = when (mode) {
+        DesktopColorMode.SYSTEM -> isSystemInDarkTheme()
+        DesktopColorMode.LIGHT -> false
+        DesktopColorMode.DARK -> true
+    }
+    val palette = if (dark) DesktopPalette.Dark else DesktopPalette.Light
+    val colorScheme = if (dark) {
+        darkColorScheme(
+            primary = palette.StateConnected,
+            onPrimary = palette.Ink,
+            secondary = palette.Aqua,
+            onSecondary = palette.Ink,
+            background = palette.Bg0,
+            onBackground = palette.Text,
+            surface = palette.Bg1,
+            onSurface = palette.Text,
+            surfaceVariant = palette.Ink2,
+            onSurfaceVariant = palette.Text2,
+            error = palette.StateDanger,
+            onError = palette.Ink,
+            outline = palette.Line2,
+            outlineVariant = palette.Line,
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.StateConnected,
+            onPrimary = palette.Ink,
+            secondary = palette.Aqua,
+            onSecondary = palette.Ink,
+            background = palette.Bg0,
+            onBackground = palette.Text,
+            surface = palette.Bg1,
+            onSurface = palette.Text,
+            surfaceVariant = palette.Ink2,
+            onSurfaceVariant = palette.Text2,
+            error = palette.StateDanger,
+            onError = palette.Ink,
+            outline = palette.Line2,
+            outlineVariant = palette.Line,
+        )
+    }
+    CompositionLocalProvider(LocalDesktopPalette provides palette) {
+        MaterialTheme(colorScheme = colorScheme, content = content)
+    }
+}
+
+internal data class DesktopPaletteColors(
+    val Ink: Color,
+    val Ink2: Color,
+    val Bg0: Color,
+    val Bg1: Color,
+    val Bg2: Color,
+    val Text: Color,
+    val Text2: Color,
+    val Text3: Color,
+    val Line: Color,
+    val Line2: Color,
+    val StateOff: Color,
+    val StateConnecting: Color,
+    val StateConnected: Color,
+    val StateDanger: Color,
+    val Aqua: Color,
+    val Teal: Color,
+    val Violet: Color,
+    val Amber: Color,
+    val LakeOffA: Color,
+    val LakeOffB: Color,
+    val LakeConnectingA: Color,
+    val LakeConnectingB: Color,
+    val LakeConnectedA: Color,
+    val LakeConnectedB: Color,
+    val GlassFill: Color,
+    val GlassFillStrong: Color,
+    val GlassEdge: Color,
+    val GlassHighlight: Color,
+    val ShellPanel: Color,
+    val ShellMuted: Color,
+    val ShellGlassEdge: Color,
+    val EngineChartColors: List<Color>,
+)
+
+private val LocalDesktopPalette = staticCompositionLocalOf { DesktopPalette.Dark }
+
+internal val OzeroDesktopPalette: DesktopPaletteColors
+    @Composable get() = LocalDesktopPalette.current
+
+internal val OzeroDesktopShellPalette: DesktopPaletteColors
+    @Composable get() = LocalDesktopPalette.current
+
+internal object DesktopPalette {
+    val Dark = DesktopPaletteColors(
+        Ink = Color(0xFF0A1220),
+        Ink2 = Color(0xFF131E34),
+        Bg0 = Color(0xFF061021),
+        Bg1 = Color(0xFF0D1C3A),
+        Bg2 = Color(0xFF1A2F5C),
+        Text = Color(0xFFF4F7FB),
+        Text2 = Color(0xFFD6DFEC),
+        Text3 = Color(0xFFB8C4D6),
+        Line = Color(0x30FFFFFF),
+        Line2 = Color(0x54FFFFFF),
+        StateOff = Color(0xFF9AA8BC),
+        StateConnecting = Color(0xFFF0B75A),
+        StateConnected = Color(0xFF5FDCC1),
+        StateDanger = Color(0xFFFF7777),
+        Aqua = Color(0xFF5AD6FF),
+        Teal = Color(0xFF2FB4A8),
+        Violet = Color(0xFFB09AFF),
+        Amber = Color(0xFFFFC078),
+        LakeOffA = Color(0xFF1A2C52),
+        LakeOffB = Color(0xFF2A4878),
+        LakeConnectingA = Color(0xFFC97A2E),
+        LakeConnectingB = Color(0xFF7A4EC9),
+        LakeConnectedA = Color(0xFF1E6F9B),
+        LakeConnectedB = Color(0xFF2D9A8A),
+        GlassFill = Color(0x0BFFFFFF),
+        GlassFillStrong = Color(0x10FFFFFF),
+        GlassEdge = Color(0x30FFFFFF),
+        GlassHighlight = Color(0x6BFFFFFF),
+        ShellPanel = Color(0xFF13233F),
+        ShellMuted = Color(0xFFD6DFEC),
+        ShellGlassEdge = Color(0x54FFFFFF),
+        EngineChartColors = listOf(
+            Color(0xFF5AD6FF), Color(0xFFFFC078), Color(0xFFB09AFF),
+            Color(0xFF2FB4A8), Color(0xFF5FDCC1), Color(0xFFFF7777),
         ),
-        content = content,
     )
-}
 
-internal object OzeroDesktopPalette {
-    val Ink = Color(0xFF0A1220)
-    val Ink2 = Color(0xFF131E34)
-    val Bg0 = Color(0xFF061021)
-    val Bg1 = Color(0xFF0D1C3A)
-    val Bg2 = Color(0xFF1A2F5C)
-    val Text = Color(0xFFF4F7FB)
-    val Text2 = Color(0xB8F4F7FB)
-    val Text3 = Color(0x7AF4F7FB)
-    val Line = Color(0x1AFFFFFF)
-    val Line2 = Color(0x2EFFFFFF)
-
-    val StateOff = Color(0xFF6B7A93)
-    val StateConnecting = Color(0xFFF0B75A)
-    val StateConnected = Color(0xFF5FDCC1)
-    val StateDanger = Color(0xFFFF6B6B)
-
-    val Aqua = Color(0xFF5AD6FF)
-    val Teal = Color(0xFF2FB4A8)
-    val Violet = Color(0xFF8A6BFF)
-    val Amber = Color(0xFFFFB86B)
-
-    val LakeOffA = Color(0xFF1A2C52)
-    val LakeOffB = Color(0xFF2A4878)
-    val LakeConnectingA = Color(0xFFC97A2E)
-    val LakeConnectingB = Color(0xFF7A4EC9)
-    val LakeConnectedA = Color(0xFF1E6F9B)
-    val LakeConnectedB = Color(0xFF2D9A8A)
-
-    val GlassFill = Color(0x0BFFFFFF)
-    val GlassFillStrong = Color(0x10FFFFFF)
-    val GlassEdge = Color(0x1AFFFFFF)
-    val GlassHighlight = Color(0x6BFFFFFF)
-}
-
-internal object OzeroDesktopShellPalette {
-    val Panel = Color(0xFF13233F)
-    val Muted = Color(0xB8F4F7FB)
-    val GlassEdge = Color(0x2EFFFFFF)
+    val Light = DesktopPaletteColors(
+        Ink = Color(0xFFFFFFFF),
+        Ink2 = Color(0xFFF0F3F8),
+        Bg0 = Color(0xFFF5F7FB),
+        Bg1 = Color(0xFFFFFFFF),
+        Bg2 = Color(0xFFE7ECF4),
+        Text = Color(0xFF172033),
+        Text2 = Color(0xFF3F4D62),
+        Text3 = Color(0xFF56657A),
+        Line = Color(0x24172033),
+        Line2 = Color(0x48172033),
+        StateOff = Color(0xFF5D6B80),
+        StateConnecting = Color(0xFF865000),
+        StateConnected = Color(0xFF006B59),
+        StateDanger = Color(0xFFB3261E),
+        Aqua = Color(0xFF00677F),
+        Teal = Color(0xFF006C63),
+        Violet = Color(0xFF6245B5),
+        Amber = Color(0xFF8A4B00),
+        LakeOffA = Color(0xFFDDE7F4),
+        LakeOffB = Color(0xFFCFDCEC),
+        LakeConnectingA = Color(0xFFE8C38F),
+        LakeConnectingB = Color(0xFFD7C7EE),
+        LakeConnectedA = Color(0xFFB8D9E9),
+        LakeConnectedB = Color(0xFFB9DED5),
+        GlassFill = Color(0x0A172033),
+        GlassFillStrong = Color(0x10172033),
+        GlassEdge = Color(0x24172033),
+        GlassHighlight = Color(0x70FFFFFF),
+        ShellPanel = Color(0xFFE8EDF5),
+        ShellMuted = Color(0xFF45546A),
+        ShellGlassEdge = Color(0x48172033),
+        EngineChartColors = listOf(
+            Color(0xFF00677F), Color(0xFF8A4B00), Color(0xFF6245B5),
+            Color(0xFF006C63), Color(0xFF006B59), Color(0xFFB3261E),
+        ),
+    )
 }
 
 internal object OzeroDesktopTokens {

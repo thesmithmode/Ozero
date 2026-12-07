@@ -42,7 +42,20 @@ class DesktopCiProcessTest(unittest.TestCase):
         self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_call:")
 
     def test_each_required_desktop_block_records_its_checked_sha(self):
-        jobs = ("linux-route-preflight", "native-linux", "native-windows", "linux-deb", "windows-exe")
+        jobs = (
+            "desktop-linux-helper-tests",
+            "desktop-coverage-scope",
+            "desktop-kotlin-coverage",
+            "linux-route-preflight",
+            "native-linux",
+            "native-windows",
+            "linux-routing-smokes",
+            "linux-functional-smokes",
+            "linux-deb",
+            "windows-routing-smokes",
+            "windows-functional-smokes",
+            "windows-exe",
+        )
         for name in jobs:
             with self.subTest(job=name):
                 block = self.job_block(name)

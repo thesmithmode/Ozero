@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
+import java.math.BigDecimal
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -56,6 +57,9 @@ internal class DesktopTrafficStatsStore(
         require(ENGINE_ID.matches(engineId)) { "Invalid desktop traffic engine id" }
         require(startedAt >= 0L) { "Invalid desktop traffic session timestamp" }
         val current = ensureLoaded()
+        if (current.size >= MAX_SESSIONS && current.none { it.status != DesktopSessionStatus.RUNNING }) {
+            throw IOException("Desktop traffic history exceeds its entry limit")
+        }
         val before = current.toList()
         val id = UUID.randomUUID().toString()
         current += DesktopTrafficSession(
@@ -166,7 +170,11 @@ internal class DesktopTrafficStatsStore(
         }
         val root = try {
             val bytes = Files.newInputStream(normalizedFile).use { it.readNBytes((MAX_FILE_BYTES + 1L).toInt()) }
-            if (bytes.size.toLong() > MAX_FILE_BYTES) throw IOException("Desktop traffic history exceeds its size limit")
+            if (bytes.size.toLong() >
+                MAX_FILE_BYTES
+            ) {
+                throw IOException("Desktop traffic history exceeds its size limit")
+            }
             val decoded = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -182,24 +190,38 @@ internal class DesktopTrafficStatsStore(
         val array = root.optJSONArray("sessions") ?: throw IOException("Desktop traffic history is malformed")
         if (array.length() > MAX_SESSIONS) throw IOException("Desktop traffic history exceeds its entry limit")
         val parsed = ArrayList<DesktopTrafficSession>(array.length())
-        repeat(array.length()) { index -> parsed += parseSession(array.optJSONObject(index) ?: throw IOException("Desktop traffic session is malformed")) }
-        if (parsed.map { it.id }.distinct().size != parsed.size) throw IOException("Desktop traffic history has duplicate entries")
+        repeat(array.length()) { index ->
+            parsed +=
+                parseSession(array.optJSONObject(index) ?: throw IOException("Desktop traffic session is malformed"))
+        }
+        if (parsed.map { it.id }.distinct().size !=
+            parsed.size
+        ) {
+            throw IOException("Desktop traffic history has duplicate entries")
+        }
         return parsed.also { sessions = it }
     }
 
     private fun parseSession(value: JSONObject): DesktopTrafficSession {
         val id = value.optString("id", "")
         val engineId = value.optString("engineId", "")
-        val startedAt = value.longOrNull("startedAt") ?: throw IOException("Desktop traffic session timestamp is invalid")
+        val startedAt =
+            value.longOrNull("startedAt") ?: throw IOException("Desktop traffic session timestamp is invalid")
         val endedAt = value.optionalLong("endedAt")
         val rx = value.optionalLong("rxBytes")
         val tx = value.optionalLong("txBytes")
-        val duration = value.longOrNull("durationMs") ?: throw IOException("Desktop traffic session duration is invalid")
+        val duration =
+            value.longOrNull("durationMs") ?: throw IOException("Desktop traffic session duration is invalid")
         val status = runCatching { DesktopSessionStatus.valueOf(value.optString("status")) }
             .getOrElse { throw IOException("Desktop traffic session state is invalid") }
-        if (!SESSION_ID.matches(id) || !ENGINE_ID.matches(engineId) || startedAt < 0L ||
-            endedAt?.let { it < startedAt } == true || duration < 0L ||
-            (rx == null) != (tx == null) || rx?.let { it < 0L } == true || tx?.let { it < 0L } == true ||
+        if (!SESSION_ID.matches(id) ||
+            !ENGINE_ID.matches(engineId) ||
+            startedAt < 0L ||
+            endedAt?.let { it < startedAt } == true ||
+            duration < 0L ||
+            (rx == null) != (tx == null) ||
+            rx?.let { it < 0L } == true ||
+            tx?.let { it < 0L } == true ||
             (status == DesktopSessionStatus.RUNNING) != (endedAt == null) ||
             (status == DesktopSessionStatus.RUNNING && duration != 0L) ||
             runCatching { UUID.fromString(id).toString() != id }.getOrDefault(true)
@@ -216,12 +238,13 @@ internal class DesktopTrafficStatsStore(
         val value = opt(key)
         if (value == null || value == JSONObject.NULL) return null
         if (value !is Number) throw IOException("Desktop traffic history number is invalid")
-        val asDouble = value.toDouble()
-        val asLong = value.toLong()
-        if (!asDouble.isFinite() || asDouble != asLong.toDouble()) {
+        return try {
+            BigDecimal(value.toString()).longValueExact()
+        } catch (_: ArithmeticException) {
+            throw IOException("Desktop traffic history number is invalid")
+        } catch (_: NumberFormatException) {
             throw IOException("Desktop traffic history number is invalid")
         }
-        return asLong
     }
 
     private fun trimSessions(values: MutableList<DesktopTrafficSession>) {
@@ -268,7 +291,9 @@ internal class DesktopTrafficStatsStore(
     }
 
     private fun validateTarget(target: Path) {
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+        ) {
             throw IOException("Desktop traffic history path is not a regular file")
         }
     }

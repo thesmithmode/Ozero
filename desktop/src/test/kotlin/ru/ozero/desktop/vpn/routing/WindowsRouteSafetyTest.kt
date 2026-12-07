@@ -32,6 +32,121 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `egress-only WARP plan has no system routes`() {
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            egressOnly = true,
+        )
+
+        assertTrue(plan.tunnelRoutes.isEmpty())
+        assertFalse(WindowsRouteSafety.isFullTunnel(plan))
+    }
+
+    @Test
+    fun `WARP Telegram route accepts only an allowlisted IPv4 host route`() {
+        val route = WarpTelegramRoute("ozero123456789", "149.154.175.50/32")
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            warpTelegramRoutes = listOf(route),
+            bridgeRouteTables = emptyList(),
+        )
+
+        assertEquals(listOf(route), plan.warpTelegramRoutes)
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "149.154.175.50/24")),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "1.1.1.1/32")),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = plan.tunnelRoutes,
+                bypassRoutes = plan.bypassRoutes,
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "2606:4700::/128")),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram route rejects duplicate destination ownership`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(
+                    WarpTelegramRoute("ozero123456789", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozero123456789", "149.154.175.50/32"),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram route may target a different reserved adapter from the policy tunnel`() {
+        val route = WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32")
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("198.51.100.2/32"),
+            fwmark = null,
+            warpTelegramRoutes = listOf(route),
+        )
+
+        assertEquals(listOf(route), plan.warpTelegramRoutes)
+    }
+
+    @Test
+    fun `WARP Telegram route rejects an untrusted target adapter alias`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(WarpTelegramRoute("Ethernet", "149.154.175.50/32")),
+            )
+        }
+    }
+
+    @Test
+    fun `WARP Telegram routes cannot split one lease across multiple target adapters`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            RoutePlan(
+                interfaceName = "ozero123456789",
+                tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+                bypassRoutes = listOf("198.51.100.2/32"),
+                fwmark = null,
+                warpTelegramRoutes = listOf(
+                    WarpTelegramRoute("ozeroW12345678", "149.154.175.50/32"),
+                    WarpTelegramRoute("ozeroW87654321", "149.154.175.51/32"),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `Windows FPTN route plan accepts only numeric negotiated DNS`() {
         val plan = RoutePlan(
             interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
@@ -50,6 +165,37 @@ class WindowsRouteSafetyTest {
                 bypassRoutes = listOf("198.51.100.2/32"),
                 fwmark = null,
             )
+        }
+    }
+
+    @Test
+    fun `bridge egress accepts one live non-hardware Ozero adapter`() {
+        assertEquals(
+            7,
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress(
+                "ozero-fptn",
+                "BRIDGE|7|ozero-fptn|Up|False",
+            ),
+        )
+    }
+
+    @Test
+    fun `bridge egress rejects hardware adapters and unavailable identities`() {
+        listOf(
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|True",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Down|False",
+            "ozero-fptn" to "BRIDGE|0|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|invalid|ozero-fptn|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-urnet|Up|False",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|Unknown",
+            "ozero-fptn" to "BRIDGE|7",
+            "ozero-fptn" to "",
+            "ozero-fptn" to "BRIDGE|7|ozero-fptn|Up|False\nBRIDGE|8|ozero-fptn|Up|False",
+            "not-reserved" to "BRIDGE|7|not-reserved|Up|False",
+        ).forEach { (interfaceName, record) ->
+            assertThrows(RouteConfigurationException::class.java) {
+                WindowsBridgeAdapterResolver.interfaceIndexForEgress(interfaceName, record)
+            }
         }
     }
 

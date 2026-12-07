@@ -1,0 +1,183 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopTrafficStatsScreenTest {
+    private val now = System.currentTimeMillis()
+    private val hour = 3_600_000L
+    private val day = 24 * hour
+
+    private fun session(
+        id: String,
+        engine: String,
+        ageMs: Long,
+        rx: Long?,
+        tx: Long?,
+        durationMs: Long,
+        status: DesktopSessionStatus = DesktopSessionStatus.DISCONNECTED,
+    ) = DesktopTrafficSession(
+        id = id,
+        engineId = engine,
+        startedAt = now - ageMs - durationMs,
+        endedAt = now - ageMs,
+        rxBytes = rx,
+        txBytes = tx,
+        durationMs = durationMs,
+        status = status,
+    )
+
+    private fun ComposeUiTest.scrollTo(text: String) {
+        onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+    }
+
+    private val stopped = DesktopWarpConnection.Snapshot(
+        state = DesktopWarpConnection.State.STOPPED,
+        operationPending = false,
+        errorMessage = null,
+        activeProfileName = null,
+        peerHandshakeConfirmed = false,
+        receivedBytes = null,
+        sentBytes = null,
+    )
+
+    private val sessions = listOf(
+        session("w1", "WARP", 2 * hour, 3L * 1024 * 1024, 512L * 1024, 2 * hour + 61_000),
+        session("b1", "BYEDPI", 2 * day, 900L, 2048L, 75_000),
+        session("s1", "SINGBOX", 3 * day, 5L * 1024 * 1024 * 1024, 7L * 1024 * 1024 * 1024 * 1024, 30_000),
+        session("x1", "CUSTOMENGINE", 4 * day, null, null, 10_000, DesktopSessionStatus.FAILED),
+    )
+
+    @Test
+    fun `statistics screen renders summaries, filters, sorting, and session actions`() = runComposeUiTest {
+        val deleted = mutableListOf<String>()
+        var cleared = 0
+        setContent {
+            Box(Modifier.size(900.dp, 4000.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = sessions,
+                        liveWarpSnapshot = stopped,
+                        liveEngineId = "byedpi",
+                        error = "Не удалось сохранить историю",
+                        onDeleteSession = { deleted += it },
+                        onClearSessions = { cleared++ },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Сеанс BYEDPI активен", substring = true).assertIsDisplayed()
+        onNodeWithText("Не удалось сохранить историю").assertIsDisplayed()
+        onNodeWithText("4 сессий").assertIsDisplayed()
+        onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertIsDisplayed()
+
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        onNodeWithText("1 сессий").assertIsDisplayed()
+        onNode(hasText("SINGBOX") and hasClickAction()).performClick()
+        onNodeWithText("2 сессий").assertIsDisplayed()
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        onNodeWithText("Сбросить фильтры").performClick()
+        onNodeWithText("4 сессий").assertIsDisplayed()
+
+        onNodeWithText("История сессий", substring = true).performClick()
+        scrollTo("Сеанс завершился с ошибкой")
+        onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertIsDisplayed()
+        onNodeWithText("Счётчики трафика для этой сессии недоступны").assertIsDisplayed()
+        scrollTo("История сессий")
+
+        for (label in listOf("Сначала старые", "По объёму трафика", "По длительности", "Сначала новые")) {
+            onNodeWithText("↕ Сортировка").performClick()
+            onNodeWithText(label, substring = true).performClick()
+            waitForIdle()
+        }
+
+        onAllNodesWithText("×")[0].performClick()
+        assertEquals(1, deleted.size)
+        assertTrue(deleted.single() in sessions.map { it.id })
+
+        onNodeWithText("Очистить").performClick()
+        onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        assertEquals(0, cleared)
+        onNodeWithText("Очистить").performClick()
+        onAllNodesWithText("Очистить")[1].performClick()
+        assertEquals(1, cleared)
+
+        scrollTo("История сессий")
+        onNodeWithText("История сессий", substring = true).performClick()
+        scrollTo("Неделя")
+        for (label in listOf("День", "Месяц", "Год", "Всё время", "Неделя")) {
+            onNodeWithText(label).performClick()
+            waitForIdle()
+        }
+    }
+
+    @Test
+    fun `statistics screen explains empty, unmeasured, and live WARP states`() = runComposeUiTest {
+        var content by mutableStateOf(
+            Triple(emptyList<DesktopTrafficSession>(), stopped, null as String?),
+        )
+        setContent {
+            Box(Modifier.size(900.dp, 3000.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = content.first,
+                        liveWarpSnapshot = content.second,
+                        liveEngineId = content.third,
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
+        onNodeWithText("История сессий", substring = true).performClick()
+        scrollTo("Нет сохранённых сессий за выбранный период.")
+        onNodeWithText("Нет сохранённых сессий за выбранный период.").assertIsDisplayed()
+
+        val activeWithoutCounters = stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
+        content = Triple(
+            listOf(session("u1", "MASQUE", hour, null, null, 5_000)),
+            activeWithoutCounters,
+            "WARP",
+        )
+        waitForIdle()
+        scrollTo("Текущий WARP-сеанс подключён")
+        onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertIsDisplayed()
+        scrollTo("runtime не предоставил счётчики трафика")
+        onNodeWithText("runtime не предоставил счётчики трафика", substring = true).assertIsDisplayed()
+
+        content = Triple(
+            content.first,
+            activeWithoutCounters.copy(receivedBytes = 1500L, sentBytes = 20L),
+            null,
+        )
+        waitForIdle()
+        scrollTo("Текущий WARP-сеанс")
+        onNodeWithText("Текущий WARP-сеанс").assertIsDisplayed()
+        onNodeWithText("↓ 1.5 KiB").assertIsDisplayed()
+        onNodeWithText("↑ 20 B").assertIsDisplayed()
+    }
+}

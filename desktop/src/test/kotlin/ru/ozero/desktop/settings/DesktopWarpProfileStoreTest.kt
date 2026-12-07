@@ -5,6 +5,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -81,6 +83,39 @@ class DesktopWarpProfileStoreTest {
             DesktopWarpProfileStore(directory.resolve("warp-profiles.json")).save(profiles)
         }
         assertTrue(Files.notExists(directory.resolve("warp-profiles.json")))
+    }
+
+    @Test
+    fun `profile store rejects path traversal names on load and save`() {
+        val file = directory.resolve("warp-profiles.json")
+        val store = DesktopWarpProfileStore(file)
+        val original = byteArrayOf(0, 1, 2, 0xff.toByte())
+        Files.write(file, original)
+
+        listOf("../outside", "..\\outside").forEach { name ->
+            Files.write(file, original)
+            assertThrows(IllegalArgumentException::class.java) {
+                store.save(listOf(slot().copy(name = name)))
+            }
+            assertEquals(original.toList(), Files.readAllBytes(file).toList())
+
+            Files.writeString(
+                file,
+                JSONObject()
+                    .put("version", 1)
+                    .put(
+                        "profiles",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("id", UUID.randomUUID().toString())
+                                .put("name", name)
+                                .put("config", slot().profile.runtimeConfig()),
+                        ),
+                    )
+                    .toString(),
+            )
+            assertThrows(IOException::class.java) { store.load() }
+        }
     }
 
     private fun slot(): DesktopWarpProfileSlot = DesktopWarpProfileSlot(

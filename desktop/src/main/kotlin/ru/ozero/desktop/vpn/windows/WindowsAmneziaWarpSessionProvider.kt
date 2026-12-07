@@ -2,14 +2,11 @@ package ru.ozero.desktop.vpn.windows
 
 import com.sun.jna.Function
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
-import ru.ozero.desktop.vpn.routing.RoutePlan
-import ru.ozero.desktop.vpn.routing.RouteConfigurationException
-import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -21,105 +18,112 @@ import java.util.concurrent.TimeUnit
 
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
 class WindowsAmneziaWarpSessionProvider {
-    @Volatile
-    private var pendingCleanup: WindowsAmneziaWarpSession? = null
-
-    fun takePendingCleanupSession(): WindowsAmneziaWarpSession? = pendingCleanup.also { pendingCleanup = null }
-
-    fun start(configIni: String, routePlan: RoutePlan): WindowsAmneziaWarpSession {
+    /** Installs a tunnel from the service-owned runtime. This API is called only inside the LocalSystem broker. */
+    internal fun installServiceTunnel(configIni: String, tunnelName: String): WindowsAmneziaWarpSession {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "The official AmneziaWG service provider can run only on Windows."
         }
-        require(routePlan.fwmark == null) { "Windows WARP must not use a Linux socket mark." }
-        require(routePlan.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
-            "The Windows WARP tunnel name is invalid."
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The service-owned WARP tunnel name is invalid."
         }
         require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
             "The WARP runtime profile exceeds its size limit."
         }
-        requireAdministrator()
-
-        val binary = readResource(EXE_RESOURCE, MAX_EXE_BYTES)
-        val wintun = readResource(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
-        val identities = readSourceManifest()
-        verifySha256(binary, identities.exeSha256, "AmneziaWG Windows executable")
-        verifySha256(wintun, identities.wintunSha256, "Wintun runtime")
-
-        val directory = Files.createTempDirectory("ozero-warp-windows-")
+        val root = serviceRuntimeRoot(create = true)
+        require(tunnelServiceNames(tunnelName).none { queryWindowsServiceBinaryPath(it) != null }) {
+            "The generated AmneziaWG tunnel identity is already registered."
+        }
+        val directory = root.resolve(tunnelName)
+        Files.createDirectory(directory)
         var installAttempted = false
-        var tunnelName: String? = null
-        var session: WindowsAmneziaWarpSession? = null
         try {
             restrictDirectoryAcl(directory)
-            val executablePath = directory.resolve(EXE_FILE)
-            Files.write(executablePath, binary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            Files.write(
-                directory.resolve(WINTUN_FILE),
-                wintun,
-                StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
-            )
-
-            // AmneziaWG uses the encrypted config basename for both the service and Wintun alias.
-            // Keep it identical to the interface name used by the Windows route plan.
-            val name = routePlan.interfaceName
-            tunnelName = name
+            requireSecureDirectory(root)
+            requireSecureDirectory(directory)
+            val binary = readResource(EXE_RESOURCE, MAX_EXE_BYTES)
+            val wintun = readResource(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            val identities = readSourceManifest()
+            verifySha256(binary, identities.exeSha256, "AmneziaWG Windows executable")
+            verifySha256(wintun, identities.wintunSha256, "Wintun runtime")
+            Files.write(directory.resolve(EXE_FILE), binary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            Files.write(directory.resolve(WINTUN_FILE), wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             val externalRoutingConfig = withRoutingTableDisabled(configIni)
             val encryptedConfig = protectForMachine(
                 externalRoutingConfig.toByteArray(StandardCharsets.UTF_8),
-                name,
+                tunnelName,
             )
-            val configPath = directory.resolve("$name.conf.dpapi")
+            val configPath = directory.resolve("$tunnelName.conf.dpapi")
             try {
-                Files.write(
-                    configPath,
-                    encryptedConfig,
-                    StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE,
-                )
+                Files.write(configPath, encryptedConfig, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             } finally {
                 encryptedConfig.fill(0)
             }
-
             installAttempted = true
-            runCommand(executablePath, directory, "/installtunnelservice", configPath.toAbsolutePath().toString())
-            val startedSession = WindowsAmneziaWarpSession(executablePath, directory, name)
-            session = startedSession
-            startedSession.retainRouteLease(WindowsRouteConfigurator().activate(routePlan))
-            return startedSession
+            requireSecureDirectory(root)
+            requireSecureDirectory(directory)
+            runCommand(
+                directory.resolve(EXE_FILE),
+                directory,
+                "/installtunnelservice",
+                configPath.toAbsolutePath().toString(),
+            )
+            return WindowsAmneziaWarpSession(tunnelName)
         } catch (failure: Throwable) {
-            val activeSession = session
-            if (activeSession != null) {
-                (failure as? RouteConfigurationException)?.pendingCleanup?.let(activeSession::retainRouteLease)
-                try {
-                    activeSession.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    pendingCleanup = activeSession
-                    throw IOException(
-                        "AmneziaWG service startup failed and its tunnel/route cleanup must be retried.",
-                        failure,
-                    )
-                }
-            } else if (installAttempted && tunnelName != null) {
-                try {
-                    runCommand(directory.resolve(EXE_FILE), directory, "/uninstalltunnelservice", tunnelName)
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    pendingCleanup = WindowsAmneziaWarpSession(
-                        directory.resolve(EXE_FILE),
-                        directory,
-                        tunnelName,
-                    )
-                    throw IOException(
-                        "AmneziaWG service startup failed and its cleanup must be retried; the protected runtime files were retained.",
-                        failure,
-                    )
+            if (installAttempted) {
+                runCatching { recoverServiceTunnel(tunnelName) }.onFailure {
+                    failure.addSuppressed(it)
+                    throw IOException("AmneziaWG installation failed and service cleanup remains pending.", failure)
                 }
             }
-            if (activeSession == null) runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+            runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
             if (failure is IOException || failure is IllegalArgumentException) throw failure
             throw IOException("The official AmneziaWG Windows tunnel service could not be started.", failure)
+        }
+    }
+
+    /** Recovery is idempotent across a crash after SCM removal but before the journal was cleared. */
+    internal fun recoverServiceTunnel(tunnelName: String) {
+        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            "The official AmneziaWG service provider can run only on Windows."
+        }
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The service-owned WARP tunnel name is invalid."
+        }
+        val root = serviceRuntimeRoot(create = false)
+        val directory = root.resolve(tunnelName)
+        require(directory.normalize().parent == root.normalize()) {
+            "The Windows WARP runtime escaped its fixed service directory."
+        }
+        val executable = directory.resolve(EXE_FILE)
+        val serviceNames = tunnelServiceNames(tunnelName).mapNotNull { name ->
+            queryWindowsServiceBinaryPath(name)?.let { name to it }
+        }
+        if (serviceNames.isNotEmpty()) {
+            require(serviceNames.all { (_, binaryPath) -> isOwnedServiceBinary(binaryPath, executable) }) {
+                "The AmneziaWG tunnel identity belongs to another installed service."
+            }
+            require(Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                "The registered AmneziaWG tunnel has no service-owned runtime directory."
+            }
+            require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                "The Windows WARP runtime directory is unsafe."
+            }
+            restrictDirectoryAcl(directory)
+            requireSecureDirectory(root)
+            requireSecureDirectory(directory)
+            require(!Files.isSymbolicLink(executable) && Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS)) {
+                "The Windows WARP runtime executable is unsafe."
+            }
+            runCommand(executable, directory, "/uninstalltunnelservice", tunnelName)
+            check(tunnelServiceNames(tunnelName).all { queryWindowsServiceBinaryPath(it) == null }) {
+                "AmneziaWG tunnel service remained installed after cleanup."
+            }
+        }
+        if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                "The Windows WARP runtime directory is unsafe."
+            }
+            deleteTree(directory)
         }
     }
 
@@ -145,6 +149,7 @@ class WindowsAmneziaWarpSessionProvider {
     }
 
     private fun restrictDirectoryAcl(directory: Path) {
+        requireSecureDirectory(directory)
         val systemRoot = System.getenv("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val system32 = Path.of(systemRoot, "System32")
         val whoami = system32.resolve("whoami.exe")
@@ -159,25 +164,122 @@ class WindowsAmneziaWarpSessionProvider {
         runCaptured(
             icacls,
             directory.toAbsolutePath().toString(),
+            "/reset",
             "/inheritance:r",
             "/grant:r",
             "*$sid:(OI)(CI)F",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F",
         )
+        runCaptured(icacls, directory.toAbsolutePath().toString(), "/verify")
+        requireSecureDirectory(directory)
     }
 
-    private fun requireAdministrator() {
-        val shell32 = NativeLibrary.getInstance("shell32")
-        val isAdministrator = try {
-            shell32.getFunction("IsUserAnAdmin", Function.ALT_CONVENTION)
-                .invokeInt(emptyArray()) != 0
+    private fun serviceRuntimeRoot(create: Boolean): Path {
+        val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
+            .toAbsolutePath().normalize()
+        val appRoot = programData.resolve("Ozero")
+        val root = appRoot.resolve("WarpRuntime").normalize()
+        require(root.startsWith(programData) && root.parent == appRoot) {
+            "The Windows WARP service runtime escaped ProgramData."
+        }
+        requireSecureDirectory(programData)
+        secureServiceDirectory(appRoot, create)
+        secureServiceDirectory(root, create)
+        return root.also {
+            require(it.startsWith(programData) && it.parent == programData.resolve("Ozero")) {
+                "The Windows WARP service runtime escaped ProgramData."
+            }
+        }
+    }
+
+    private fun secureServiceDirectory(path: Path, create: Boolean) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            if (!create) return
+            Files.createDirectory(path)
+        }
+        requireSecureDirectory(path)
+        restrictDirectoryAcl(path)
+        requireSecureDirectory(path)
+    }
+
+    private fun requireSecureDirectory(path: Path) {
+        require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            "The Windows WARP service path is not a plain directory."
+        }
+        val kernel = NativeLibrary.getInstance("kernel32")
+        try {
+            val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+            require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+                "The Windows WARP service path is a reparse point or is unavailable."
+            }
         } finally {
-            shell32.dispose()
+            kernel.dispose()
         }
-        if (!isAdministrator) {
-            throw IllegalStateException("Run Ozero as Administrator to start the WARP tunnel service.")
+    }
+
+    private fun tunnelServiceNames(name: String): List<String> = listOf("AmneziaWG\$$name", "WireGuardTunnel\$$name")
+
+    private fun queryWindowsServiceBinaryPath(name: String): String? {
+        require(
+            (name.startsWith("AmneziaWG\$") || name.startsWith("WireGuardTunnel\$")) &&
+                name.substringAfterLast('\$').matches(Regex("ozero[A-Za-z0-9]{9}")),
+        ) {
+            "Invalid AmneziaWG service identity."
         }
+        val advapi = NativeLibrary.getInstance("advapi32")
+        var manager: Pointer? = null
+        var service: Pointer? = null
+        try {
+            manager = advapi.getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            if (manager == null || Pointer.nativeValue(manager) == 0L) {
+                throw IOException("Windows Service Control Manager could not be opened.")
+            }
+            service = advapi.getFunction("OpenServiceW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(manager, WString(name), SERVICE_QUERY_CONFIG))
+            if (service == null || Pointer.nativeValue(service) == 0L) {
+                if (Native.getLastError() == ERROR_SERVICE_DOES_NOT_EXIST) return null
+                throw IOException("Windows tunnel service identity could not be queried.")
+            }
+            val requiredBytes = Memory(Integer.BYTES.toLong())
+            advapi.getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, Pointer.NULL, 0, requiredBytes))
+            val size = requiredBytes.getInt(0)
+            if (size !in 1..MAX_SERVICE_CONFIG_BYTES) {
+                throw IOException("Windows tunnel service configuration size is invalid.")
+            }
+            val buffer = Memory(size.toLong())
+            check(
+                advapi.getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                    .invokeInt(arrayOf(service, buffer, size, requiredBytes)) != 0,
+            ) { "Windows tunnel service configuration could not be read." }
+            val config = ServiceConfig(buffer).also { it.read() }
+            return config.binaryPath?.getWideString(0)
+                ?: throw IOException("Windows tunnel service binary path is missing.")
+        } finally {
+            service?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+            }
+            manager?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+            }
+            advapi.dispose()
+        }
+    }
+
+    internal fun isOwnedServiceBinary(binaryPath: String, expectedExecutable: Path): Boolean {
+        val command = binaryPath.trim()
+        val executable = if (command.startsWith('"')) {
+            command.substring(1).substringBefore('"')
+        } else {
+            command.substringBefore(' ')
+        }
+        return runCatching {
+            Path.of(executable).toAbsolutePath().normalize() == expectedExecutable.toAbsolutePath().normalize()
+        }
+            .getOrDefault(false)
     }
 
     private fun protectForMachine(plaintext: ByteArray, name: String): ByteArray {
@@ -252,8 +354,9 @@ class WindowsAmneziaWarpSessionProvider {
         require(values["go_version"] == WINDOWS_GO_VERSION) {
             "The packaged AmneziaWG Windows Go toolchain is not pinned."
         }
-        require(values["wintun_version"] == WINTUN_VERSION &&
-            values["wintun_archive_sha256"] == WINTUN_ARCHIVE_SHA256
+        require(
+            values["wintun_version"] == WINTUN_VERSION &&
+                values["wintun_archive_sha256"] == WINTUN_ARCHIVE_SHA256
         ) {
             "The packaged Wintun source identity is not pinned."
         }
@@ -300,22 +403,11 @@ class WindowsAmneziaWarpSessionProvider {
     }
 
     private fun runCaptured(executable: Path, vararg arguments: String): String {
-        val process = ProcessBuilder(executable.toString(), *arguments).redirectErrorStream(true).start()
-        val output = ByteArrayOutputStream()
-        process.inputStream.use { input ->
-            val buffer = ByteArray(1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (output.size() < MAX_COMMAND_OUTPUT_BYTES) {
-                    output.write(buffer, 0, minOf(count, MAX_COMMAND_OUTPUT_BYTES - output.size()))
-                }
-            }
-        }
-        if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-            throw IOException("A Windows system command failed.")
-        }
-        return String(output.toByteArray(), StandardCharsets.UTF_8)
+        return BoundedProcessOutput.run(
+            startProcess = { ProcessBuilder(executable.toString(), *arguments).redirectErrorStream(true).start() },
+            timeoutMillis = TimeUnit.SECONDS.toMillis(COMMAND_TIMEOUT_SECONDS),
+            maximumOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
+        )
     }
 
     private fun deleteTree(root: Path) {
@@ -328,36 +420,21 @@ class WindowsAmneziaWarpSessionProvider {
     private data class RuntimeIdentity(val exeSha256: String, val wintunSha256: String)
 
     class WindowsAmneziaWarpSession internal constructor(
-        private val executable: Path,
-        private val directory: Path,
         private val tunnelName: String,
     ) : AutoCloseable {
         private var closed = false
-        private var serviceRemoved = false
-        private var routeLease: AutoCloseable? = null
-
-        @Synchronized
-        internal fun retainRouteLease(lease: AutoCloseable) {
-            check(routeLease == null) { "A Windows WARP route lease is already attached" }
-            routeLease = lease
-        }
 
         @Synchronized
         override fun close() {
             if (closed) return
-            if (!serviceRemoved) {
-                runCommand(executable, directory, "/uninstalltunnelservice", tunnelName)
-                serviceRemoved = true
-            }
-            routeLease?.close()
-            routeLease = null
-            deleteTree(directory)
+            WindowsAmneziaWarpSessionProvider().recoverServiceTunnel(tunnelName)
             closed = true
         }
     }
 
     private class DataBlob : Structure() {
         @JvmField var cbData: Int = 0
+
         @JvmField var pbData: Pointer? = null
         override fun getFieldOrder(): List<String> = listOf("cbData", "pbData")
     }
@@ -381,10 +458,41 @@ class WindowsAmneziaWarpSessionProvider {
         const val CRYPTPROTECT_LOCAL_MACHINE = 0x4
         const val CRYPTPROTECT_UI_FORBIDDEN = 0x1
         const val COMMAND_TIMEOUT_SECONDS = 60L
+        const val INVALID_FILE_ATTRIBUTES = -1
+        const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+        const val SC_MANAGER_CONNECT = 0x0001
+        const val SERVICE_QUERY_CONFIG = 0x0001
+        const val ERROR_SERVICE_DOES_NOT_EXIST = 1060
+        const val MAX_SERVICE_CONFIG_BYTES = 64 * 1024
 
         fun runCommand(executable: Path, directory: Path, vararg arguments: String) =
             WindowsAmneziaWarpSessionProvider().runCommand(executable, directory, *arguments)
 
         fun deleteTree(path: Path) = WindowsAmneziaWarpSessionProvider().deleteTree(path)
+    }
+
+    private class ServiceConfig(memory: Memory) : Structure(memory) {
+        @JvmField var serviceType: Int = 0
+
+        @JvmField var startType: Int = 0
+
+        @JvmField var errorControl: Int = 0
+
+        @JvmField var binaryPath: Pointer? = null
+
+        @JvmField var loadOrderGroup: Pointer? = null
+
+        @JvmField var tagId: Int = 0
+
+        @JvmField var dependencies: Pointer? = null
+
+        @JvmField var serviceStartName: Pointer? = null
+
+        @JvmField var displayName: Pointer? = null
+
+        override fun getFieldOrder(): List<String> = listOf(
+            "serviceType", "startType", "errorControl", "binaryPath", "loadOrderGroup", "tagId",
+            "dependencies", "serviceStartName", "displayName",
+        )
     }
 }

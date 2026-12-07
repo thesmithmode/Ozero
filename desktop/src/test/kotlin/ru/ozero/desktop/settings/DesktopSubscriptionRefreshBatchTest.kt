@@ -149,5 +149,6 @@ class DesktopSubscriptionRefreshBatchTest {
         url: String = "https://$id.example/sub",
     ) = DesktopSubscriptionGroup(id = id, name = name, url = url, userOrder = order)
 
-    private fun profile(id: String, name: String = id) = DesktopSubscriptionProfile(id = id, name = name, profileJson = "{}")
+    private fun profile(id: String, name: String = id) =
+        DesktopSubscriptionProfile(id = id, name = name, profileJson = "{}")
 }

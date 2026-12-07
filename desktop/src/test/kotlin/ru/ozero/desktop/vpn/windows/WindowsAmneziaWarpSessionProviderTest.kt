@@ -1,11 +1,28 @@
 package ru.ozero.desktop.vpn.windows
 
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
+
+    @Test
+    fun `service recovery only removes tunnel service owned by its protected runtime binary`() {
+        val ownedBinary = Path.of("/ProgramData/Ozero/WarpRuntime/ozero123456789/amneziawg.exe")
+
+        assertTrue(provider.isOwnedServiceBinary("\"$ownedBinary\" /tunnelservice", ownedBinary))
+        assertTrue(provider.isOwnedServiceBinary("$ownedBinary /tunnelservice", ownedBinary))
+        assertFalse(
+            provider.isOwnedServiceBinary(
+                "\"/Temp/attacker/amneziawg.exe\" /tunnelservice",
+                ownedBinary,
+            ),
+        )
+        assertFalse(provider.isOwnedServiceBinary("\"$ownedBinary.evil\" /tunnelservice", ownedBinary))
+    }
 
     @Test
     fun `routing is delegated to the guarded Windows route lease`() {

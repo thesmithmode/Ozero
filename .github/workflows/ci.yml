@@ -182,6 +182,7 @@ jobs:
           bash -n build-tools/build_tor.sh
           bash -n tools/build-urnetwork-aar.sh
           bash -n .github/scripts/prepare-urnetwork-aar.sh
+          bash -n .github/scripts/gradle-retry.sh
           bash -n scripts/build_wireguard_android.sh
           shellcheck -S warning build-tools/build_hysteria2.sh
           shellcheck -S warning build-tools/build_amneziawg.sh
@@ -189,6 +190,7 @@ jobs:
           shellcheck -S warning build-tools/build_tor.sh
           shellcheck -S warning tools/build-urnetwork-aar.sh
           shellcheck -S warning .github/scripts/prepare-urnetwork-aar.sh
+          shellcheck -S warning .github/scripts/gradle-retry.sh
           shellcheck -S warning scripts/build_wireguard_android.sh
 
       - name: Validate Dockerfile syntax (hadolint)

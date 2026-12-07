@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
+import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -70,8 +72,10 @@ internal fun SingboxProfileSettingsScreen(
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val canImport = !anotherSessionActive && connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
-        !connectionSnapshot.operationPending && !connectionSnapshot.disconnecting
+    val canImport = !anotherSessionActive &&
+        connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
+        !connectionSnapshot.operationPending &&
+        !connectionSnapshot.disconnecting
 
     Column(
         modifier = modifier
@@ -95,7 +99,7 @@ internal fun SingboxProfileSettingsScreen(
             enabled = canImport,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = OzeroDesktopPalette.Text),
+            colors = desktopSurfaceOutlinedButtonColors(),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             Text(if (profile == null) "Импортировать JSON-профиль" else "Выбрать другой JSON-профиль")
@@ -221,6 +225,7 @@ private fun DesktopSingboxShareLinkImportSection(
                         profiles = emptyList()
                     },
                     enabled = enabled,
+                    colors = desktopSurfaceTextButtonColors(),
                 ) {
                     Text("Выбрать")
                 }
@@ -298,8 +303,11 @@ private fun DesktopSubscriptionsSection(
         Button(
             onClick = {
                 val currentEditId = editingId
-                if (currentEditId == null) onAdd(name.trim(), url.trim())
-                else onEdit(currentEditId, name.trim(), url.trim())
+                if (currentEditId == null) {
+                    onAdd(name.trim(), url.trim())
+                } else {
+                    onEdit(currentEditId, name.trim(), url.trim())
+                }
                 name = ""
                 url = ""
                 editingId = null
@@ -314,6 +322,7 @@ private fun DesktopSubscriptionsSection(
                 enabled = enabled && busyGroupId == null,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
+                colors = desktopSurfaceOutlinedButtonColors(),
             ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
         }
         if (subscriptions.any { it.profiles.isNotEmpty() }) {
@@ -331,8 +340,13 @@ private fun DesktopSubscriptionsSection(
         }
         if (editingId != null) {
             TextButton(
-                onClick = { editingId = null; name = ""; url = "" },
+                onClick = {
+                    editingId = null
+                    name = ""
+                    url = ""
+                },
                 enabled = enabled,
+                colors = desktopSurfaceTextButtonColors(),
             ) { Text("Отменить изменение") }
         }
         error?.let { ProfileMessageCard(it) }
@@ -381,7 +395,11 @@ private fun DesktopSubscriptionsSection(
                     group.lastRefreshErrorCode?.let { code ->
                         ProfileMessageCard(subscriptionErrorLabel(code))
                         if (code == "tls_certificate" && !group.allowInsecureTls) {
-                            TextButton(onClick = { pendingInsecureRetry = group.id }, enabled = enabled) {
+                            TextButton(
+                                onClick = { pendingInsecureRetry = group.id },
+                                enabled = enabled,
+                                colors = desktopSurfaceTextButtonColors(),
+                            ) {
                                 Text("Повторить без проверки сертификата")
                             }
                         }
@@ -401,29 +419,38 @@ private fun DesktopSubscriptionsSection(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { editingId = group.id; name = group.name; url = group.url },
+                            onClick = {
+                                editingId = group.id
+                                name = group.name
+                                url = group.url
+                            },
                             enabled = enabled && busyGroupId == null,
                             shape = RoundedCornerShape(14.dp),
+                            colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text("Изменить") }
                         OutlinedButton(
                             onClick = { onMove(group.id, -1) },
                             enabled = enabled && group.userOrder > 0,
                             shape = RoundedCornerShape(14.dp),
+                            colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text("↑") }
                         OutlinedButton(
                             onClick = { onMove(group.id, 1) },
                             enabled = enabled && group.userOrder < subscriptions.size - 1,
                             shape = RoundedCornerShape(14.dp),
+                            colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text("↓") }
                         OutlinedButton(
                             onClick = { onRefresh(group.id) },
                             enabled = enabled && busyGroupId == null,
                             shape = RoundedCornerShape(14.dp),
+                            colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
                         OutlinedButton(
                             onClick = { pendingRemoveId = group.id },
                             enabled = enabled && busyGroupId == null,
                             shape = RoundedCornerShape(14.dp),
+                            colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text("Удалить") }
                     }
                     Row(
@@ -450,10 +477,12 @@ private fun DesktopSubscriptionsSection(
                             TextButton(
                                 onClick = { onSelectProfile(profile) },
                                 enabled = enabled && selectedProfileId != profile.id,
+                                colors = desktopSurfaceTextButtonColors(),
                             ) { Text(if (selectedProfileId == profile.id) "Выбран" else "Выбрать") }
                             TextButton(
                                 onClick = { onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
                                 enabled = enabled && selectedProfileId != null && selectedProfileId != profile.id,
+                                colors = desktopSurfaceTextButtonColors(),
                             ) {
                                 val chainOrder = chainProfileIds.indexOf(profile.id)
                                 Text(if (chainOrder >= 0) "Узел ${chainOrder + 1}" else "Добавить в цепочку")
@@ -503,7 +532,10 @@ private fun DesktopSubscriptionsSection(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { onAllowInsecureTlsRetry(id); pendingInsecureRetry = null }) {
+                TextButton(onClick = {
+                    onAllowInsecureTlsRetry(id)
+                    pendingInsecureRetry = null
+                }) {
                     Text("Доверять и повторить")
                 }
             },

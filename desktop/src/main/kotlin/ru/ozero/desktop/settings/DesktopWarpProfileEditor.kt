@@ -3,7 +3,6 @@ package ru.ozero.desktop.settings
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.enginewarp.WarpEditDraft
-import ru.ozero.enginewarp.WarpIniBuilder
 import ru.ozero.enginewarp.hasRequiredFields
 import ru.ozero.enginewarp.toWarpConfig
 
@@ -12,9 +11,13 @@ internal fun editDesktopWarpProfile(
     draft: WarpEditDraft,
 ): DesktopWarpProfileSlot? {
     val name = draft.name.trim()
-    if (draft.slotId != slot.id || !hasRequiredFields(draft) || !validNumericFields(draft) ||
-        name.isBlank() || name.length > 64 || name.any { Character.isISOControl(it) }
-    ) return null
+    if (draft.slotId != slot.id ||
+        !hasRequiredFields(draft) ||
+        !validNumericFields(draft) ||
+        !isSafeDesktopWarpProfileName(name)
+    ) {
+        return null
+    }
 
     return try {
         val config = draft.toWarpConfig(slot.profile.config.awgParams).copy(

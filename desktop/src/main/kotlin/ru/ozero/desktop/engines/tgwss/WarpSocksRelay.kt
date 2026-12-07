@@ -9,7 +9,11 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class WarpSocksRelay(private val port: Int) : Closeable {
+internal class WarpSocksRelay(
+    private val port: Int,
+    private val username: String,
+    private val password: String,
+) : Closeable {
     private val active = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean(false)
 
@@ -24,9 +28,26 @@ internal class WarpSocksRelay(private val port: Int) : Closeable {
             upstream.soTimeout = TIMEOUT_MS
             val upstreamInput = DataInputStream(upstream.getInputStream())
             val upstreamOutput = upstream.getOutputStream()
-            upstreamOutput.write(byteArrayOf(5, 1, 0))
+            val usernameBytes = username.toByteArray(Charsets.US_ASCII)
+            val passwordBytes = password.toByteArray(Charsets.US_ASCII)
+            if (usernameBytes.isEmpty() ||
+                usernameBytes.size > MAX_CREDENTIAL_BYTES ||
+                passwordBytes.isEmpty() ||
+                passwordBytes.size > MAX_CREDENTIAL_BYTES
+            ) {
+                throw IOException("Invalid WARP SOCKS credentials")
+            }
+            upstreamOutput.write(byteArrayOf(5, 1, 2))
             upstreamOutput.flush()
-            if (upstreamInput.readUnsignedByte() != 5 || upstreamInput.readUnsignedByte() != 0) {
+            if (upstreamInput.readUnsignedByte() != 5 || upstreamInput.readUnsignedByte() != 2) {
+                throw IOException("WARP SOCKS authentication failed")
+            }
+            upstreamOutput.write(
+                byteArrayOf(1, usernameBytes.size.toByte()) + usernameBytes +
+                    byteArrayOf(passwordBytes.size.toByte()) + passwordBytes
+            )
+            upstreamOutput.flush()
+            if (upstreamInput.readUnsignedByte() != 1 || upstreamInput.readUnsignedByte() != 0) {
                 throw IOException("WARP SOCKS authentication failed")
             }
             val upstreamRequest = if (request.command == 3) SocksRequest(3, ByteArray(4), 0, 1) else request
@@ -113,6 +134,7 @@ internal class WarpSocksRelay(private val port: Int) : Closeable {
 
     companion object {
         private const val TIMEOUT_MS = 10_000
+        private const val MAX_CREDENTIAL_BYTES = 255
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         private fun validateUdpAddress(type: Int, address: ByteArray, port: Int) {

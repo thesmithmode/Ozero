@@ -36,6 +36,7 @@ class ByeDpiDesktopEngine(
     private val executable = executable.toAbsolutePath().normalize()
     internal var processLauncher: ByeDpiProcessLauncher = defaultProcessLauncher()
     internal var availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities
+    internal var portAllocator: () -> Int = ::reserveEphemeralPort
     internal var readinessProbe: (Int) -> Boolean = ::probeSocks
 
     @Volatile
@@ -69,7 +70,7 @@ class ByeDpiDesktopEngine(
         clearExitedProcess()
 
         val port = if (config.socksPort == AUTO_PORT) {
-            reserveEphemeralPort()
+            portAllocator()
         } else {
             check(isPortAvailable(config.socksPort)) { "ByeDPI SOCKS port is unavailable" }
             config.socksPort
@@ -240,16 +241,19 @@ class ByeDpiDesktopEngine(
                 if (activeProcess !== process || activeExitSignal !== exitSignal) {
                     false
                 } else {
-                    activeProcess = null
-                    activeExitSignal = null
-                    currentState = State.Failed(exitCode?.let { "ByeDPI process exited (exit $it)" }
-                        ?: "ByeDPI process exit could not be observed")
+                    currentState = State.Failed(
+                        exitCode?.let { "ByeDPI process exited (exit $it)" }
+                            ?: "ByeDPI process exit could not be observed"
+                    )
                     true
                 }
             }
             if (shouldSignal) {
-                if (failure == null) exitSignal.complete(exitCode)
-                else exitSignal.completeExceptionally(failure)
+                if (failure == null) {
+                    exitSignal.complete(exitCode)
+                } else {
+                    exitSignal.completeExceptionally(failure)
+                }
             }
         }
     }
@@ -286,18 +290,16 @@ class ByeDpiDesktopEngine(
     private fun terminate(process: ByeDpiManagedProcess): Boolean = process.terminate(shutdownTimeoutMillis)
 
     private fun clearExitedProcess() {
-        if (activeProcess?.isAlive() == false) {
-            activeProcess = null
-            activeExitSignal?.cancel(false)
-            activeExitSignal = null
-            currentState = State.Stopped
-        }
+        val exited = activeProcess?.takeIf { !it.isAlive() } ?: return
+        stopProcess(exited)
     }
 
     private fun isValidHost(host: String): Boolean {
         if (host.length !in 1..253 || host.startsWith('.') || host.endsWith('.')) return false
         return host.split('.').all { label ->
-            label.length in 1..63 && !label.startsWith('-') && !label.endsWith('-') &&
+            label.length in 1..63 &&
+                !label.startsWith('-') &&
+                !label.endsWith('-') &&
                 label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
         }
     }

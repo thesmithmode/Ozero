@@ -52,6 +52,7 @@ data class DesktopUserPreferences(
     val operaServerAddress: String? = null,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
+    val colorMode: DesktopColorMode = DesktopColorMode.DARK,
 ) {
     init {
         require(languageTag == null || isLanguageTag(languageTag)) {
@@ -65,14 +66,17 @@ data class DesktopUserPreferences(
         require(manualEngineId == null || manualEngineId in DESKTOP_SELECTABLE_ENGINE_IDS) {
             "manualEngineId must match a desktop engine identifier"
         }
-        require(singboxChainProfileIds.size <= MAX_SINGBOX_CHAIN_PROFILES &&
-            singboxChainProfileIds.all(::isIdentifier) && singboxChainProfileIds.distinct().size == singboxChainProfileIds.size
+        require(
+            singboxChainProfileIds.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                singboxChainProfileIds.all(::isIdentifier) &&
+                singboxChainProfileIds.distinct().size == singboxChainProfileIds.size
         ) { "singboxChainProfileIds must be a bounded unique list of profile IDs" }
         require(engineAutoPriority.isNotEmpty() && engineAutoPriority.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size) {
             "engineAutoPriority must contain a bounded non-empty engine order"
         }
-        require(engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
-            engineAutoPriority.distinct().size == engineAutoPriority.size
+        require(
+            engineAutoPriority.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+                engineAutoPriority.distinct().size == engineAutoPriority.size
         ) {
             "engineAutoPriority must contain unique desktop engine identifiers"
         }
@@ -80,9 +84,15 @@ data class DesktopUserPreferences(
         require(operaSelection in setOf("FIRST", "RANDOM", "FASTEST")) {
             "operaSelection must be a supported server selection"
         }
-        require(operaServerAddress == null || (operaServerAddress.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
-            OperaDesktopConfig.parse(JSONObject().put("serverAddress", operaServerAddress).toString())
-        }.isSuccess)) { "operaServerAddress must be a valid pinned server entry" }
+        require(
+            operaServerAddress == null ||
+                (
+                    operaServerAddress.length <= MAX_OPERA_ADDRESS_LENGTH &&
+                        runCatching {
+                            OperaDesktopConfig.parse(JSONObject().put("serverAddress", operaServerAddress).toString())
+                        }.isSuccess
+                    )
+        ) { "operaServerAddress must be a valid pinned server entry" }
     }
 }
 
@@ -140,13 +150,19 @@ class DesktopPreferencesStore(
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
             singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
                 ?.split(',')
-                ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+                ?.takeIf { ids ->
+                    ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                        ids.all(::isIdentifier) &&
+                        ids.distinct().size == ids.size
+                }
                 ?: emptyList(),
             engineAutoPriority = properties.getProperty(KEY_ENGINE_AUTO_PRIORITY)
                 ?.split(',')
                 ?.takeIf { order ->
-                    order.isNotEmpty() && order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
-                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } && order.distinct().size == order.size
+                    order.isNotEmpty() &&
+                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+                        order.distinct().size == order.size
                 }
                 ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
@@ -154,12 +170,16 @@ class DesktopPreferencesStore(
             operaSelection = properties.getProperty(KEY_OPERA_SELECTION)
                 ?.takeIf { it in setOf("FIRST", "RANDOM", "FASTEST") } ?: "FASTEST",
             operaServerAddress = properties.getProperty(KEY_OPERA_SERVER_ADDRESS)?.takeIf { address ->
-                address.length <= MAX_OPERA_ADDRESS_LENGTH && runCatching {
-                    OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
-                }.isSuccess
+                address.length <= MAX_OPERA_ADDRESS_LENGTH &&
+                    runCatching {
+                        OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
+                    }.isSuccess
             },
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
+            colorMode = properties.getProperty(KEY_COLOR_MODE)
+                ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
+                ?: DesktopColorMode.DARK,
         )
     }
 
@@ -187,6 +207,7 @@ class DesktopPreferencesStore(
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
+            setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -238,6 +259,7 @@ class DesktopPreferencesStore(
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
+            setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -304,6 +326,8 @@ class DesktopPreferencesStore(
             KEY_SELECTED_SERVER_ID,
             KEY_AUTO_CONNECT,
             KEY_SINGBOX_CHAIN_PROFILE_IDS,
+            KEY_URNETWORK_TERMS_ACCEPTED,
+            KEY_COLOR_MODE,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
             throw IOException("Desktop preferences backup contains unsupported fields")
@@ -318,11 +342,27 @@ class DesktopPreferencesStore(
         }
         val chainIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
             ?.split(',')
-            ?.takeIf { ids -> ids.size <= MAX_SINGBOX_CHAIN_PROFILES && ids.all(::isIdentifier) && ids.distinct().size == ids.size }
+            ?.takeIf { ids ->
+                ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
+                    ids.all(::isIdentifier) &&
+                    ids.distinct().size == ids.size
+            }
             ?: if (properties.containsKey(KEY_SINGBOX_CHAIN_PROFILE_IDS)) {
                 throw IOException("Desktop preferences backup has an invalid sing-box chain")
             } else {
                 emptyList()
+            }
+        val urNetworkTermsAccepted = when (properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED)) {
+            null, "false" -> false
+            "true" -> true
+            else -> throw IOException("Desktop preferences backup has an invalid urNetwork terms value")
+        }
+        val colorMode = properties.getProperty(KEY_COLOR_MODE)
+            ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
+            ?: if (properties.containsKey(KEY_COLOR_MODE)) {
+                throw IOException("Desktop preferences backup has an invalid color mode")
+            } else {
+                DesktopColorMode.DARK
             }
 
         val preferences = try {
@@ -333,6 +373,8 @@ class DesktopPreferencesStore(
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
                 autoConnect = autoConnect,
                 singboxChainProfileIds = chainIds,
+                urNetworkTermsAccepted = urNetworkTermsAccepted,
+                colorMode = colorMode,
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -379,6 +421,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
+        private const val KEY_COLOR_MODE = "colorMode"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"

@@ -1,16 +1,11 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,46 +13,56 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.shared.routingui.RoutingModeOption
+import ru.ozero.shared.routingui.RoutingModePresentation
+import ru.ozero.shared.routingui.SplitTunnelContent
+import ru.ozero.shared.routingui.SplitTunnelContentLabels
+import ru.ozero.shared.routingui.RoutingEngineOption
+import ru.ozero.shared.routingui.RoutingPolicyEditorContent
+import ru.ozero.shared.routingui.RoutingPolicyEditorLabels
+import ru.ozero.shared.routingui.RoutingPolicyModel
 
 internal enum class DesktopSplitTunnelOption(
     val preference: DesktopSplitTunnelMode?,
-    val title: String,
-    val description: String,
-    val available: Boolean,
+    val option: RoutingModeOption,
 ) {
-    AllApps(
+    All(
         DesktopSplitTunnelMode.ALL,
-        "Все приложения",
-        "Системный трафик направляется через VPN.",
-        true,
+        RoutingModeOption(
+            "all",
+            "Все приложения",
+            "Системный трафик направляется через VPN.",
+        ),
     ),
     BypassLan(
         DesktopSplitTunnelMode.BYPASS_LAN,
-        "Обход локальной сети",
-        "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
-        true,
+        RoutingModeOption(
+            "bypass_lan",
+            "Обход локальной сети",
+            "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
+        ),
     ),
-    Allowlist(null, "Только выбранные приложения", "Разрешённые приложения идут через VPN.", false),
-    Blocklist(null, "Все, кроме выбранных приложений", "Выбранные приложения обходят VPN.", false),
 }
 
 internal object DesktopSplitTunnelSupport {
     val modes = DesktopSplitTunnelOption.entries
-    val apiBlocker =
-        "Per-app routing требует маркировки процессов на Linux и правил Windows Filtering Platform для каждого tunnel backend."
 }
 
 @Composable
 internal fun DesktopSplitTunnelScreen(
     selectedMode: DesktopSplitTunnelMode,
     onModeChange: (DesktopSplitTunnelMode) -> Unit,
+    routingPolicy: RoutingPolicyModel,
+    availableEngineIds: List<String>,
+    routingPolicyError: String?,
+    onRoutingPolicyChange: (RoutingPolicyModel) -> Unit,
+    onImportRoutingPolicy: (String) -> Unit,
+    onExportRoutingPolicy: (RoutingPolicyModel) -> Unit,
     error: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+        modifier = modifier.fillMaxSize()
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -67,52 +72,83 @@ internal fun DesktopSplitTunnelScreen(
             color = OzeroDesktopPalette.Text,
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        DesktopSplitTunnelSupport.modes.forEach { mode ->
-            SplitTunnelModeCard(
-                mode = mode,
-                selected = mode.preference == selectedMode,
-                onSelect = { mode.preference?.let(onModeChange) },
-            )
-        }
-        SplitTunnelInfoCard(DesktopSplitTunnelSupport.apiBlocker)
-    }
-}
-
-@Composable
-private fun SplitTunnelModeCard(mode: DesktopSplitTunnelOption, selected: Boolean, onSelect: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().then(if (mode.available) Modifier.clickable(onClick = onSelect) else Modifier),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(mode.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = OzeroDesktopPalette.Text)
-            Text(
-                text = when {
-                    selected -> "Выбрано"
-                    mode.available -> "Доступно"
-                    else -> "Недоступно на ПК"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (mode.available) OzeroDesktopPalette.Aqua else OzeroDesktopPalette.Text2,
-            )
-            Text(mode.description, style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text2)
-        }
-    }
-}
-
-@Composable
-private fun SplitTunnelInfoCard(message: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Per-app routing", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = OzeroDesktopPalette.Text)
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text2)
-        }
+        SplitTunnelContent(
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            options = DesktopSplitTunnelSupport.modes.map { it.option },
+            selectedModeId = DesktopSplitTunnelSupport.modes
+                .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
+            query = "",
+            apps = emptyList(),
+            selectedCount = 0,
+            editable = true,
+            labels = SplitTunnelContentLabels(
+                search = "Поиск приложений",
+                noApps = "Приложения не найдены",
+                systemApp = "Системное приложение",
+                disabled = "",
+                unavailable = "Недоступно без поддержки маршрутизации",
+                selected = "Выбрано",
+                available = "Доступно",
+                unavailableMode = "Недоступно на ПК",
+            ),
+            onModeChange = { id ->
+                DesktopSplitTunnelSupport.modes.firstOrNull { it.option.id == id }
+                    ?.preference?.let(onModeChange)
+            },
+            onQueryChange = {},
+            onToggleApp = { _, _ -> },
+            modePresentation = RoutingModePresentation.Segmented,
+        )
+        routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        RoutingPolicyEditorContent(
+            modifier = Modifier.weight(1f),
+            policy = routingPolicy,
+            engineOptions = availableEngineIds.distinct().map { id ->
+                RoutingEngineOption(
+                    id,
+                    when (id) {
+                        "singbox" -> "Sing-box"
+                        "opera" -> "Opera"
+                        "masque" -> "MASQUE"
+                        "masterdns" -> "MasterDNS"
+                        "warp" -> "WARP"
+                        "fptn" -> "FPTN"
+                        "urnetwork" -> "URnetwork"
+                        "byedpi-singbox" -> "ByeDPI → Sing-box"
+                        else -> id
+                    }
+                )
+            },
+            labels = RoutingPolicyEditorLabels(
+                title = "Правила маршрутизации",
+                defaultAction = "Действие по умолчанию",
+                priority = "Приоритет",
+                enabled = "Включено",
+                processNames = "Имена процессов, по одному в строке",
+                processPaths = "Пути процессов, по одному в строке",
+                domains = "Домены, по одному в строке",
+                domainSuffixes = "Суффиксы доменов, по одному в строке",
+                ipCidrs = "IP-адреса или CIDR, по одному в строке",
+                engine = "Текущий движок",
+                direct = "Напрямую",
+                block = "Блокировать",
+                activeEngine = "Активный движок",
+                addRule = "Добавить правило",
+                removeRule = "Удалить",
+                noRules = "Правил маршрутизации пока нет",
+                import = "Импортировать",
+                export = "Экспортировать",
+                importJsonHint = "Вставьте JSON политики маршрутизации",
+                applyImport = "Применить импорт",
+            ),
+            onPolicyChange = onRoutingPolicyChange,
+            onImportJson = onImportRoutingPolicy,
+            onExport = onExportRoutingPolicy,
+        )
+        Text(
+            "Сохранённые изменения правил применятся при следующем подключении.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
     }
 }

@@ -81,12 +81,16 @@ class DesktopVpnController(
         try {
             val startedProxy = engine.start(configJson)
             proxySession = startedProxy
-            val startedTunnel = HevSocksTunnel.start(startedProxy, privilegedProvider, tunnelConfig)
+            val startedTunnel = HevSocksTunnel.start(startedProxy, privilegedProvider, tunnelConfig, routePlan)
             tunnel = startedTunnel
             proxySession = null
             check(startedTunnel.isProcessAlive()) { "HEV process exited before route activation" }
             check(startedTunnel.isEngineAlive()) { "Proxy engine exited before route activation" }
-            val activeRouteLease = routeConfigurator.activate(routePlan)
+            val activeRouteLease = if (startedTunnel.ownsRoutePlan) {
+                AutoCloseable {}
+            } else {
+                routeConfigurator.activate(routePlan)
+            }
             routeLease = activeRouteLease
             check(startedTunnel.isProcessAlive()) { "HEV process exited during route activation" }
             check(startedTunnel.isEngineAlive()) { "Proxy engine exited during route activation" }

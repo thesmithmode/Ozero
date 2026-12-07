@@ -61,8 +61,10 @@ class DesktopFptnTokenStore(
         } finally {
             java.util.Arrays.fill(bytes, 0.toByte())
         }
-        if (root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number ||
-            root.optInt("version", -1) != FORMAT_VERSION || root.opt("token") !is String
+        if (root.keys().asSequence().toSet() != ROOT_FIELDS ||
+            root.opt("version") !is Number ||
+            root.optInt("version", -1) != FORMAT_VERSION ||
+            root.opt("token") !is String
         ) {
             throw IOException("FPTN token file has an unsupported format")
         }

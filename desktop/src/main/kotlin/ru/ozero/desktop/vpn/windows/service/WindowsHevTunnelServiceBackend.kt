@@ -1,0 +1,290 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Function
+import com.sun.jna.NativeLibrary
+import com.sun.jna.WString
+import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+internal class WindowsHevTunnelServiceBackend(
+    private val onNativeFailure: (Throwable) -> Unit = {},
+) : WindowsHevTunnelBackend {
+    override fun recoverBeforeNetworkRestoration() {
+        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            "Windows HEV recovery is available only on Windows"
+        }
+        val root = serviceRuntimeRoot(create = false)
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
+        Files.newDirectoryStream(root).use { entries ->
+            entries.forEach { directory ->
+                require(directory.fileName.toString().matches(Regex("[0-9a-fA-F-]{36}"))) {
+                    "Unexpected directory in service-owned HEV runtime"
+                }
+                requireSecureDirectory(directory)
+                val executable = directory.resolve(HEV_FILE)
+                if (Files.exists(executable, LinkOption.NOFOLLOW_LINKS)) {
+                    require(
+                        !Files.isSymbolicLink(executable) &&
+                            Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS),
+                    ) {
+                        "Orphaned HEV executable path is unsafe"
+                    }
+                }
+                val executablePath = executable.toAbsolutePath().normalize().toString()
+                val orphaned = ProcessHandle.allProcesses().filter { candidate ->
+                    candidate.info().command().orElse("").let { command ->
+                        command.isNotEmpty() && command.equals(executablePath, ignoreCase = true)
+                    }
+                }.toList()
+                orphaned.forEach { child ->
+                    child.destroyForcibly()
+                    try {
+                        child.onExit().get(5, TimeUnit.SECONDS)
+                    } catch (failure: Exception) {
+                        throw IOException(
+                            "A service-owned HEV child could not be recovered before route restoration",
+                            failure,
+                        )
+                    }
+                }
+                deleteTree(directory)
+            }
+        }
+    }
+
+    override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess {
+        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            "Windows HEV service backend is available only on Windows"
+        }
+        require(request.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
+        val runtime = HevRuntimeResolver.current()
+        require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64)
+        val directory = serviceRuntimeRoot(create = true).resolve(request.leaseId.toString())
+        Files.createDirectory(directory)
+        var process: WindowsHevJobProcess? = null
+        try {
+            restrictDirectoryAcl(directory)
+            requireSecureDirectory(directory)
+            val executable = readResource(HEV_RESOURCE, MAX_EXE_BYTES)
+            val wintun = readResource(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            verifySha256(executable, runtime.executableSha256, "HEV executable")
+            verifySha256(wintun, requireNotNull(runtime.wintunDllSha256), "Wintun runtime")
+            val executablePath = directory.resolve(HEV_FILE)
+            val configPath = directory.resolve(CONFIG_FILE)
+            Files.write(executablePath, executable, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            Files.write(directory.resolve(WINTUN_FILE), wintun, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            Files.writeString(
+                configPath,
+                buildYaml(request),
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
+            requireSecureDirectory(directory)
+            val handle = WindowsHevJobProcess.start(executablePath, configPath, directory)
+            process = handle
+            if (handle.awaitExit(request.startupGraceMillis)) {
+                throw IOException(
+                    nativeExitMessage("HEV exited during service startup with code ${handle.exitCodeOrNull()}", handle),
+                )
+            }
+            check(handle.isAlive()) { "HEV process did not remain alive after service startup" }
+            return ServiceProcess(handle, directory).also { process = null }
+        } catch (failure: Throwable) {
+            var retainedProcess = process
+            process?.let { active ->
+                val stopped = !active.isAlive()
+                val nativeFailure = if (stopped) {
+                    IOException(nativeExitMessage(failure.message ?: "HEV exited during startup", active), failure)
+                } else {
+                    failure
+                }
+                if (stopped) {
+                    failure.addSuppressed(nativeFailure)
+                    runCatching { onNativeFailure(nativeFailure) }
+                }
+                try {
+                    active.close()
+                    retainedProcess = null
+                } catch (cleanupFailure: Throwable) {
+                    val retained = WindowsHevStartFailure(ServiceProcess(active, directory), failure)
+                    retained.addSuppressed(cleanupFailure)
+                    throw retained
+                }
+            }
+            if (retainedProcess == null) {
+                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+            }
+            if (failure is IllegalArgumentException || failure is IOException) {
+                throw failure
+            }
+            throw IOException("Service-owned HEV startup failed", failure)
+        }
+    }
+
+    private fun nativeExitMessage(prefix: String, process: WindowsHevJobProcess): String {
+        val tail = process.diagnosticTail().trim().takeLast(MAX_DIAGNOSTIC_CHARS)
+        return if (tail.isEmpty()) prefix else "$prefix; native output: $tail"
+    }
+
+    private fun buildYaml(request: WindowsNetworkBrokerProtocol.Request.StartHev): String = buildString {
+        append("tunnel:\n")
+        append("  name: ").append(yamlQuote(request.interfaceName)).append('\n')
+        append("  mtu: ").append(request.mtu).append('\n')
+        append("  ipv4: ").append(yamlQuote(request.ipv4Address)).append('\n')
+        request.ipv6Address?.let { append("  ipv6: ").append(yamlQuote(it)).append('\n') }
+        append("misc:\n")
+        append("  task-stack-size: 81920\n")
+        append("  wintun-ring-capacity: ").append(request.wintunRingCapacityBytes).append('\n')
+        append("socks5:\n")
+        append("  address: ").append(yamlQuote(request.proxyHost)).append('\n')
+        append("  port: ").append(request.proxyPort).append('\n')
+        append("  udp: ").append(if (request.udpMode) "udp" else "tcp").append('\n')
+        request.socksCredentials?.let { credentials ->
+            append("  username: ").append(yamlQuote(credentials.username)).append('\n')
+            append("  password: ").append(yamlQuote(credentials.password)).append('\n')
+        }
+    }
+
+    private fun yamlQuote(value: String): String = "'${value.replace("'", "''")}'"
+
+    private fun serviceRuntimeRoot(create: Boolean): Path {
+        val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
+            .toAbsolutePath().normalize()
+        val appRoot = programData.resolve("Ozero")
+        val root = appRoot.resolve("HevRuntime")
+        require(root.normalize().parent == appRoot && appRoot.parent == programData) {
+            "HEV runtime escaped ProgramData"
+        }
+        requireSecureDirectory(programData)
+        secureDirectory(appRoot, create)
+        secureDirectory(root, create)
+        return root
+    }
+
+    private fun secureDirectory(path: Path, create: Boolean) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            if (!create) return
+            Files.createDirectory(path)
+        }
+        requireSecureDirectory(path)
+        restrictDirectoryAcl(path)
+        requireSecureDirectory(path)
+    }
+
+    private fun restrictDirectoryAcl(directory: Path) {
+        requireSecureDirectory(directory)
+        val systemRoot = System.getenv("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
+        val icacls = Path.of(systemRoot, "System32", "icacls.exe")
+        runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", "/reset")
+        runIcacls(
+            icacls,
+            directory,
+            "Could not protect HEV service runtime ACL",
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+        )
+        runIcacls(icacls, directory, "HEV service runtime ACL verification failed", "/verify")
+    }
+
+    private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, vararg arguments: String) {
+        val process = ProcessBuilder(
+            icacls.toString(), directory.toAbsolutePath().toString(), *arguments,
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.use { it.readBytes() }.toString(StandardCharsets.UTF_8)
+        check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0) {
+            "$failureMessage: ${output.take(1024)}"
+        }
+    }
+
+    private fun requireSecureDirectory(path: Path) {
+        require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            "HEV service runtime path is not a plain directory"
+        }
+        val kernel = NativeLibrary.getInstance("kernel32")
+        try {
+            val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+            require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+                "HEV service runtime path is a reparse point or unavailable"
+            }
+        } finally {
+            kernel.dispose()
+        }
+    }
+
+    private fun readResource(resource: String, maximumBytes: Int): ByteArray {
+        val stream = javaClass.getResourceAsStream(resource) ?: throw IOException("Packaged HEV resource is missing")
+        stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(32 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= maximumBytes) { "Packaged HEV resource exceeds its size limit" }
+                output.write(buffer, 0, count)
+            }
+            require(total > 0) { "Packaged HEV resource is empty" }
+            return output.toByteArray()
+        }
+    }
+
+    private fun verifySha256(bytes: ByteArray, expected: String, name: String) {
+        val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        if (actual != expected) throw IOException("$name SHA-256 did not match the pinned identity")
+    }
+
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        require(!Files.isSymbolicLink(path)) { "Refusing to delete a reparse runtime path" }
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(path).use { entries ->
+                entries.forEach(::deleteTree)
+            }
+        }
+        Files.deleteIfExists(path)
+    }
+
+    private inner class ServiceProcess(
+        private val process: WindowsHevJobProcess,
+        private val runtimeDirectory: Path,
+    ) : WindowsHevServiceProcess {
+        override fun isAlive(): Boolean = process.isAlive()
+        override fun awaitExit(timeoutMillis: Long): Boolean = process.awaitExit(timeoutMillis)
+        override fun exitCodeOrNull(): Int? = process.exitCodeOrNull()
+        override fun diagnosticTail(): String = process.diagnosticTail()
+
+        @Synchronized
+        override fun close() {
+            process.close()
+            deleteTree(runtimeDirectory)
+        }
+    }
+
+    private companion object {
+        const val HEV_RESOURCE = "/native/windows-x86_64/hev-socks5-tunnel.exe"
+        const val WINTUN_RESOURCE = "/native/windows-x86_64/wintun.dll"
+        const val HEV_FILE = "hev-socks5-tunnel.exe"
+        const val WINTUN_FILE = "wintun.dll"
+        const val CONFIG_FILE = "hev.yaml"
+        const val MAX_EXE_BYTES = 64 * 1024 * 1024
+        const val MAX_WINTUN_BYTES = 16 * 1024 * 1024
+        const val STOP_GRACE_SECONDS = 3L
+        const val MAX_DIAGNOSTIC_CHARS = 4_096
+        const val INVALID_FILE_ATTRIBUTES = -1
+        const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+    }
+}

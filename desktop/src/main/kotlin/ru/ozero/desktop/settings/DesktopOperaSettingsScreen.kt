@@ -89,11 +89,12 @@ fun DesktopOperaSettingsScreen(
         Button(
             onClick = {
                 val address = addressText.trim().takeIf(String::isNotEmpty)
-                val valid = address == null || runCatching {
-                    ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(
-                        org.json.JSONObject().put("serverAddress", address).toString(),
-                    )
-                }.isSuccess
+                val valid = address == null ||
+                    runCatching {
+                        ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(
+                            org.json.JSONObject().put("serverAddress", address).toString(),
+                        )
+                    }.isSuccess
                 if (!valid) {
                     validationError = "Проверьте формат hostname,IPv4:port и диапазон порта."
                 } else {

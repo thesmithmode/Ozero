@@ -1,0 +1,55 @@
+package ru.ozero.desktop.settings
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class DesktopLiveTrafficTest {
+    @Test
+    fun `speed is derived from counter deltas and negative deltas restart the window`() {
+        val history = DesktopSpeedHistory()
+        val first = history.record(1_000, 0, 0)
+        assertEquals(0.0, first.rxBps)
+        assertEquals(1_000L, first.sessionStartMs)
+        val second = history.record(2_000, 2_048, 1_024)
+        assertEquals(2_048.0, second.rxBps)
+        assertEquals(1_024.0, second.txBps)
+        assertEquals(1, second.samples.size)
+        val reset = history.record(3_000, 10, 10)
+        assertEquals(0.0, reset.rxBps)
+        assertEquals(1, reset.samples.size)
+        assertEquals(DesktopLiveTraffic.EMPTY, history.reset())
+    }
+
+    @Test
+    fun `history is bounded`() {
+        val history = DesktopSpeedHistory(maxSamples = 3)
+        repeat(10) { history.record(1_000L * (it + 1), it * 10L, it * 10L) }
+        assertEquals(3, history.record(11_000, 100, 100).samples.size)
+    }
+
+    @Test
+    fun `buckets are time aligned and empty history is zero filled`() {
+        assertEquals(List(60) { 0f to 0f }, bucketizeTimeAligned(emptyList(), 60_000, 60))
+        assertTrue(bucketizeTimeAligned(emptyList(), 60_000, 0).isEmpty())
+        assertTrue(bucketizeTimeAligned(emptyList(), 10, 60).isEmpty())
+        val buckets = bucketizeTimeAligned(listOf(DesktopSpeedSample(60_000, 5f, 7f)), 60_000, 60)
+        assertEquals(5f to 7f, buckets.last())
+    }
+
+    @Test
+    fun `formatters match Android labels`() {
+        assertEquals("0 B/s", formatTrafficSpeed(0.0))
+        assertEquals("512 B/s", formatTrafficSpeed(512.0))
+        assertEquals("1.5 KB/s", formatTrafficSpeed(1_536.0))
+        assertEquals("0 B", formatTrafficTotal(0))
+        assertEquals("1.0 MB", formatTrafficTotal(1_048_576))
+        assertEquals("00:00", formatSessionDuration(0))
+        assertEquals("1:01:01", formatSessionDuration(3_661_000))
+        assertEquals("-1m", chartTimeAgo(60))
+        assertEquals("-1h", chartTimeAgo(3_600))
+        assertEquals("-15s", chartTimeAgo(15))
+        assertEquals(10_240f, chartNiceMax(0f))
+        assertTrue(chartNiceMax(1_000f) >= 1_000f)
+    }
+}

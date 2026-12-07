@@ -28,7 +28,9 @@ class DesktopSingboxProcess(
     private val lock = Any()
 
     @Volatile private var activeProcess: Process? = null
+
     @Volatile private var activeConfig: Path? = null
+
     @Volatile private var currentState: State = State.Stopped
     private var activeExitSignal: CompletableFuture<Int>? = null
 
@@ -84,7 +86,8 @@ class DesktopSingboxProcess(
                 }
                 if (check.timedOut || check.exitCode != 0) {
                     deleteConfig(config)
-                    val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
+                    val reason =
+                        if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
                     return@synchronized fail("sing-box $reason.")
                 }
 

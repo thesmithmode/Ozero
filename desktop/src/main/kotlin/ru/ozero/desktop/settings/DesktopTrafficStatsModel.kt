@@ -121,7 +121,9 @@ internal object DesktopTrafficStatsModel {
         val count = ((last - first) / timeframe.bucketMs + 1L).coerceIn(1L, MAX_CHART_BUCKETS.toLong()).toInt()
         val start = if (count == MAX_CHART_BUCKETS && last - first >= timeframe.bucketMs * count) {
             last - timeframe.bucketMs * (count - 1)
-        } else first
+        } else {
+            first
+        }
         val buckets = List(count) { index -> start + timeframe.bucketMs * index }
         val all = LongArray(count)
         val lines = linkedMapOf<String, LongArray>()

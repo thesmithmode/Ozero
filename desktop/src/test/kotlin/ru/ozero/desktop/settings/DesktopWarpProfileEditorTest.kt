@@ -70,6 +70,8 @@ class DesktopWarpProfileEditorTest {
         assertNull(editDesktopWarpProfile(slot, draft.copy(jc = "999")))
         assertNull(editDesktopWarpProfile(slot, draft.copy(privateKey = "")))
         assertNull(editDesktopWarpProfile(slot, draft.copy(slotId = UUID.randomUUID().toString())))
+        assertNull(editDesktopWarpProfile(slot, draft.copy(name = "../outside")))
+        assertNull(editDesktopWarpProfile(slot, draft.copy(name = "..\\outside")))
     }
 
     private fun slot(): DesktopWarpProfileSlot = DesktopWarpProfileSlot(

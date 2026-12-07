@@ -1,0 +1,37 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopLogEntryRowTest {
+    @Test
+    fun `log message wraps below metadata at narrow window width`() = runComposeUiTest {
+        val message = (1..24).joinToString(" ") { "diagnostic-message-$it" }
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(460.dp)) {
+                    DesktopLogEntryRow(
+                        timestamp = "2026-12-06T14:00:00Z",
+                        component = "Linux helper broker",
+                        level = DesktopLogStore.Level.ERROR,
+                        message = message,
+                    )
+                }
+            }
+        }
+
+        val messageNode = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG)
+        messageNode.assertIsDisplayed()
+        assertTrue(messageNode.fetchSemanticsNode().boundsInRoot.height > 60f)
+    }
+}

@@ -84,7 +84,10 @@ class DesktopAutoStartManagerTest {
         )
 
         assertEquals("Запуск при входе поддерживается только в Windows и Linux.", unsupported.availabilityError())
-        assertEquals("Для запуска при входе установите пакет Ozero для Windows или Linux.", unpackaged.availabilityError())
+        assertEquals(
+            "Для запуска при входе установите пакет Ozero для Windows или Linux.",
+            unpackaged.availabilityError(),
+        )
     }
 
     private fun withLauncher(block: (Path, Path) -> Unit) {
@@ -108,8 +111,12 @@ class DesktopAutoStartManagerTest {
 
     private class RecordingWindowsRunRegistry : WindowsRunRegistry {
         val values = mutableMapOf<String, String>()
-        override fun put(name: String, command: String) { values[name] = command }
-        override fun remove(name: String) { values.remove(name) }
+        override fun put(name: String, command: String) {
+            values[name] = command
+        }
+        override fun remove(name: String) {
+            values.remove(name)
+        }
         override fun contains(name: String): Boolean = name in values
     }
 }

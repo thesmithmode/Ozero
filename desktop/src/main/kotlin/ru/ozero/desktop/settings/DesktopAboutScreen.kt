@@ -21,13 +21,14 @@ import ru.ozero.desktop.OzeroDesktopPalette
 @Composable
 internal fun DesktopAboutScreen(
     modifier: Modifier = Modifier,
+    canOpenLinks: Boolean = Desktop.isDesktopSupported() &&
+        runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false),
+    openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
+    appVersionName: String = desktopAppVersionName(),
 ) {
     val osName = System.getProperty("os.name", "Unknown")
     val architecture = System.getProperty("os.arch", "Unknown")
     val javaVersion = Runtime.version().toString()
-    val canOpenProject = Desktop.isDesktopSupported() &&
-        runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false)
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -50,6 +51,11 @@ internal fun DesktopAboutScreen(
                     color = OzeroDesktopPalette.Aqua,
                 )
                 Text(
+                    text = "Версия $appVersionName",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = OzeroDesktopPalette.Text,
+                )
+                Text(
                     text = "Desktop-клиент для Windows и Linux.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = OzeroDesktopPalette.Text,
@@ -69,16 +75,38 @@ internal fun DesktopAboutScreen(
         Button(
             onClick = {
                 runCatching {
-                    Desktop.getDesktop().browse(URI(PROJECT_URL))
+                    openLink(URI(PROJECT_URL))
                 }
             },
-            enabled = canOpenProject,
+            enabled = canOpenLinks,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
         ) {
             Text("Открыть страницу проекта")
         }
+        Button(
+            onClick = {
+                runCatching {
+                    openLink(URI(TELEGRAM_URL))
+                }
+            },
+            enabled = canOpenLinks,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Text("Канал Ozero в Telegram")
+        }
     }
 }
 
+internal fun desktopAppVersionName(): String =
+    sequenceOf(
+        System.getProperty("jpackage.app-version"),
+        DesktopAboutBuildInfo::class.java.`package`.implementationVersion,
+        "0.1.0",
+    ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+
+private object DesktopAboutBuildInfo
+
 private const val PROJECT_URL = "https://github.com/thesmithmode/Ozero"
+private const val TELEGRAM_URL = "https://t.me/vpn_ozero"

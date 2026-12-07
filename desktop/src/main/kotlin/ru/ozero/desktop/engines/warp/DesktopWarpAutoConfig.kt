@@ -141,7 +141,9 @@ internal class DesktopWarpAutoConfig(
                 findInterfaceBlock(content.optString(key).takeIf(String::isNotBlank))?.let { return it }
             }
             content.optString("configBase64").takeIf(String::isNotBlank)?.let { encoded ->
-                val decoded = runCatching { String(Base64.getMimeDecoder().decode(encoded), Charsets.UTF_8) }.getOrNull()
+                val decoded = runCatching {
+                    String(Base64.getMimeDecoder().decode(encoded), Charsets.UTF_8)
+                }.getOrNull()
                 (findInterfaceBlock(decoded) ?: decoded?.takeIf { it.startsWith("[Interface]") })
                     ?.let { return it }
             }
@@ -177,9 +179,9 @@ internal class DesktopWarpAutoConfig(
 
     private fun validateFullTunnelRoutes(config: WarpConfig) {
         val hasFullTunnelV4 = config.allowedIps.any { it.trim() == "0.0.0.0/0" }
-        val hasFullTunnelV6 = config.interfaceAddressV6.isBlank() || config.allowedIps.any { it.trim() == "::/0" }
-        if (!hasFullTunnelV4 || !hasFullTunnelV6) {
-            throw IOException("WARP mirror must keep full-tunnel IPv4 and IPv6 routes")
+        val hasFullTunnelV6 = config.allowedIps.any { it.trim() == "::/0" }
+        if (!hasFullTunnelV4 && !hasFullTunnelV6) {
+            throw IOException("WARP mirror must include full-tunnel IPv4 or IPv6 routes")
         }
     }
 
@@ -261,8 +263,11 @@ internal class DesktopWarpAutoConfig(
 
         private fun isSecureMirrorUrl(raw: String): Boolean = runCatching {
             val uri = URI(raw)
-            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() &&
-                uri.userInfo == null && uri.fragment == null && uri.rawQuery == null &&
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null &&
+                uri.fragment == null &&
+                uri.rawQuery == null &&
                 uri.port in setOf(-1, 443) &&
                 uri.rawPath in setOf("/api/warp", "/api/generate")
         }.getOrDefault(false)
@@ -303,8 +308,10 @@ private class UrlConnectionWarpRegistrationTransport : DesktopWarpRegistrationTr
                     val location = connection.getHeaderField("Location")
                         ?: throw IOException("WARP mirror redirect did not include a target")
                     target = target.resolve(location)
-                    if (!target.scheme.equals("https", ignoreCase = true) || target.host.isNullOrBlank() ||
-                        target.userInfo != null || target.fragment != null
+                    if (!target.scheme.equals("https", ignoreCase = true) ||
+                        target.host.isNullOrBlank() ||
+                        target.userInfo != null ||
+                        target.fragment != null
                     ) {
                         throw IOException("WARP mirror redirected to an insecure or invalid target")
                     }

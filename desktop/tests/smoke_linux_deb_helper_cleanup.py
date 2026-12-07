@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""Exercise the installed Debian helper's route and DNS lease cleanup in a netns."""
+
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from contextlib import ExitStack
+
+
+IP = "/usr/sbin/ip"
+HELPER = "/usr/libexec/ozero/ozero-net-helper"
+STATE_DIRECTORY = Path("/run/ozero-vpn")
+ROUTE_TABLE = 20280
+FOREIGN_ROUTE_TABLE = 2022
+ROUTE_PREFIX = "198.18.0.0/15"
+ROUTE_CONFLICT_MESSAGE = (
+    "A conflicting VPN route policy is active; disconnect the other VPN and retry. "
+    "Ozero left existing routes unchanged."
+)
+BROKER_CLEANUP_TIMEOUT_SECONDS = 120
+BROKER_REQUEST_TIMEOUT_SECONDS = 60
+IPC_BARRIER_TIMEOUT_SECONDS = 15
+MISSING_ROUTE_TABLE_STDERR = {
+    "-4": b"Error: ipv4: FIB table does not exist.\nDump terminated\n",
+    "-6": b"Error: ipv6: FIB table does not exist.\nDump terminated\n",
+}
+MISSING_ROUTE_TABLE_STDOUT = {b"", b"[", b"[]\n"}
+
+
+class BrokerProcess:
+    def __init__(self, process):
+        self.process = process
+        self.buffer = bytearray()
+
+    def read_frame(self, timeout=15):
+        deadline = time.monotonic() + timeout
+        while True:
+            newline = self.buffer.find(b"\n")
+            if newline >= 0:
+                line = bytes(self.buffer[:newline])
+                del self.buffer[:newline + 1]
+                return json.loads(line.decode("ascii"))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Installed helper did not return a broker frame")
+            readable, _, _ = select.select([self.process.stdout], [], [], remaining)
+            if not readable:
+                continue
+            chunk = os.read(self.process.stdout.fileno(), 4096)
+            if not chunk:
+                raise RuntimeError("Installed helper closed its broker output")
+            self.buffer.extend(chunk)
+
+    def request(self, operation, lease_id, payload, timeout=BROKER_REQUEST_TIMEOUT_SECONDS):
+        request_id = self.send_request(operation, lease_id, payload)
+        return self.response_for(request_id, timeout)
+
+    def send_request(self, operation, lease_id, payload):
+        request_id = str(uuid.uuid4())
+        frame = {
+            "requestId": request_id,
+            "operation": operation,
+            "leaseId": lease_id,
+            "payload": payload,
+        }
+        self.process.stdin.write((json.dumps(frame, separators=(",", ":")) + "\n").encode("ascii"))
+        self.process.stdin.flush()
+        return request_id
+
+    def response_for(self, request_id, timeout=20):
+        deadline = time.monotonic() + timeout
+        while True:
+            response = self.read_frame(max(0.1, deadline - time.monotonic()))
+            if response.get("requestId") == request_id:
+                return response
+
+
+def run_ip(namespace, *arguments):
+    result = subprocess.run(
+        [IP, "netns", "exec", namespace, IP, *arguments],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=10,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Isolated ip command failed: " + " ".join(arguments))
+    return result.stdout.strip()
+
+
+def route_table_routes(namespace, family, table):
+    command = [IP, "netns", "exec", namespace, IP, "-j", family, "route", "show", "table", str(table)]
+    result = subprocess.run(
+        command,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if result.returncode == 0:
+        try:
+            routes = json.loads(result.stdout or b"[]")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise RuntimeError("Isolated route-table query returned invalid JSON") from None
+        if not isinstance(routes, list):
+            raise RuntimeError("Isolated route-table query returned invalid JSON")
+        return routes
+    if (
+        result.returncode == 2
+        and result.stderr == MISSING_ROUTE_TABLE_STDERR.get(family)
+        and result.stdout in MISSING_ROUTE_TABLE_STDOUT
+    ):
+        return []
+    raise RuntimeError("Isolated route-table query failed")
+
+
+def assert_network_state(namespace, *, clean):
+    routes = []
+    for family in ("-4", "-6"):
+        routes.extend(route_table_routes(namespace, family, ROUTE_TABLE))
+        rules = json.loads(run_ip(namespace, "-j", family, "rule", "show"))
+        reserved = [
+            rule for rule in rules
+            if rule.get("priority", rule.get("pref")) in {10000, 10001, 19000}
+        ]
+        if clean and reserved:
+            raise RuntimeError("Installed helper left reserved routing rules after lease cleanup")
+        if not clean and not reserved:
+            raise RuntimeError("Installed helper did not install its routing policy rules")
+    if clean and routes:
+        raise RuntimeError("Installed helper left route entries after lease cleanup")
+    if not clean and not routes:
+        raise RuntimeError("Installed helper did not install tunnel route entries")
+
+
+def network_policy_state(namespace):
+    return {
+        family: {
+            "rules": json.loads(run_ip(namespace, "-j", family, "rule", "show")),
+            "foreignRoutes": route_table_routes(namespace, family, FOREIGN_ROUTE_TABLE),
+            "ozeroRoutes": route_table_routes(namespace, family, ROUTE_TABLE),
+        }
+        for family in ("-4", "-6")
+    }
+
+
+def verify_route_conflict_is_non_destructive(namespace, broker):
+    priorities = []
+    route_added = False
+    try:
+        for priority in range(9000, 9011):
+            run_ip(namespace, "-4", "rule", "add", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
+            priorities.append(priority)
+        run_ip(
+            namespace,
+            "-4",
+            "route",
+            "add",
+            "198.51.100.0/24",
+            "dev",
+            "lo",
+            "table",
+            str(FOREIGN_ROUTE_TABLE),
+        )
+        route_added = True
+        before = network_policy_state(namespace)
+        conflict_id = str(uuid.uuid4())
+        result = start_lease(broker, conflict_id, route_plan())
+        if result.get("ok") is not False or result.get("error") != ROUTE_CONFLICT_MESSAGE:
+            raise RuntimeError("Installed helper did not report the Karing route conflict safely")
+        if network_policy_state(namespace) != before:
+            raise RuntimeError("Installed helper changed a Karing-like route or rule during conflict handling")
+        assert_state_absent(conflict_id)
+    finally:
+        if route_added:
+            run_ip(
+                namespace,
+                "-4",
+                "route",
+                "del",
+                "198.51.100.0/24",
+                "dev",
+                "lo",
+                "table",
+                str(FOREIGN_ROUTE_TABLE),
+            )
+        for priority in reversed(priorities):
+            run_ip(namespace, "-4", "rule", "del", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
+
+
+def verify_installed_ipv4_only_warp_validation():
+    helper = runpy.run_path(HELPER, run_name="ozero_installed_warp_validation")
+    profile = "\n".join((
+        "[Interface]",
+        "PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "Address = 10.64.0.2/32",
+        "DNS = 1.1.1.1",
+        "MTU = 1280",
+        "",
+        "[Peer]",
+        "PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "AllowedIPs = 0.0.0.0/0",
+        "Endpoint = 198.51.100.8:2408",
+    ))
+    request = {
+        "version": 1,
+        "mode": "warp",
+        "runtimeCommit": helper["AWG_GO_COMMIT"],
+        "interfaceName": "ozero123456789",
+        "addresses": ["10.64.0.2/32"],
+        "mtu": 1280,
+        "fwmark": helper["FWMARK"],
+        "tunnelRoutes": [],
+        "bypassRoutes": ["198.51.100.8/32"],
+        "dnsServers": ["1.1.1.1"],
+        "profile": profile,
+        "egressOnly": True,
+    }
+    validated = helper["validate_warp_request"](request)
+    if not validated["egressOnly"] or validated["plan"]["addresses"] != ["10.64.0.2/32"]:
+        raise RuntimeError("Installed helper did not validate the generated IPv4-only WARP profile")
+    if validated["plan"]["tunnelRoutes"]:
+        raise RuntimeError("Installed helper assigned system routes to an egress-only WARP lease")
+
+
+def assert_state_absent(*lease_ids):
+    for lease_id in lease_ids:
+        if (STATE_DIRECTORY / (lease_id + ".json")).exists():
+            raise RuntimeError("Installed helper left a lease state file after cleanup")
+
+
+def assert_interface_absent(namespace, interface_name):
+    check_missing = (
+        "import errno, os, sys\n"
+        "try:\n"
+        "    os.stat('/sys/class/net/' + sys.argv[1])\n"
+        "except OSError as failure:\n"
+        "    sys.exit(0 if failure.errno == errno.ENOENT else 2)\n"
+        "sys.exit(1)\n"
+    )
+    result = subprocess.run(
+        [IP, "netns", "exec", namespace, sys.executable, "-c", check_missing, interface_name],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if result.returncode == 0:
+        return
+    if result.returncode == 1:
+        raise RuntimeError("Installed helper left its test TUN after broker EOF")
+    raise RuntimeError("Could not verify test TUN absence in the network namespace")
+
+
+def close_broker(broker, release):
+    release.touch(exist_ok=True)
+    process = broker.process
+    if not process.stdin.closed:
+        process.stdin.close()
+    if process.poll() is None:
+        try:
+            process.wait(timeout=BROKER_CLEANUP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as failure:
+            process.kill()
+            process.wait(timeout=5)
+            raise RuntimeError("Installed helper did not finish lease cleanup after broker EOF") from failure
+    if process.returncode != 0:
+        raise RuntimeError("Installed helper reported incomplete cleanup after broker EOF")
+
+
+def register_broker_cleanup(cleanup_stack, broker, release):
+    cleanup_stack.callback(close_broker, broker, release)
+
+
+def cancel_pending_start(broker, lease_id, payload, release):
+    try:
+        stop_request_id = broker.send_request("stop", lease_id, None)
+        barrier_request_id = broker.send_request("start", lease_id, payload)
+        barrier_response = broker.response_for(barrier_request_id, timeout=IPC_BARRIER_TIMEOUT_SECONDS)
+        if barrier_response.get("ok") is not False:
+            raise RuntimeError("Helper did not reject the duplicate pending lease request")
+        return stop_request_id
+    finally:
+        release.touch(exist_ok=True)
+
+
+def wait_for_file(path, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return
+        time.sleep(0.01)
+    raise RuntimeError("Installed helper did not reach the controlled DNS operation")
+
+
+def read_dns_calls(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def route_plan():
+    return {
+        "version": 1,
+        "mode": "routes",
+        "interfaceName": "ozero-fptn",
+        "addresses": [],
+        "mtu": 1500,
+        "fwmark": 438,
+        "tunnelRoutes": [ROUTE_PREFIX],
+        "bypassRoutes": [],
+        "externalTunnel": True,
+        "dnsServers": ["192.0.2.53"],
+    }
+
+
+def write_resolvectl_shim(directory):
+    calls = directory / "resolvectl-calls.jsonl"
+    block = directory / "block-dns"
+    entered = directory / "dns-entered"
+    release = directory / "release-dns"
+    fail_domain = directory / "fail-domain"
+    dns_state = directory / "simulated-dns-state.json"
+    shim = directory / "resolvectl"
+    shim.write_text(
+        "#!/usr/bin/python3\n"
+        "import json, os, sys, time\n"
+        f"calls = {str(calls)!r}\n"
+        f"block = {str(block)!r}\n"
+        f"entered = {str(entered)!r}\n"
+        f"release = {str(release)!r}\n"
+        f"fail_domain = {str(fail_domain)!r}\n"
+        f"dns_state = {str(dns_state)!r}\n"
+        "operation = sys.argv[1:]\n"
+        "with open(calls, 'a', encoding='utf-8') as stream:\n"
+        "    stream.write(json.dumps(operation) + '\\n')\n"
+        "if operation and operation[0] == 'dns':\n"
+        "    with open(dns_state, 'w', encoding='ascii') as stream:\n"
+        "        stream.write(json.dumps(operation[1:]))\n"
+        "if operation and operation[0] == 'revert':\n"
+        "    try:\n"
+        "        os.unlink(dns_state)\n"
+        "    except FileNotFoundError:\n"
+        "        pass\n"
+        "if operation and operation[0] == 'dns' and os.path.exists(block):\n"
+        "    open(entered, 'w', encoding='ascii').close()\n"
+        "    deadline = time.monotonic() + 8\n"
+        "    while not os.path.exists(release) and time.monotonic() < deadline:\n"
+        "        time.sleep(0.01)\n"
+        "    if not os.path.exists(release):\n"
+        "        sys.exit(1)\n"
+        "if operation and operation[0] == 'domain' and os.path.exists(fail_domain):\n"
+        "    sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return calls, block, entered, release, fail_domain, dns_state, shim
+
+
+def start_broker(namespace, uid, shim):
+    command = [
+        IP,
+        "netns",
+        "exec",
+        namespace,
+        "/usr/bin/unshare",
+        "--mount",
+        "--propagation",
+        "private",
+        "--",
+        "/bin/sh",
+        "-eu",
+        "-c",
+        'mount --bind "$1" /usr/bin/resolvectl; exec "$2" session',
+        "ozero-helper-session",
+        str(shim),
+        HELPER,
+    ]
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=dict(os.environ, PKEXEC_UID=str(uid)),
+        bufsize=0,
+    )
+    broker = BrokerProcess(process)
+    try:
+        authorization = broker.read_frame()
+        ready = broker.read_frame()
+    except BaseException:
+        process.kill()
+        process.wait(timeout=5)
+        raise
+    if authorization != {"event": "authorized", "version": 1, "uid": uid}:
+        process.kill()
+        process.wait(timeout=5)
+        raise RuntimeError("Installed package helper authorization stage is invalid")
+    if ready != {"event": "ready", "version": 1, "uid": uid}:
+        process.kill()
+        process.wait(timeout=5)
+        raise RuntimeError("Installed package helper session did not become ready")
+    return broker
+
+
+def start_lease(broker, lease_id, payload):
+    return broker.request("start", lease_id, payload)
+
+
+def stop_lease_twice(broker, lease_id):
+    first = broker.request("stop", lease_id, None)
+    second = broker.request("stop", lease_id, None)
+    if first.get("ok") is not True or second.get("ok") is not True:
+        raise RuntimeError("Installed helper did not accept repeated stop requests")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--owner-uid", type=int, required=True)
+    arguments = parser.parse_args()
+    if os.geteuid() != 0 or arguments.owner_uid <= 0:
+        raise RuntimeError("Run this smoke as root with the invoking user's UID")
+    if not Path(HELPER).is_file() or not os.access(HELPER, os.X_OK):
+        raise RuntimeError("Installed Debian network helper is unavailable")
+    helper_owner = subprocess.run(["dpkg-query", "-S", HELPER], check=True, capture_output=True, text=True)
+    package_name = helper_owner.stdout.partition(":")[0]
+    if not package_name or helper_owner.stdout.strip() != package_name + ": " + HELPER:
+        raise RuntimeError("Network helper is not provided by one installed Debian package")
+    package_status = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Status}", package_name],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if package_status.stdout != "install ok installed":
+        raise RuntimeError("Installed Debian helper package is not in the installed state")
+    verify_installed_ipv4_only_warp_validation()
+
+    namespace = "ozero-deb-cleanup-" + uuid.uuid4().hex[:12]
+    subprocess.run([IP, "netns", "add", namespace], check=True, timeout=10)
+    try:
+        with ExitStack() as cleanup_stack:
+            temporary = cleanup_stack.enter_context(tempfile.TemporaryDirectory(prefix="ozero-deb-cleanup-"))
+            run_ip(namespace, "link", "set", "lo", "up")
+            directory = Path(temporary)
+            os.chmod(directory, 0o755)
+            calls, block, entered, release, fail_domain, dns_state, shim = write_resolvectl_shim(directory)
+            broker = start_broker(namespace, arguments.owner_uid, shim)
+            register_broker_cleanup(cleanup_stack, broker, release)
+            tunnel_id = str(uuid.uuid4())
+            tunnel = start_lease(
+                broker,
+                tunnel_id,
+                {"version": 1, "mode": "fptn-tun", "interfaceName": "ozero-fptn"},
+            )
+            if tunnel.get("ok") is not True:
+                raise RuntimeError("Installed helper did not create its isolated test TUN")
+            run_ip(namespace, "link", "set", "dev", "ozero-fptn", "mtu", "1500", "up")
+            verify_route_conflict_is_non_destructive(namespace, broker)
+
+            cancelled_route_id = str(uuid.uuid4())
+            block.touch()
+            cancel_request_id = broker.send_request("start", cancelled_route_id, route_plan())
+            wait_for_file(entered)
+            assert_network_state(namespace, clean=False)
+            if not dns_state.exists():
+                raise RuntimeError("The controlled DNS operation did not apply its simulated state")
+            cancel_response_id = cancel_pending_start(broker, cancelled_route_id, route_plan(), release)
+            responses = {}
+            while not {cancel_request_id, cancel_response_id}.issubset(responses):
+                frame = broker.read_frame()
+                if frame.get("requestId") in {cancel_request_id, cancel_response_id}:
+                    responses[frame["requestId"]] = frame
+            if responses[cancel_request_id].get("ok") is not False:
+                raise RuntimeError("A pending installed route start was not cancelled")
+            if responses[cancel_response_id].get("ok") is not True:
+                raise RuntimeError("Cancelled installed route start did not complete rollback")
+            assert_network_state(namespace, clean=True)
+            assert_state_absent(cancelled_route_id)
+            if dns_state.exists():
+                raise RuntimeError("Cancelled route start left simulated DNS state after rollback")
+            cancel_calls = read_dns_calls(calls)
+            if ["revert", "ozero-fptn"] not in cancel_calls:
+                raise RuntimeError("Cancelled route start did not revert DNS on its tunnel interface")
+            block.unlink()
+            entered.unlink(missing_ok=True)
+            release.unlink(missing_ok=True)
+
+            failed_route_id = str(uuid.uuid4())
+            fail_domain.touch()
+            failed = start_lease(broker, failed_route_id, route_plan())
+            if failed.get("ok") is not False:
+                raise RuntimeError("Installed helper unexpectedly accepted the injected DNS failure")
+            assert_network_state(namespace, clean=True)
+            assert_state_absent(failed_route_id)
+            if dns_state.exists():
+                raise RuntimeError("Failed route start left simulated DNS state after rollback")
+            failure_calls = read_dns_calls(calls)
+            if ["revert", "ozero-fptn"] not in failure_calls:
+                raise RuntimeError("Failed route start did not revert DNS after partial application")
+            fail_domain.unlink()
+
+            active_route_id = str(uuid.uuid4())
+            active = start_lease(broker, active_route_id, route_plan())
+            if active.get("ok") is not True:
+                raise RuntimeError("Installed helper could not activate the isolated route plan")
+            assert_network_state(namespace, clean=False)
+            if not dns_state.exists():
+                raise RuntimeError("Installed helper did not apply the active route lease DNS settings")
+            stop_lease_twice(broker, active_route_id)
+            assert_network_state(namespace, clean=True)
+            assert_state_absent(active_route_id)
+            if dns_state.exists():
+                raise RuntimeError("Repeated stop left simulated DNS state after route cleanup")
+            if ["revert", "ozero-fptn"] not in read_dns_calls(calls):
+                raise RuntimeError("Repeated stop did not restore DNS for the active route lease")
+
+            eof_route_id = str(uuid.uuid4())
+            eof_active = start_lease(broker, eof_route_id, route_plan())
+            if eof_active.get("ok") is not True:
+                raise RuntimeError("Installed helper could not activate the EOF cleanup route plan")
+            assert_network_state(namespace, clean=False)
+            if not dns_state.exists():
+                raise RuntimeError("Installed helper did not apply DNS before broker EOF cleanup")
+            close_broker(broker, release)
+            assert_network_state(namespace, clean=True)
+            assert_state_absent(eof_route_id, tunnel_id)
+            assert_interface_absent(namespace, "ozero-fptn")
+            if dns_state.exists():
+                raise RuntimeError("Broker EOF cleanup left simulated DNS state behind")
+            if ["revert", "ozero-fptn"] not in read_dns_calls(calls):
+                raise RuntimeError("Broker EOF cleanup did not restore DNS for the active route lease")
+    finally:
+        subprocess.run([IP, "netns", "del", namespace], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("OZERO_LINUX_DEB_HELPER_CLEANUP_OK")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as failure:
+        print("Installed Debian helper cleanup smoke failed: " + type(failure).__name__ + ": " + str(failure))
+        raise

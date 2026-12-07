@@ -45,6 +45,7 @@ class UrnetworkPacketTunnelBridgeTest {
         override val name: String = "test"
         val sentPackets = LinkedBlockingQueue<ByteArray>()
         val receivedPackets = LinkedBlockingQueue<ByteArray>()
+
         @Volatile var closed = false
 
         override fun readPacket(): ByteArray? = sentPackets.poll()
@@ -62,6 +63,7 @@ class UrnetworkPacketTunnelBridgeTest {
 
     private class EchoPacketBatchPort : UrnetworkPacketBatchPort {
         @Volatile private var listener: ((ByteArray) -> Unit)? = null
+
         @Volatile var subscriptionClosed = false
         val sentPackets = LinkedBlockingQueue<ByteArray>()
 

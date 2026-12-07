@@ -63,7 +63,8 @@ data class UrnetworkDesktopCapability(
         get() = state == UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE
 
     val runtimeAvailable: Boolean
-        get() = state == UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE && UrnetworkDesktopHostAdapter.isSupportedPlatform()
+        get() = state == UrnetworkDesktopCapabilityState.HOST_RUNTIME_AVAILABLE &&
+            UrnetworkDesktopHostAdapter.isSupportedPlatform()
 
     val canConnect: Boolean
         get() = runtimeAvailable

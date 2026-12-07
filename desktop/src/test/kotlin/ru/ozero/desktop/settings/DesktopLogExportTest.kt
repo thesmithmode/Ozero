@@ -21,7 +21,12 @@ class DesktopLogExportTest {
         DesktopLogExport.write(target, "строка журнала\n")
 
         assertEquals("строка журнала\n", Files.readString(target))
-        assertEquals(listOf("ozero.log"), Files.list(directory).use { paths -> paths.map { it.fileName.toString() }.toList() })
+        assertEquals(
+            listOf("ozero.log"),
+            Files.list(directory).use { paths ->
+                paths.map { it.fileName.toString() }.toList()
+            }
+        )
     }
 
     @Test
@@ -34,7 +39,10 @@ class DesktopLogExportTest {
         val exported = Files.readString(target)
         assertTrue(exported.endsWith("token=<redacted>\n"))
         assertFalse(exported.contains("old-secret"))
-        assertEquals("2026-11-30T07:00:00Z ERROR [desktop] token=<redacted>\n", DesktopLogExport.sanitize("$legacyLine\n"))
+        assertEquals(
+            "2026-11-30T07:00:00Z ERROR [desktop] token=<redacted>\n",
+            DesktopLogExport.sanitize("$legacyLine\n"),
+        )
     }
 
     @Test

@@ -1,12 +1,15 @@
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import shutil
 import stat
 import sys
 import tempfile
+import time
 import urllib.request
+import urllib.error
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -16,6 +19,7 @@ REPOSITORY_ROOT = SCRIPT_DIRECTORY.parents[3]
 MANIFEST_PATH = SCRIPT_DIRECTORY / "manifest.json"
 RESOURCE_ROOT = REPOSITORY_ROOT / "desktop/src/main/resources/native/masterdns"
 USER_AGENT = "Ozero-Desktop-Runtime-Stager"
+DOWNLOAD_ATTEMPTS = 5
 
 
 def fail(message):
@@ -40,8 +44,15 @@ def selected_targets(manifest):
 
 def download_bytes(url):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=90) as response:
-        return response.read()
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read()
+        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
+            if attempt == DOWNLOAD_ATTEMPTS:
+                status = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                fail(f"MasterDnsVPN license download failed after {attempt} attempts ({status}).")
+            time.sleep(min(2 ** (attempt - 1), 8))
 
 
 def verify_license(manifest):
@@ -60,17 +71,27 @@ def download_archive(target_name, specification, temporary_directory):
         specification["archive_url"],
         headers={"User-Agent": USER_AGENT},
     )
-    digest = hashlib.sha256()
-    byte_count = 0
-    with urllib.request.urlopen(request, timeout=90) as response:
-        with archive_path.open("wb") as destination:
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
-                destination.write(block)
-                digest.update(block)
-                byte_count += len(block)
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        digest = hashlib.sha256()
+        byte_count = 0
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                with archive_path.open("wb") as destination:
+                    while True:
+                        block = response.read(1024 * 1024)
+                        if not block:
+                            break
+                        destination.write(block)
+                        digest.update(block)
+                        byte_count += len(block)
+        except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
+            archive_path.unlink(missing_ok=True)
+            if attempt == DOWNLOAD_ATTEMPTS:
+                status = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                fail(f"{target_name} archive download failed after {attempt} attempts ({status}).")
+            time.sleep(min(2 ** (attempt - 1), 8))
+            continue
+        break
     if byte_count != specification["archive_size"]:
         fail(
             f"{target_name} archive size mismatch: expected "
