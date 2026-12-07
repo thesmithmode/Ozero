@@ -55,6 +55,7 @@ $stagingRoot = Join-Path $destinationParent ('.windows-x86_64.' + [guid]::NewGui
 $stagedOutput = Join-Path $stagingRoot 'new'
 $previousOutput = Join-Path $stagingRoot 'previous'
 $assetDownloader = Join-Path $PSScriptRoot 'download_asset.py'
+$readyHookSource = Join-Path $PSScriptRoot 'ready-hook\main.go'
 
 New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
 
@@ -68,6 +69,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not download and verify the pinned Wintun Windows archive.' }
     Assert-ArchiveHash -Path $usqueArchive -Expected $usqueSha256 -Name 'usque v4.2.1'
     Assert-ArchiveHash -Path $wintunArchive -Expected $wintunSha256 -Name 'Wintun 0.14.1'
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+        throw 'Go is required to build the MASQUE readiness hook.'
+    }
 
     $usqueZip = [System.IO.Compression.ZipFile]::OpenRead($usqueArchive)
     try {
@@ -76,6 +80,21 @@ try {
     }
     finally {
         $usqueZip.Dispose()
+    }
+
+    $previousGo111Module = $env:GO111MODULE
+    $previousCgoEnabled = $env:CGO_ENABLED
+    $env:GO111MODULE = 'off'
+    $env:CGO_ENABLED = '0'
+    try {
+        & go build -trimpath -buildvcs=false -o (Join-Path $stagedOutput 'ozero-masque-ready.exe') $readyHookSource
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build the MASQUE readiness hook.' }
+    }
+    finally {
+        if ($null -eq $previousGo111Module) { Remove-Item Env:GO111MODULE -ErrorAction SilentlyContinue }
+        else { $env:GO111MODULE = $previousGo111Module }
+        if ($null -eq $previousCgoEnabled) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue }
+        else { $env:CGO_ENABLED = $previousCgoEnabled }
     }
 
     $wintunZip = [System.IO.Compression.ZipFile]::OpenRead($wintunArchive)

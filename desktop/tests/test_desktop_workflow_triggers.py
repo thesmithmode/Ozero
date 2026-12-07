@@ -77,6 +77,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("apt-get update", native_linux)
         self.assertNotIn("apt-get install", native_linux)
 
+    def test_masque_readiness_hook_is_built_and_checked_inside_a_network_namespace(self):
+        workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("toolchain: go-1.25.0-ubuntu-22.04", workflow)
+        self.assertIn("Verify MASQUE readiness hook in an isolated network namespace", workflow)
+        self.assertIn('sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
+
     def test_linux_telegram_wss_package_smoke_runs_before_package_purge(self):
         linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
         smoke = "Verify Telegram WSS underlay against the live service"

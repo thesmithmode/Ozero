@@ -237,6 +237,8 @@ class DesktopMasqueAdapter internal constructor(
         add("--port")
         add(port.toString())
         add("--always-reconnect")
+        add("--on-connect")
+        add(binary.resolveSibling(readyHookName()).toAbsolutePath().toString())
         if (!ipv6Enabled) {
             add("--no-tunnel-ipv6")
             add("--dns")
@@ -387,6 +389,13 @@ class DesktopMasqueAdapter internal constructor(
         private const val STARTUP_TIMEOUT_MS = 6_000L
         private const val STOP_GRACE_SECONDS = 1L
         private const val POLL_INTERVAL_MS = 100L
+        private fun readyHookName(): String = if (
+            System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+        ) {
+            "ozero-masque-ready.exe"
+        } else {
+            "ozero-masque-ready"
+        }
         private val PRIVATE_DIRECTORY_PERMISSIONS = PosixFilePermissions.asFileAttribute(
             setOf(
                 PosixFilePermission.OWNER_READ,
@@ -415,7 +424,6 @@ internal class DesktopMasqueRuntime(
                     .redirectErrorStream(true)
                 val environment = builder.environment()
                 environment.keys.removeAll { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
-                environment["OZERO_MASQUE_MANAGED"] = "1"
                 environment["OZERO_MASQUE_READY_FILE"] = readyFile.toString()
                 builder.start()
             },
