@@ -381,7 +381,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper.validate_route_network_state("ozero-sbox", allow_managed_vpn_handover=True)
 
         self.assertIn("No unique active NetworkManager VPN", raised.exception.safe_message)
-        self.assertEqual(2, run.call_count)
+        self.assertEqual(1, run.call_count)
         self.assertTrue(all(call.args[0][0] == helper.NMCLI_PATH for call in run.call_args_list))
         run_ip.assert_not_called()
 
