@@ -56,7 +56,7 @@ class DesktopProxyConnection internal constructor(
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "ozero-desktop-proxy-vpn").apply { isDaemon = false }
+        Thread(task, "ozero-desktop-proxy-vpn").apply { isDaemon = true }
     }
 
     @Volatile

@@ -10,7 +10,7 @@ internal class DesktopShutdownSequence(
     fun stop(): Boolean {
         val policyStopped = attempt(stopPolicy)
         val enginesStopped = stopEngines.map { stopEngine ->
-            policyStopped && attempt(stopEngine)
+            attempt(stopEngine)
         }.all { it }
         val allStopped = policyStopped && enginesStopped
         val historyStopped = try {
