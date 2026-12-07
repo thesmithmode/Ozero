@@ -115,8 +115,9 @@ package_fields = [record for record in records if record["name"].lower() == "pac
 depends_fields = [record for record in records if record["name"].lower() == "depends"]
 if len(package_fields) != 1:
     raise SystemExit("Debian control file must contain exactly one Package field")
-if len(depends_fields) > 1:
-    raise SystemExit("Debian control file contains duplicate Depends fields")
+recommends_fields = [record for record in records if record["name"].lower() == "recommends"]
+if len(depends_fields) > 1 or len(recommends_fields) > 1:
+    raise SystemExit("Debian control file contains duplicate dependency fields")
 
 required = ("python3", "iproute2", "pkexec", "util-linux")
 if depends_fields:
@@ -139,15 +140,30 @@ for package in required:
     if not any(is_direct_dependency(item, package) for item in dependencies):
         dependencies.append(package)
 
-def format_depends(items):
+recommendations = [
+    item.strip()
+    for item in (" ".join(recommends_fields[0]["values"]).split(",") if recommends_fields else [])
+    if item.strip()
+]
+if not any(is_direct_dependency(item, "network-manager") for item in recommendations):
+    recommendations.append("network-manager")
+if not any(
+    is_direct_dependency(item, "systemd-resolved")
+    or [part.strip() for part in item.split("|")] == ["systemd-resolved", "systemd"]
+    for item in recommendations
+):
+    recommendations.append("systemd-resolved | systemd")
+
+def format_dependencies(field, items):
     # Fold only at dependency boundaries, which keeps the control syntax clear.
     result = []
-    current = "Depends: "
+    prefix = f"{field}: "
+    current = prefix
     for index, item in enumerate(items):
         suffix = "," if index + 1 < len(items) else ""
         token = item + suffix
-        separator = "" if current == "Depends: " else " "
-        if len(current) + len(separator) + len(token) > 78 and current != "Depends: ":
+        separator = "" if current == prefix else " "
+        if len(current) + len(separator) + len(token) > 78 and current != prefix:
             result.append(current)
             current = " " + token
         else:
@@ -157,12 +173,18 @@ def format_depends(items):
 
 new_lines = []
 for record in records:
-    if record["name"].lower() == "depends":
-        new_lines.extend(format_depends(dependencies))
+    field = record["name"].lower()
+    if field == "depends":
+        new_lines.extend(format_dependencies("Depends", dependencies))
+    elif field == "recommends":
+        new_lines.extend(format_dependencies("Recommends", recommendations))
     else:
         new_lines.extend(record["lines"])
-        if not depends_fields and record["name"].lower() == "package":
-            new_lines.extend(format_depends(dependencies))
+        if field == "package":
+            if not depends_fields:
+                new_lines.extend(format_dependencies("Depends", dependencies))
+            if not recommends_fields:
+                new_lines.extend(format_dependencies("Recommends", recommendations))
 control.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 PY
 
