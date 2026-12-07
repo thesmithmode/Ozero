@@ -44,8 +44,11 @@ class HevSocksAuthTest(unittest.TestCase):
         parsed = helper.parse_hev_request(request)
         config = helper.build_hev_config(parsed)
 
-        self.assertIn(b"username: 'sdk''user'", config)
-        self.assertIn(b"password: 'sdk-pass'", config)
+        tunnel_config, socks_config = config.decode("utf-8").split("\nsocks5:\n", maxsplit=1)
+        self.assertNotIn("username:", tunnel_config)
+        self.assertNotIn("password:", tunnel_config)
+        self.assertIn("  username: 'sdk''user'", socks_config)
+        self.assertIn("  password: 'sdk-pass'", socks_config)
 
     def test_authentication_requires_both_bounded_printable_credentials(self):
         base = self.request()
