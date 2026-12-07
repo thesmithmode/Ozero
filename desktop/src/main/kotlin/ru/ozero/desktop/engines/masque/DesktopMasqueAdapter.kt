@@ -4,6 +4,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -409,7 +410,7 @@ internal class DesktopMasqueRuntime(
     companion object {
         fun system(readinessProbe: (Int) -> Boolean): DesktopMasqueRuntime = DesktopMasqueRuntime(
             launch = { command, workspace, readyFile ->
-                val builder = ProcessBuilder(command)
+                val builder = ProcessBuilder(parentBoundCommand(command))
                     .directory(workspace.toFile())
                     .redirectErrorStream(true)
                 val environment = builder.environment()

@@ -4,6 +4,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.parentBoundCommand
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
@@ -313,11 +314,12 @@ private fun launchMasterDnsProcess(
     logFile: Path,
     directory: Path,
 ): Process {
-    val builder = ProcessBuilder(
+    val command = listOf(
         executable.toAbsolutePath().toString(),
         "-config", configFile.toAbsolutePath().toString(),
         "-resolvers", resolversFile.toAbsolutePath().toString(),
     )
+    val builder = ProcessBuilder(parentBoundCommand(command))
         .directory(directory.toFile())
         .redirectErrorStream(true)
     clearProxyEnvironment(builder.environment())

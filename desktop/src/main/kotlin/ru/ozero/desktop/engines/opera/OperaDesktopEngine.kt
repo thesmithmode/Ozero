@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.util.Comparator
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
@@ -161,7 +162,7 @@ internal class OperaDesktopRuntime(
     companion object {
         fun system(): OperaDesktopRuntime = OperaDesktopRuntime(
             launch = { command, workDir ->
-                ProcessBuilder(command)
+                ProcessBuilder(parentBoundCommand(command))
                     .directory(workDir.toFile())
                     .redirectErrorStream(true)
                     .start()
