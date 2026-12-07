@@ -65,6 +65,17 @@ class ResponseOutput(io.StringIO):
 
 
 class HelperSessionBrokerTest(unittest.TestCase):
+    def test_structured_failure_codes_only_include_whitelisted_parameters(self):
+        self.assertEqual(
+            ("ROUTE_CONFLICT", {}),
+            helper.SessionBroker._safe_error_payload(helper.SessionBroker.ROUTE_CONFLICT_MESSAGE),
+        )
+        self.assertEqual(
+            ("DEPENDENCY_MISSING", {"dependency": "network-manager"}),
+            helper.SessionBroker._safe_error_payload("nmcli is unavailable"),
+        )
+        self.assertEqual(("HELPER_FAILED", {}), helper.SessionBroker._safe_error_payload("sensitive detail"))
+
     def test_helper_reports_polkit_authorization_before_readiness_work(self):
         output = io.StringIO()
 

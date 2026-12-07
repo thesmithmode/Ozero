@@ -7,7 +7,31 @@ object DesktopConnectionDiagnostics {
             ?.let(DesktopLogStore::sanitizeForDisplay)
             ?.take(2_048)
             ?.takeIf(String::isNotBlank)
-            ?: fallback
+            ?.let(::userFacingFailureText)
+            ?: userFacingFailureText(fallback)
+
+    private fun userFacingFailureText(value: String): String {
+        if (value.any { it in '\u0400'..'\u04ff' }) return value
+        val text = value.lowercase()
+        return when {
+            "route" in text && ("conflict" in text || "overlap" in text) ->
+                "Обнаружен конфликт сетевых маршрутов. Отключите другой VPN и повторите подключение."
+            "masque" in text -> "Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале."
+            "byedpi" in text || "hev" in text ->
+                "Не удалось запустить ByeDPI. Проверьте журнал и убедитесь, что системные зависимости доступны."
+            "sing-box" in text || "singbox" in text ->
+                "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале."
+            "masterdns" in text -> "Не удалось запустить MasterDNS. Подробности доступны в журнале."
+            "fptn" in text -> "Не удалось запустить FPTN. Подробности доступны в журнале."
+            "opera" in text -> "Не удалось запустить Opera. Подробности доступны в журнале."
+            "dependency" in text || "unavailable" in text || "not installed" in text ->
+                "Необходимый системный компонент недоступен. Установите его и повторите попытку."
+            "timeout" in text || "timed out" in text ->
+                "Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку."
+            "cancel" in text || "interrupt" in text -> "Подключение отменено."
+            else -> "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
+        }
+    }
 
     @Throws(java.io.IOException::class)
     fun recordFailure(store: DesktopLogStore, component: String, message: String, failure: Throwable) {
