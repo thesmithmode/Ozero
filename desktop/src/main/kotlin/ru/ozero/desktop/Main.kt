@@ -115,6 +115,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
+import ru.ozero.desktop.engines.masterdns.createMasterDnsPolicyTargetFactory
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -2270,28 +2271,12 @@ internal fun OzeroDesktopApp(
                     }
                 )
             }
-            if (masterDnsConfig.configToml.isNotBlank() &&
-                masterDnsConfig.resolvers.isNotEmpty() &&
-                "masterdns" in needed
-            ) {
-                val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
-                add(
-                    PolicyTunTargetFactory("masterdns") {
-                        val engine = DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASTER_DNS_ID)
-                        val config = org.json.JSONObject()
-                            .put("configToml", masterDnsConfig.configToml)
-                            .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
-                            .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
-                            .toString()
-                        PolicyTunTargetProxy.start(
-                            engine,
-                            config,
-                            upstreamHosts,
-                            "masterdns",
-                        )
-                    }
-                )
-            }
+            createMasterDnsPolicyTargetFactory(
+                needed,
+                masterDnsConfig.configToml,
+                masterDnsConfig.resolvers,
+                masterDnsConfig.resolvers.map(::masterDnsResolverHost),
+            )?.let(::add)
         }
         val available = factories.map(PolicyTunTargetFactory::engineId).toSet()
         val missing = needed - available
