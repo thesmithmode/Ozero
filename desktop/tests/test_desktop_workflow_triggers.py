@@ -77,6 +77,19 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("apt-get update", native_linux)
         self.assertNotIn("apt-get install", native_linux)
 
+    def test_linux_telegram_wss_package_smoke_runs_before_package_purge(self):
+        linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        smoke = "Verify Telegram WSS underlay against the live service"
+        purge = "Purge installed Debian package and verify removal"
+
+        self.assertLess(linux_package.index(smoke), linux_package.index(purge))
+        self.assertIn(
+            'sudo python desktop/tests/smoke_tgwss_underlay.py --owner-uid "$caller_uid"',
+            linux_package,
+        )
+        self.assertIn('if [[ -z "$diagnostic" ]]; then', linux_package)
+        self.assertIn('exit "$status"', linux_package)
+
     def test_network_functional_smokes_run_independently_of_package_builds(self):
         workflow = ".github/workflows/desktop.yml"
         linux_route_preflight = job_block(workflow, "linux-route-preflight")
