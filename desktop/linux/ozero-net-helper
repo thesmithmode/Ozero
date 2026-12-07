@@ -29,7 +29,9 @@ HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
 IP_PATH = "/usr/sbin/ip"
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
+WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
+WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
 SETPRIV_PATH = "/usr/bin/setpriv"
 HEV_PATH = "/usr/libexec/ozero/hev-socks5-tunnel"
 AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
@@ -1565,7 +1567,7 @@ def validate_handoff_connections(value):
     if any(isinstance(connection, dict) and "unit" in connection for connection in value):
         if len(value) != 1:
             raise HelperError("A systemd handover can journal only one VPN")
-        return [validate_openvpn_handoff(value[0])]
+        return [validate_systemd_vpn_handoff(value[0])]
     connections = []
     seen = set()
     for connection in value:
@@ -2417,6 +2419,24 @@ def validate_openvpn_handoff(connection):
     return {"unit": unit, "device": device}
 
 
+def validate_systemd_vpn_handoff(connection):
+    if isinstance(connection, dict) and set(connection) == {"unit", "device"}:
+        unit = connection["unit"]
+        if isinstance(unit, str) and WGQUICK_UNIT.fullmatch(unit):
+            return validate_wgquick_handoff(connection)
+    return validate_openvpn_handoff(connection)
+
+
+def validate_wgquick_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    match = WGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
+    if match is None or not isinstance(device, str) or device != match[1]:
+        raise HelperError("The systemd WireGuard handover identity is invalid")
+    return {"unit": unit, "device": device}
+
+
 def run_systemctl(arguments):
     validate_installed_executable(SYSTEMCTL_PATH)
     try:
@@ -2442,7 +2462,9 @@ def run_systemctl(arguments):
 
 
 def vpn_unit_properties(unit):
-    match = OPENVPN_UNIT.fullmatch(unit)
+    openvpn_match = OPENVPN_UNIT.fullmatch(unit)
+    wgquick_match = WGQUICK_UNIT.fullmatch(unit)
+    match = openvpn_match or wgquick_match
     if match is None:
         raise HelperError("The systemd VPN unit name is invalid")
     names = {"Id", "FragmentPath", "DropInPaths", "ActiveState", "SubState", "MainPID", "ControlGroup"}
@@ -2452,7 +2474,7 @@ def vpn_unit_properties(unit):
         if separator != "=" or name not in names or name in properties:
             raise HelperError("The systemd VPN unit information is invalid")
         properties[name] = value
-    template = match[1] + "@.service"
+    template = (match[1] + "@.service") if openvpn_match else "wg-quick@.service"
     allowed_fragments = {directory + template for directory in ("/lib/systemd/system/", "/usr/lib/systemd/system/")}
     if (
         set(properties) != names
@@ -2506,12 +2528,63 @@ def openvpn_unit_for_device(device):
     return {"unit": unit, "device": device}, owners[0]
 
 
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (HelperError, OSError, subprocess.SubprocessError):
+        return set()
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        return set()
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        return set()
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        return set()
+    return set(interfaces)
+
+
+def wgquick_unit_for_device(device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    unit = "wg-quick@" + device + ".service"
+    if WGQUICK_UNIT.fullmatch(unit) is None or device not in wireguard_interfaces():
+        return None
+    try:
+        properties = vpn_unit_properties(unit)
+    except HelperError:
+        return None
+    if properties["ActiveState"] != "active" or properties["SubState"] not in {"exited", "running"}:
+        return None
+    return {"unit": unit, "device": device}
+
+
 def disconnect_openvpn_unit(connection, owner):
     if openvpn_unit_for_device(connection["device"]) != (connection, owner):
         raise HelperError("The systemd VPN identity changed before handover")
     run_systemctl(["stop", "--", connection["unit"]])
     if os.path.exists("/sys/class/net/" + connection["device"]):
         raise HelperError("The systemd VPN interface is still present")
+
+
+def disconnect_wgquick_unit(connection):
+    validate_wgquick_handoff(connection)
+    if wgquick_unit_for_device(connection["device"]) != connection:
+        raise HelperError("The systemd WireGuard identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    if connection["device"] in wireguard_interfaces():
+        raise HelperError("The systemd WireGuard interface is still present")
 
 
 def restore_managed_vpns(state):
@@ -2522,13 +2595,22 @@ def restore_managed_vpns(state):
     connection = connections[0]
     unit, device = connection["unit"], connection["device"]
     properties = vpn_unit_properties(unit)
-    if properties["ActiveState"] in {"inactive", "failed"}:
-        if os.path.exists("/sys/class/net/" + device):
-            raise HelperError("Another tunnel now owns the systemd VPN interface")
-        run_systemctl(["start", "--", unit])
-    current = openvpn_unit_for_device(device)
-    if current is None or current[0] != connection:
-        raise HelperError("The systemd VPN could not be restored")
+    if WGQUICK_UNIT.fullmatch(unit):
+        interfaces = wireguard_interfaces()
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if device in interfaces:
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        if wgquick_unit_for_device(device) != connection:
+            raise HelperError("The systemd WireGuard VPN could not be restored")
+    else:
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if os.path.exists("/sys/class/net/" + device):
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        current = openvpn_unit_for_device(device)
+        if current is None or current[0] != connection:
+            raise HelperError("The systemd VPN could not be restored")
     state["handoffConnections"] = []
     write_state(state)
 
@@ -2619,10 +2701,29 @@ def validate_route_network_state(
                                     "OpenVPN could not be disconnected safely.",
                                 ) from None
                             return validate_route_network_state(interface_name)
+                    if (
+                        allow_managed_vpn_handover
+                        and not any(row[2] == device for row in active_network_manager_vpns())
+                    ):
+                        systemd_vpn = wgquick_unit_for_device(device)
+                        if systemd_vpn is not None:
+                            if on_handoff is None:
+                                raise HelperError("A VPN handover requires a recovery journal")
+                            try:
+                                on_handoff(systemd_vpn)
+                                disconnect_wgquick_unit(systemd_vpn)
+                            except HelperError:
+                                raise RouteConflictError(
+                                    "The systemd WireGuard VPN could not be handed over",
+                                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                                    "WireGuard could not be disconnected safely.",
+                                ) from None
+                            return validate_route_network_state(interface_name)
                     if allow_managed_vpn_handover:
                         safe_message = (
                             f"Active VPN route: table {table} device {device}{owner_text}. "
-                            "No unique active NetworkManager VPN owns this tunnel; Ozero left routes and processes unchanged."
+                            "No unique active NetworkManager VPN or systemd VPN owns this tunnel; "
+                            "Ozero left routes and processes unchanged."
                         )
                     raise RouteConflictError(
                         "An earlier routing policy rule can bypass the Ozero tunnel",
