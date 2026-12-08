@@ -263,6 +263,21 @@ class HelperSessionBrokerTest(unittest.TestCase):
             ),
         )
         self.assertEqual(
+            (
+                "ROUTE_CONFLICT",
+                {"interface": "wg0", "owner": "wireguard", "handoverManager": "systemd-wg-quick"},
+            ),
+            helper.SessionBroker._safe_error_payload(
+                "A conflicting VPN route policy is active",
+                helper.RouteConflictError(
+                    "route conflict",
+                    interface_name="wg0",
+                    owner_name="wireguard",
+                    handover_manager="systemd-wg-quick",
+                ),
+            ),
+        )
+        self.assertEqual(
             ("ROUTE_CONFLICT", {}),
             helper.SessionBroker._safe_error_payload(
                 "A conflicting VPN route policy is active",

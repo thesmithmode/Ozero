@@ -31,9 +31,16 @@ class LinuxHelperSessionBrokerTest {
     @Test
     fun `structured helper errors map to safe Russian advice`() {
         assertEquals(
-            "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение.",
+            "Обнаружен конфликт маршрутизации. Отключите этот VPN в его приложении или NetworkManager " +
+                "и повторите подключение. Ozero оставил его маршруты без изменений.",
             linuxHelperFailureText("ROUTE_CONFLICT", JSONObject()),
         )
+        val identified = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "tailscale0").put("owner", "tailscaled"),
+        )
+        assertTrue(identified.contains("tailscale0"))
+        assertTrue(identified.contains("tailscaled"))
         assertTrue(linuxHelperFailureText("HELPER_FAILED", JSONObject()).startsWith("Сетевой помощник не смог"))
         assertEquals(
             LinuxHelperDependency.NETWORK_MANAGER.installHint,
@@ -357,7 +364,10 @@ class LinuxHelperSessionBrokerTest {
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
                 "Ozero left existing routes unchanged.",
             startErrorCode = "ROUTE_CONFLICT",
-            startErrorParams = JSONObject().put("interface", "karing0"),
+            startErrorParams = JSONObject()
+                .put("interface", "karing0")
+                .put("owner", "karing")
+                .put("handoverManager", "network-manager"),
         )
         val client = newClient(process)
 
@@ -366,10 +376,10 @@ class LinuxHelperSessionBrokerTest {
                 client.start(uuid(), JSONObject().put("mode", "routes"))
             }
 
-            assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутов"))
+            assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутизации"))
             assertFalse(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
             assertEquals(
-                LinuxHelperFailureDetails("ROUTE_CONFLICT", "karing0"),
+                LinuxHelperFailureDetails("ROUTE_CONFLICT", "karing0", "karing", "network-manager"),
                 linuxHelperFailureDetails(failure),
             )
         } finally {

@@ -359,7 +359,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 helper, "describe_conflicting_tunnel",
                 side_effect=[("2022", first[2], None), ("2022", second[2], None)],
             ),
-            mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=[first, second]),
+            mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[first], [second]]),
             mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
         ):
             with self.assertRaises(helper.RouteConflictError):

@@ -212,8 +212,8 @@ class HelperNetworkConflictRetryTest(unittest.TestCase):
                     mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
                     mock.patch.object(helper, "describe_fakeip_address_conflict", side_effect=[vpn, None]), \
                     mock.patch.object(helper, "conflicting_resolved_dns_tunnel", side_effect=[vpn, None]), \
-                    mock.patch.object(helper, "network_manager_vpn_for_device",
-                                      return_value=("vpn-id", "openvpn", "tun9")), \
+                    mock.patch.object(helper, "active_network_manager_vpns",
+                                      return_value=[("vpn-id", "openvpn", "tun9")]), \
                     mock.patch.object(helper, "disconnect_network_manager_vpn"):
                 if conflict_name == "conflicting_resolved_dns_tunnel":
                     with mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None):
@@ -299,8 +299,8 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict",
                                   side_effect=[("main", "tun9", "vpn"), None]), \
-                mock.patch.object(helper, "network_manager_vpn_for_device",
-                                  return_value=("vpn-id", "openvpn", "tun9")), \
+                mock.patch.object(helper, "active_network_manager_vpns",
+                                  return_value=[("vpn-id", "openvpn", "tun9")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect:
             helper.validate_route_network_state("ozero0", True, handoff.append)
         self.assertEqual([{"uuid": "vpn-id", "type": "openvpn", "device": "tun9"}], handoff)
