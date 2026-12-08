@@ -32,8 +32,11 @@ internal class DesktopShutdownSequence(
             val historyStopped = try {
                 finishTrafficHistory(allStopped)
                 true
+            } catch (failure: InterruptedException) {
+                interrupted = true
+                DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
+                false
             } catch (failure: Throwable) {
-                if (failure is InterruptedException) interrupted = true
                 DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
                 false
             } finally {
