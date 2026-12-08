@@ -658,9 +658,6 @@ private fun HomeConnectionControls(
                 Text("Открыть настройки движка")
             }
         }
-                Text("Открыть настройки движка")
-            }
-        }
     }
     errorDetails?.let { messages ->
         AlertDialog(
