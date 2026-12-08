@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,8 @@ fun FptnDesktopSettingsScreen(
     servers: List<FptnDesktopServer>,
     selectedServer: FptnDesktopServer?,
     sni: String,
+    sniDraft: String,
+    sniError: String?,
     state: DesktopVpnController.State,
     operationPending: Boolean,
     failure: String?,
@@ -37,6 +40,8 @@ fun FptnDesktopSettingsScreen(
     onImport: () -> Unit,
     onSelectServer: (FptnDesktopServer) -> Unit,
     onSniChange: (String) -> Unit,
+    onSaveSni: () -> Unit,
+    onResetSni: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -81,13 +86,28 @@ fun FptnDesktopSettingsScreen(
                 }
             }
             OutlinedTextField(
-                value = sni,
+                value = sniDraft,
                 onValueChange = onSniChange,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("SNI-домен") },
+                supportingText = {
+                    Text(sniError ?: "Сохранённое значение: $sni")
+                },
+                isError = sniError != null,
                 singleLine = true,
-                enabled = !connected && !operationPending,
+                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onSaveSni,
+                    enabled = state == DesktopVpnController.State.STOPPED && !operationPending && sniDraft != sni,
+                ) { Text("Сохранить SNI") }
+                OutlinedButton(
+                    onClick = onResetSni,
+                    enabled = state == DesktopVpnController.State.STOPPED &&
+                        !operationPending && sni != ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN,
+                ) { Text("По умолчанию") }
+            }
         }
         failure?.let { StatusCard(it) }
         Button(

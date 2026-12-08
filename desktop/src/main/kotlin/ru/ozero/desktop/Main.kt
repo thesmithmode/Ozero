@@ -177,6 +177,7 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
@@ -807,7 +808,9 @@ internal fun OzeroDesktopApp(
     var selectedFptnServer by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
     }
-    var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
+    var fptnSni by remember { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniDraft by remember { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniError by remember { mutableStateOf<String?>(null) }
     var fptnImportError by remember {
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
@@ -2092,6 +2095,37 @@ internal fun OzeroDesktopApp(
             } catch (failure: Exception) {
                 fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
             }
+        }
+    }
+    val saveFptnSni: () -> Unit = {
+        val candidate = fptnSniDraft.trim()
+        val validSni = candidate.length <= 253 &&
+            Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?").matches(candidate)
+        if (!validSni) {
+            fptnSniError = "Укажите корректный домен SNI."
+        } else {
+            val updated = userPreferences.copy(fptnSniDomain = candidate)
+            try {
+                preferencesStore.save(updated)
+                userPreferences = updated
+                fptnSni = candidate
+                fptnSniDraft = candidate
+                fptnSniError = null
+            } catch (_: Exception) {
+                fptnSniError = "Не удалось сохранить домен SNI. Предыдущее значение сохранено."
+            }
+        }
+    }
+    val resetFptnSni: () -> Unit = {
+        val updated = userPreferences.copy(fptnSniDomain = DEFAULT_FPTN_SNI_DOMAIN)
+        try {
+            preferencesStore.save(updated)
+            userPreferences = updated
+            fptnSni = DEFAULT_FPTN_SNI_DOMAIN
+            fptnSniDraft = DEFAULT_FPTN_SNI_DOMAIN
+            fptnSniError = null
+        } catch (_: Exception) {
+            fptnSniError = "Не удалось восстановить значение SNI. Предыдущее значение сохранено."
         }
     }
     val disconnectFptn: () -> Unit = {
@@ -3930,13 +3964,17 @@ internal fun OzeroDesktopApp(
                                 servers = fptnToken?.servers.orEmpty(),
                                 selectedServer = selectedFptnServer,
                                 sni = fptnSni,
+                                sniDraft = fptnSniDraft,
+                                sniError = fptnSniError,
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
                                 failure = fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
                                 onSelectServer = { selectedFptnServer = it },
-                                onSniChange = { fptnSni = it },
+                                onSniChange = { fptnSniDraft = it; fptnSniError = null },
+                                onSaveSni = saveFptnSni,
+                                onResetSni = resetFptnSni,
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
@@ -4517,7 +4555,6 @@ internal suspend fun finalizeDesktopEngineStart(
 }
 
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
-private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val MAX_DESKTOP_WARP_PROFILES = 50
 private const val SINGBOX_ENGINE_ID = "singbox"
