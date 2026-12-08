@@ -21,6 +21,8 @@ WORKFLOW_NAME = "Desktop packages"
 WORKFLOW_PATH = ".github/workflows/desktop.yml"
 MAX_ARCHIVE_BYTES = 2_000_000_000
 MAX_EXTRACTED_BYTES = 2_000_000_000
+MAX_REPORTED_ARTIFACT_BYTES = 2_000_000_000
+WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
 LINUX_EXECUTABLES = {
     "warp": {"warp/linux-x86_64/awg"},
     "masque": {"masque/linux-x86_64/ozero-masque-ready"},
@@ -65,11 +67,27 @@ def gh(arguments: list[str], *, output: Path | None = None) -> bytes:
             if result.returncode:
                 raise FetchError("GitHub CLI request failed.")
             return result.stdout
-        with output.open("wb") as stream:
-            result = subprocess.run(command, cwd=REPOSITORY_ROOT, check=False, stdout=stream, stderr=subprocess.DEVNULL)
-        if result.returncode:
+        process = subprocess.Popen(command, cwd=REPOSITORY_ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        total = 0
+        try:
+            with output.open("wb") as stream:
+                while block := process.stdout.read(1024 * 1024):
+                    total += len(block)
+                    if total > MAX_ARCHIVE_BYTES:
+                        process.kill()
+                        process.wait()
+                        output.unlink(missing_ok=True)
+                        raise FetchError("Artifact download exceeds the size limit.")
+                    stream.write(block)
+            if process.wait():
+                output.unlink(missing_ok=True)
+                raise FetchError("GitHub CLI request failed.")
+        except Exception:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
             output.unlink(missing_ok=True)
-            raise FetchError("GitHub CLI request failed.")
+            raise
         return b""
     except FileNotFoundError as error:
         raise FetchError("GitHub CLI (gh) is required and must be authenticated.") from error
@@ -100,8 +118,17 @@ def validate_member(name: str, prefix: str) -> tuple[str, bool]:
         raise FetchError("Artifact contains an unsafe archive path.")
     raw_parts = name.rstrip("/").split("/")
     path = PurePosixPath(name)
-    if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts) or ":" in raw_parts[0]:
+    if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise FetchError("Artifact contains an unsafe archive path.")
+    for part in raw_parts:
+        if any(ord(character) < 32 or character in '<>:"|?*' for character in part):
+            raise FetchError("Artifact contains a path component that is unsafe on Windows.")
+        if part.endswith((".", " ")):
+            raise FetchError("Artifact contains a path component that is unsafe on Windows.")
+        device_name = part.split(".", 1)[0].rstrip(" .").upper()
+        if (device_name in WINDOWS_RESERVED_NAMES
+                or re.fullmatch(r"(?:COM|LPT)(?:[1-9]|[¹²³])", device_name)):
+            raise FetchError("Artifact contains a reserved Windows device name.")
     normalized = path.as_posix().rstrip("/")
     is_directory = name.endswith("/")
     if not (normalized == prefix or normalized.startswith(prefix + "/")):
@@ -121,6 +148,7 @@ def extract_artifact(archive_path: Path, digest: str, destination: Path, prefix:
 
     destination.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
+    seen_casefolded: set[str] = set()
     total_size = 0
     declared_size = 0
     try:
@@ -128,13 +156,20 @@ def extract_artifact(archive_path: Path, digest: str, destination: Path, prefix:
             for item in archive.infolist():
                 name, is_directory = validate_member(item.filename, prefix)
                 mode = item.external_attr >> 16
-                if stat.S_ISLNK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or stat.S_ISFIFO(mode):
+                file_type = stat.S_IFMT(mode)
+                expected_type = stat.S_IFDIR if is_directory else stat.S_IFREG
+                if file_type not in (0, expected_type):
                     raise FetchError("Artifact contains a non-regular filesystem entry.")
+                if item.external_attr & 0x400:
+                    raise FetchError("Artifact contains a Windows reparse-point entry.")
+                if item.flag_bits & 0x1 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise FetchError("Artifact contains an unsupported ZIP entry type.")
                 if is_directory:
                     continue
-                if name in seen or item.file_size < 0:
+                if name in seen or name.casefold() in seen_casefolded or item.file_size < 0:
                     raise FetchError("Artifact contains a duplicate or invalid file entry.")
                 seen.add(name)
+                seen_casefolded.add(name.casefold())
                 declared_size += item.file_size
                 if declared_size > MAX_EXTRACTED_BYTES:
                     raise FetchError("Artifact expands beyond the size limit.")
@@ -222,14 +257,34 @@ def fetch(run_id: str, source_sha: str, platform: str) -> None:
     run = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}"])
     if (run.get("id") != int(run_id) or run.get("name") != WORKFLOW_NAME
             or run.get("path") != WORKFLOW_PATH or run.get("head_sha") != source_sha
-            or run.get("status") != "completed" or run.get("conclusion") != "success"):
-        raise FetchError("Run must be a successful Desktop packages workflow for the exact requested source SHA.")
+            or run.get("status") != "completed"):
+        raise FetchError("Run must be a completed Desktop packages workflow for the exact requested source SHA.")
 
-    artifact_response = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}/artifacts"])
+    job_response = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100&filter=latest"])
+    jobs = job_response.get("jobs")
+    if not isinstance(jobs, list):
+        raise FetchError("GitHub returned an invalid workflow job listing.")
+    expected_components = PLATFORMS[platform]
+    job_prefix = "Linux native — " if platform == "linux" else "Windows native — "
+    successful_jobs: set[str] = set()
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        name = job.get("name")
+        if isinstance(name, str) and name.startswith(job_prefix):
+            component = name.removeprefix(job_prefix)
+            if component not in expected_components or job.get("status") != "completed" or job.get("conclusion") != "success":
+                raise FetchError("A required native runtime job did not succeed.")
+            if component in successful_jobs:
+                raise FetchError("Workflow contains a duplicate native runtime job.")
+            successful_jobs.add(component)
+    if successful_jobs != expected_components.keys():
+        raise FetchError("Run does not contain the complete successful native job set for this platform.")
+
+    artifact_response = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100"])
     artifacts = artifact_response.get("artifacts")
     if not isinstance(artifacts, list):
         raise FetchError("GitHub returned an invalid artifact listing.")
-    expected_components = PLATFORMS[platform]
     selected: dict[str, dict] = {}
     for artifact in artifacts:
         if not isinstance(artifact, dict):
@@ -237,8 +292,11 @@ def fetch(run_id: str, source_sha: str, platform: str) -> None:
         name = artifact.get("name")
         if isinstance(name, str) and name.startswith(f"native-{platform}-"):
             component = name.removeprefix(f"native-{platform}-")
-            if component not in expected_components or name in selected or artifact.get("expired"):
+            if component not in expected_components or component in selected or artifact.get("expired"):
                 raise FetchError("Run contains an unexpected, duplicate, or expired native artifact.")
+            size = artifact.get("size_in_bytes")
+            if type(size) is not int or size <= 0 or size > MAX_REPORTED_ARTIFACT_BYTES:
+                raise FetchError("Native artifact has a missing or excessive reported size.")
             selected[component] = artifact
     if selected.keys() != expected_components.keys():
         raise FetchError("Run does not contain the complete expected native artifact set.")
@@ -279,7 +337,7 @@ def fetch(run_id: str, source_sha: str, platform: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch desktop native runtimes from a verified GitHub Actions run.")
-    parser.add_argument("--run-id", required=True, help="Successful Desktop packages workflow run ID")
+    parser.add_argument("--run-id", required=True, help="Completed Desktop packages run ID with successful native jobs")
     parser.add_argument("--sha", required=True, help="Exact full source commit SHA for the workflow run")
     parser.add_argument("--platform", choices=sorted(PLATFORMS), required=True)
     arguments = parser.parse_args()

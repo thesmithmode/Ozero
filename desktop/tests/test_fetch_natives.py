@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import stat
 import tempfile
 import unittest
 import zipfile
@@ -24,7 +25,7 @@ class FetchNativesTest(unittest.TestCase):
         fetch_natives.REPOSITORY_ROOT = self.root
         self.sha = "a" * 40
 
-    def test_fetch_verifies_run_sha_and_artifact_hash_before_publishing(self):
+    def test_native_assets_fetch_when_unrelated_workflow_jobs_failed(self):
         archives, artifacts = self.build_artifacts("linux")
         expected_run = {
             "id": 321,
@@ -32,22 +33,9 @@ class FetchNativesTest(unittest.TestCase):
             "path": fetch_natives.WORKFLOW_PATH,
             "head_sha": self.sha,
             "status": "completed",
-            "conclusion": "success",
+            "conclusion": "failure",
         }
-
-        def fake_gh(arguments, *, output=None):
-            if arguments[:2] == ["repo", "view"]:
-                return b'{"nameWithOwner":"sample/Ozero"}'
-            endpoint = arguments[-1]
-            if "/actions/runs/321" in endpoint and "/artifacts" not in endpoint:
-                return json.dumps(expected_run).encode()
-            if endpoint.endswith("/actions/runs/321/artifacts"):
-                return json.dumps({"artifacts": artifacts}).encode()
-            artifact_id = int(endpoint.split("/artifacts/")[1].split("/")[0])
-            output.write_bytes(archives[artifact_id])
-            return b""
-
-        with mock.patch.object(fetch_natives, "gh", side_effect=fake_gh):
+        with mock.patch.object(fetch_natives, "gh", side_effect=self.gh_mock("linux", expected_run, artifacts, archives)):
             fetch_natives.fetch("321", self.sha, "linux")
 
         native = self.root / "desktop/src/main/resources/native"
@@ -71,19 +59,7 @@ class FetchNativesTest(unittest.TestCase):
         existing.parent.mkdir(parents=True)
         existing.write_bytes(b"existing runtime")
 
-        def fake_gh(arguments, *, output=None):
-            if arguments[:2] == ["repo", "view"]:
-                return b'{"nameWithOwner":"sample/Ozero"}'
-            endpoint = arguments[-1]
-            if "/actions/runs/321" in endpoint and "/artifacts" not in endpoint:
-                return json.dumps(expected_run).encode()
-            if endpoint.endswith("/actions/runs/321/artifacts"):
-                return json.dumps({"artifacts": artifacts}).encode()
-            artifact_id = int(endpoint.split("/artifacts/")[1].split("/")[0])
-            output.write_bytes(archives[artifact_id])
-            return b""
-
-        with mock.patch.object(fetch_natives, "gh", side_effect=fake_gh):
+        with mock.patch.object(fetch_natives, "gh", side_effect=self.gh_mock("linux", expected_run, artifacts, archives)):
             with self.assertRaises(fetch_natives.FetchError):
                 fetch_natives.fetch("321", self.sha, "linux")
 
@@ -113,11 +89,65 @@ class FetchNativesTest(unittest.TestCase):
 
         self.assertEqual(b"existing runtime", native.read_bytes())
 
+    def test_duplicate_artifact_name_is_rejected(self):
+        archives, artifacts = self.build_artifacts("linux")
+        artifacts.append(dict(artifacts[0]))
+        run = self.valid_run()
+        with mock.patch.object(fetch_natives, "gh", side_effect=self.gh_mock("linux", run, artifacts, archives)):
+            with self.assertRaises(fetch_natives.FetchError):
+                fetch_natives.fetch("321", self.sha, "linux")
+
+    def test_failed_platform_native_job_is_rejected_even_when_artifacts_exist(self):
+        archives, artifacts = self.build_artifacts("linux")
+        run = self.valid_run(conclusion="failure")
+        jobs = self.native_jobs("linux")
+        jobs[0]["conclusion"] = "failure"
+        native = self.root / "desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel"
+        native.parent.mkdir(parents=True)
+        native.write_bytes(b"existing runtime")
+        gh_mock = self.gh_mock("linux", run, artifacts, archives, jobs=jobs)
+        with mock.patch.object(fetch_natives, "gh", side_effect=gh_mock):
+            with self.assertRaises(fetch_natives.FetchError):
+                fetch_natives.fetch("321", self.sha, "linux")
+        self.assertEqual(b"existing runtime", native.read_bytes())
+
+    def test_oversized_reported_artifact_is_rejected_before_download(self):
+        archives, artifacts = self.build_artifacts("linux")
+        artifacts[0]["size_in_bytes"] = fetch_natives.MAX_REPORTED_ARTIFACT_BYTES + 1
+        gh_mock = self.gh_mock("linux", self.valid_run(), artifacts, archives)
+        with mock.patch.object(fetch_natives, "gh", side_effect=gh_mock) as mocked_gh:
+            with self.assertRaises(fetch_natives.FetchError):
+                fetch_natives.fetch("321", self.sha, "linux")
+        self.assertFalse(any("/zip" in call.args[0][-1] for call in mocked_gh.call_args_list))
+
     def test_archive_paths_cannot_escape_component_allowlist(self):
         with tempfile.TemporaryDirectory() as directory:
             archive_path = Path(directory) / "fixture.zip"
             with zipfile.ZipFile(archive_path, "w") as archive:
                 archive.writestr("../outside", b"bad")
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            with self.assertRaises(fetch_natives.FetchError):
+                fetch_natives.extract_artifact(
+                    archive_path,
+                    digest,
+                    Path(directory) / "stage",
+                    "singbox/linux-x86_64",
+                    {"singbox/linux-x86_64/sing-box"},
+                )
+
+    def test_archive_paths_reject_windows_unsafe_names(self):
+        for suffix in ("bad:name", "trailing.", "trailing ", "CON.txt", "COM1"):
+            with self.subTest(suffix=suffix):
+                with self.assertRaises(fetch_natives.FetchError):
+                    fetch_natives.validate_member(f"singbox/windows-x86_64/{suffix}", "singbox/windows-x86_64")
+
+    def test_archive_rejects_symlink_type_surprises(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "fixture.zip"
+            item = zipfile.ZipInfo("singbox/linux-x86_64/sing-box")
+            item.external_attr = (stat.S_IFLNK | 0o777) << 16
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(item, b"target")
             digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
             with self.assertRaises(fetch_natives.FetchError):
                 fetch_natives.extract_artifact(
@@ -146,11 +176,48 @@ class FetchNativesTest(unittest.TestCase):
                 "name": fetch_natives.artifact_name(platform, component),
                 "expired": False,
                 "digest": "sha256:" + hashlib.sha256(contents).hexdigest(),
+                "size_in_bytes": len(contents),
             })
         native = self.root / "desktop/src/main/resources/native/windows-x86_64/keep.txt"
         native.parent.mkdir(parents=True)
         native.write_bytes(b"keep")
         return archives, artifacts
+
+    def valid_run(self, conclusion="success"):
+        return {
+            "id": 321,
+            "name": fetch_natives.WORKFLOW_NAME,
+            "path": fetch_natives.WORKFLOW_PATH,
+            "head_sha": self.sha,
+            "status": "completed",
+            "conclusion": conclusion,
+        }
+
+    def native_jobs(self, platform):
+        prefix = "Linux native — " if platform == "linux" else "Windows native — "
+        return [
+            {"name": prefix + component, "status": "completed", "conclusion": "success"}
+            for component in fetch_natives.PLATFORMS[platform]
+        ]
+
+    def gh_mock(self, platform, run, artifacts, archives, jobs=None):
+        jobs = self.native_jobs(platform) if jobs is None else jobs
+
+        def fake_gh(arguments, *, output=None):
+            if arguments[:2] == ["repo", "view"]:
+                return b'{"nameWithOwner":"sample/Ozero"}'
+            endpoint = arguments[-1]
+            if endpoint.endswith("/jobs?per_page=100&filter=latest"):
+                return json.dumps({"jobs": jobs}).encode()
+            if endpoint.endswith("/actions/runs/321/artifacts?per_page=100"):
+                return json.dumps({"artifacts": artifacts}).encode()
+            if "/actions/runs/321" in endpoint and "/artifacts" not in endpoint:
+                return json.dumps(run).encode()
+            artifact_id = int(endpoint.split("/artifacts/")[1].split("/")[0])
+            output.write_bytes(archives[artifact_id])
+            return b""
+
+        return fake_gh
 
 
 if __name__ == "__main__":
