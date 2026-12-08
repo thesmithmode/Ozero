@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -17,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -194,7 +197,7 @@ fun DesktopByeDpiSettingsEditor(
     var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     Column(
-        modifier.fillMaxWidth().padding(16.dp),
+        modifier.fillMaxWidth().selectableGroup().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
@@ -204,8 +207,19 @@ fun DesktopByeDpiSettingsEditor(
         }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
         Text("Фильтр hosts")
         DesktopByeDpiHostsMode.entries.forEach { option ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = mode == option, onClick = { mode = option }, enabled = enabled)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = mode == option,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { mode = option },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = mode == option, onClick = null, enabled = enabled)
                 Text(
                     when (option) {
                         DesktopByeDpiHostsMode.DISABLED -> "Выключен"
