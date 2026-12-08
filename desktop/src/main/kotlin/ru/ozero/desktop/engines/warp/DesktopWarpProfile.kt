@@ -6,6 +6,7 @@ import ru.ozero.enginewarp.WarpIniBuilder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 sealed interface DesktopWarpProfileResult {
@@ -119,7 +120,7 @@ object DesktopWarpSupport {
             add("Install the Ozero Debian package with the privileged network helper")
         }
         if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
-            add("systemd-resolved with /usr/bin/resolvectl is required for WARP DNS")
+            add(LinuxHelperDependency.DNS_RESOLVER.installHint)
         }
         if (!Files.exists(Path.of("/dev/net/tun"))) add("The Linux TUN device is unavailable")
     }
