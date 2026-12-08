@@ -62,6 +62,35 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `supported unconfigured engine keeps power clickable and exposes its settings action`() = runComposeUiTest {
+        var connectCount = 0
+        var settingsCount = 0
+        val singboxSetupMessage = "Импортируйте или выберите профиль " + "Sing-box в его настройках."
+        val setupMessage = mutableStateOf<String?>(null)
+        setContent {
+            home(
+                profileError = setupMessage.value,
+                manualEngineId = DesktopEngineOption.SINGBOX.name,
+                selectedEngineAvailable = false,
+                selectedEngineSupported = true,
+                selectedEngineNeedsConfiguration = true,
+                onConnect = {
+                    connectCount++
+                    setupMessage.value = singboxSetupMessage
+                },
+                onOpenManualEngineSettings = { settingsCount++ },
+            )
+        }
+
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+        onNodeWithText(singboxSetupMessage).assertIsDisplayed()
+        onNodeWithText("Открыть настройки движка").assertIsDisplayed().performClick()
+
+        assertEquals(1, connectCount)
+        assertEquals(1, settingsCount)
+    }
+
+    @Test
     fun `pending connection shows progress and cancel callback without connect`() = runComposeUiTest {
         var connectCount = 0
         var cancelCount = 0
@@ -414,6 +443,8 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = listOf("WARP", "SINGBOX"),
                             platformSupportedEngineIds = emptySet(),
                             selectedEngineAvailable = true,
+                            selectedEngineSupported = false,
+                            selectedEngineNeedsConfiguration = false,
                             operaConfigured = false,
                             masqueConfigured = false,
                             masterDnsConfigured = false,
@@ -430,6 +461,7 @@ class DesktopHomeScreenTest {
                         onConnect = {},
                         onDisconnect = {},
                         onDisconnectOther = {},
+                        onOpenManualEngineSettings = {},
                     ),
                 )
             }
@@ -448,6 +480,8 @@ class DesktopHomeScreenTest {
         engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
         platformSupportedEngineIds: Set<String> = emptySet(),
         selectedEngineAvailable: Boolean = true,
+        selectedEngineSupported: Boolean = false,
+        selectedEngineNeedsConfiguration: Boolean = false,
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
         otherSessionLabel: String? = null,
@@ -464,6 +498,7 @@ class DesktopHomeScreenTest {
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
+        onOpenManualEngineSettings: () -> Unit = {},
     ) {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopTheme {
@@ -504,6 +539,8 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             platformSupportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
+                            selectedEngineSupported = selectedEngineSupported,
+                            selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
                             operaConfigured = false,
                             masqueConfigured = false,
                             masterDnsConfigured = false,
@@ -520,6 +557,7 @@ class DesktopHomeScreenTest {
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
                         onDisconnectOther = {},
+                        onOpenManualEngineSettings = onOpenManualEngineSettings,
                     ),
                 )
             }
