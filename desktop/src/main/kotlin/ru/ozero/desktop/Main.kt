@@ -3168,16 +3168,30 @@ internal fun OzeroDesktopApp(
                     val finalized = finalizeDesktopEngineStart(
                         startedOutcome = started,
                         advanceActiveSession = {
-                            listOf(
-                                policyRuntime.markVerified(),
-                                connection.markVerified(),
-                                warpConnection.markVerified(),
-                                fptnConnection.markVerified(),
-                                byeDpiRuntime.markVerified(),
-                                urNetworkConnection.markVerified(),
-                            ).any { it }
+                            DesktopEngineSessionVerifier.markVerified(
+                                attemptedEngineId = engineId,
+                                activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                markPolicyRuntime = policyRuntime::markVerified,
+                                markWarp = warpConnection::markVerified,
+                                markFptn = fptnConnection::markVerified,
+                                markByeDpi = byeDpiRuntime::markVerified,
+                                markUrNetwork = urNetworkConnection::markVerified,
+                            )
                         },
-                        disconnectSessions = { engineSwitch.disconnectSessions(switchSessions) },
+                        disconnectSessions = {
+                            val activePolicyEngineId = policyRuntime.snapshot().engineId
+                            DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
+                                attemptedEngineId = engineId,
+                                activePolicyEngineId = activePolicyEngineId,
+                            ) {
+                                if (engineId == DesktopEngineOption.BYEDPI.name && activePolicyEngineId == null) {
+                                    runInterruptible(Dispatchers.IO) { byeDpiRuntime.stop() }
+                                    byeDpiRuntime.state == DesktopVpnController.State.STOPPED
+                                } else {
+                                    policyRuntime.disconnect().await()
+                                }
+                            }
+                        },
                         onSessionActive = {
                             lateinit var lookupJob: Job
                             lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
