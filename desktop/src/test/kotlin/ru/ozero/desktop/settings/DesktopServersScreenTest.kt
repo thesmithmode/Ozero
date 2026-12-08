@@ -48,6 +48,11 @@ class DesktopServersScreenTest {
             }
         }
 
+        onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE, substring = true).assertIsDisplayed()
+        onNodeWithText(
+            "Встроенный статичный список ID скопирован из Android-каталога. " +
+                "Он не обновляется и не проверяет доступность серверов.",
+        ).assertIsDisplayed()
         onNodeWithText("Выберите сервер").assertIsDisplayed().performClick()
         onNodeWithText(option.label).performClick()
         waitForIdle()

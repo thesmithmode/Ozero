@@ -157,7 +157,8 @@ private fun DesktopServersInfoCard() {
                 color = OzeroDesktopPalette.Aqua,
             )
             Text(
-                text = "Показаны идентификаторы из desktop-каталога. Каталог не проверяет доступность узлов в сети.",
+                text = "Встроенный статичный список ID скопирован из Android-каталога. " +
+                    "Он не обновляется и не проверяет доступность серверов.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
