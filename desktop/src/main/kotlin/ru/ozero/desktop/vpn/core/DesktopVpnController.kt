@@ -95,7 +95,7 @@ class DesktopVpnController internal constructor(
                 privilegedProvider,
                 tunnelConfig,
                 routePlan,
-                runtimeIdentityProvider(),
+                runtimeIdentityProvider,
             )
             tunnel = startedTunnel
             proxySession = null
