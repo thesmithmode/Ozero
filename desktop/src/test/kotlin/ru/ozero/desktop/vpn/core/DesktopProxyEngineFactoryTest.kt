@@ -39,7 +39,7 @@ class DesktopProxyEngineFactoryTest {
         assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse(DesktopEngineOption.TGWSS.name in DesktopProxyEngineFactory.supportedEngineIds())
         assertEquals(
-            "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route.",
+            "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support.",
             DESKTOP_TGWSS_RELEASE_GATE,
         )
     }

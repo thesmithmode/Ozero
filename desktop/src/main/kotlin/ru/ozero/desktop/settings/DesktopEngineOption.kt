@@ -30,7 +30,7 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.MASQUE.name,
 )
 
-/** TGWSS remains a visible but disabled desktop option until its runtime owns the routing lifecycle. */
+/** TGWSS remains disabled until the desktop connection runtime owns its standalone routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (
         DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY +
@@ -60,11 +60,12 @@ fun desktopEnabledManualEngineChipIds(
     .toCollection(LinkedHashSet())
 
 const val DESKTOP_TGWSS_RELEASE_GATE =
-    "Desktop TGWSS requires a desktop WARP SOCKS endpoint and a platform-owned protected socket route."
+    "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support."
 
 const val DESKTOP_TGWSS_BLOCKER_UI =
-    "Telegram WSS отключён: desktop WARP пока не предоставляет SOCKS fallback, а Windows/Linux runtime " +
-        "не может безопасно вывести прямые WSS сокеты через underlay."
+    "TGWSS пока недоступен на ПК. На Android он запускается в standalone-режиме с внутренним WARP fallback. " +
+        "В ПК-версии есть Linux underlay relay, но TGWSS ещё не подключён к desktop connection runtime; " +
+        "Windows underlay helper также не включён в пакет приложения."
 
 const val DESKTOP_GFVPN_BLOCKER_UI =
     "gfVPN сейчас доступен только на Android: desktop runtime системного туннеля для Windows и Linux отсутствует."
