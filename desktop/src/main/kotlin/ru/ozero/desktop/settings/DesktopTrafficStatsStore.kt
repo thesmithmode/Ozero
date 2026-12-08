@@ -17,9 +17,15 @@ internal class DesktopTrafficStatsStore(
     private val file: Path = DesktopPaths.current.trafficHistory(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    private val trafficSessionRecorder by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DesktopTrafficSessionRecorder(this)
+    }
+
     private val normalizedFile = file.toAbsolutePath().normalize()
     private var sessions: MutableList<DesktopTrafficSession>? = null
     private var recoveryChecked = false
+
+    internal fun sessionRecorder(): DesktopTrafficSessionRecorder = trafficSessionRecorder
 
     @Synchronized
     fun load(): List<DesktopTrafficSession> {
