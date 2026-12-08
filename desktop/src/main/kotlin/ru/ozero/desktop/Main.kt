@@ -4994,9 +4994,20 @@ private fun SettingsDestinationPage(
             "Встроенный URnetwork desktop host runtime поддерживает только Windows/Linux x64; " +
                 "на этой системе он недоступен."
         }
-        else ->
-            "Экран «${destination.title}» найден в структуре Android-приложения, но его логика и системные действия " +
-                "ещё не перенесены в ПК-версию."
+        SettingsDestination.AutoMode,
+        SettingsDestination.Appearance,
+        SettingsDestination.ByeDpi,
+        SettingsDestination.Dns,
+        SettingsDestination.Fptn,
+        SettingsDestination.Masque,
+        SettingsDestination.MasterDns,
+        SettingsDestination.Opera,
+        SettingsDestination.Warp,
+        SettingsDestination.Singbox,
+        SettingsDestination.Logs,
+        SettingsDestination.TrafficStats,
+        SettingsDestination.Backup,
+        SettingsDestination.About -> "Для этого раздела доступен отдельный экран настроек."
     }
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
