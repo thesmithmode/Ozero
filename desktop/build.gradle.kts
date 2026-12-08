@@ -14,6 +14,7 @@ plugins {
 
 extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
     config.setFrom(rootProject.files("../detekt.yml", "detekt-desktop.yml"))
+    baseline = file("detekt-baseline.xml")
     buildUponDefaultConfig = true
     allRules = false
     autoCorrect = false
