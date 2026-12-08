@@ -92,6 +92,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
@@ -102,6 +103,7 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -771,7 +773,10 @@ internal fun OzeroDesktopApp(
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
-    var desktopVerifiedConnection by remember { mutableStateOf<DesktopVerifiedConnection?>(null) }
+    var desktopConnectionIpMetadata by remember { mutableStateOf<DesktopConnectionIpMetadata?>(null) }
+    val desktopIpMetadataRequestGeneration = remember { AtomicLong() }
+    val desktopIpMetadataLookupJob = remember { AtomicReference<Job?>(null) }
+    val desktopIpMetadataLookupEngineId = remember { AtomicReference<String?>(null) }
     val warpSessionBusy = warpConnectionSnapshot.operationPending || warpConnectionSnapshot.sessionPresent
     var proxyConnectionSnapshot by remember { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
@@ -824,6 +829,27 @@ internal fun OzeroDesktopApp(
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
     val coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    val cancelDesktopIpMetadataLookup = {
+        desktopIpMetadataRequestGeneration.incrementAndGet()
+        desktopIpMetadataLookupJob.getAndSet(null)?.cancel()
+        desktopIpMetadataLookupEngineId.set(null)
+        SwingUtilities.invokeLater { desktopConnectionIpMetadata = null }
+    }
+    val cancelWarpConnect: () -> Boolean = {
+        cancelWarpConnectAttempt(
+            cancelFirstConnect = {
+                warpFirstConnectCancellation.get()?.compareAndSet(false, true) ?: false
+            },
+            cancelRegistration = {
+                warpRegistrationJob?.takeIf(Job::isActive)?.let { job ->
+                    job.cancel()
+                    true
+                } ?: false
+            },
+            cancelConnection = warpConnection::cancelConnect,
+            cancelPolicyRuntime = policyRuntime::cancelConnect,
+        )
+    }
     var desktopLogEntries by remember(desktopLogStore) {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
@@ -2061,6 +2087,7 @@ internal fun OzeroDesktopApp(
         }
     }
     val disconnectFptn: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
         if (proxyConnectionSnapshot.engineId == "fptn") {
             policyRuntime.disconnect().whenComplete { _, _ ->
                 SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
@@ -2072,6 +2099,7 @@ internal fun OzeroDesktopApp(
     }
 
     val disconnectByeDpi: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
         if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
             policyRuntime.disconnect().whenComplete { _, _ ->
                 SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
@@ -2193,7 +2221,10 @@ internal fun OzeroDesktopApp(
         DesktopVpnController.State.STOPPED
     }
     val masterDnsOperationPending = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
-    val disconnectMasterDns: () -> Unit = { policyRuntime.disconnect() }
+    val disconnectMasterDns: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
+        policyRuntime.disconnect()
+    }
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
             DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
@@ -2992,11 +3023,21 @@ internal fun OzeroDesktopApp(
         urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
         else -> null
     }
+    var previousActiveEngineId by remember { mutableStateOf(activeEngineId) }
     LaunchedEffect(activeEngineId) {
-        if (activeEngineId == null) desktopVerifiedConnection = null
+        if (activeEngineId == null) {
+            if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
+        } else {
+            val metadataEngineId = desktopIpMetadataLookupEngineId.get()
+            if (metadataEngineId != null && !metadataEngineId.equals(activeEngineId, ignoreCase = true)) {
+                cancelDesktopIpMetadataLookup()
+            }
+        }
+        previousActiveEngineId = activeEngineId
     }
     val startDesktopEngineAttempt: DesktopEngineAttemptStarter = { engineId, consentHandover ->
-        SwingUtilities.invokeLater { desktopVerifiedConnection = null }
+        cancelDesktopIpMetadataLookup()
+        val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
         val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
         warpCancellation?.let(warpFirstConnectCancellation::set)
         coroutineScope.future {
@@ -3085,53 +3126,73 @@ internal fun OzeroDesktopApp(
                     val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                     if (started != DesktopEngineStartOutcome.Started) return@connect started
 
-                    val verification = desktopIpInfoProvider.fetch()
-                    val info = verification.getOrNull()
-                    val verified = info != null &&
-                        listOf(
-                            policyRuntime.markVerified(),
-                            connection.markVerified(),
-                            warpConnection.markVerified(),
-                            fptnConnection.markVerified(),
-                            byeDpiRuntime.markVerified(),
-                            urNetworkConnection.markVerified(),
-                        ).any { it }
-                    if (!verified) {
-                        val failure = verification.exceptionOrNull()
-                            ?: IllegalStateException(
-                                "The active VPN session changed during external traffic verification",
-                            )
+                    val finalized = finalizeDesktopEngineStart(
+                        startedOutcome = started,
+                        advanceActiveSession = {
+                            listOf(
+                                policyRuntime.markVerified(),
+                                connection.markVerified(),
+                                warpConnection.markVerified(),
+                                fptnConnection.markVerified(),
+                                byeDpiRuntime.markVerified(),
+                                urNetworkConnection.markVerified(),
+                            ).any { it }
+                        },
+                        disconnectSessions = { engineSwitch.disconnectSessions(switchSessions) },
+                        onSessionActive = {
+                            lateinit var lookupJob: Job
+                            lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
+                                try {
+                                    val metadata = desktopIpInfoProvider.fetch().getOrNull()
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            desktopLogStore.append(
+                                                if (metadata == null) {
+                                                    DesktopLogStore.Level.WARN
+                                                } else {
+                                                    DesktopLogStore.Level.INFO
+                                                },
+                                                "Connection",
+                                                if (metadata == null) {
+                                                    "Connection IP metadata unavailable"
+                                                } else {
+                                                    "Connection IP metadata retrieved"
+                                                },
+                                            )
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
+                                            desktopConnectionIpMetadata =
+                                                DesktopConnectionIpMetadata(engineId, metadata)
+                                        }
+                                    }
+                                } finally {
+                                    desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)
+                                    desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                }
+                            }
+                            desktopIpMetadataLookupEngineId.set(engineId)
+                            desktopIpMetadataLookupJob.set(lookupJob)
+                            lookupJob.start()
+                        },
+                    )
+                    if (finalized !is DesktopEngineStartOutcome.Started) {
+                        val failure =
+                            IllegalStateException("The active VPN session changed before startup was finalized")
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 desktopLogStore.appendFailure(
                                     "Connection",
-                                    "External VPN traffic verification failed",
+                                    "Active VPN session verification failed",
                                     failure,
                                 )
                             }
                         }
-                        val cleanupComplete = engineSwitch.disconnectSessions(switchSessions)
-                        withContext(Dispatchers.Main) { desktopVerifiedConnection = null }
-                        return@connect DesktopEngineStartOutcome.Failed(
-                            cleanupComplete = cleanupComplete,
-                            message = "Не удалось подтвердить внешний трафик через VPN. " +
-                                "Проверьте журнал и повторите подключение.",
-                            errorCode = "NETWORK_UNVERIFIED",
-                        )
+                        withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
+                        return@connect finalized
                     }
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            desktopLogStore.append(
-                                DesktopLogStore.Level.INFO,
-                                "Connection",
-                                "External VPN traffic verification succeeded",
-                            )
-                        }
-                    }
-                    withContext(Dispatchers.Main) {
-                        desktopVerifiedConnection = DesktopVerifiedConnection(engineId, info!!)
-                    }
-                    DesktopEngineStartOutcome.Started
+                    finalized
                 }
             } finally {
                 if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
@@ -3239,19 +3300,7 @@ internal fun OzeroDesktopApp(
                 cancelEngine = { engineId ->
                     val cleanupCancelled = engineSwitch.cancelDuringCleanup()
                     val engineCancelled = when (engineId) {
-                        DesktopEngineOption.WARP.name -> cancelWarpConnectAttempt(
-                            cancelFirstConnect = {
-                                warpFirstConnectCancellation.get()?.compareAndSet(false, true) ?: false
-                            },
-                            cancelRegistration = {
-                                warpRegistrationJob?.takeIf(Job::isActive)?.let { job ->
-                                    job.cancel()
-                                    true
-                                } ?: false
-                            },
-                            cancelConnection = warpConnection::cancelConnect,
-                            cancelPolicyRuntime = policyRuntime::cancelConnect,
-                        )
+                        DesktopEngineOption.WARP.name -> cancelWarpConnect()
                         DesktopEngineOption.FPTN.name ->
                             fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
                         DesktopEngineOption.BYEDPI.name ->
@@ -3354,9 +3403,8 @@ internal fun OzeroDesktopApp(
                                     connection = DesktopHomePageConnection(
                                         snapshot = connectionSnapshot,
                                         activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
-                                        verifiedIpInfo = desktopVerifiedConnection
-                                            ?.takeIf { it.engineId.equals(activeEngineId, ignoreCase = true) }
-                                            ?.info,
+                                        ipMetadata = desktopConnectionIpMetadata
+                                            ?.takeIf { it.engineId.equals(activeEngineId, ignoreCase = true) },
                                     ),
                                     warpSnapshot = warpConnectionSnapshot,
                                     otherSession = DesktopHomeOtherSession(
@@ -3461,6 +3509,7 @@ internal fun OzeroDesktopApp(
                                 ),
                                 autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
                                 showCancelConnect = autoConnectPending ||
+                                    warpRegistrationInProgress ||
                                     (
                                         proxyConnectionSnapshot.operationPending &&
                                             !proxyConnectionSnapshot.disconnecting
@@ -3498,14 +3547,14 @@ internal fun OzeroDesktopApp(
                                         }
                                 },
                                 onCancelConnect = {
+                                    cancelDesktopIpMetadataLookup()
                                     val cancelled = when {
                                         autoConnectPending -> autoConnectCoordinator.cancel()
                                         engineSwitch.cancelDuringCleanup() -> true
                                         proxyConnectionSnapshot.operationPending &&
                                             !proxyConnectionSnapshot.disconnecting ->
                                             when (proxyConnectionSnapshot.engineId) {
-                                                "warp" -> warpConnection.cancelConnect() ||
-                                                    policyRuntime.cancelConnect()
+                                                "warp" -> cancelWarpConnect()
                                                 "fptn" -> fptnConnection.cancelConnect() ||
                                                     policyRuntime.cancelConnect()
                                                 "byedpi-singbox" -> policyRuntime.cancelConnect()
@@ -3513,6 +3562,7 @@ internal fun OzeroDesktopApp(
                                                     policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
                                                 else -> policyRuntime.cancelConnect() || connection.cancelConnect()
                                             }
+                                        warpRegistrationInProgress -> cancelWarpConnect()
                                         warpConnectionSnapshot.operationPending -> warpConnection.cancelConnect()
                                         fptnSnapshot.operationPending -> fptnConnection.cancelConnect()
                                         byeDpiOperationPending ->
@@ -3528,8 +3578,12 @@ internal fun OzeroDesktopApp(
                                     }
                                 },
                                 onConnect = connectDesktopEngine,
-                                onDisconnect = { policyRuntime.disconnect() },
+                                onDisconnect = {
+                                    cancelDesktopIpMetadataLookup()
+                                    policyRuntime.disconnect()
+                                },
                                 onDisconnectOther = {
+                                    cancelDesktopIpMetadataLookup()
                                     if (proxyConnectionSnapshot.engineId in setOf("urnetwork", "warp")) {
                                         policyRuntime.disconnect()
                                     } else if (proxyConnectionSnapshot.engineId == "fptn") {
@@ -3882,6 +3936,7 @@ internal fun OzeroDesktopApp(
                                     }
                                 },
                                 onDisconnect = {
+                                    cancelDesktopIpMetadataLookup()
                                     if (proxyConnectionSnapshot.engineId == "warp") {
                                         policyRuntime.disconnect()
                                     } else {
@@ -4403,6 +4458,24 @@ private const val CONNECTION_STATE_POLL_MS = 250L
 private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
+internal suspend fun finalizeDesktopEngineStart(
+    startedOutcome: DesktopEngineStartOutcome,
+    advanceActiveSession: () -> Boolean,
+    disconnectSessions: suspend () -> Boolean,
+    onSessionActive: suspend () -> Unit,
+): DesktopEngineStartOutcome {
+    if (startedOutcome != DesktopEngineStartOutcome.Started) return startedOutcome
+    if (advanceActiveSession()) {
+        onSessionActive()
+        return startedOutcome
+    }
+    return DesktopEngineStartOutcome.Failed(
+        cleanupComplete = disconnectSessions(),
+        message = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
+        errorCode = "SESSION_NOT_ACTIVE",
+    )
+}
+
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
