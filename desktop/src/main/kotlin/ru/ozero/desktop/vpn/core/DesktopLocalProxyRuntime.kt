@@ -1,12 +1,17 @@
 package ru.ozero.desktop.vpn.core
 
-data class DesktopLocalSocksEndpoint private constructor(
+internal class DesktopLocalSocksEndpoint private constructor(
     val host: String,
     val port: Int,
 ) {
+    init {
+        require(host == LOOPBACK_HOST) { "Desktop local SOCKS endpoint must use IPv4 loopback" }
+        require(port in 1..65_535) { "Desktop local SOCKS endpoint port is invalid" }
+    }
+
     companion object {
         fun from(session: ProxyEngineSession): DesktopLocalSocksEndpoint {
-            require(session.host == LOOPBACK_HOST) { "Desktop local SOCKS endpoint must bind to IPv4 loopback" }
+            require(session.host == LOOPBACK_HOST) { "Desktop local SOCKS endpoint must report IPv4 loopback" }
             return DesktopLocalSocksEndpoint(LOOPBACK_HOST, session.port)
         }
 
@@ -14,8 +19,8 @@ data class DesktopLocalSocksEndpoint private constructor(
     }
 }
 
-class DesktopLocalProxySession internal constructor(
-    private val engine: DesktopProxyEngine,
+internal class DesktopLocalProxySession internal constructor(
+    private val engine: DesktopLoopbackOnlyProxyEngine,
     private val proxySession: ProxyEngineSession,
     val endpoint: DesktopLocalSocksEndpoint,
 ) : AutoCloseable {
@@ -27,38 +32,48 @@ class DesktopLocalProxySession internal constructor(
 
     @Synchronized
     override fun close() {
+        var failure: Throwable? = null
         if (!proxyClosed) {
-            proxySession.close()
-            proxyClosed = true
+            try {
+                proxySession.close()
+                proxyClosed = true
+            } catch (closeFailure: Throwable) {
+                failure = closeFailure
+            }
         }
         if (!engineClosed) {
-            (engine as? AutoCloseable)?.close()
-            engineClosed = true
+            try {
+                (engine as? AutoCloseable)?.close()
+                engineClosed = true
+            } catch (closeFailure: Throwable) {
+                if (failure == null) {
+                    failure = closeFailure
+                } else if (failure !== closeFailure) {
+                    failure?.addSuppressed(closeFailure)
+                }
+            }
         }
+        failure?.let { throw it }
     }
 }
 
-object DesktopLocalProxyRuntime {
-    fun start(engine: DesktopProxyEngine, configJson: String): DesktopLocalProxySession {
+internal object DesktopLocalProxyRuntime {
+    fun start(engine: DesktopLoopbackOnlyProxyEngine, configJson: String): DesktopLocalProxySession {
         var proxySession: ProxyEngineSession? = null
         try {
             proxySession = engine.start(configJson)
             val endpoint = DesktopLocalSocksEndpoint.from(proxySession)
             return DesktopLocalProxySession(engine, proxySession, endpoint)
         } catch (failure: Throwable) {
-            var proxyClosed = proxySession == null
             try {
                 proxySession?.close()
-                proxyClosed = true
             } catch (closeFailure: Throwable) {
-                failure.addSuppressed(closeFailure)
+                if (failure !== closeFailure) failure.addSuppressed(closeFailure)
             }
-            if (proxyClosed) {
-                try {
-                    (engine as? AutoCloseable)?.close()
-                } catch (closeFailure: Throwable) {
-                    failure.addSuppressed(closeFailure)
-                }
+            try {
+                (engine as? AutoCloseable)?.close()
+            } catch (closeFailure: Throwable) {
+                if (failure !== closeFailure) failure.addSuppressed(closeFailure)
             }
             throw failure
         }

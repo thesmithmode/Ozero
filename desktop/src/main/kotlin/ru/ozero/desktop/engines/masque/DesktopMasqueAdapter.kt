@@ -6,7 +6,7 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
-import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
 import java.net.Inet6Address
@@ -37,7 +37,7 @@ class DesktopMasqueAdapter internal constructor(
     private val binary: Path,
     private val privateDirectory: Path,
     private val runtime: DesktopMasqueRuntime,
-) : DesktopProxyEngine, AutoCloseable {
+) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     constructor(
         binary: Path,
         privateDirectory: Path,
