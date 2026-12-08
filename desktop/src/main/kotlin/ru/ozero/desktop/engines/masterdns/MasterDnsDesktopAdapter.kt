@@ -5,6 +5,7 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -47,6 +48,7 @@ class MasterDnsDesktopAdapter(
     override val id: String = "masterdns"
 
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
+    private var lifecycleGeneration: Long = 0
     private var process: Process? = null
     private var runDirectory: Path? = null
     private val processOutputTail = AtomicReference<String?>(null)
@@ -116,26 +118,42 @@ class MasterDnsDesktopAdapter(
     }
 
     fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
+        val generation = synchronized(this) {
+            lifecycleGeneration++
+            stopLocked()
+            lifecycleGeneration
+        }
         var attemptConfig = config
         repeat(MAX_PORT_IN_USE_RETRIES + 1) { attempt ->
-            val result = startAttempt(attemptConfig)
+            val result = startAttempt(attemptConfig, generation)
             if (result !is MasterDnsDesktopState.Failed || result.reason != PORT_IN_USE_FAILURE) return result
             if (attempt == MAX_PORT_IN_USE_RETRIES) return result
-            val retryPort = allocateRetryPort()
+            if (!isCurrentGeneration(generation)) return state()
+            val retryPort = try {
+                allocateRetryPort()
+            } catch (_: IOException) {
+                return resultOrCurrentState(generation, result)
+            } catch (_: SecurityException) {
+                return resultOrCurrentState(generation, result)
+            }
+            if (!isCurrentGeneration(generation)) return state()
             if (retryPort !in PORT_RANGE || retryPort == attemptConfig.socksPort) return result
             attemptConfig = config.copy(socksPort = retryPort)
         }
         error("MasterDNS retry loop completed without a result")
     }
 
-    private fun startAttempt(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
+    private fun startAttempt(config: MasterDnsDesktopConfig, generation: Long): MasterDnsDesktopState {
         val preparation = synchronized(this) {
-            stopLocked()
-            val validationFailure = validateStartup(config)
-            if (validationFailure != null) {
-                MasterDnsStartPreparation.Complete(fail(validationFailure))
+            if (generation != lifecycleGeneration) {
+                MasterDnsStartPreparation.Complete(currentState)
             } else {
-                prepareStart(config)
+                val validationFailure = validateStartup(config)
+                if (validationFailure != null) {
+                    MasterDnsStartPreparation.Complete(fail(validationFailure))
+                } else {
+                    prepareStart(config)
+                }
             }
         }
         return when (preparation) {
@@ -256,10 +274,27 @@ class MasterDnsDesktopAdapter(
     }
 
     @Synchronized
-    fun stop() = stopLocked()
+    fun stop() {
+        lifecycleGeneration++
+        stopLocked()
+    }
 
     @Synchronized
-    override fun close() = stopLocked()
+    override fun close() {
+        lifecycleGeneration++
+        stopLocked()
+    }
+
+    private fun isCurrentGeneration(generation: Long): Boolean = synchronized(this) {
+        generation == lifecycleGeneration
+    }
+
+    private fun resultOrCurrentState(
+        generation: Long,
+        result: MasterDnsDesktopState,
+    ): MasterDnsDesktopState = synchronized(this) {
+        if (generation == lifecycleGeneration) result else currentState
+    }
 
     private fun stopLocked() {
         val logFile = (currentState as? MasterDnsDesktopState.Running)?.logFile
