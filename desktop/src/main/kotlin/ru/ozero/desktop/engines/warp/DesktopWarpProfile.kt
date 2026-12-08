@@ -6,7 +6,7 @@ import ru.ozero.enginewarp.WarpIniBuilder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
+import ru.ozero.desktop.DesktopUiText
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 sealed interface DesktopWarpProfileResult {
@@ -117,10 +117,10 @@ object DesktopWarpSupport {
         if (!Files.isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
             !Files.isExecutable(Path.of("/usr/bin/pkexec"))
         ) {
-            add("Install the Ozero Debian package with the privileged network helper")
+            add(DesktopUiText.warpLinuxPackagePrerequisite)
         }
         if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
-            add(LinuxHelperDependency.DNS_RESOLVER.installHint)
+            add(DesktopUiText.warpLinuxDnsPrerequisite)
         }
         if (!Files.exists(Path.of("/dev/net/tun"))) add("The Linux TUN device is unavailable")
     }
