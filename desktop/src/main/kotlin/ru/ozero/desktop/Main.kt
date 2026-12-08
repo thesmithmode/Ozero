@@ -120,14 +120,15 @@ import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
+import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
-import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
-import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.masterdns.createMasterDnsPolicyTargetFactory
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopKillSwitchInfo
+import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -4169,6 +4170,22 @@ internal fun OzeroDesktopApp(
                             )
                         } else if (settingsDestination == SettingsDestination.About) {
                             DesktopAboutScreen(modifier = Modifier.weight(1f))
+                        } else if (settingsDestination == SettingsDestination.Urnetwork) {
+                            UrnetworkDesktopSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                termsAccepted = userPreferences.urNetworkTermsAccepted,
+                                connection = urNetworkSnapshot,
+                                runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
+                                onAcceptTerms = {
+                                    val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess {
+                                            userPreferences = updated
+                                            true
+                                        }
+                                        .getOrDefault(false)
+                                },
+                            )
                         } else if (settingsDestination == SettingsDestination.Appearance) {
                             Column(
                                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
