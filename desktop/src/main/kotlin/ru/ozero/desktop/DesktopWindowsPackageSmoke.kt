@@ -20,11 +20,20 @@ internal object DesktopWindowsPackageSmoke {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows package smoke is available only on Windows"
         }
+        reportStage("package:platform-verified")
         check(WindowsElevationGate.currentStatus() == WindowsElevationStatus.UNELEVATED) {
             "Installed Windows package smoke must run with an unelevated UI token"
         }
-        runBlocking { DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false) }
+        reportStage("package:unelevated-token-verified")
+        runBlocking {
+            DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(
+                linux = false,
+                reportStage = reportStage,
+            )
+        }
+        reportStage("package:warp-runtime-verified")
         WindowsNetworkBrokerClient.shared.healthCheck()
+        reportStage("package:broker-health-verified")
         reportStage("package:health-verified")
         verifyInstalledWarpFailureRollback()
         reportStage("package:warp-rollback-verified")
