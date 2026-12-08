@@ -388,7 +388,10 @@ class DesktopHomeScreenTest {
         val errorMessageScroll = onNodeWithTag(HOME_ERROR_MESSAGE_TEST_TAG)
         val scrollBefore = errorMessageScroll.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        errorMessageScroll.performTouchInput { swipeUp() }
+        errorMessageScroll.performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(1f) }
+        }
         val scrollAfter = errorMessageScroll.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(scrollAfter > scrollBefore)
