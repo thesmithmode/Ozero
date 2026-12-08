@@ -205,6 +205,7 @@ import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -3857,6 +3858,19 @@ internal fun OzeroDesktopApp(
                                         }
                                         .onFailure { profileSaveError = "Не удалось сохранить режим интерфейса." }
                                 },
+                                colorMode = userPreferences.colorMode,
+                                colorModeSaveError = colorModeSaveError,
+                                onColorModeSelected = { mode ->
+                                    val updated = userPreferences.copy(colorMode = mode)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess {
+                                            userPreferences = updated
+                                            colorModeSaveError = null
+                                        }
+                                        .onFailure {
+                                            colorModeSaveError = "Не удалось сохранить тему оформления."
+                                        }
+                                },
                                 manualEngineId = userPreferences.manualEngineId,
                                 onManualEngineSelect = { engineId ->
                                     val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
@@ -4244,27 +4258,6 @@ internal fun OzeroDesktopApp(
                                         .getOrDefault(false)
                                 },
                             )
-                        } else if (settingsDestination == SettingsDestination.Appearance) {
-                            Column(
-                                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                DesktopColorModeSettingsScreen(
-                                    selectedMode = userPreferences.colorMode,
-                                    onModeSelected = { mode ->
-                                        val updated = userPreferences.copy(colorMode = mode)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess {
-                                                userPreferences = updated
-                                                colorModeSaveError = null
-                                            }
-                                            .onFailure {
-                                                colorModeSaveError = "Не удалось сохранить тему оформления."
-                                            }
-                                    },
-                                )
-                                colorModeSaveError?.let { InfoCard(it) }
-                            }
                         } else if (settingsDestination == SettingsDestination.Backup) {
                             DesktopBackupScreen(
                                 modifier = Modifier.weight(1f),
@@ -4632,6 +4625,9 @@ private fun SettingsPage(
     scrollState: ScrollState,
     appMode: DesktopAppMode,
     onAppModeSelected: (DesktopAppMode) -> Unit,
+    colorMode: DesktopColorMode,
+    colorModeSaveError: String?,
+    onColorModeSelected: (DesktopColorMode) -> Unit,
     manualEngineId: String?,
     onManualEngineSelect: (String?) -> Unit,
     autoStartEnabled: Boolean,
@@ -4786,12 +4782,16 @@ private fun SettingsPage(
             onClick = { onNavigate(SettingsDestination.Backup) },
         )
         SettingsDivider()
-        // Desktop-only: Android follows the system theme and has no appearance screen.
-        SettingsNavRow(
-            "Внешний вид",
-            "Светлая, тёмная или системная тема",
-            onClick = { onNavigate(SettingsDestination.Appearance) },
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DesktopColorModeSettingsScreen(
+                selectedMode = colorMode,
+                onModeSelected = onColorModeSelected,
+            )
+            colorModeSaveError?.let { InfoCard(it) }
+        }
         SettingsDivider()
         OutlinedButton(
             onClick = { onNavigate(SettingsDestination.Logs) },
@@ -4955,7 +4955,6 @@ private fun SettingsDestinationPage(
                 "на этой системе он недоступен."
         }
         SettingsDestination.AutoMode,
-        SettingsDestination.Appearance,
         SettingsDestination.ByeDpi,
         SettingsDestination.Dns,
         SettingsDestination.Fptn,
