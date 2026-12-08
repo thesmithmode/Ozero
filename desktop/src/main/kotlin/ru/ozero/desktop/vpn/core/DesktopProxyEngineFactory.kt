@@ -45,7 +45,7 @@ object DesktopProxyEngineFactory {
      * Extracts the selected pinned runtime into a private per-session directory and returns
      * an owner that deletes it after the shared tunnel lifecycle has stopped the engine.
      */
-    fun create(engineId: String): DesktopLoopbackOnlyProxyEngine {
+    fun create(engineId: String): DesktopProxyEngine {
         require(engineId in supportedEngineIds()) { "Unsupported desktop proxy engine" }
         val target = target(engineId)
         val workspace = createPrivateDirectory()
