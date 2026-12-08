@@ -30,7 +30,7 @@ internal fun DesktopLogEntryRow(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                timestamp,
+                DesktopLogTimestampFormatter.format(timestamp),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = OzeroDesktopPalette.Text3,
