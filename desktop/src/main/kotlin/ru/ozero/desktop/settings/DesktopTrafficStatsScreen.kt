@@ -104,6 +104,7 @@ internal fun DesktopTrafficStatsScreen(
                 )
             }
         }
+        error?.let { message -> item { TrafficInfoCard(message) } }
         item { TrafficCounterScopeNote() }
         item {
             TimeframeRow(timeframe) { selected ->
@@ -169,7 +170,6 @@ internal fun DesktopTrafficStatsScreen(
                 onClear = onClearSessions,
             )
         }
-        error?.let { message -> item { TrafficInfoCard(message) } }
         if (sessionsExpanded) {
             if (stats.sessions.isEmpty()) {
                 item { TrafficInfoCard("Нет сохранённых сессий за выбранный период.") }
