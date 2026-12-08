@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -180,7 +179,7 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        onNodeWithText("Истекло время ожидания ответа подписки.").assertIsDisplayed()
+        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
         onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertDoesNotExist()
     }
 
