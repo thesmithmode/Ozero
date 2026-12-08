@@ -15,6 +15,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
     private const val TEST_DESTINATION = "203.0.113.7"
+    private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
     private const val TEST_PORT = 18_080
     private const val CONNECTION_CYCLES = 2
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
@@ -33,7 +34,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 
         val initialNetwork = networkSnapshot()
         reportStage("initial-network-snapshot-captured")
-        val upstream = ControlledSocksUpstream(TEST_DESTINATION, TEST_PORT, HTTP_MARKER, CONNECTION_CYCLES)
+        val upstream = ControlledSocksUpstream(
+            TEST_DESTINATION,
+            TEST_PORT,
+            HTTP_MARKER,
+            CONNECTION_CYCLES,
+            ipv6Destination = TEST_DESTINATION_IPV6,
+        )
         val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
         val helperProcess = AtomicReference<Process?>()
         val helperDiagnostics = InstalledHelperDiagnosticCapture()
@@ -81,13 +88,24 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
                     "The controlled profile destination is not routed through the HEV tunnel"
                 }
-                reportStage("tunnel-route-verified")
-                val tunneledResponse = requestThroughTunnel()
+                val activeRouteIpv6 = ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+                check(activeRouteIpv6.exitCode == 0 && activeRouteIpv6.stdout.contains("dev $tunnelInterface")) {
+                    "The controlled IPv6 profile destination is not routed through the HEV tunnel"
+                }
+                reportStage("ipv4-and-ipv6-tunnel-routes-verified")
+                val tunneledResponse = requestThroughTunnel(TEST_DESTINATION)
                 check(tunneledResponse.contains(HTTP_MARKER)) {
                     "The marker response did not return through the installed HEV tunnel"
                 }
                 check(upstream.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
                     "The controlled SOCKS upstream did not receive the expected VPN destination"
+                }
+                val tunneledIpv6Response = requestThroughTunnel(TEST_DESTINATION_IPV6)
+                check(tunneledIpv6Response.contains(HTTP_MARKER)) {
+                    "The IPv6 marker response did not return through the installed HEV tunnel"
+                }
+                check(upstream.observedDestination.get() == "${canonicalAddress(TEST_DESTINATION_IPV6)}:$TEST_PORT") {
+                    "The controlled SOCKS upstream did not receive the expected IPv6 VPN destination"
                 }
 
                 reportStage("marker-traffic-through-tunnel-verified")
@@ -102,6 +120,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 }
                 check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
                     "The VPN destination remained routed after disconnect"
+                }
+                check(ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
+                    "The IPv6 VPN destination remained routed after disconnect"
                 }
                 check(ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
                     "The HEV tunnel interface remained after disconnect"
@@ -263,7 +284,10 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             "Installed VPN smoke requires a loopback-only namespace and refuses external interfaces"
         }
         check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
-            "Installed VPN smoke refuses a namespace with a pre-existing route to its test destination"
+            "Installed VPN smoke refuses a namespace with a pre-existing IPv4 route to its test destination"
+        }
+        check(ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
+            "Installed VPN smoke refuses a namespace with a pre-existing IPv6 route to its test destination"
         }
     }
 
@@ -296,7 +320,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         return names.single()
     }
 
-    private fun requestThroughTunnel(): String = requestInstalledHttpMarker(TEST_DESTINATION, TEST_PORT)
+    private fun requestThroughTunnel(destination: String): String = requestInstalledHttpMarker(destination, TEST_PORT)
+
+    private fun canonicalAddress(address: String): String = java.net.InetAddress.getByName(address).hostAddress
 
     internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
         !snapshot.operationPending &&
