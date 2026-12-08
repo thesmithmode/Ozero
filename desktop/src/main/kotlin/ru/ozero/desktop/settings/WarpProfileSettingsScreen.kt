@@ -352,10 +352,7 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text =
-                "Профили сохраняются в приватном локальном хранилище пользователя и входят в " +
-                    "зашифрованные резервные копии. На Windows временный конфиг runtime защищён " +
-                    "machine DPAPI и удаляется после отключения.",
+                text = desktopWarpProfileStorageDescription(runtimeSupport.platform),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -646,6 +643,20 @@ private fun WarpMessageCard(message: String, isError: Boolean = false) {
         )
     }
 }
+
+internal fun desktopWarpProfileStorageDescription(platform: DesktopWarpPlatform): String =
+    "Профили сохраняются в приватном локальном хранилище пользователя и входят в " +
+        "зашифрованные резервные копии. " +
+        when (platform) {
+            DesktopWarpPlatform.LINUX_X64 ->
+                "На Linux конфигурация для запуска туннеля передаётся системному помощнику."
+
+            DesktopWarpPlatform.WINDOWS_X64 ->
+                "На Windows временная конфигурация туннеля защищена системным шифрованием DPAPI на уровне компьютера и удаляется после отключения."
+
+            DesktopWarpPlatform.UNSUPPORTED ->
+                "Способ обработки конфигурации зависит от платформы."
+        }
 
 private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) {
     DesktopWarpPlatform.LINUX_X64 -> "Linux x64"
