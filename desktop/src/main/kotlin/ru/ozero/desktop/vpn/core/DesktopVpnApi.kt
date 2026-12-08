@@ -103,3 +103,6 @@ interface DesktopProxyEngine {
     /** Start the engine from its serialized config and return its ready local proxy endpoint. */
     fun start(configJson: String): ProxyEngineSession
 }
+
+/** Implementations must bind their SOCKS listener to 127.0.0.1 before publishing a session. */
+interface DesktopLoopbackOnlyProxyEngine : DesktopProxyEngine
