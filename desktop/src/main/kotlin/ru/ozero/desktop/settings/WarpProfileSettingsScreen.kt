@@ -302,7 +302,10 @@ internal fun WarpProfileSettingsScreen(
                     WarpDraftSection("Peer") {
                         WarpDraftField("Endpoint", draft.endpoint) { editDraft = draft.copy(endpoint = it) }
                         WarpDraftField("PublicKey", draft.peerPublicKey) { editDraft = draft.copy(peerPublicKey = it) }
-                        WarpDraftField("PersistentKeepalive", draft.keepalive) { editDraft = draft.copy(keepalive = it) }
+                        WarpDraftField(
+                            "PersistentKeepalive",
+                            draft.keepalive,
+                        ) { editDraft = draft.copy(keepalive = it) }
                     }
                     WarpDraftSection("AmneziaWG") {
                         WarpDraftField("Jc", draft.jc) { editDraft = draft.copy(jc = it) }
