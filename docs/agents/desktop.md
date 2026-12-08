@@ -2,6 +2,12 @@
 
 Указатель: [AGENTS.md](../../AGENTS.md).
 
+## Сообщения коммитов
+
+Для новых desktop-коммитов используй короткую тему `<TYPE>: <действие>` с глаголом в повелительной форме. Подходящие типы: `FIX`, `TEST`, `DOC`, `STYLE`, `REFACTOR`; уточнение в скобках допустимо (`FIX(desktop-ui): ...`). Это правило для авторов, без отдельного CI gate. Автоматические merge-сообщения не требуют изменений.
+
+Примеры: `FIX: align desktop traffic statistics naming`, `TEST: verify installed Linux IPv6 tunnel traffic`, `DOC: clarify desktop language support boundary`.
+
 ## Desktop integration gates
 - Desktop-код и CI вести в `PC` и дочерних ветках; не менять `main`, `dev`, Android production code или `pc/linux-user-test`.
 - Перед push запускать компиляцию, форматирование и затронутые тесты. Перед завершением задачи запушить исправления в согласованную ветку и зафиксировать проверенный SHA. Не ждать результата CI.
