@@ -47,7 +47,7 @@ class LinuxHelperSessionBrokerTest {
             linuxHelperFailureText("DEPENDENCY_MISSING", JSONObject().put("dependency", "network-manager")),
         )
         assertTrue(
-            linuxHelperFailureText("TUN_UNAVAILABLE", JSONObject()).contains("устройство Linux TUN недоступно"),
+            linuxHelperFailureText("TUN_UNAVAILABLE", JSONObject()).contains("Устройство Linux TUN недоступно"),
         )
         assertTrue(
             linuxHelperFailureText("TOOL_UNSUPPORTED", JSONObject().put("tool", "iproute2")).contains("iproute2"),
