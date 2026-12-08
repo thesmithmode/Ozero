@@ -180,4 +180,24 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("↓ 1.5 KiB").assertIsDisplayed()
         onNodeWithText("↑ 20 B").assertIsDisplayed()
     }
+
+    @Test
+    fun `statistics screen states the exact measured traffic counter scope`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(900.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = emptyList(),
+                        liveWarpSnapshot = stopped,
+                    )
+                }
+            }
+        }
+
+        onNodeWithText(
+            "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+                "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+                "пока не измеряются.",
+        ).assertExists()
+    }
 }
