@@ -288,7 +288,60 @@ class HelperSessionBrokerTest(unittest.TestCase):
             ("DEPENDENCY_MISSING", {"dependency": "network-manager"}),
             helper.SessionBroker._safe_error_payload("nmcli is unavailable"),
         )
+        self.assertEqual(
+            ("DEPENDENCY_MISSING", {"dependency": "iproute2"}),
+            helper.SessionBroker._safe_error_payload("iproute2 is unavailable"),
+        )
+        self.assertEqual(
+            ("TUN_UNAVAILABLE", {}),
+            helper.SessionBroker._safe_error_payload(
+                "private path /tmp/tun-device", helper.TunUnavailableError("private path /tmp/tun-device")
+            ),
+        )
+        self.assertEqual(
+            ("TOOL_UNSUPPORTED", {"tool": "iproute2"}),
+            helper.SessionBroker._safe_error_payload(
+                "private command detail", helper.UnsupportedHelperToolError("private command detail")
+            ),
+        )
+        self.assertEqual(
+            ("WORKER_START_FAILED", {}),
+            helper.SessionBroker._safe_error_payload(
+                "private failure", helper.WorkerStartupError("private failure")
+            ),
+        )
         self.assertEqual(("HELPER_FAILED", {}), helper.SessionBroker._safe_error_payload("sensitive detail"))
+
+    def test_iproute2_unsupported_operation_is_typed_without_forwarding_tool_output(self):
+        result = types.SimpleNamespace(
+            stdout=b"",
+            stderr=b'Object "sample" is unknown, try "ip help".\n',
+            returncode=255,
+        )
+        with mock.patch.object(helper.subprocess, "run", return_value=result):
+            with self.assertRaises(helper.UnsupportedHelperToolError) as raised:
+                helper.run_ip(["sample"])
+
+        self.assertEqual(
+            "The installed iproute2 does not support a required operation",
+            str(raised.exception),
+        )
+
+    def test_missing_iproute2_is_reported_as_an_allowlisted_dependency(self):
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError):
+            with self.assertRaises(helper.MissingHelperDependency) as raised:
+                helper.run_ip(["route", "show"])
+
+        self.assertEqual("iproute2 is unavailable", str(raised.exception))
+
+    def test_worker_thread_start_failure_is_typed_and_unregistered(self):
+        broker = helper.SessionBroker(1000, 1000, 0, io.StringIO(), persistent_recovery=False)
+        with mock.patch.object(helper.threading.Thread, "start", side_effect=RuntimeError("private command detail")):
+            with self.assertRaises(helper.WorkerStartupError) as raised:
+                broker._track_worker(lambda: None, "ozero-helper-session-start")
+
+        self.assertEqual("The network helper could not start an operation worker", str(raised.exception))
+        self.assertEqual(set(), broker._workers)
 
     def test_dead_broker_manifest_recovery_stops_leases_in_reverse_order(self):
         state_directory = tempfile.mkdtemp(prefix="ozero-broker-recovery-")
@@ -1199,6 +1252,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         failure = read_frames(output)[0]
         self.assertEqual(REQUEST_A, failure["requestId"])
         self.assertFalse(failure["ok"])
+        self.assertEqual("WORKER_START_FAILED", failure["error_code"])
+        self.assertEqual({}, failure["error_params"])
         self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
 
     def test_stop_thread_failure_rolls_back_stopping_marker_and_keeps_lease_retryable(self):
@@ -1216,6 +1271,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         failure = read_frames(output)[0]
         self.assertEqual(REQUEST_A, failure["requestId"])
         self.assertFalse(failure["ok"])
+        self.assertEqual("WORKER_START_FAILED", failure["error_code"])
+        self.assertEqual({}, failure["error_params"])
         self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
 
     def test_worker_failure_emits_bounded_sanitized_cause_and_stack_to_stderr(self):
@@ -1228,7 +1285,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
             def raise_cause():
                 raise ValueError(
                     f"token={secret} Authorization: Bearer authorization-secret "
-                    f"uri={secret_uri} config={{\"token\":\"private-config-secret\"}}"
+                    f"uri={secret_uri} config={{\"token\":\"private-config-secret\"}} "
+                    "path=/home/private-user/vpn/profile.json command=ip route show table 100"
                 )
 
             try:
@@ -1288,6 +1346,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertNotIn("authorization-secret", error_output.getvalue())
         self.assertNotIn(secret_uri, error_output.getvalue())
         self.assertNotIn("private-config-secret", error_output.getvalue())
+        self.assertNotIn("/home/private-user/vpn/profile.json", error_output.getvalue())
+        self.assertNotIn("ip route show table 100", error_output.getvalue())
         self.assertTrue(any(frame["function"] == "raise_cause" for frame in diagnostic["stack"]))
         self.assertLessEqual(len(error_output.getvalue().encode("utf-8")), 8192)
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
