@@ -66,6 +66,25 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `versions and updates link opens the official releases page`() = runComposeUiTest {
+        val openedLinks = mutableListOf<URI>()
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(canOpenLinks = true, openLink = openedLinks::add)
+                }
+            }
+        }
+
+        onNodeWithText("Версии и обновления")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+
+        assertEquals(listOf(URI("https://github.com/thesmithmode/Ozero/releases")), openedLinks)
+    }
+
+    @Test
     fun `about screen shows the desktop app version`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(460.dp, 700.dp)) {

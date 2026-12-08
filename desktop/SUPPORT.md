@@ -13,6 +13,10 @@ The Gradle desktop metadata produces only `Deb` and `Exe` installer formats. Thi
 
 For Linux acceptance scope and the limits of the isolated traffic checks, see [Linux Desktop acceptance](LINUX_ACCEPTANCE.md).
 
+## Versions and updates
+
+The About screen opens the official [GitHub Releases page](https://github.com/thesmithmode/Ozero/releases) only after the user clicks it. Desktop package versions default to `0.1.<GITHUB_RUN_NUMBER>` in CI and `0.1.0` outside CI unless overridden. The desktop app does not check for updates or install them automatically. Check manually whether a release includes a desktop installer; as of 2026-12-08, the latest public release (`v1.1.4`) contains APK files only. Older release tags include desktop packages.
+
 ## Политика платформ и пакетов для ПК
 
 Эта страница описывает цели desktop-пакетов и имеющиеся проверки в ветке `PC`. Сборка или изолированный smoke в CI не подтверждают готовность к выпуску или прохождение публичного VPN-трафика.
@@ -25,3 +29,7 @@ For Linux acceptance scope and the limits of the isolated traffic checks, see [L
 Метаданные Gradle для desktop собирают только установщики форматов `Deb` и `Exe`. Ветка не выпускает пакеты RPM, AppImage, Flatpak, macOS или ARM64. Наличие Debian-пакета само по себе не подтверждает совместимость со всеми производными дистрибутивами и их версиями. Проверки CI также не заменяют установку и сетевую приёмку на каждой целевой настольной ОС.
 
 Объём приёмки Linux и ограничения изолированных проверок трафика описаны в документе [приёмки Linux Desktop](LINUX_ACCEPTANCE.md).
+
+## Версии и обновления
+
+Экран «О приложении» открывает официальную [страницу GitHub Releases](https://github.com/thesmithmode/Ozero/releases) только после нажатия пользователем. Версия desktop-пакета в CI по умолчанию имеет формат `0.1.<GITHUB_RUN_NUMBER>`, вне CI — `0.1.0`, если значение не переопределено. Приложение не проверяет наличие обновлений и не устанавливает их автоматически. Проверяйте вручную, содержит ли релиз установщик для ПК: по состоянию на 08.12.2026 последний публичный релиз (`v1.1.4`) содержит только APK-файлы. В более старых релизах есть desktop-пакеты.
