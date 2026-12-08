@@ -13,9 +13,9 @@ import androidx.compose.ui.unit.dp
 internal fun DesktopKillSwitchInfo(osName: String = System.getProperty("os.name").orEmpty()) {
     val platformDetail = when {
         osName.startsWith("Linux", ignoreCase = true) ->
-            "В Linux правила маршрутизации TUN сохраняются при сбое туннеля."
+            "В Linux таблица маршрутов TUN содержит блокирующий маршрут по умолчанию."
         osName.startsWith("Windows", ignoreCase = true) ->
-            "В Windows фильтры блокируют прямой выход трафика TUN при потере маршрута."
+            "В Windows сетевые фильтры защищают маршруты полного туннеля и режима обхода локальной сети."
         else -> null
     }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
