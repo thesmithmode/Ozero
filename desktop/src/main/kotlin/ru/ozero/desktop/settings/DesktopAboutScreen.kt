@@ -14,30 +14,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.awt.Desktop
 import java.net.URI
-import ru.ozero.desktop.DesktopPaletteColors
 import ru.ozero.desktop.OzeroDesktopPalette
-
-internal data class DesktopAboutLinkButtonColorPolicy(
-    val containerColor: Color,
-    val contentColor: Color,
-    val disabledContainerColor: Color,
-    val disabledContentColor: Color,
-    val disabledBorderColor: Color,
-)
-
-internal fun desktopAboutLinkButtonColorPolicy(
-    palette: DesktopPaletteColors,
-): DesktopAboutLinkButtonColorPolicy = DesktopAboutLinkButtonColorPolicy(
-    containerColor = palette.StateConnected,
-    contentColor = palette.Ink,
-    disabledContainerColor = palette.Bg1,
-    disabledContentColor = palette.Text2,
-    disabledBorderColor = palette.StateOff,
-)
 
 @Composable
 internal fun DesktopAboutScreen(
