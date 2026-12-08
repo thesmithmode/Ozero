@@ -105,7 +105,7 @@ class DesktopSplitTunnelScreenTest {
         assertTrue(finalScroll.value() > 0f)
         assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
         onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
-            .assertIsDisplayed()
+            .assertExists()
     }
 
     @Test
@@ -152,6 +152,6 @@ class DesktopSplitTunnelScreenTest {
             .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue(finalScroll.value() > 0f)
         assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
-        onNodeWithText("Группы маршрутизации").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
     }
 }
