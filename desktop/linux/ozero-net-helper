@@ -198,6 +198,18 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class TunUnavailableError(HelperError):
+    pass
+
+
+class UnsupportedHelperToolError(HelperError):
+    pass
+
+
+class WorkerStartupError(HelperError):
+    pass
+
+
 class ResolverInspectionError(HelperError):
     pass
 
@@ -1427,6 +1439,8 @@ def run_ip(arguments, allow_missing=False):
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
+    except FileNotFoundError:
+        raise MissingHelperDependency("iproute2 is unavailable") from None
     except (OSError, subprocess.TimeoutExpired):
         raise HelperError("A network operation failed") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
@@ -1442,6 +1456,8 @@ def run_ip(arguments, allow_missing=False):
     ):
         return b"[]"
     detail = result.stderr.decode("utf-8", "replace")
+    if re.fullmatch(r'Object "[A-Za-z0-9_-]{1,32}" is unknown, try "ip help"\.\s*', detail):
+        raise UnsupportedHelperToolError("The installed iproute2 does not support a required operation")
     if (
         allow_missing
         and not is_json_route_table_query(arguments)
@@ -4363,7 +4379,7 @@ def create_warp_tun(interface_name):
     try:
         descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_CLOEXEC)
     except OSError:
-        raise HelperError("The Linux TUN device could not be opened") from None
+        raise TunUnavailableError("The Linux TUN device could not be opened") from None
     try:
         request = bytearray(struct.pack("16sH22x", interface_name.encode("ascii"), IFF_TUN | IFF_NO_PI))
         fcntl.ioctl(descriptor, TUNSETIFF, request, True)
@@ -4377,7 +4393,7 @@ def create_warp_tun(interface_name):
         return descriptor
     except (OSError, UnicodeDecodeError, struct.error):
         os.close(descriptor)
-        raise HelperError("The Linux TUN interface could not be created") from None
+        raise TunUnavailableError("The Linux TUN interface could not be created") from None
 
 
 def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
@@ -4706,14 +4722,14 @@ def validate_tun_device_access(uid, gid):
     try:
         info = os.lstat("/dev/net/tun")
     except OSError:
-        raise HelperError("The TUN device is unavailable") from None
+        raise TunUnavailableError("The TUN device is unavailable") from None
     if (
         not stat.S_ISCHR(info.st_mode)
         or info.st_uid != 0
         or os.major(info.st_rdev) != 10
         or os.minor(info.st_rdev) != 200
     ):
-        raise HelperError("The TUN device is not trusted")
+        raise TunUnavailableError("The TUN device is not trusted")
     mode = stat.S_IMODE(info.st_mode)
     if uid == info.st_uid:
         access = (mode >> 6) & 0o7
@@ -4722,7 +4738,7 @@ def validate_tun_device_access(uid, gid):
     else:
         access = mode & 0o7
     if access & 0o6 != 0o6:
-        raise HelperError("The caller cannot read and write the TUN device")
+        raise TunUnavailableError("The caller cannot read and write the TUN device")
 
 
 def yaml_scalar(value):
@@ -6460,12 +6476,20 @@ class SessionBroker:
             return "RESOLVER_UNAVAILABLE", {}
         if isinstance(root_cause, ResidualRoutingPolicyError):
             return "ROUTING_POLICY_UNVERIFIED", {}
+        if isinstance(root_cause, TunUnavailableError):
+            return "TUN_UNAVAILABLE", {}
+        if isinstance(root_cause, UnsupportedHelperToolError):
+            return "TOOL_UNSUPPORTED", {"tool": "iproute2"}
+        if isinstance(root_cause, WorkerStartupError):
+            return "WORKER_START_FAILED", {}
         if message == "The ByeDPI SOCKS port is already in use":
             return "PORT_IN_USE", {"engine": "byedpi"}
         if message == "nmcli is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
+        if message == "iproute2 is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "iproute2"}
         return "HELPER_FAILED", {}
 
     @classmethod
@@ -6477,6 +6501,12 @@ class SessionBroker:
             return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
         if isinstance(root_cause, MissingHelperDependency):
             return str(root_cause)
+        if isinstance(root_cause, TunUnavailableError):
+            return "The Linux TUN device is unavailable or inaccessible"
+        if isinstance(root_cause, UnsupportedHelperToolError):
+            return "The installed network tool does not support a required operation"
+        if isinstance(root_cause, WorkerStartupError):
+            return "The network helper could not start an operation worker"
         return cls.ERROR_MESSAGE
 
     def _log_cleanup_failure(self):
@@ -6517,6 +6547,16 @@ class SessionBroker:
             text,
         )
         text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", "[redacted-uri]", text)
+        text = re.sub(
+            r"(?i)([\"']?(?:command|cmd|argv|args|executable)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\n]*)",
+            lambda match: match.group(1) + "[redacted]",
+            text,
+        )
+        text = re.sub(
+            r"(?<![A-Za-z0-9.])/(?:home|root|tmp|var|etc|run|dev|proc|sys|usr|opt|workspace)/[^\s<>\"']+",
+            "[redacted-path]",
+            text,
+        )
         text = re.sub(r"[^\x20-\x7e]", "?", text)
         return text[:limit]
 
@@ -6597,9 +6637,11 @@ class SessionBroker:
             self._workers.add(thread)
             try:
                 thread.start()
-            except BaseException:
+            except BaseException as failure:
                 self._workers.discard(thread)
-                raise
+                if not isinstance(failure, Exception):
+                    raise
+                raise WorkerStartupError("The network helper could not start an operation worker") from None
         return thread
 
     def _worker_finished(self, thread):
@@ -6767,7 +6809,7 @@ class SessionBroker:
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 self._pending.pop(lease_id, None)
                 self._manifest_stopped(lease_id)
-                self._respond_failure(request_id)
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
                 return
             pending.thread = thread
 
@@ -6804,7 +6846,7 @@ class SessionBroker:
                 self._emit_diagnostic("stop", failure, request_id)
                 self._stopping.discard(lease_id)
                 self._stop_waiters.pop(lease_id, None)
-                self._respond_failure(request_id)
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
 
     def _read_and_dispatch(self):
         data = bytearray()

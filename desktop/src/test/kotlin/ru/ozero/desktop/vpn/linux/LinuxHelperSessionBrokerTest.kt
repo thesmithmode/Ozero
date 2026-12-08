@@ -46,15 +46,28 @@ class LinuxHelperSessionBrokerTest {
             LinuxHelperDependency.NETWORK_MANAGER.installHint,
             linuxHelperFailureText("DEPENDENCY_MISSING", JSONObject().put("dependency", "network-manager")),
         )
+        assertTrue(
+            linuxHelperFailureText("TUN_UNAVAILABLE", JSONObject()).contains("устройство Linux TUN недоступно"),
+        )
+        assertTrue(
+            linuxHelperFailureText("TOOL_UNSUPPORTED", JSONObject().put("tool", "iproute2")).contains("iproute2"),
+        )
+        assertTrue(
+            linuxHelperFailureText("WORKER_START_FAILED", JSONObject()).contains("запустить операцию"),
+        )
     }
 
     @Test
     fun `missing Linux dependencies have Russian package installation hints`() {
         val nmcli = requireNotNull(LinuxHelperDependency.fromResponse("nmcli is unavailable"))
         val resolvectl = requireNotNull(LinuxHelperDependency.fromResponse("resolvectl is unavailable"))
+        val iproute2 = requireNotNull(
+            LinuxHelperDependency.fromCode("DEPENDENCY_MISSING", JSONObject().put("dependency", "iproute2")),
+        )
         val cause = LinuxHelperBrokerException(resolvectl.response, missingDependency = resolvectl)
         val wrapped = IllegalStateException("Wrapped helper failure", cause)
         assertTrue(nmcli.installHint.contains("sudo apt install network-manager"))
+        assertTrue(iproute2.installHint.contains("sudo apt install iproute2"))
         val dnsHint = requireNotNull(linuxHelperInstallHint(wrapped))
         assertTrue(dnsHint.contains("sudo apt install systemd-resolved"))
         assertTrue(dnsHint.contains("sudo systemctl enable --now systemd-resolved"))

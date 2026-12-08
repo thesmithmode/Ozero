@@ -100,6 +100,10 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             "В Debian/Ubuntu установите пакет sudo apt install systemd-resolved, затем включите службу " +
             "командой sudo systemctl enable --now systemd-resolved и повторите подключение. " +
             "Ozero не переключает системный резолвер; dnsmasq и пользовательский resolv.conf не поддерживаются.",
+    ),
+    IPROUTE2(
+        "iproute2 is unavailable",
+        "Для настройки сетевых маршрутов нужна утилита ip из пакета iproute2. Установите пакет: sudo apt install iproute2.",
     );
 
     companion object {
@@ -112,6 +116,7 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             return when (params.optString("dependency")) {
                 "network-manager" -> NETWORK_MANAGER
                 "systemd-resolved" -> DNS_RESOLVER
+                "iproute2" -> IPROUTE2
                 else -> null
             }
         }
@@ -130,6 +135,12 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "ROUTING_POLICY_UNVERIFIED" ->
         "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
             "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+    "TUN_UNAVAILABLE" ->
+        "Устройство Linux TUN недоступно или не разрешает чтение и запись. Проверьте поддержку TUN в системе и повторите подключение."
+    "TOOL_UNSUPPORTED" ->
+        "Установленная версия iproute2 не поддерживает нужную сетевую операцию. " +
+            "Обновите пакет iproute2 и повторите подключение."
+    "WORKER_START_FAILED" -> "Системный помощник не смог запустить операцию. Проверьте журнал и повторите подключение."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
@@ -308,7 +319,8 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
-    "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED",
+    "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
+    "TOOL_UNSUPPORTED", "WORKER_START_FAILED",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
@@ -330,7 +342,9 @@ private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
-        params.optString("dependency") in setOf("network-manager", "systemd-resolved")
+        params.optString("dependency") in setOf("network-manager", "systemd-resolved", "iproute2")
+    "TOOL_UNSUPPORTED" -> params.keys().asSequence().toSet() == setOf("tool") &&
+        params.optString("tool") == "iproute2"
     else -> params.length() == 0
 }
 
