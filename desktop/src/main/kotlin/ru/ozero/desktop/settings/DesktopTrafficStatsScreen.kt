@@ -186,9 +186,9 @@ internal fun DesktopTrafficStatsScreen(
 @Composable
 private fun TrafficCounterScopeNote() {
     TrafficInfoCard(
-        "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
-            "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
-            "пока не измеряются.",
+        "Объёмы учитывают только сохранённые runtime-счётчики: WARP, суммарный " +
+            "трафик Linux policy-TUN-сессии и отдельный ByeDPI. В policy-TUN-сессию " +
+            "могут входить маршруты FPTN и URnetwork; разбивки по маршрутам нет.",
     )
 }
 
