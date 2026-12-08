@@ -4179,7 +4179,7 @@ internal fun OzeroDesktopApp(
                                 onAcceptTerms = {
                                     val updated = userPreferences.copy(urNetworkTermsAccepted = true)
                                     runCatching { preferencesStore.save(updated) }
-                                        .onSuccess {
+                                        .map {
                                             userPreferences = updated
                                             true
                                         }

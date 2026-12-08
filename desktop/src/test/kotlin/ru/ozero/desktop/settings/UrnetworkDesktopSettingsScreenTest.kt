@@ -25,7 +25,10 @@ class UrnetworkDesktopSettingsScreenTest {
                         null,
                     ),
                     runtimeSupported = true,
-                    onAcceptTerms = { acceptanceCount++; true },
+                    onAcceptTerms = {
+                        acceptanceCount++
+                        true
+                    },
                 )
             }
         }
