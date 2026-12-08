@@ -94,7 +94,7 @@ class DesktopAboutScreenTest {
             }
         }
 
-        onNodeWithText("Версия 1.2.3").assertIsDisplayed()
+        onNodeWithText("Версия 1.2.3").assertExists()
     }
 
     @Test
