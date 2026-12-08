@@ -73,8 +73,11 @@ internal fun UrnetworkDesktopSettingsScreen(
             ) {
                 Text("Условия сервиса", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    if (termsAccepted) "Условия подтверждены."
-                    else "Условия ещё не подтверждены.",
+                    if (termsAccepted) {
+                        "Условия подтверждены."
+                    } else {
+                        "Условия ещё не подтверждены."
+                    },
                 )
                 if (!termsAccepted) {
                     Button(onClick = { showTerms = true }, modifier = Modifier.testTag("urnetwork_review_terms")) {
