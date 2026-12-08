@@ -75,6 +75,20 @@ class HelperSessionBrokerTest(unittest.TestCase):
             helper.SessionBroker._safe_error_payload(helper.SessionBroker.ROUTE_CONFLICT_MESSAGE),
         )
         self.assertEqual(
+            ("ROUTE_CONFLICT", {"interface": "karing0"}),
+            helper.SessionBroker._safe_error_payload(
+                "A conflicting VPN route policy is active",
+                helper.RouteConflictError("route conflict", interface_name="karing0"),
+            ),
+        )
+        self.assertEqual(
+            ("ROUTE_CONFLICT", {}),
+            helper.SessionBroker._safe_error_payload(
+                "A conflicting VPN route policy is active",
+                helper.RouteConflictError("route conflict", interface_name="unsafe name"),
+            ),
+        )
+        self.assertEqual(
             ("DEPENDENCY_MISSING", {"dependency": "network-manager"}),
             helper.SessionBroker._safe_error_payload("nmcli is unavailable"),
         )
@@ -1177,6 +1191,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 "A routing policy conflict was detected",
                 "Active VPN route: table 2022 device karing0 owner karing uid=1000. "
                 "Turn it off in its app or NetworkManager, then retry; Ozero left routes unchanged.",
+                interface_name="karing0",
             )
 
         try:
@@ -1193,6 +1208,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
         self.assertIn("Turn it off in its app or NetworkManager", response["error"])
+        self.assertEqual("ROUTE_CONFLICT", response["error_code"])
+        self.assertEqual({"interface": "karing0"}, response["error_params"])
         self.assertEqual([LEASE_A], stop_calls)
         self.assertNotIn("karing0", error_output.getvalue())
 

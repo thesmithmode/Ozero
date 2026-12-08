@@ -135,6 +135,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -235,6 +236,8 @@ internal enum class DesktopAppMode(
     EXPERT("Экспертный", "Ручной выбор движка, статистика трафика, расширенные настройки."),
 }
 
+private typealias DesktopEngineStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
+
 internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
     Appearance("Внешний вид"),
@@ -260,6 +263,7 @@ private fun startByeDpiSingboxChainWithOutcome(
     bypassLan: Boolean,
     byeDpiConfigJson: String = "{\"socksPort\":0}",
     additionalTargetFactories: List<PolicyTunTargetFactory> = emptyList(),
+    consentHandover: Boolean = false,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     var head: BundledByeDpiRuntime? = null
     var tailRuntime: BundledSingboxRuntime? = null
@@ -286,6 +290,7 @@ private fun startByeDpiSingboxChainWithOutcome(
             bypassLan,
             routingEngineId = "byedpi-singbox",
             additionalTargetFactories = additionalTargetFactories,
+            consentHandover = consentHandover,
         ).thenApply { result ->
             when (result) {
                 DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
@@ -301,8 +306,15 @@ private fun startByeDpiSingboxChainWithOutcome(
                         DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
                     }
                 }
-                is DesktopProxyConnection.StartOutcome.Failed ->
-                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+                is DesktopProxyConnection.StartOutcome.Failed -> {
+                    val details = linuxHelperFailureDetails(result.failure)
+                    DesktopEngineStartOutcome.Failed(
+                        result.cleanupComplete,
+                        result.message,
+                        details?.errorCode,
+                        details?.conflictInterface,
+                    )
+                }
             }
         }
     } catch (failure: Throwable) {
@@ -636,6 +648,9 @@ internal fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    var handoverPrompt by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var handoverRetryInProgress by remember { mutableStateOf(false) }
+    var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
     val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.load() } }
     var subscriptionGroups by remember(subscriptionStore) {
@@ -2294,6 +2309,7 @@ internal fun OzeroDesktopApp(
         upstreamHosts: List<String>,
         bypassLan: Boolean,
         routingEngineId: String,
+        consentHandover: Boolean = false,
     ): CompletableFuture<DesktopEngineStartOutcome> {
         if (!routingPolicyValid) {
             runCatching { (engine as? AutoCloseable)?.close() }
@@ -2322,6 +2338,7 @@ internal fun OzeroDesktopApp(
             bypassLan,
             routingEngineId,
             additional,
+            consentHandover,
         ).thenApply { result ->
             when (result) {
                 DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
@@ -2337,8 +2354,15 @@ internal fun OzeroDesktopApp(
                         DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованный runtime движка.")
                     }
                 }
-                is DesktopProxyConnection.StartOutcome.Failed ->
-                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+                is DesktopProxyConnection.StartOutcome.Failed -> {
+                    val details = linuxHelperFailureDetails(result.failure)
+                    DesktopEngineStartOutcome.Failed(
+                        result.cleanupComplete,
+                        result.message,
+                        details?.errorCode,
+                        details?.conflictInterface,
+                    )
+                }
             }
         }
     }
@@ -2347,6 +2371,7 @@ internal fun OzeroDesktopApp(
         config: String,
         upstreamHosts: List<String>,
         bypassLan: Boolean,
+        consentHandover: Boolean = false,
     ): CompletableFuture<DesktopEngineStartOutcome> {
         val engine = try {
             DesktopProxyEngineFactory.create(engineId)
@@ -2355,11 +2380,19 @@ internal fun OzeroDesktopApp(
                 DesktopEngineStartOutcome.Failed(true, failure.message ?: "Движок недоступен в этом desktop-пакете."),
             )
         }
-        return connectPolicyProxyEngine(engine, config, upstreamHosts, bypassLan, engineId.lowercase())
+        return connectPolicyProxyEngine(
+            engine,
+            config,
+            upstreamHosts,
+            bypassLan,
+            engineId.lowercase(),
+            consentHandover,
+        )
     }
     fun startPolicyTargets(
         targets: List<ru.ozero.desktop.engines.singbox.PolicyTunTarget>,
         bypassLan: Boolean,
+        consentHandover: Boolean = false,
     ): CompletableFuture<DesktopEngineStartOutcome> {
         if (!routingPolicyValid) {
             val cleaned = runCatching {
@@ -2396,6 +2429,7 @@ internal fun OzeroDesktopApp(
             bypassLan = bypassLan,
             targetFactories = additional,
             activeEngineId = activeEngineId,
+            consentHandover = consentHandover,
         ).thenApply { result ->
             when (result) {
                 DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
@@ -2411,8 +2445,15 @@ internal fun OzeroDesktopApp(
                         DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target.")
                     }
                 }
-                is DesktopProxyConnection.StartOutcome.Failed ->
-                    DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.message)
+                is DesktopProxyConnection.StartOutcome.Failed -> {
+                    val details = linuxHelperFailureDetails(result.failure)
+                    DesktopEngineStartOutcome.Failed(
+                        result.cleanupComplete,
+                        result.message,
+                        details?.errorCode,
+                        details?.conflictInterface,
+                    )
+                }
             }
         }
     }
@@ -2484,7 +2525,7 @@ internal fun OzeroDesktopApp(
             ),
         )
     }
-    val startIdleDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+    val startIdleDesktopEngine: DesktopEngineStarter = { engineId, consentHandover ->
         if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
         } else {
@@ -2520,6 +2561,7 @@ internal fun OzeroDesktopApp(
                                 startPolicyTargets(
                                     listOf(policyTarget),
                                     userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                    consentHandover,
                                 )
                             } catch (failure: Throwable) {
                                 urNetworkSnapshot = urNetworkConnection.snapshot()
@@ -2565,6 +2607,7 @@ internal fun OzeroDesktopApp(
                                         startPolicyTargets(
                                             listOf(policyTarget),
                                             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                            consentHandover,
                                         )
                                     }
                                 }
@@ -2611,12 +2654,12 @@ internal fun OzeroDesktopApp(
                                                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                                                 byeDpiConfig,
                                                 additionalTargets,
+                                                consentHandover,
                                             )
                                         },
                                         onFailure = { failure ->
-                                            failedBeforeStart(
-                                                failure.message ?: "Правила требуют недоступный target.",
-                                            )
+                                            val message = failure.message ?: "Правила требуют недоступный target."
+                                            failedBeforeStart(message)
                                         },
                                     )
                                 },
@@ -2690,6 +2733,7 @@ internal fun OzeroDesktopApp(
                                         bypassLan,
                                         byeDpiConfig,
                                         additionalTargets,
+                                        consentHandover,
                                     )
                                 } else {
                                     val profileWithChain = if (chainProfiles.isEmpty()) {
@@ -2717,6 +2761,7 @@ internal fun OzeroDesktopApp(
                                             profileWithChain.upstreamHosts,
                                             bypassLan,
                                             "singbox",
+                                            consentHandover,
                                         )
                                     }.getOrElse {
                                         failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
@@ -2759,6 +2804,7 @@ internal fun OzeroDesktopApp(
                                         startPolicyTargets(
                                             listOf(policyTarget),
                                             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                            consentHandover,
                                         )
                                     }
                                 }
@@ -2794,6 +2840,7 @@ internal fun OzeroDesktopApp(
                             config,
                             listOf(upstreamHost),
                             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            consentHandover,
                         )
                     } ?: failedBeforeStart("Закрепите сервер Opera перед подключением.")
                 }
@@ -2812,6 +2859,7 @@ internal fun OzeroDesktopApp(
                             config,
                             upstreamHosts,
                             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            consentHandover,
                         )
                     }
                 }
@@ -2830,6 +2878,7 @@ internal fun OzeroDesktopApp(
                             config,
                             upstreamHosts,
                             userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            consentHandover,
                         )
                     }
                 }
@@ -2849,13 +2898,29 @@ internal fun OzeroDesktopApp(
         urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
         else -> null
     }
-    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = { engineId ->
+    val startDesktopEngineAttempt: DesktopEngineStarter = { engineId, consentHandover ->
         coroutineScope.future {
             if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
                 return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
             }
-            engineSwitch.connect(engineId, switchSessions) { startIdleDesktopEngine(engineId).await() }
+            engineSwitch.connect(engineId, switchSessions) {
+                startIdleDesktopEngine(engineId, consentHandover).await()
+            }
+        }.whenComplete { result, _ ->
+            val failedOutcome = result as? DesktopEngineStartOutcome.Failed
+            if (!consentHandover && failedOutcome != null) {
+                if (failedOutcome.cleanupComplete && failedOutcome.errorCode == "ROUTE_CONFLICT") {
+                    SwingUtilities.invokeLater {
+                        handoverPrompt = engineId to failedOutcome.conflictInterface
+                        handoverRetryError = null
+                        handoverRetryInProgress = false
+                    }
+                }
+            }
         }
+    }
+    val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = {
+        startDesktopEngineAttempt(it, false)
     }
     val connectMasterDns: () -> Unit = {
         masterDnsError = null
@@ -3718,6 +3783,66 @@ internal fun OzeroDesktopApp(
                         )
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
+                }
+                handoverPrompt?.let { (engineId, interfaceName) ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!handoverRetryInProgress) handoverPrompt = null
+                        },
+                        title = {
+                            Text(
+                                interfaceName?.let { "Обнаружен активный VPN ($it)" }
+                                    ?: "Обнаружен активный VPN",
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Временно отключить его для подключения Ozero? " +
+                                        "При отключении Ozero приложение попробует восстановить этот VPN.",
+                                )
+                                handoverRetryError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = !handoverRetryInProgress,
+                                onClick = {
+                                    handoverRetryInProgress = true
+                                    handoverRetryError = null
+                                    startDesktopEngineAttempt(engineId, true).whenComplete { result, failure ->
+                                        SwingUtilities.invokeLater {
+                                            handoverRetryInProgress = false
+                                            when {
+                                                result == DesktopEngineStartOutcome.Started -> {
+                                                    handoverPrompt = null
+                                                    handoverRetryError = null
+                                                }
+                                                failure != null ->
+                                                    handoverRetryError =
+                                                        failure.message ?: "Не удалось повторить подключение."
+                                                result is DesktopEngineStartOutcome.Failed ->
+                                                    handoverRetryError = result.message
+                                                result == DesktopEngineStartOutcome.Cancelled ->
+                                                    handoverRetryError = "Подключение отменено."
+                                                else -> handoverRetryError = "Не удалось запустить выбранный движок."
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !handoverRetryInProgress,
+                                onClick = { handoverPrompt = null },
+                            ) { Text("Оставить как есть") }
+                        },
+                    )
                 }
             }
         }

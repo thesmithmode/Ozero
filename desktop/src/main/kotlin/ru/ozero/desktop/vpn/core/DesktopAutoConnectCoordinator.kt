@@ -10,7 +10,12 @@ internal sealed interface DesktopEngineStartOutcome {
     data object Started : DesktopEngineStartOutcome
     data object Rejected : DesktopEngineStartOutcome
     data object Cancelled : DesktopEngineStartOutcome
-    data class Failed(val cleanupComplete: Boolean, val message: String) : DesktopEngineStartOutcome
+    data class Failed(
+        val cleanupComplete: Boolean,
+        val message: String,
+        val errorCode: String? = null,
+        val conflictInterface: String? = null,
+    ) : DesktopEngineStartOutcome
 }
 
 internal class DesktopAutoConnectCoordinator(
@@ -168,6 +173,7 @@ internal class DesktopAutoConnectCoordinator(
                         }
                     }
                     if (!outcome.cleanupComplete) return Result.Blocked(engineId, outcome.message)
+                    if (outcome.errorCode == "ROUTE_CONFLICT") return Result.Blocked(engineId, outcome.message)
                     lastFailure = outcome.message
                     if (!allowFallback || index == candidates.lastIndex) return Result.Exhausted(lastFailure)
                 }

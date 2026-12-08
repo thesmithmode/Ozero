@@ -55,6 +55,7 @@ internal class SingboxPolicyTunRunner(
         configJson: String,
         target: PolicyTunTargetProxy,
         bypassLan: Boolean = false,
+        consentHandover: Boolean = false,
     ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         if (currentState is State.Starting ||
@@ -63,13 +64,14 @@ internal class SingboxPolicyTunRunner(
         ) {
             return@synchronized currentState
         }
-        return@synchronized startLocked(configJson, listOf(target), bypassLan)
+        return@synchronized startLocked(configJson, listOf(target), bypassLan, consentHandover)
     }
 
     fun start(
         policy: DesktopRoutingPolicy,
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean = false,
+        consentHandover: Boolean = false,
     ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         if (currentState is State.Starting ||
@@ -81,7 +83,7 @@ internal class SingboxPolicyTunRunner(
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         val active = targets.first()
         val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets)
-        startLocked(sourceJson, targets, bypassLan)
+        startLocked(sourceJson, targets, bypassLan, consentHandover)
     }
 
     /** Takes target ownership before parsing; every return path closes or retains the targets with leases. */
@@ -89,6 +91,7 @@ internal class SingboxPolicyTunRunner(
         configJson: String,
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean = false,
+        consentHandover: Boolean = false,
     ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         if (currentState is State.Starting ||
@@ -98,10 +101,15 @@ internal class SingboxPolicyTunRunner(
             return@synchronized currentState
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
-        startLocked(configJson, targets, bypassLan)
+        startLocked(configJson, targets, bypassLan, consentHandover)
     }
 
-    private fun startLocked(configJson: String, targets: List<PolicyTunTarget>, bypassLan: Boolean): State {
+    private fun startLocked(
+        configJson: String,
+        targets: List<PolicyTunTarget>,
+        bypassLan: Boolean,
+        consentHandover: Boolean,
+    ): State {
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
@@ -123,7 +131,7 @@ internal class SingboxPolicyTunRunner(
                     if (!interfaceProbe.isConfigured(config.interfaceName)) {
                         return failStartup("The helper-owned policy TUN interface did not become ready.")
                     }
-                    routeLease = routeFactory.activate(config)
+                    routeLease = routeFactory.activate(config, consentHandover)
                 }
                 val processState = process.start(config.sourceJson, privateDataDirectory)
                 if (processState !is PolicyTunProcess.State.Running) {
@@ -137,12 +145,12 @@ internal class SingboxPolicyTunRunner(
                 if (process.state() !is PolicyTunProcess.State.Running || this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("sing-box or an engine target exited before protected routes were installed.")
                 }
-                if (routeLease == null) routeLease = routeFactory.activate(config)
+                if (routeLease == null) routeLease = routeFactory.activate(config, consentHandover)
             } else {
                 if (!interfaceProbe.isConfigured(config.interfaceName)) {
                     return failStartup("The helper-owned policy TUN interface did not become ready.")
                 }
-                routeLease = routeFactory.activate(config)
+                routeLease = routeFactory.activate(config, consentHandover)
                 val bypassRoutes = UpstreamBypassResolver().resolve(config.upstreamHosts)
                 deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
                 if (this.targets.any(PolicyTunTarget::isExited)) {
@@ -399,7 +407,7 @@ internal class SingboxPolicyTunRunner(
                         deviceLease
                     }
                 }
-                val routeFactory = PolicyTunRouteLeaseFactory { config ->
+                val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
                     val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts)
                     require(
                         hosts.none { route ->
@@ -422,6 +430,7 @@ internal class SingboxPolicyTunRunner(
                         permittedEgressInterfaces = config.permittedEgressInterfaces,
                         bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
                         warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
+                        consentHandover = consentHandover,
                     )
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
@@ -530,7 +539,7 @@ internal fun interface PolicyTunDeviceLeaseFactory {
 }
 
 internal fun interface PolicyTunRouteLeaseFactory {
-    fun activate(config: SingboxPolicyTunConfig): AutoCloseable
+    fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable
 }
 
 internal fun interface PolicyTunInterfaceProbe {
