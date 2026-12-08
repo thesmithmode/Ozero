@@ -4,6 +4,7 @@ import com.sun.jna.Function
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.Structure
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
@@ -22,6 +23,58 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
+
+internal class WindowsBrokerServiceStatus : Structure() {
+    @JvmField var serviceType: Int = 0
+
+    @JvmField var currentState: Int = 0
+
+    @JvmField var controlsAccepted: Int = 0
+
+    @JvmField var win32ExitCode: Int = 0
+
+    @JvmField var serviceSpecificExitCode: Int = 0
+
+    @JvmField var checkPoint: Int = 0
+
+    @JvmField var waitHint: Int = 0
+
+    @JvmField var processId: Int = 0
+
+    @JvmField var serviceFlags: Int = 0
+
+    override fun getFieldOrder(): List<String> = listOf(
+        "serviceType", "currentState", "controlsAccepted", "win32ExitCode", "serviceSpecificExitCode",
+        "checkPoint", "waitHint", "processId", "serviceFlags",
+    )
+}
+
+internal class WindowsBrokerServiceConfig(memory: Pointer) : Structure(memory) {
+    @JvmField var serviceType: Int = 0
+
+    @JvmField var startType: Int = 0
+
+    @JvmField var errorControl: Int = 0
+
+    @JvmField var binaryPath: Pointer? = null
+
+    @JvmField var loadOrderGroup: Pointer? = null
+
+    @JvmField var tagId: Int = 0
+
+    @JvmField var dependencies: Pointer? = null
+
+    @JvmField var serviceStartName: Pointer? = null
+
+    @JvmField var displayName: Pointer? = null
+
+    override fun getFieldOrder(): List<String> = listOf(
+        "serviceType", "startType", "errorControl", "binaryPath", "loadOrderGroup", "tagId",
+        "dependencies", "serviceStartName", "displayName",
+    )
+
+    internal fun binaryPathOffset(): Int = fieldOffset("binaryPath")
+}
 
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
 class WindowsNetworkBrokerClient : RouteConfigurator {
@@ -308,6 +361,18 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     companion object {
         val shared = WindowsNetworkBrokerClient()
+
+        internal fun isTrustedServiceIdentity(
+            pipeServerPid: Int,
+            servicePid: Int,
+            serviceState: Int,
+            serviceCommand: String,
+            expectedCommand: String,
+        ): Boolean =
+            pipeServerPid > 0 &&
+                servicePid == pipeServerPid &&
+                serviceState == 4 &&
+                serviceCommand.equals(expectedCommand, ignoreCase = true)
     }
 
     private class PipeConnection private constructor(
@@ -352,7 +417,6 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             private const val GENERIC_READ = 0x80000000.toInt()
             private const val GENERIC_WRITE = 0x40000000
             private const val OPEN_EXISTING = 3
-            private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
             fun open(onStage: (String) -> Unit = {}): PipeConnection {
                 check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
@@ -399,6 +463,16 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         private val kernel = WindowsSystemLibraries.kernel32
         private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
 
+        companion object {
+            private const val SERVICE_NAME = "OzeroNetworkBroker"
+            private const val SC_MANAGER_CONNECT = 0x0001
+            private const val SERVICE_QUERY_CONFIG = 0x0001
+            private const val SERVICE_QUERY_STATUS = 0x0004
+            private const val SERVICE_RUNNING = 4
+            private const val SC_STATUS_PROCESS_INFO = 0
+            private const val MAX_SERVICE_CONFIG_BYTES = 64 * 1024
+        }
+
         fun waitNamedPipe(name: WString, timeout: Int): Int = k("WaitNamedPipeW").invokeInt(arrayOf(name, timeout))
         fun createFile(
             name: WString,
@@ -436,31 +510,111 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             val pidError = if (readPid) 0 else Native.getLastError()
             onStage("service-identity-pid succeeded=$readPid win32Error=$pidError")
             check(readPid) { "Could not authenticate network service process" }
-            val process = k("OpenProcess").invokePointer(
-                arrayOf(0x1000, 0, pidOut.getInt(0)),
-            )
-            val opened = process != null && Pointer.nativeValue(process) != 0L
-            val processError = if (opened) 0 else Native.getLastError()
-            onStage("service-identity-process succeeded=$opened win32Error=$processError")
-            checkNotNull(process?.takeIf { opened }) { "Could not authenticate network service process" }
+            val pipeServerPid = pidOut.getInt(0)
+            var manager: Pointer? = null
+            var service: Pointer? = null
             try {
-                val path = Memory(32 * 1024L)
-                val chars = Memory(4).also { it.setInt(0, 16 * 1024) }
-                val queried = k("QueryFullProcessImageNameW").invokeInt(arrayOf(process, 0, path, chars)) != 0
-                val imageError = if (queried) 0 else Native.getLastError()
-                onStage("service-identity-image-query succeeded=$queried win32Error=$imageError")
-                check(queried) { "Could not authenticate network service executable" }
-                val actual = path.getWideString(0).replace('/', '\\')
-                val programFiles = System.getenv("ProgramFiles")
-                onStage("service-identity-program-files-present=${programFiles != null}")
-                checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
-                val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
-                val matches = actual.equals(expected, ignoreCase = true)
-                onStage("service-identity-path-matches=$matches")
-                require(matches) { "Named-pipe server is not the installed Ozero network service" }
+                manager = openServiceManager(onStage)
+                service = openBrokerService(manager, onStage)
+                val status = queryBrokerStatus(service, onStage)
+                val command = queryBrokerCommand(service, onStage)
+                val expectedCommand = expectedBrokerCommand(onStage)
+                requireTrustedServiceIdentity(pipeServerPid, status, command, expectedCommand, onStage)
             } finally {
-                k("CloseHandle").invokeInt(arrayOf(process))
+                service?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                    WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
+                        .invokeInt(arrayOf(it))
+                }
+                manager?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                    WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
+                        .invokeInt(arrayOf(it))
+                }
             }
+        }
+
+        private fun openServiceManager(onStage: (String) -> Unit): Pointer? {
+            val handle = WindowsSystemLibraries.advapi32
+                .getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            val opened = handle != null && Pointer.nativeValue(handle) != 0L
+            val error = if (opened) 0 else Native.getLastError()
+            onStage("service-identity-scm-open succeeded=$opened win32Error=$error")
+            check(opened) { "Could not query installed network service (Win32 error $error)" }
+            return handle
+        }
+
+        private fun openBrokerService(manager: Pointer?, onStage: (String) -> Unit): Pointer? {
+            val handle = WindowsSystemLibraries.advapi32
+                .getFunction("OpenServiceW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(manager, WString(SERVICE_NAME), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+            val opened = handle != null && Pointer.nativeValue(handle) != 0L
+            val error = if (opened) 0 else Native.getLastError()
+            onStage("service-identity-scm-service-open succeeded=$opened win32Error=$error")
+            check(opened) { "Could not query installed network service (Win32 error $error)" }
+            return handle
+        }
+
+        private fun queryBrokerStatus(service: Pointer?, onStage: (String) -> Unit): WindowsBrokerServiceStatus {
+            val status = WindowsBrokerServiceStatus()
+            val bytesNeeded = Memory(Integer.BYTES.toLong())
+            val queried = WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceStatusEx", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded)) != 0
+            val error = if (queried) 0 else Native.getLastError()
+            onStage("service-identity-scm-status succeeded=$queried win32Error=$error")
+            check(queried) { "Could not query installed network service status (Win32 error $error)" }
+            status.read()
+            return status
+        }
+
+        private fun queryBrokerCommand(service: Pointer?, onStage: (String) -> Unit): String {
+            val requiredBytes = Memory(Integer.BYTES.toLong())
+            WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, Pointer.NULL, 0, requiredBytes))
+            val configSize = requiredBytes.getInt(0)
+            val sizeError = Native.getLastError()
+            onStage("service-identity-scm-config-size bytes=$configSize win32Error=$sizeError")
+            check(configSize in 1..MAX_SERVICE_CONFIG_BYTES) {
+                "Installed network service configuration size is invalid (Win32 error $sizeError)"
+            }
+            val configBuffer = Memory(configSize.toLong())
+            val queried = WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, configBuffer, configSize, requiredBytes)) != 0
+            val error = if (queried) 0 else Native.getLastError()
+            onStage("service-identity-scm-config succeeded=$queried win32Error=$error")
+            check(queried) { "Could not query installed network service configuration (Win32 error $error)" }
+            return WindowsBrokerServiceConfig(configBuffer).also { it.read() }.binaryPath?.getWideString(0).orEmpty()
+        }
+
+        private fun expectedBrokerCommand(onStage: (String) -> Unit): String {
+            val programFiles = System.getenv("ProgramFiles")
+            onStage("service-identity-program-files-present=${programFiles != null}")
+            checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
+            val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
+            return "\"$expected\" --windows-network-service"
+        }
+
+        private fun requireTrustedServiceIdentity(
+            pipeServerPid: Int,
+            status: WindowsBrokerServiceStatus,
+            command: String,
+            expectedCommand: String,
+            onStage: (String) -> Unit,
+        ) {
+            val matches = isTrustedServiceIdentity(
+                pipeServerPid,
+                status.processId,
+                status.currentState,
+                command,
+                expectedCommand,
+            )
+            onStage(
+                "service-identity-scm-matches=$matches pipePid=$pipeServerPid servicePid=${status.processId} " +
+                    "serviceRunning=${status.currentState == SERVICE_RUNNING}",
+            )
+            require(matches) { "Named-pipe server is not the running installed Ozero network service" }
         }
     }
 

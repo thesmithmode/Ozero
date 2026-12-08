@@ -46,7 +46,7 @@ if ($existing) {
     & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
 }
 if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
-& sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)' | Out-Null
+& sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
 & sc.exe description OzeroNetworkBroker 'Owns Ozero network routes, DNS leases, and WFP recovery.' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not set the Ozero service description.' }

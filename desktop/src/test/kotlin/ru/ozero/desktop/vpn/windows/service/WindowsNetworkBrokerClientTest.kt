@@ -1,13 +1,61 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import com.sun.jna.Memory
+import com.sun.jna.Native
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.util.UUID
 
 class WindowsNetworkBrokerClientTest {
+    @Test
+    fun `SCM structures match Windows layouts and expose configured service command`() {
+        val status = WindowsBrokerServiceStatus()
+        assertEquals(36, status.size())
+        val configMemory = Memory(128)
+        val config = WindowsBrokerServiceConfig(configMemory)
+        val commandMemory = Memory(
+            ("\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service\u0000".length * Native.WCHAR_SIZE).toLong(),
+        )
+        val command = "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
+        commandMemory.setWideString(0, command)
+        configMemory.setPointer(config.binaryPathOffset().toLong(), commandMemory)
+        config.read()
+
+        assertEquals(command, config.binaryPath?.getWideString(0))
+    }
+
+    @Test
+    fun `service identity requires the pipe pid to match the running SCM service and exact installed command`() {
+        val expected = "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
+
+        assertTrue(WindowsNetworkBrokerClient.isTrustedServiceIdentity(456, 456, 4, expected, expected))
+        assertFalse(WindowsNetworkBrokerClient.isTrustedServiceIdentity(456, 457, 4, expected, expected))
+        assertFalse(WindowsNetworkBrokerClient.isTrustedServiceIdentity(456, 456, 1, expected, expected))
+        assertFalse(
+            WindowsNetworkBrokerClient.isTrustedServiceIdentity(
+                456,
+                456,
+                4,
+                "\"C:\\Temp\\Ozero.exe\" --windows-network-service",
+                expected,
+            ),
+        )
+        assertFalse(
+            WindowsNetworkBrokerClient.isTrustedServiceIdentity(
+                456,
+                456,
+                4,
+                "\"C:\\Program Files\\Ozero\\Ozero.exe\" --unexpected",
+                expected,
+            ),
+        )
+    }
+
     @Test
     fun `policy detach remains retryable until the service confirms release`() {
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()

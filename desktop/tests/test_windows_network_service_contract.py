@@ -86,6 +86,18 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
 
+    def test_installed_service_grants_only_read_queries_for_client_identity_check(self):
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        limited_token = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertIn("(A;;0x5;;;AU)", installer)
+        self.assertIn("(A;;0x5;;;AU)", updater)
+        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
+        self.assertIn("SERVICE_QUERY_STATUS", client)
+        self.assertIn("SERVICE_QUERY_CONFIG", client)
+        self.assertIn('new SecurityIdentifier("S-1-5-11")', limited_token)
+        self.assertNotIn("(A;;0xF;;;AU)", installer + updater)
+
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
