@@ -113,6 +113,32 @@ def parse_digest(value: object) -> str:
     return value.removeprefix("sha256:")
 
 
+def stage_local_archive(source_path: Path, destination_path: Path) -> None:
+    if source_path.is_symlink():
+        raise FetchError("Local native archive must be a regular file, not a symbolic link.")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        source_descriptor = os.open(source_path, flags)
+        with os.fdopen(source_descriptor, "rb") as source, destination_path.open("xb") as destination:
+            file_info = os.fstat(source.fileno())
+            if not stat.S_ISREG(file_info.st_mode):
+                raise FetchError("Local native archive must be a regular file.")
+            if file_info.st_size > MAX_ARCHIVE_BYTES:
+                raise FetchError("Local native archive exceeds the size limit.")
+            total = 0
+            while block := source.read(1024 * 1024):
+                total += len(block)
+                if total > MAX_ARCHIVE_BYTES:
+                    raise FetchError("Local native archive exceeds the size limit.")
+                destination.write(block)
+    except FetchError:
+        destination_path.unlink(missing_ok=True)
+        raise
+    except OSError as error:
+        destination_path.unlink(missing_ok=True)
+        raise FetchError("Unable to read a local native archive as a regular file.") from error
+
+
 def validate_member(name: str, prefix: str) -> tuple[str, bool]:
     if not name or "\\" in name or "\x00" in name or name.startswith("/"):
         raise FetchError("Artifact contains an unsafe archive path.")
@@ -330,9 +356,11 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
                 archive_path = download_root / f"{artifact['name']}.zip"
                 gh(["api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"], output=archive_path)
             else:
-                archive_path = archive_dir / f"{artifact['name']}.zip"
-                if archive_path.is_symlink() or not archive_path.is_file():
+                local_archive_path = archive_dir / f"{artifact['name']}.zip"
+                if local_archive_path.is_symlink() or not local_archive_path.is_file():
                     raise FetchError("A required native artifact ZIP is missing or is not a regular file.")
+                archive_path = download_root / f"{artifact['name']}.zip"
+                stage_local_archive(local_archive_path, archive_path)
             extract_artifact(archive_path, digest, stage_root, prefix, required)
             prefixes.append(prefix)
             executable_paths.add(required_primary)
