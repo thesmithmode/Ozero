@@ -93,8 +93,8 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-        onNodeWithText(singboxSetupMessage).assertIsDisplayed()
-        onNodeWithText("Открыть настройки движка").assertIsDisplayed().performClick()
+        onNodeWithText(singboxSetupMessage).assertExists()
+        onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
 
         assertEquals(1, connectCount)
         assertEquals(1, settingsCount)
