@@ -5014,7 +5014,7 @@ private fun DesktopLogFilterRow(items: List<String>, selected: String, onSelect:
 }
 
 @Composable
-private fun DesktopBackupScreen(
+internal fun DesktopBackupScreen(
     modifier: Modifier = Modifier,
     message: String?,
     busy: Boolean,
@@ -5028,16 +5028,20 @@ private fun DesktopBackupScreen(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Зашифрованная резервная копия", style = MaterialTheme.typography.titleMedium)
+        Text("Резервная копия настроек ПК", style = MaterialTheme.typography.titleMedium)
         InfoCard(
-            "Копия включает настройки, профили VPN и группы подписок с URL и учётными данными. " +
-                "Всё содержимое шифруется паролем. Пароль нельзя восстановить; храните его отдельно от файла.",
+            "В копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
+                "настройки MasterDNS и ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
+                "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
+                "шифруется паролем. Восстановить пароль нельзя, " +
+                "поэтому храните его отдельно от файла. Импорт заменяет сохранённые настройки, профили " +
+                "и группы подписок данными из копии.",
         )
         OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text(if (busy) "Обработка резервной копии…" else "Создать зашифрованную копию")
+            Text(if (busy) "Обработка резервной копии…" else "Экспортировать настройки в зашифрованную копию")
         }
         OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Восстановить из копии")
+            Text("Импортировать настройки из зашифрованной копии")
         }
         message?.let { InfoCard(it) }
     }
