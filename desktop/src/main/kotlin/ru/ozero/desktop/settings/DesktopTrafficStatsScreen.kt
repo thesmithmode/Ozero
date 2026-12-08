@@ -104,13 +104,7 @@ internal fun DesktopTrafficStatsScreen(
                 )
             }
         }
-        item {
-            TrafficInfoCard(
-                "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
-                    "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
-                    "пока не измеряются.",
-            )
-        }
+        item { TrafficCounterScopeNote() }
         item {
             TimeframeRow(timeframe) { selected ->
                 timeframe = selected
@@ -187,6 +181,15 @@ internal fun DesktopTrafficStatsScreen(
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
+}
+
+@Composable
+private fun TrafficCounterScopeNote() {
+    TrafficInfoCard(
+        "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+            "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+            "пока не измеряются.",
+    )
 }
 
 @Composable
