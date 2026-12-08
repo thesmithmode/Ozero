@@ -5,7 +5,9 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +40,9 @@ class MasterDnsDesktopAdapter(
     },
     private val nanoTime: () -> Long = System::nanoTime,
     private val waitForStartup: (Long) -> Unit = { Thread.sleep(it) },
+    private val allocateRetryPort: () -> Int = {
+        ServerSocket(0, 1, InetAddress.getByName(LOOPBACK_HOST)).use { it.localPort }
+    },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
 
@@ -111,6 +116,19 @@ class MasterDnsDesktopAdapter(
     }
 
     fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
+        var attemptConfig = config
+        repeat(MAX_PORT_IN_USE_RETRIES + 1) { attempt ->
+            val result = startAttempt(attemptConfig)
+            if (result !is MasterDnsDesktopState.Failed || result.reason != PORT_IN_USE_FAILURE) return result
+            if (attempt == MAX_PORT_IN_USE_RETRIES) return result
+            val retryPort = allocateRetryPort()
+            if (retryPort !in PORT_RANGE || retryPort == attemptConfig.socksPort) return result
+            attemptConfig = config.copy(socksPort = retryPort)
+        }
+        error("MasterDNS retry loop completed without a result")
+    }
+
+    private fun startAttempt(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
         val preparation = synchronized(this) {
             stopLocked()
             val validationFailure = validateStartup(config)
@@ -197,10 +215,13 @@ class MasterDnsDesktopAdapter(
                     if (process !== child) return@synchronized currentState
                     val exitCode = runCatching { child.exitValue() }.getOrNull()
                     recordLogFile(logFile)
-                    recordProcessTail()
+                    val outputTail = recordProcessTail()
                     process = null
                     cleanupFiles()
-                    fail("MasterDNS exited during startup (exit=$exitCode)")
+                    fail(
+                        if (isAddressInUse(outputTail, config.socksPort)) PORT_IN_USE_FAILURE
+                        else "MasterDNS exited during startup (exit=$exitCode)",
+                    )
                 }
             }
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
@@ -289,12 +310,14 @@ class MasterDnsDesktopAdapter(
         }
     }
 
-    private fun recordProcessTail() {
+    private fun recordProcessTail(): String? {
         runCatching { processOutputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS) }
         processOutputReader = null
-        processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)?.let {
+        val outputTail = processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)
+        outputTail?.let {
             runCatching { engineLog(DesktopLogStore.Level.WARN, id, it) }
         }
+        return outputTail
     }
 
     private fun fail(message: String): MasterDnsDesktopState.Failed {
@@ -339,12 +362,22 @@ class MasterDnsDesktopAdapter(
         const val MAX_FAILURE_LOG_BYTES = 4096L
         const val MAX_FAILURE_LOG_CHARS = 2048
         const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 1_000L
+        const val MAX_PORT_IN_USE_RETRIES = 2
+        const val PORT_IN_USE_FAILURE = "MasterDNS SOCKS port is already in use"
+        const val LOOPBACK_HOST = "127.0.0.1"
         val PORT_RANGE = 1..65535
         val OVERRIDDEN_KEYS = setOf(
             "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
             "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
+
+        fun isAddressInUse(output: String?, port: Int): Boolean {
+            val normalized = output?.lowercase(Locale.ROOT) ?: return false
+            val listener = "listen tcp $LOOPBACK_HOST:$port: bind: "
+            return normalized.contains("${listener}address already in use") ||
+                normalized.contains("${listener}only one usage of each socket address")
+        }
     }
 }
 
