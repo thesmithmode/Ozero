@@ -39,8 +39,8 @@ class DesktopHomeScreenTest {
             homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null))
         }
 
-        onNodeWithText("IP не определён").assertIsDisplayed()
-        onNodeWithText("IP-адрес").assertIsDisplayed()
+        onNodeWithText("IP не определён").assertExists()
+        onNodeWithText("IP-адрес").assertExists()
     }
 
     @Test

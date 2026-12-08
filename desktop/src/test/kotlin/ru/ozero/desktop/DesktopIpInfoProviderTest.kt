@@ -3,9 +3,11 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -86,10 +88,11 @@ class DesktopIpInfoProviderTest {
                 DesktopIpInfoProvider(client, listOf(server.url("/json").toString())).fetch()
             }
 
-            assertTrue(server.takeRequest(3, TimeUnit.SECONDS) != null)
+            val request = withContext(Dispatchers.IO) { server.takeRequest(3, TimeUnit.SECONDS) }
+            assertTrue(request != null)
             fetch.cancelAndJoin()
 
-            assertTrue(callCancelled.await(3, TimeUnit.SECONDS))
+            assertTrue(withContext(Dispatchers.IO) { callCancelled.await(3, TimeUnit.SECONDS) })
         }
     }
 }
