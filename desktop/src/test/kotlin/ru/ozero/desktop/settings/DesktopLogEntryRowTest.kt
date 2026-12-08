@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ class DesktopLogEntryRowTest {
 
         val messageNode = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG)
         messageNode.assertIsDisplayed()
+        onNodeWithText("Ошибка").assertIsDisplayed()
         assertTrue(messageNode.fetchSemanticsNode().boundsInRoot.height > 60f)
     }
 }

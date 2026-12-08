@@ -5074,6 +5074,7 @@ internal fun DesktopLogsScreen(
         DesktopLogFilterRow(
             listOf(DesktopLogFilter.ALL, "INFO", "WARN", "ERROR"),
             selectedLevel,
+            displayLevelLabels = true,
             onSelect = { selectedLevel = it },
         )
         Card(
@@ -5167,7 +5168,12 @@ internal fun DesktopLogsScreen(
 }
 
 @Composable
-private fun DesktopLogFilterRow(items: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun DesktopLogFilterRow(
+    items: List<String>,
+    selected: String,
+    displayLevelLabels: Boolean = false,
+    onSelect: (String) -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -5184,7 +5190,7 @@ private fun DesktopLogFilterRow(items: List<String>, selected: String, onSelect:
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    item,
+                    if (displayLevelLabels) DesktopLogFilter.levelFilterLabel(item) else item,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) OzeroDesktopPalette.Ink else OzeroDesktopPalette.Text2,
                     fontFamily = FontFamily.Monospace,
