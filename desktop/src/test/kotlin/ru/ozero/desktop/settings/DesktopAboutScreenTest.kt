@@ -79,7 +79,7 @@ class DesktopAboutScreenTest {
     }
 
     @Test
-    fun `external link controls are disabled when desktop has no browser handler`() = runComposeUiTest {
+    fun `external link controls explain when desktop cannot open links`() = runComposeUiTest {
         val openedLinks = mutableListOf<URI>()
         setContent {
             Box(Modifier.size(460.dp, 700.dp)) {
@@ -95,7 +95,7 @@ class DesktopAboutScreenTest {
         }
 
         onNodeWithText("Канал Ozero в Telegram").assertIsNotEnabled().performClick()
-        onNodeWithText("В системе не найден браузер для открытия ссылок.").assertIsDisplayed()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
 
         assertEquals(emptyList<URI>(), openedLinks)
     }

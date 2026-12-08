@@ -130,7 +130,7 @@ internal fun DesktopAboutScreen(
         }
         if (!canOpenLinks) {
             Text(
-                text = "В системе не найден браузер для открытия ссылок.",
+                text = "Система не позволяет открывать ссылки из Ozero.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
