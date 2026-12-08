@@ -80,6 +80,76 @@ class MasterDnsDesktopAdapterLifecycleTest {
     }
 
     @Test
+    fun `startup retries a confirmed address conflict with a new SOCKS port`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val readyChild = FakeProcess(cooperativeStop = true)
+        val launchedPorts = mutableListOf<Int>()
+        val allocatedPorts = ArrayDeque(listOf(18_001))
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, configFile, _, _ ->
+                val port = Regex("LISTEN_PORT = (\\d+)").find(Files.readString(configFile))!!.groupValues[1].toInt()
+                launchedPorts += port
+                if (launchedPorts.size == 1) conflictedChild else readyChild
+            },
+            readinessProbe = { _, port, _, _, _ -> port == 18_001 },
+            allocateRetryPort = { allocatedPorts.removeFirst() },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals(listOf(18_000, 18_001), launchedPorts)
+        assertEquals(MasterDnsDesktopState.Running(18_001, (state as MasterDnsDesktopState.Running).logFile), state)
+        adapter.stop()
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `startup does not retry failures without an address conflict marker`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val failedChild = FakeProcess(cooperativeStop = true, output = "resolver initialization failed\n")
+            .also { it.exitUnexpectedly() }
+        var launches = 0
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ ->
+                launches++
+                failedChild
+            },
+            allocateRetryPort = { error("A non-port failure must not allocate a retry port") },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals(1, launches)
+        assertEquals("MasterDNS exited during startup (exit=0)", (state as MasterDnsDesktopState.Failed).reason)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `startup does not retry a conflict for a different listener port`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val failedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18001: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> failedChild },
+            allocateRetryPort = { error("A conflict on another port must not trigger a retry") },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals("MasterDNS exited during startup (exit=0)", (state as MasterDnsDesktopState.Failed).reason)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
     fun `invalid endpoint and resolver inputs fail before creating a session directory`() {
         val workRoot = directory.resolve("masterdns-work")
         val adapter = createAdapter(
@@ -288,6 +358,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         nanoTime: () -> Long = System::nanoTime,
         waitForStartup: (Long) -> Unit = {},
         engineLog: (ru.ozero.desktop.settings.DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
+        allocateRetryPort: () -> Int = { 18_001 },
     ): MasterDnsDesktopAdapter {
         val executable = directory.resolve("masterdnsvpn-client")
         Files.write(executable, byteArrayOf())
@@ -312,6 +383,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
             nanoTime = nanoTime,
             waitForStartup = waitForStartup,
             engineLog = engineLog,
+            allocateRetryPort = allocateRetryPort,
         )
     }
 
@@ -327,6 +399,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
     private class FakeProcess(
         private val cooperativeStop: Boolean,
+        private val output: String = "",
     ) : Process() {
         private var alive = true
         private val exitFuture = CompletableFuture<Process>()
@@ -337,7 +410,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
-        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getInputStream(): InputStream = ByteArrayInputStream(output.toByteArray())
 
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
 
