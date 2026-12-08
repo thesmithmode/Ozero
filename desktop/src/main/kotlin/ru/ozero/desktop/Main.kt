@@ -3011,7 +3011,10 @@ internal fun OzeroDesktopApp(
                             selected
                         } else {
                             if (warpRegistrationJob?.isActive == true) {
-                                return@connect DesktopEngineStartOutcome.Failed(true, "Регистрация WARP уже выполняется.")
+                                return@connect DesktopEngineStartOutcome.Failed(
+                                    true,
+                                    "Регистрация WARP уже выполняется.",
+                                )
                             }
                             withContext(Dispatchers.Main) {
                                 warpRegistrationInProgress = true
@@ -3088,7 +3091,9 @@ internal fun OzeroDesktopApp(
                         ).any { it }
                     if (!verified) {
                         val failure = verification.exceptionOrNull()
-                            ?: IllegalStateException("The active VPN session changed during external traffic verification")
+                            ?: IllegalStateException(
+                                "The active VPN session changed during external traffic verification",
+                            )
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 desktopLogStore.appendFailure(
