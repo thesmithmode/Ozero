@@ -668,7 +668,7 @@ private fun HomeConnectionControls(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 400.dp)
+                        .heightIn(max = 240.dp)
                         .verticalScroll(rememberScrollState())
                         .testTag(HOME_ERROR_DETAILS_TEST_TAG),
                     verticalArrangement = Arrangement.spacedBy(8.dp),

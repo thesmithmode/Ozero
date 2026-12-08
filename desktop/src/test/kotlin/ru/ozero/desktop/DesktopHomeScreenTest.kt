@@ -362,7 +362,7 @@ class DesktopHomeScreenTest {
     @Test
     fun `compact home scrolls to the power control and long error at large text scale`() = runComposeUiTest {
         val error = mutableStateOf<String?>(null)
-        val longError = (1..18).joinToString("\n") { "Ошибка протокола $it требует настройки." }
+        val longError = (1..48).joinToString("\n") { "Ошибка протокола $it требует настройки." }
         homeWindowFixture = HomeWindowFixture(width = 320.dp, height = 480.dp, fontScale = 1.8f)
         setContent {
             val density = LocalDensity.current
