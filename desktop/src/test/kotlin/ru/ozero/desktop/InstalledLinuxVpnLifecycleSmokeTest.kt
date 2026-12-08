@@ -91,7 +91,11 @@ class InstalledLinuxVpnLifecycleSmokeTest {
                 val domainBytes = domain.toByteArray()
                 byteArrayOf(3, domainBytes.size.toByte()) + domainBytes
             }
-            socket.getOutputStream().write(byteArrayOf(5, 1, 0) + host + byteArrayOf((port shr 8).toByte(), port.toByte()))
+            val request = byteArrayOf(5, 1, 0) + host + byteArrayOf(
+                (port shr 8).toByte(),
+                port.toByte(),
+            )
+            socket.getOutputStream().write(request)
             if (domain != null) return socket
             val response = socket.getInputStream().readNBytes(4)
             assertArrayEquals(byteArrayOf(5, 0, 0, 1), response)
