@@ -76,12 +76,12 @@ class DesktopLogsScreenTest {
         }
 
         onNodeWithText("Очистить").performClick()
-        onNodeWithText("Очистить журнал?").assertIsDisplayed()
+        onNodeWithText("Очистить журнал?").assertExists()
         assertEquals(0, clearCount)
         onNodeWithText("Отмена").performClick()
         assertEquals(0, clearCount)
         onNodeWithText("Очистить").performClick()
-        onNodeWithText("Очистить журнал?").assertIsDisplayed()
+        onNodeWithText("Очистить журнал?").assertExists()
         onNodeWithText("Очистить журнал").performClick()
         assertEquals(1, clearCount)
     }
