@@ -590,8 +590,9 @@ private fun HomeConnectionControls(
         if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
             suppressedEngineErrors = null
         }
-        if (dismissedErrors.isNotEmpty() && dismissedErrors.intersect(currentErrors).isEmpty()) {
-            dismissedErrors = emptySet()
+        val activeDismissedErrors = dismissedErrors.intersect(currentErrors)
+        if (activeDismissedErrors != dismissedErrors) {
+            dismissedErrors = activeDismissedErrors
         }
     }
     val suppressedForSelection = suppressedEngineErrors
@@ -655,24 +656,32 @@ private fun HomeConnectionControls(
 @Composable
 private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(104.dp),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Скрыть")
+                }
+            }
             Text(
                 text = message,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
-            TextButton(onClick = onDismiss) {
-                Text("Скрыть")
-            }
         }
     }
 }
