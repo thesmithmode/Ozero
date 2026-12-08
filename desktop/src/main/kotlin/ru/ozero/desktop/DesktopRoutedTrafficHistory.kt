@@ -41,9 +41,12 @@ internal class PolicyTrafficHistoryGate {
             verifiedEngineId = normalizedEngineId
             return PolicyTrafficHistoryDecision(normalizedEngineId, DesktopTrafficSessionPhase.ACTIVE)
         }
-        return PolicyTrafficHistoryDecision(normalizedEngineId, phase.takeUnless {
-            it == DesktopTrafficSessionPhase.ACTIVE
-        } ?: DesktopTrafficSessionPhase.STARTING)
+        val pendingPhase = if (phase == DesktopTrafficSessionPhase.ACTIVE) {
+            DesktopTrafficSessionPhase.STARTING
+        } else {
+            phase
+        }
+        return PolicyTrafficHistoryDecision(normalizedEngineId, pendingPhase)
     }
 }
 
