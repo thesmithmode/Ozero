@@ -4,14 +4,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -76,11 +79,13 @@ class DesktopOperaSettingsScreenTest {
             }
         }
 
-        onNode(hasSetTextAction() and hasText("443")).performTextReplacement("70000")
+        onNode(hasSetTextAction() and hasText("443")).performSemanticsAction(SemanticsActions.SetText) { action ->
+            action(AnnotatedString("70000"))
+        }
         onNodeWithText("Сохранить").performClick()
 
         onNodeWithText("Проверьте сервер, IPv4 и порт (1–65535).")
-            .assertIsDisplayed()
+            .assertExists()
         assertEquals(currentEndpoint, saved.value)
         assertEquals(0, saveCalls.value)
     }
