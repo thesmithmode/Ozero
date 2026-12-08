@@ -45,6 +45,23 @@ class DesktopTrafficSessionRecorderTest {
         assertEquals(DesktopSessionStatus.FAILED, session.status)
     }
 
+    @Test
+    fun `stores only counters supplied by the active engine observation`() {
+        val store = DesktopTrafficStatsStore(temporaryDirectory.resolve("traffic.json"))
+        val recorder = DesktopTrafficSessionRecorder(store)
+
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 120L, sentBytes = 45L)),
+            now = 2_000L,
+        )
+        recorder.observe(listOf(observation(DesktopTrafficSessionPhase.ACTIVE)), now = 3_000L)
+        recorder.observe(listOf(observation(DesktopTrafficSessionPhase.STOPPED)), now = 4_000L)
+
+        val session = store.load().single()
+        assertEquals(120L, session.rxBytes)
+        assertEquals(45L, session.txBytes)
+    }
+
     private fun observation(phase: DesktopTrafficSessionPhase) =
         DesktopTrafficSessionObservation("singbox", "SINGBOX", phase)
 }

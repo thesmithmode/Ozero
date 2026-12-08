@@ -119,6 +119,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
+import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
@@ -224,6 +225,7 @@ import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginewarp.WarpEditDraft
 
 internal fun desktopNavigationTarget(
@@ -665,6 +667,7 @@ internal fun OzeroDesktopApp(
     desktopLogStore: DesktopLogStore,
     settingsScrollState: ScrollState = rememberScrollState(),
 ) {
+    val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -873,6 +876,7 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
+    var sampledLinuxTrafficInterface by remember { mutableStateOf<String?>(null) }
     val liveTrafficHistory = remember { DesktopSpeedHistory() }
     var liveTraffic by remember { mutableStateOf(DesktopLiveTraffic.EMPTY) }
     var trafficStatsStartAttempted by remember { mutableStateOf(false) }
@@ -1872,6 +1876,23 @@ internal fun OzeroDesktopApp(
                 DesktopWarpConnection.State.VERIFIED,
             )
             val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
+            val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            val activeLinuxInterface = if (isLinuxHost && !warpSessionOpen) {
+                when {
+                    nextProxyConnectionSnapshot.state.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                        RoutePlan.SINGBOX_LINUX_INTERFACE
+                    nextByeDpiState.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                        byeDpiRuntime.tunnelInterfaceName
+                    else -> null
+                }
+            } else {
+                null
+            }
+            val activeLinuxTraffic = activeLinuxInterface?.let(linuxTrafficSampler::sample)
+            if (!warpSessionOpen && sampledLinuxTrafficInterface != activeLinuxInterface) {
+                sampledLinuxTrafficInterface = activeLinuxInterface
+                liveTraffic = liveTrafficHistory.reset()
+            }
             if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
                 trafficStatsStartAttempted = true
                 runCatching {
@@ -1886,11 +1907,17 @@ internal fun OzeroDesktopApp(
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
             }
-            // WARP is the only desktop engine that exposes live byte counters; others keep the chart at zero.
+            // WARP exposes counters from its connection; Linux policy TUN counters are sampled separately.
             val liveReceived = nextWarpConnectionSnapshot.receivedBytes
             val liveSent = nextWarpConnectionSnapshot.sentBytes
             if (warpActive && liveReceived != null && liveSent != null) {
                 liveTraffic = liveTrafficHistory.record(nowMs, liveReceived, liveSent)
+            } else if (!warpSessionOpen && activeLinuxTraffic != null) {
+                liveTraffic = liveTrafficHistory.record(
+                    nowMs,
+                    activeLinuxTraffic.receivedBytes,
+                    activeLinuxTraffic.sentBytes,
+                )
             } else if (!warpSessionOpen && liveTraffic !== DesktopLiveTraffic.EMPTY) {
                 liveTraffic = liveTrafficHistory.reset()
             }
@@ -1959,11 +1986,25 @@ internal fun OzeroDesktopApp(
                                 } else {
                                     nextProxyConnectionSnapshot.state.trafficSessionPhase()
                                 },
+                                receivedBytes = activeLinuxTraffic?.receivedBytes
+                                    ?.takeIf {
+                                        activeLinuxInterface ==
+                                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                                    },
+                                sentBytes = activeLinuxTraffic?.sentBytes
+                                    ?.takeIf {
+                                        activeLinuxInterface ==
+                                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                                    },
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "byedpi",
                                 engineId = "BYEDPI",
                                 phase = nextByeDpiState.trafficSessionPhase(),
+                                receivedBytes = activeLinuxTraffic?.receivedBytes
+                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
+                                sentBytes = activeLinuxTraffic?.sentBytes
+                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "fptn",
