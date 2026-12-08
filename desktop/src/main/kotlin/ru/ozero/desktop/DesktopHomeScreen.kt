@@ -312,7 +312,10 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?) {
                     color = OzeroDesktopPalette.Text,
                 )
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     info.countryCode?.let { code ->
                         Text(
                             text = desktopCountryFlag(code),

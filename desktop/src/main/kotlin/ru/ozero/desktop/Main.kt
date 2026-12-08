@@ -3156,7 +3156,8 @@ internal fun OzeroDesktopApp(
                                     }
                                     withContext(Dispatchers.Main) {
                                         if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
-                                            desktopConnectionIpMetadata = DesktopConnectionIpMetadata(engineId, metadata)
+                                            desktopConnectionIpMetadata =
+                                                DesktopConnectionIpMetadata(engineId, metadata)
                                         }
                                     }
                                 } finally {
@@ -3170,7 +3171,8 @@ internal fun OzeroDesktopApp(
                         },
                     )
                     if (finalized !is DesktopEngineStartOutcome.Started) {
-                        val failure = IllegalStateException("The active VPN session changed before startup was finalized")
+                        val failure =
+                            IllegalStateException("The active VPN session changed before startup was finalized")
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 desktopLogStore.appendFailure(
