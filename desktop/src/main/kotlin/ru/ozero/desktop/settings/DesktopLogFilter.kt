@@ -11,6 +11,15 @@ internal data class DesktopLogEntry(
 internal object DesktopLogFilter {
     const val ALL = "Все"
 
+    fun levelFilterLabel(level: String): String = when (level) {
+        "INFO" -> "Информация"
+        "WARN" -> "Предупреждение"
+        "ERROR" -> "Ошибка"
+        else -> level
+    }
+
+    fun levelLabel(level: DesktopLogStore.Level): String = levelFilterLabel(level.name)
+
     private val linePattern = Regex("^(\\S+)\\s+(INFO|WARN|ERROR)\\s+\\[([^]]+)](?:\\s(.*))?$")
 
     fun parse(line: String): DesktopLogEntry? {
