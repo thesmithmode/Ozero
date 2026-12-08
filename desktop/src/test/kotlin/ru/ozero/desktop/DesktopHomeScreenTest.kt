@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -94,7 +95,9 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-        onNodeWithText(singboxSetupMessage).assertExists()
+        onNodeWithText("Подробнее").assertIsDisplayed().performClick()
+        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(singboxSetupMessage)
+        onNodeWithText("Закрыть").assertIsDisplayed().performClick()
         onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
 
         assertEquals(1, connectCount)
