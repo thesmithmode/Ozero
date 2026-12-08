@@ -2,8 +2,10 @@ package ru.ozero.desktop.vpn.linux
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -99,6 +101,40 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             assertTrue(runtime.startupCleanupComplete)
         } finally {
             runtime.close()
+        }
+    }
+
+    @Test
+    fun `startup clears interrupt status before reusing its worker thread`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val process = RunningHevProcess()
+        val controller = DesktopVpnController(
+            object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {}
+            },
+        )
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+
+            override fun start(configJson: String): ProxyEngineSession = ProxyEngineSession("127.0.0.1", 1080) {}
+        }
+        val runtime = LinuxDesktopVpnRuntime(
+            controller = controller,
+            privilegedProvider = HevPrivilegedProvider { process },
+            engineFactory = { engine },
+        ).apply {
+            afterControllerConnect = { Thread.currentThread().interrupt() }
+        }
+        val worker = Executors.newSingleThreadExecutor()
+
+        try {
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, worker.submit<DesktopVpnController.State> {
+                runtime.connect("byedpi", "{}")
+            }.get(5, TimeUnit.SECONDS))
+            assertFalse(worker.submit<Boolean> { Thread.currentThread().isInterrupted }.get(5, TimeUnit.SECONDS))
+        } finally {
+            runtime.close()
+            worker.shutdownNow()
         }
     }
 

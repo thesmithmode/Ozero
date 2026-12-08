@@ -134,11 +134,13 @@ class LinuxDesktopVpnRuntime(
                 if (cancelConnectRequested && failure is InterruptedException) {
                     cancelConnectRequested = false
                     localState = DesktopVpnController.State.STOPPED
+                    Thread.interrupted()
                     return localState
                 }
                 cancelConnectRequested = false
                 localFailure = failure
                 localState = DesktopVpnController.State.FAILED
+                Thread.interrupted()
             }
             throw failure
         }
@@ -210,8 +212,11 @@ class LinuxDesktopVpnRuntime(
             localState = DesktopVpnController.State.FAILED
             throw startFailure
         } finally {
-            startupThread = null
-            cancelConnectRequested = false
+            synchronized(startupLock) {
+                startupThread = null
+                cancelConnectRequested = false
+                Thread.interrupted()
+            }
         }
     }
 
