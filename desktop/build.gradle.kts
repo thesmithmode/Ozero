@@ -62,12 +62,6 @@ kotlin {
     }
 }
 
-tasks.processResources {
-    from("../app/src/main/assets/singbox/preset_groups.json") {
-        into("singbox")
-    }
-}
-
 // The shared sing-box config/format/parser sources are plain Kotlin. Pull in only their
 // small engine-core model dependencies; the Android services and Room implementation stay
 // outside the desktop source set.

@@ -19,10 +19,11 @@ class SingboxDesktopProxyEngine(
     private val socksPort: Int,
     private val socksHost: String = "127.0.0.1",
     startupTimeoutMillis: Long = 10_000,
+    processStarter: (ProcessBuilder) -> Process = { builder -> builder.start() },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "singbox"
 
-    private val runtime = DesktopSingboxProcess(executable)
+    private val runtime = DesktopSingboxProcess(executable, processStarter = processStarter)
     private val startupTimeoutMillis = startupTimeoutMillis.also {
         require(it > 0) { "Startup timeout must be positive" }
     }
@@ -43,16 +44,14 @@ class SingboxDesktopProxyEngine(
             sessionActive = false
         }
         check(!sessionActive) { "sing-box proxy is already running" }
-        val processState = runtime.start(configJson, privateDataDirectory)
+        val processState = runtime.start(
+            configJson = configJson,
+            privateDataDirectory = privateDataDirectory,
+            readinessProbe = ::probeSocks,
+            readinessTimeoutMillis = startupTimeoutMillis,
+        )
         check(processState is DesktopSingboxProcess.State.ProcessRunning) {
             "sing-box did not start: $processState"
-        }
-
-        try {
-            awaitSocksReady()
-        } catch (error: Exception) {
-            runCatching { stopRuntime() }.onFailure(error::addSuppressed)
-            throw IllegalStateException("sing-box SOCKS proxy did not become ready.", error)
         }
         sessionActive = true
 
@@ -76,23 +75,6 @@ class SingboxDesktopProxyEngine(
         sessionActive = false
     }
 
-    private fun awaitSocksReady() {
-        val deadline = System.nanoTime() + startupTimeoutMillis * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
-                throw IllegalStateException("sing-box process exited before SOCKS readiness.")
-            }
-            if (probeSocks()) return
-            try {
-                Thread.sleep(PROBE_INTERVAL_MILLIS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IllegalStateException("Interrupted while waiting for sing-box readiness.", interrupted)
-            }
-        }
-        throw IllegalStateException("Timed out waiting for sing-box SOCKS readiness.")
-    }
-
     private fun probeSocks(): Boolean = runCatching {
         Socket().use { socket ->
             socket.soTimeout = SOCKET_TIMEOUT_MILLIS
@@ -108,7 +90,6 @@ class SingboxDesktopProxyEngine(
 
     companion object {
         private const val SOCKET_TIMEOUT_MILLIS = 250
-        private const val PROBE_INTERVAL_MILLIS = 100L
         private const val SOCKS5_VERSION = 5
         private const val SOCKS5_NO_AUTH_VALUE = 0
         private val SOCKS5_NO_AUTH_GREETING = byteArrayOf(5, 1, 0)

@@ -124,6 +124,39 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
+    fun `supported unconfigured WARP reaches startup after priority resolution`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val attempted = mutableListOf<String>()
+        var registrationStarted = false
+        val hasWarpProfile = false
+        val warpRuntimeSupported = true
+        try {
+            val result = coordinator.connect(
+                priority = listOf("SINGBOX", "WARP", "FPTN"),
+                eligible = { engine ->
+                    when (engine) {
+                        "WARP" -> warpRuntimeSupported
+                        "SINGBOX", "FPTN" -> false
+                        else -> false
+                    }
+                },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    if (engine == "WARP" && !hasWarpProfile) registrationStarted = true
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started)
+                },
+            ).join()
+
+            assertEquals(listOf("WARP"), attempted)
+            assertTrue(registrationStarted)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Connected("WARP"), result)
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun `manual selection never falls back`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val attempted = mutableListOf<String>()

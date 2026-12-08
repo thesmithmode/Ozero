@@ -3,6 +3,8 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -13,7 +15,9 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.net.URI
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
@@ -43,6 +47,25 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `about project link opens the official project page`() = runComposeUiTest {
+        val openedLinks = mutableListOf<URI>()
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(canOpenLinks = true, openLink = openedLinks::add)
+                }
+            }
+        }
+
+        onNodeWithText("Открыть страницу проекта")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+
+        assertEquals(listOf(URI("https://github.com/thesmithmode/Ozero")), openedLinks)
+    }
+
+    @Test
     fun `about screen shows the desktop app version`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(460.dp, 700.dp)) {
@@ -56,7 +79,7 @@ class DesktopAboutScreenTest {
     }
 
     @Test
-    fun `external link controls are disabled when desktop has no browser handler`() = runComposeUiTest {
+    fun `external link controls explain when desktop cannot open links`() = runComposeUiTest {
         val openedLinks = mutableListOf<URI>()
         setContent {
             Box(Modifier.size(460.dp, 700.dp)) {
@@ -72,7 +95,47 @@ class DesktopAboutScreenTest {
         }
 
         onNodeWithText("Канал Ozero в Telegram").assertIsNotEnabled().performClick()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertExists()
 
         assertEquals(emptyList<URI>(), openedLinks)
+    }
+
+    @Test
+    fun `about link button colors keep enabled and unavailable states legible in both themes`() {
+        listOf(DesktopPalette.Dark, DesktopPalette.Light).forEach { palette ->
+            val colors = desktopAboutLinkButtonColorPolicy(palette)
+
+            assertTrue(contrastRatio(colors.contentColor, colors.containerColor) >= MINIMUM_TEXT_CONTRAST)
+            assertTrue(
+                contrastRatio(colors.disabledContentColor, colors.disabledContainerColor) >= MINIMUM_TEXT_CONTRAST,
+            )
+            assertTrue(
+                contrastRatio(colors.disabledBorderColor, colors.disabledContainerColor) >= MINIMUM_NON_TEXT_CONTRAST,
+            )
+        }
+    }
+
+    private fun contrastRatio(foreground: Color, background: Color): Double {
+        val foregroundLuminance = relativeLuminance(foreground)
+        val backgroundLuminance = relativeLuminance(background)
+        val lighter = maxOf(foregroundLuminance, backgroundLuminance)
+        val darker = minOf(foregroundLuminance, backgroundLuminance)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    private fun relativeLuminance(color: Color): Double {
+        val argb = color.toArgb()
+        fun linearize(value: Int): Double {
+            val channel = value / 255.0
+            return if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).let { it * it * it }
+        }
+        return 0.2126 * linearize(argb shr 16 and 0xFF) +
+            0.7152 * linearize(argb shr 8 and 0xFF) +
+            0.0722 * linearize(argb and 0xFF)
+    }
+
+    private companion object {
+        const val MINIMUM_TEXT_CONTRAST = 4.5
+        const val MINIMUM_NON_TEXT_CONTRAST = 3.0
     }
 }

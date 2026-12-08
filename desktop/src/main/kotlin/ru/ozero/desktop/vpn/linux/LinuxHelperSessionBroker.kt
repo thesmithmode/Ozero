@@ -60,11 +60,15 @@ internal class LinuxHelperBrokerException(
     val missingDependency: LinuxHelperDependency? = null,
     val errorCode: String? = null,
     val conflictInterface: String? = null,
+    val conflictOwner: String? = null,
+    val handoverManager: String? = null,
 ) : IOException(message, cause)
 
 internal data class LinuxHelperFailureDetails(
     val errorCode: String,
     val conflictInterface: String?,
+    val conflictOwner: String? = null,
+    val handoverManager: String? = null,
 )
 
 internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureDetails? {
@@ -73,7 +77,12 @@ internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureD
     while (current != null && visited.add(current)) {
         val helperFailure = current as? LinuxHelperBrokerException
         if (helperFailure?.errorCode != null) {
-            return LinuxHelperFailureDetails(helperFailure.errorCode, helperFailure.conflictInterface)
+            return LinuxHelperFailureDetails(
+                helperFailure.errorCode,
+                helperFailure.conflictInterface,
+                helperFailure.conflictOwner,
+                helperFailure.handoverManager,
+            )
         }
         current = current.cause
     }
@@ -87,7 +96,14 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
     ),
     DNS_RESOLVER(
         "resolvectl is unavailable",
-        "Для настройки DNS нужен resolvectl. Установите пакет: sudo apt install systemd-resolved.",
+        "Для безопасной маршрутизации DNS VPN нужен systemd-resolved и /usr/bin/resolvectl. " +
+            "В Debian/Ubuntu установите пакет sudo apt install systemd-resolved, затем включите службу " +
+            "командой sudo systemctl enable --now systemd-resolved и повторите подключение. " +
+            "Ozero не переключает системный резолвер; dnsmasq и пользовательский resolv.conf не поддерживаются.",
+    ),
+    IPROUTE2(
+        "iproute2 is unavailable",
+        "Для настройки сетевых маршрутов нужна утилита ip из пакета iproute2. Установите пакет: sudo apt install iproute2.",
     );
 
     companion object {
@@ -100,6 +116,7 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             return when (params.optString("dependency")) {
                 "network-manager" -> NETWORK_MANAGER
                 "systemd-resolved" -> DNS_RESOLVER
+                "iproute2" -> IPROUTE2
                 else -> null
             }
         }
@@ -108,18 +125,39 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
 
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
     "START_CANCELLED" -> "Подключение отменено."
-    "ROUTE_CONFLICT" -> "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение."
+    "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
-        "Не удалось проверить маршрутизацию DNS через systemd-resolved. Проверьте службу и журнал, затем повторите."
+        "systemd-resolved недоступен для маршрутизации DNS VPN. В Debian/Ubuntu проверьте службу командой " +
+            "sudo systemctl enable --now systemd-resolved, затем повторите подключение. " +
+            "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
     "ROUTING_POLICY_UNVERIFIED" ->
         "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
             "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
+    "TUN_UNAVAILABLE" ->
+        "Устройство Linux TUN недоступно или не разрешает чтение и запись. Проверьте поддержку TUN в системе и повторите подключение."
+    "TOOL_UNSUPPORTED" ->
+        "Установленная версия iproute2 не поддерживает нужную сетевую операцию. " +
+            "Обновите пакет iproute2 и повторите подключение."
+    "WORKER_START_FAILED" -> "Системный помощник не смог запустить операцию. Проверьте журнал и повторите подключение."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
     else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
+}
+
+private fun routeConflictFailureText(params: JSONObject): String {
+    val interfaceName = params.optString("interface").takeIf { it.isNotBlank() }
+    val owner = params.optString("owner").takeIf { it.isNotBlank() }
+    val conflict = buildString {
+        append("Обнаружен конфликт маршрутизации")
+        if (interfaceName != null) append(" через интерфейс $interfaceName")
+        if (owner != null) append(" (владелец: $owner)")
+        append(".")
+    }
+    return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение. " +
+        "Ozero оставил его маршруты без изменений."
 }
 
 internal fun linuxHelperInstallHint(failure: Throwable): String? {
@@ -281,19 +319,32 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
-    "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED",
+    "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
+    "TOOL_UNSUPPORTED", "WORKER_START_FAILED",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
     "ROUTE_CONFLICT" -> params.length() == 0 ||
-        (
-            params.keys().asSequence().toSet() == setOf("interface") &&
-                params.optString("interface").matches(Regex("[A-Za-z0-9_.-]{1,15}"))
-            )
+        run {
+            val keys = params.keys().asSequence().toSet()
+            val interfaceName = params.optString("interface")
+            val owner = params.optString("owner")
+            val manager = params.optString("handoverManager")
+            keys.contains("interface") &&
+                interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
+                ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
+                (
+                    "handoverManager" !in keys ||
+                        manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
+                    ) &&
+                keys.all { it in setOf("interface", "owner", "handoverManager") }
+        }
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
-        params.optString("dependency") in setOf("network-manager", "systemd-resolved")
+        params.optString("dependency") in setOf("network-manager", "systemd-resolved", "iproute2")
+    "TOOL_UNSUPPORTED" -> params.keys().asSequence().toSet() == setOf("tool") &&
+        params.optString("tool") == "iproute2"
     else -> params.length() == 0
 }
 
@@ -892,6 +943,12 @@ internal class LinuxHelperSessionBrokerClient(
                     conflictInterface = params.optString("interface").takeIf {
                         "interface" in
                             params.keys().asSequence().toSet()
+                    },
+                    conflictOwner = params.optString("owner").takeIf {
+                        "owner" in params.keys().asSequence().toSet()
+                    },
+                    handoverManager = params.optString("handoverManager").takeIf {
+                        "handoverManager" in params.keys().asSequence().toSet()
                     },
                 ),
             )

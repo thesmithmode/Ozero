@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -21,6 +22,7 @@ class SingboxPolicyTunConfigBundledCheckTest {
         assertEquals(SingboxPolicyTunConfig.FAKEIP_INET6_RANGE, fakeip.getString("inet6_range"))
     }
 
+    @Tag("native")
     @Test
     fun `bundled sing-box accepts the generated bridge policy configuration`() {
         assertBundledCheckAccepts(
@@ -28,6 +30,7 @@ class SingboxPolicyTunConfigBundledCheckTest {
         )
     }
 
+    @Tag("native")
     @Test
     fun `bundled sing-box accepts the generated SOCKS policy configuration`() {
         val json = SingboxPolicyTunConfig.build(enginePolicy(), socksTarget())
@@ -50,11 +53,15 @@ class SingboxPolicyTunConfigBundledCheckTest {
             "/native/singbox/linux-x86_64/sing-box",
             "/native/singbox/linux-x86_64/libcronet.so",
         ).filter { javaClass.getResource(it) == null }
-        assertTrue(
-            missingRuntime.isEmpty(),
+        val missingRuntimeMessage =
             "Не застейджен bundled sing-box runtime (${missingRuntime.joinToString()}); " +
-                "запустите python desktop/scripts/native/singbox/stage.py --target linux-x86_64.",
-        )
+                "запустите python desktop/scripts/native/singbox/stage.py --target linux-x86_64."
+        if (missingRuntime.isNotEmpty()) {
+            if (System.getenv("CI").equals("true", ignoreCase = true)) {
+                assertTrue(missingRuntime.isEmpty(), missingRuntimeMessage)
+            }
+            assumeTrue(missingRuntime.isEmpty(), missingRuntimeMessage)
+        }
         BundledSingboxRuntime.extract().use { runtime ->
             val config = Files.createTempFile(runtime.runtimeDirectory, "policy-", ".json")
             Files.writeString(config, json)

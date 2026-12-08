@@ -44,4 +44,29 @@ class DesktopRoutePlanFactoryTest {
         assertEquals(listOf("198.18.0.1/32"), plan.addresses)
         assertFalse(plan.tunnelRoutes.any { it.contains(':') })
     }
+
+    @Test
+    fun `standalone Linux ByeDPI routes user traffic through HEV and leaves marked engine sockets on main`() {
+        val originalOsName = System.getProperty("os.name")
+        try {
+            System.setProperty("os.name", "Linux")
+            val plan = DesktopRoutePlanFactory.create(
+                tunnelConfig = HevSocksTunnelConfig(),
+                upstreamHosts = emptyList(),
+            )
+
+            assertEquals(
+                listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                plan.tunnelRoutes,
+            )
+            assertTrue(plan.bypassRoutes.isEmpty())
+            assertEquals(RoutePlan.MARKED_PROXY_FWMARK, plan.fwmark)
+        } finally {
+            if (originalOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", originalOsName)
+            }
+        }
+    }
 }

@@ -198,6 +198,18 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class TunUnavailableError(HelperError):
+    pass
+
+
+class UnsupportedHelperToolError(HelperError):
+    pass
+
+
+class WorkerStartupError(HelperError):
+    pass
+
+
 class ResolverInspectionError(HelperError):
     pass
 
@@ -219,12 +231,18 @@ class WireGuardObservationError(HelperError):
 
 
 class RouteConflictError(HelperError):
-    def __init__(self, message, safe_message=None, interface_name=None):
+    def __init__(self, message, safe_message=None, interface_name=None, owner_name=None, handover_manager=None):
         super().__init__(message)
         self.safe_message = safe_message
         self.interface_name = interface_name if isinstance(interface_name, str) and re.fullmatch(
             r"[A-Za-z0-9_.-]{1,15}", interface_name
         ) else None
+        self.owner_name = owner_name if isinstance(owner_name, str) and re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,128}", owner_name
+        ) else None
+        self.handover_manager = handover_manager if handover_manager in {
+            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+        } else None
 
 
 class SessionCapacityError(HelperError):
@@ -1421,6 +1439,8 @@ def run_ip(arguments, allow_missing=False):
             env=SAFE_ENVIRONMENT,
             shell=False,
         )
+    except FileNotFoundError:
+        raise MissingHelperDependency("iproute2 is unavailable") from None
     except (OSError, subprocess.TimeoutExpired):
         raise HelperError("A network operation failed") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
@@ -1436,6 +1456,8 @@ def run_ip(arguments, allow_missing=False):
     ):
         return b"[]"
     detail = result.stderr.decode("utf-8", "replace")
+    if re.fullmatch(r'Object "[A-Za-z0-9_-]{1,32}" is unknown, try "ip help"\.\s*', detail):
+        raise UnsupportedHelperToolError("The installed iproute2 does not support a required operation")
     if (
         allow_missing
         and not is_json_route_table_query(arguments)
@@ -2629,6 +2651,43 @@ def describe_tunnel_device(table, device):
     return table, device, owner
 
 
+def safe_tunnel_owner_name(owner):
+    if not isinstance(owner, str):
+        return None
+    match = re.fullmatch(r"([A-Za-z0-9_.-]{1,128})(?: uid=[0-9]{1,10})?", owner)
+    return match[1] if match is not None else None
+
+
+def recognize_vpn_handover(device, owner):
+    try:
+        network_manager_matches = [
+            row for row in active_network_manager_vpns() if row[2] == device
+        ]
+    except MissingHelperDependency:
+        return None, None, None, "dependency_missing"
+    except HelperError:
+        return None, None, None, "unavailable"
+    if len(network_manager_matches) > 1:
+        return None, None, None, "ambiguous"
+    if network_manager_matches:
+        return "network-manager", network_manager_matches[0], None, "confirmed"
+    if owner == "openvpn uid=0":
+        try:
+            systemd_vpn = openvpn_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-openvpn", systemd_vpn[0], systemd_vpn[1], "confirmed"
+    if owner == "wireguard":
+        try:
+            systemd_vpn = wgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    return None, None, None, "unsupported"
+
+
 def describe_tunnel_route(table, route):
     if not isinstance(route, dict):
         return None
@@ -3259,33 +3318,26 @@ def validate_route_network_state(
         raise HelperError("The tunnel interface is unavailable")
 
     def report_conflict(table, device, owner):
-        owner_text = " owner " + owner if owner else ""
+        owner_name = safe_tunnel_owner_name(owner)
+        owner_text = " owner " + owner if owner_name else ""
+        handover_manager, handover_connection, handover_process_owner, recognition_status = (
+            recognize_vpn_handover(device, owner)
+        )
         safe_message = (
             f"Active VPN route: table {table} device {device}{owner_text}. "
             "Turn it off in its app or NetworkManager, then retry; "
             "Ozero left routes unchanged."
         )
-        managed_vpn = None
-        if allow_managed_vpn_handover:
-            try:
-                managed_vpn = network_manager_vpn_for_device(device)
-            except MissingHelperDependency:
-                raise
-            except HelperError:
-                raise RouteConflictError(
-                    "The active VPN manager could not be safely inspected",
-                    f"Active VPN route: table {table} device {device}{owner_text}. "
-                    "NetworkManager state could not be verified; Ozero left routes and processes unchanged.",
-                    interface_name=device,
-                ) from None
-        if managed_vpn is not None:
-            connection_uuid = managed_vpn[0]
+        if allow_managed_vpn_handover and recognition_status == "dependency_missing":
+            raise MissingHelperDependency("nmcli is unavailable")
+        if allow_managed_vpn_handover and handover_manager == "network-manager":
+            connection_uuid = handover_connection[0]
             if on_handoff is None:
                 raise HelperError("A VPN handover requires a recovery journal")
             try:
                 on_handoff({
                     "uuid": connection_uuid,
-                    "type": managed_vpn[1],
+                    "type": handover_connection[1],
                     "device": device,
                 })
                 disconnect_network_manager_vpn(connection_uuid, device)
@@ -3295,59 +3347,67 @@ def validate_route_network_state(
                     f"Active VPN route: table {table} device {device}{owner_text}. "
                     "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
                     interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
                 ) from None
             return True
-        if (
-            allow_managed_vpn_handover
-            and owner == "openvpn uid=0"
-            and not any(row[2] == device for row in active_network_manager_vpns())
-        ):
-            systemd_vpn = openvpn_unit_for_device(device)
-            if systemd_vpn is not None:
-                if on_handoff is None:
-                    raise HelperError("A VPN handover requires a recovery journal")
-                connection, process_owner = systemd_vpn
-                try:
-                    on_handoff(connection)
-                    disconnect_openvpn_unit(connection, process_owner)
-                except HelperError:
-                    raise RouteConflictError(
-                        "The systemd VPN could not be handed over",
-                        f"Active VPN route: table {table} device {device}{owner_text}. "
-                        "OpenVPN could not be disconnected safely.",
-                        interface_name=device,
-                    ) from None
-                return True
-        if (
-            allow_managed_vpn_handover
-            and owner == "wireguard"
-            and not any(row[2] == device for row in active_network_manager_vpns())
-        ):
-            systemd_vpn = wgquick_unit_for_device(device)
-            if systemd_vpn is not None:
-                if on_handoff is None:
-                    raise HelperError("A VPN handover requires a recovery journal")
-                try:
-                    on_handoff(systemd_vpn)
-                    disconnect_wgquick_unit(systemd_vpn)
-                except HelperError:
-                    raise RouteConflictError(
-                        "The systemd WireGuard VPN could not be handed over",
-                        f"Active VPN route: table {table} device {device}{owner_text}. "
-                        "WireGuard could not be disconnected safely.",
-                        interface_name=device,
-                    ) from None
-                return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-openvpn":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_openvpn_unit(handover_connection, handover_process_owner)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "OpenVPN could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-wg-quick":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_wgquick_unit(handover_connection)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd WireGuard VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "WireGuard could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
         if allow_managed_vpn_handover:
-            safe_message = (
-                f"Active VPN route: table {table} device {device}{owner_text}. "
-                "No unique active NetworkManager VPN or systemd VPN owns this tunnel; "
+            if recognition_status == "ambiguous":
+                message = "More than one active NetworkManager VPN uses this interface; no unique active VPN "
+                message += "can be handed over. "
+            elif recognition_status == "unavailable":
+                message = "The active VPN manager could not be safely inspected. "
+            elif recognition_status == "dependency_missing":
+                message = "NetworkManager cannot be safely inspected because nmcli is unavailable. "
+            else:
+                message = "No unique active NetworkManager VPN or supported systemd VPN owns this tunnel. "
+            safe_message = f"Active VPN route: table {table} device {device}{owner_text}. " + message + \
                 "Ozero left routes and processes unchanged."
-            )
+            if recognition_status == "unavailable":
+                raise RouteConflictError(
+                    "The active VPN manager could not be safely inspected",
+                    safe_message,
+                    interface_name=device,
+                    owner_name=owner_name,
+                )
         raise RouteConflictError(
             "An active VPN route or DNS policy conflicts with the Ozero tunnel",
             safe_message,
             interface_name=device,
+            owner_name=owner_name,
+            handover_manager=handover_manager,
         )
 
     for family in FAMILIES:
@@ -4319,7 +4379,7 @@ def create_warp_tun(interface_name):
     try:
         descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_CLOEXEC)
     except OSError:
-        raise HelperError("The Linux TUN device could not be opened") from None
+        raise TunUnavailableError("The Linux TUN device could not be opened") from None
     try:
         request = bytearray(struct.pack("16sH22x", interface_name.encode("ascii"), IFF_TUN | IFF_NO_PI))
         fcntl.ioctl(descriptor, TUNSETIFF, request, True)
@@ -4333,7 +4393,7 @@ def create_warp_tun(interface_name):
         return descriptor
     except (OSError, UnicodeDecodeError, struct.error):
         os.close(descriptor)
-        raise HelperError("The Linux TUN interface could not be created") from None
+        raise TunUnavailableError("The Linux TUN interface could not be created") from None
 
 
 def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
@@ -4662,14 +4722,14 @@ def validate_tun_device_access(uid, gid):
     try:
         info = os.lstat("/dev/net/tun")
     except OSError:
-        raise HelperError("The TUN device is unavailable") from None
+        raise TunUnavailableError("The TUN device is unavailable") from None
     if (
         not stat.S_ISCHR(info.st_mode)
         or info.st_uid != 0
         or os.major(info.st_rdev) != 10
         or os.minor(info.st_rdev) != 200
     ):
-        raise HelperError("The TUN device is not trusted")
+        raise TunUnavailableError("The TUN device is not trusted")
     mode = stat.S_IMODE(info.st_mode)
     if uid == info.st_uid:
         access = (mode >> 6) & 0o7
@@ -4678,7 +4738,7 @@ def validate_tun_device_access(uid, gid):
     else:
         access = mode & 0o7
     if access & 0o6 != 0o6:
-        raise HelperError("The caller cannot read and write the TUN device")
+        raise TunUnavailableError("The caller cannot read and write the TUN device")
 
 
 def yaml_scalar(value):
@@ -6400,7 +6460,15 @@ class SessionBroker:
             or message.startswith("A conflicting VPN route policy")
         ):
             interface_name = getattr(root_cause, "interface_name", None)
-            params = {"interface": interface_name} if interface_name else {}
+            owner_name = getattr(root_cause, "owner_name", None)
+            handover_manager = getattr(root_cause, "handover_manager", None)
+            params = {}
+            if interface_name:
+                params["interface"] = interface_name
+            if owner_name:
+                params["owner"] = owner_name
+            if handover_manager:
+                params["handoverManager"] = handover_manager
             return "ROUTE_CONFLICT", params
         if isinstance(root_cause, ResolverAccessError):
             return "RESOLVER_ACCESS_DENIED", {}
@@ -6408,12 +6476,20 @@ class SessionBroker:
             return "RESOLVER_UNAVAILABLE", {}
         if isinstance(root_cause, ResidualRoutingPolicyError):
             return "ROUTING_POLICY_UNVERIFIED", {}
+        if isinstance(root_cause, TunUnavailableError):
+            return "TUN_UNAVAILABLE", {}
+        if isinstance(root_cause, UnsupportedHelperToolError):
+            return "TOOL_UNSUPPORTED", {"tool": "iproute2"}
+        if isinstance(root_cause, WorkerStartupError):
+            return "WORKER_START_FAILED", {}
         if message == "The ByeDPI SOCKS port is already in use":
             return "PORT_IN_USE", {"engine": "byedpi"}
         if message == "nmcli is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
+        if message == "iproute2 is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "iproute2"}
         return "HELPER_FAILED", {}
 
     @classmethod
@@ -6425,6 +6501,12 @@ class SessionBroker:
             return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
         if isinstance(root_cause, MissingHelperDependency):
             return str(root_cause)
+        if isinstance(root_cause, TunUnavailableError):
+            return "The Linux TUN device is unavailable or inaccessible"
+        if isinstance(root_cause, UnsupportedHelperToolError):
+            return "The installed network tool does not support a required operation"
+        if isinstance(root_cause, WorkerStartupError):
+            return "The network helper could not start an operation worker"
         return cls.ERROR_MESSAGE
 
     def _log_cleanup_failure(self):
@@ -6465,6 +6547,16 @@ class SessionBroker:
             text,
         )
         text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", "[redacted-uri]", text)
+        text = re.sub(
+            r"(?i)([\"']?(?:command|cmd|argv|args|executable)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\n]*)",
+            lambda match: match.group(1) + "[redacted]",
+            text,
+        )
+        text = re.sub(
+            r"(?<![A-Za-z0-9.])/(?:home|root|tmp|var|etc|run|dev|proc|sys|usr|opt|workspace)/[^\s<>\"']+",
+            "[redacted-path]",
+            text,
+        )
         text = re.sub(r"[^\x20-\x7e]", "?", text)
         return text[:limit]
 
@@ -6545,9 +6637,11 @@ class SessionBroker:
             self._workers.add(thread)
             try:
                 thread.start()
-            except BaseException:
+            except BaseException as failure:
                 self._workers.discard(thread)
-                raise
+                if not isinstance(failure, Exception):
+                    raise
+                raise WorkerStartupError("The network helper could not start an operation worker") from None
         return thread
 
     def _worker_finished(self, thread):
@@ -6715,7 +6809,7 @@ class SessionBroker:
                 self._emit_diagnostic("start", failure, request_id, payload.get("mode"))
                 self._pending.pop(lease_id, None)
                 self._manifest_stopped(lease_id)
-                self._respond_failure(request_id)
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
                 return
             pending.thread = thread
 
@@ -6752,7 +6846,7 @@ class SessionBroker:
                 self._emit_diagnostic("stop", failure, request_id)
                 self._stopping.discard(lease_id)
                 self._stop_waiters.pop(lease_id, None)
-                self._respond_failure(request_id)
+                self._respond_failure(request_id, self._safe_failure_message(failure), failure)
 
     def _read_and_dispatch(self):
         data = bytearray()

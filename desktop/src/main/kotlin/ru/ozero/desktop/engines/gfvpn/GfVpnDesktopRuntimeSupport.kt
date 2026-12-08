@@ -12,7 +12,9 @@ object GfVpnDesktopRuntimeSupport {
             "start/stop and network, DNS, and CAPTCHA callbacks"
 
     const val USER_NOTICE =
-        "Desktop runtime gfVPN недоступен: каталог доступен только для просмотра и не подключает VPN."
+        "gfVPN недоступен на Windows и Linux: поставляемый runtime работает только на Android. " +
+            "Во вкладке «Серверы» показан встроенный статичный список ID из Android-каталога; он не обновляется " +
+            "и не проверяет доступность серверов, а выбор не запускает VPN."
 
     fun requireAvailable(): Nothing = throw UnsupportedOperationException(REASON)
 }

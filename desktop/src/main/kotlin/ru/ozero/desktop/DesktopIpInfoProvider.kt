@@ -7,9 +7,14 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 internal data class DesktopIpInfo(
@@ -19,43 +24,64 @@ internal data class DesktopIpInfo(
     val city: String?,
 )
 
-internal data class DesktopVerifiedConnection(
+internal data class DesktopConnectionIpMetadata(
     val engineId: String,
-    val info: DesktopIpInfo,
+    val info: DesktopIpInfo?,
 )
 
 internal class DesktopIpInfoProvider(
     private val client: OkHttpClient = defaultClient(),
     private val endpoints: List<String> = DEFAULT_ENDPOINTS,
 ) {
-    suspend fun fetch(): Result<DesktopIpInfo> = withContext(Dispatchers.IO) {
-        var lastFailure: Throwable? = null
-        for (endpoint in endpoints) {
-            try {
-                return@withContext Result.success(fetchFrom(endpoint))
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                lastFailure = failure
+    suspend fun fetch(): Result<DesktopIpInfo> = withTimeoutOrNull(FETCH_TIMEOUT_MILLIS) {
+        withContext(Dispatchers.IO) {
+            var lastFailure: Throwable? = null
+            for (endpoint in endpoints) {
+                try {
+                    return@withContext Result.success(fetchFrom(endpoint))
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (failure: Exception) {
+                    lastFailure = failure
+                }
             }
+            Result.failure(lastFailure ?: IOException("No IP information endpoint succeeded"))
         }
-        Result.failure(lastFailure ?: IOException("No IP information endpoint succeeded"))
-    }
+    } ?: Result.failure(IOException("IP information lookup timed out"))
 
-    private fun fetchFrom(endpoint: String): DesktopIpInfo {
+    private suspend fun fetchFrom(endpoint: String): DesktopIpInfo = suspendCancellableCoroutine { continuation ->
         val request = Request.Builder()
             .url(endpoint)
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("IP information endpoint returned HTTP ${response.code}")
-            val body = response.body ?: throw IOException("IP information response is empty")
-            val bytes = body.byteStream().readNBytes((MAX_RESPONSE_BYTES + 1).toInt())
-            if (bytes.size.toLong() > MAX_RESPONSE_BYTES) throw IOException("IP information response is too large")
-            parse(bytes.toString(Charsets.UTF_8))
-        }
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, failure: IOException) {
+                    continuation.resumeWith(Result.failure(failure))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                throw IOException("IP information endpoint returned HTTP ${it.code}")
+                            }
+                            val body = it.body ?: throw IOException("IP information response is empty")
+                            val bytes = body.byteStream().readNBytes((MAX_RESPONSE_BYTES + 1).toInt())
+                            if (bytes.size.toLong() > MAX_RESPONSE_BYTES) {
+                                throw IOException("IP information response is too large")
+                            }
+                            parse(bytes.toString(Charsets.UTF_8))
+                        }
+                    }
+                    continuation.resumeWith(result)
+                }
+            },
+        )
     }
 
     private fun parse(json: String): DesktopIpInfo {
@@ -99,6 +125,7 @@ internal class DesktopIpInfoProvider(
         const val CONNECT_TIMEOUT_SECONDS = 5L
         const val READ_TIMEOUT_SECONDS = 5L
         const val CALL_TIMEOUT_SECONDS = 10L
+        const val FETCH_TIMEOUT_MILLIS = 10_000L
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
