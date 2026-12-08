@@ -3823,15 +3823,7 @@ internal fun OzeroDesktopApp(
                                 networkSettings = DesktopNetworkSettings(
                                     ipv6 = DesktopIpv6Settings(
                                         enabled = userPreferences.ipv6Enabled,
-                                        available = userPreferences.manualEngineId == null ||
-                                            userPreferences.manualEngineId in setOf(
-                                                DesktopEngineOption.BYEDPI.name,
-                                                DesktopEngineOption.FPTN.name,
-                                                DesktopEngineOption.MASQUE.name,
-                                                DesktopEngineOption.SINGBOX.name,
-                                                DesktopEngineOption.URNETWORK.name,
-                                                DesktopEngineOption.WARP.name,
-                                            ),
+                                        available = desktopIpv6Available(userPreferences.manualEngineId),
                                         onToggle = { enabled ->
                                             val updated = userPreferences.copy(ipv6Enabled = enabled)
                                             runCatching { preferencesStore.save(updated) }
@@ -4669,11 +4661,7 @@ private fun SettingsPage(
         SettingsSectionHeader("Сеть")
         SettingsSwitchRow(
             title = "IPv6",
-            summary = if (networkSettings.ipv6.available) {
-                "Маршрутизировать IPv6 через VPN, если выбранный движок поддерживает IPv6."
-            } else {
-                "Выбранный движок не поддерживает IPv6."
-            },
+            summary = desktopIpv6Summary(networkSettings.ipv6.available),
             checked = networkSettings.ipv6.enabled,
             enabled = networkSettings.ipv6.available,
             onCheckedChange = networkSettings.ipv6.onToggle,
