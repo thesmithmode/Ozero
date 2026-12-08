@@ -1,8 +1,11 @@
 package ru.ozero.desktop
 
+import java.net.InetAddress
 import java.net.Socket
+import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -21,13 +24,27 @@ class InstalledLinuxVpnLifecycleSmokeTest {
     }
 
     @Test
-    fun `controlled upstream verifies HTTP and DNS for both connection cycles`() {
+    fun `controlled upstream verifies IPv4 IPv6 HTTP and DNS for both connection cycles`() {
         val destination = "203.0.113.7"
+        val ipv6Destination = "2001:db8::7"
         val port = 18_080
         val marker = "test-marker"
-        ControlledSocksUpstream(destination, port, marker, cycles = 2).use { upstream ->
+        ControlledSocksUpstream(
+            destination,
+            port,
+            marker,
+            cycles = 2,
+            ipv6Destination = ipv6Destination,
+        ).use { upstream ->
             repeat(2) {
                 connectToProbe(upstream.port, port).use { socket ->
+                    socket.getOutputStream().write(
+                        "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
+                            .toByteArray(),
+                    )
+                    assertTrue(socket.getInputStream().readBytes().decodeToString().endsWith(marker))
+                }
+                connectToProbe(upstream.port, port, InetAddress.getByName(ipv6Destination).address).use { socket ->
                     socket.getOutputStream().write(
                         "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
                             .toByteArray(),
@@ -43,15 +60,46 @@ class InstalledLinuxVpnLifecycleSmokeTest {
         }
     }
 
-    private fun connectToProbe(upstreamPort: Int, port: Int): Socket {
+    @Test
+    fun `controlled upstream rejects SOCKS domain destinations`() {
+        ControlledSocksUpstream(
+            "203.0.113.7",
+            18_080,
+            "test-marker",
+            cycles = 1,
+            ipv6Destination = "2001:db8::7",
+        ).use { upstream ->
+            connectToProbe(upstream.port, 18_080, domain = "ozero.test").use { }
+            assertThrows(ExecutionException::class.java) { upstream.awaitRequests() }
+        }
+    }
+
+    private fun connectToProbe(
+        upstreamPort: Int,
+        port: Int,
+        destination: ByteArray? = null,
+        domain: String? = null,
+    ): Socket {
         val socket = Socket("127.0.0.1", upstreamPort).apply { soTimeout = 2_000 }
         try {
             socket.getOutputStream().write(byteArrayOf(5, 1, 0))
             assertArrayEquals(byteArrayOf(5, 0), socket.getInputStream().readNBytes(2))
-            socket.getOutputStream().write(
-                byteArrayOf(5, 1, 0, 1, 203.toByte(), 0, 113, 7, (port shr 8).toByte(), port.toByte()),
+            val address = destination ?: byteArrayOf(203.toByte(), 0, 113, 7)
+            val host = if (domain == null) {
+                byteArrayOf(if (address.size == 16) 4 else 1) + address
+            } else {
+                val domainBytes = domain.toByteArray()
+                byteArrayOf(3, domainBytes.size.toByte()) + domainBytes
+            }
+            val request = byteArrayOf(5, 1, 0) + host + byteArrayOf(
+                (port shr 8).toByte(),
+                port.toByte(),
             )
-            assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0), socket.getInputStream().readNBytes(10))
+            socket.getOutputStream().write(request)
+            if (domain != null) return socket
+            val response = socket.getInputStream().readNBytes(4)
+            assertArrayEquals(byteArrayOf(5, 0, 0, 1), response)
+            assertArrayEquals(byteArrayOf(127, 0, 0, 1, 0, 0), socket.getInputStream().readNBytes(6))
             return socket
         } catch (failure: Throwable) {
             socket.close()

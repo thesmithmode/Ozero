@@ -27,6 +27,16 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun `new preferences use Android desktop priority without accepting URnetwork terms`() {
+        val settingsFile = temporaryDirectory.resolve("new-preferences.properties")
+
+        val loaded = DesktopPreferencesStore(settingsFile).load()
+
+        assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, loaded.engineAutoPriority)
+        assertFalse(loaded.urNetworkTermsAccepted)
+    }
+
+    @Test
     fun `color mode defaults to dark like Android and preserves explicit choice`() {
         val settingsFile = temporaryDirectory.resolve("color-mode.properties")
         val store = DesktopPreferencesStore(settingsFile)
@@ -85,6 +95,7 @@ class DesktopPreferencesStoreTest {
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
+                "fptnSniDomain",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
             ),
             properties.stringPropertyNames(),
@@ -204,6 +215,7 @@ class DesktopPreferencesStoreTest {
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
+                "fptnSniDomain",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
             ),
             readProperties(settingsFile).stringPropertyNames(),

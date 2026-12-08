@@ -50,10 +50,11 @@ fun DesktopMasterDnsSettingsScreen(
     ) {
         Text("MasterDNS", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Вставьте клиентский TOML и upstream resolvers. Desktop запускает встроенный клиент, " +
-                "а системный туннель Ozero маршрутизирует трафик через его SOCKS endpoint.",
+            "Укажите конфигурацию уже развёрнутого сервера. На ПК можно сохранить и запустить " +
+                "клиент MasterDNS через Ozero; развёртывание сервера по SSH пока не поддерживается.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Text("Подключение", style = MaterialTheme.typography.titleMedium)
         Text(
             text = connectionPresentation.status,
             color = if (state == DesktopVpnController.State.FAILED) {
@@ -91,11 +92,12 @@ fun DesktopMasterDnsSettingsScreen(
             Text("Использовать в Auto-режиме")
             Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = editingEnabled)
         }
+        Text("Настройки клиента", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = toml,
             onValueChange = { toml = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Клиентский TOML") },
+            label = { Text("Содержимое client_config.toml") },
             minLines = 8,
             enabled = editingEnabled,
         )
@@ -103,9 +105,9 @@ fun DesktopMasterDnsSettingsScreen(
             value = resolverText,
             onValueChange = { resolverText = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Upstream resolvers") },
+            label = { Text("DNS-резолверы (по одному на строку)") },
             supportingText = {
-                Text("Один адрес на строку; используемые resolver endpoints исключаются из VPN-маршрута.")
+                Text("Один адрес на строку; адреса резолверов исключаются из маршрута VPN.")
             },
             minLines = 3,
             enabled = editingEnabled,
@@ -117,7 +119,7 @@ fun DesktopMasterDnsSettingsScreen(
         Button(onClick = {
             onSave(toml, resolverText.split('\n').map(String::trim).filter(String::isNotEmpty))
         }, enabled = editingEnabled && unsavedChanges) {
-            Text("Сохранить")
+            Text("Сохранить конфигурацию")
         }
     }
 }

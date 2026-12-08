@@ -63,13 +63,20 @@ class DesktopSingboxProcessTest {
             },
         )
 
-        val state = runtime.start("{}", privateDirectory, readinessProbe = { probeCalls.incrementAndGet() >= 3 })
+        try {
+            val state = runtime.start("{}", privateDirectory, readinessProbe = { probeCalls.incrementAndGet() >= 3 })
 
-        assertTrue(state is DesktopSingboxProcess.State.ProcessRunning)
-        assertEquals(3, probeCalls.get())
-        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
-        assertFalse(runningProcess.isAlive)
-        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+            assertTrue(
+                state is DesktopSingboxProcess.State.ProcessRunning,
+                "process should remain active after the configured readiness probe succeeds, got $state",
+            )
+            assertEquals(3, probeCalls.get())
+            assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+            assertFalse(runningProcess.isAlive)
+            assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+        } finally {
+            runtime.stop()
+        }
     }
 
     @Test
@@ -144,21 +151,29 @@ class DesktopSingboxProcessTest {
     }
 
     private class ControlledProcess : Process() {
+        private val finished = CountDownLatch(1)
+
         @Volatile
         private var alive = true
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
-        override fun waitFor(): Int = if (alive) error("process is still running") else 0
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+        override fun waitFor(): Int {
+            finished.await()
+            return exitValue()
+        }
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = finished.await(timeout, unit)
+
         override fun exitValue(): Int = if (alive) error("process is still running") else 0
         override fun pid(): Long = 1
         override fun destroy() {
             alive = false
+            finished.countDown()
         }
         override fun destroyForcibly(): Process {
-            alive = false
+            destroy()
             return this
         }
         override fun isAlive(): Boolean = alive

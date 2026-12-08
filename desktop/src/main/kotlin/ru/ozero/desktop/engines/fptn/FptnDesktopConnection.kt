@@ -313,7 +313,7 @@ class FptnDesktopConnection(
                 val libraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
                 builder.environment()["LD_LIBRARY_PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + libraryPath
             }
-            val child = builder.start()
+            val child = ru.ozero.desktop.settings.startParentBoundProcess(builder)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
             val request = JSONObject()

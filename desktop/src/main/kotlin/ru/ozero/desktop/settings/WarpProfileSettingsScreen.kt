@@ -33,21 +33,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
 
@@ -259,26 +260,64 @@ internal fun WarpProfileSettingsScreen(
                 ) {
                     editError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     WarpDraftField("Название", draft.name) { editDraft = draft.copy(name = it) }
-                    Text("Interface", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
-                    WarpDraftField("PrivateKey", draft.privateKey) { editDraft = draft.copy(privateKey = it) }
-                    WarpDraftField("Address IPv4", draft.addressV4) { editDraft = draft.copy(addressV4 = it) }
-                    WarpDraftField("Address IPv6", draft.addressV6) { editDraft = draft.copy(addressV6 = it) }
-                    WarpDraftField("DNS", draft.dns) { editDraft = draft.copy(dns = it) }
-                    WarpDraftField("MTU", draft.mtu) { editDraft = draft.copy(mtu = it) }
-                    Text("Peer", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
-                    WarpDraftField("PublicKey", draft.peerPublicKey) { editDraft = draft.copy(peerPublicKey = it) }
-                    WarpDraftField("Endpoint", draft.endpoint) { editDraft = draft.copy(endpoint = it) }
-                    WarpDraftField("PersistentKeepalive", draft.keepalive) { editDraft = draft.copy(keepalive = it) }
-                    Text("AmneziaWG", color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
-                    WarpDraftField("Jc", draft.jc) { editDraft = draft.copy(jc = it) }
-                    WarpDraftField("Jmin", draft.jmin) { editDraft = draft.copy(jmin = it) }
-                    WarpDraftField("Jmax", draft.jmax) { editDraft = draft.copy(jmax = it) }
-                    WarpDraftField("S1", draft.s1) { editDraft = draft.copy(s1 = it) }
-                    WarpDraftField("S2", draft.s2) { editDraft = draft.copy(s2 = it) }
-                    WarpDraftField("H1", draft.h1) { editDraft = draft.copy(h1 = it) }
-                    WarpDraftField("H2", draft.h2) { editDraft = draft.copy(h2 = it) }
-                    WarpDraftField("H3", draft.h3) { editDraft = draft.copy(h3 = it) }
-                    WarpDraftField("H4", draft.h4) { editDraft = draft.copy(h4 = it) }
+                    WarpDraftSection("Interface") {
+                        WarpDraftField("PrivateKey", draft.privateKey) { editDraft = draft.copy(privateKey = it) }
+                        WarpDraftField("PublicKey", draft.publicKey) { editDraft = draft.copy(publicKey = it) }
+                        WarpDraftField("Address IPv4", draft.addressV4) { editDraft = draft.copy(addressV4 = it) }
+                        WarpDraftField("Address IPv6", draft.addressV6) { editDraft = draft.copy(addressV6 = it) }
+                        WarpDraftField("MTU", draft.mtu) { editDraft = draft.copy(mtu = it) }
+                    }
+                    WarpDraftSection("DNS") {
+                        DnsPresets.ALL.forEach { preset ->
+                            val presetDns = preset.servers.joinToString(", ")
+                            val selected = draft.dns == presetDns
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { editDraft = draft.copy(dns = presetDns) },
+                                    )
+                                    .testTag("warp_dns_preset_${preset.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = { editDraft = draft.copy(dns = presetDns) },
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(preset.name, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        presetDns,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OzeroDesktopPalette.Text2,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                        WarpDraftField("Пользовательские DNS", draft.dns) { editDraft = draft.copy(dns = it) }
+                    }
+                    WarpDraftSection("Peer") {
+                        WarpDraftField("Endpoint", draft.endpoint) { editDraft = draft.copy(endpoint = it) }
+                        WarpDraftField("PublicKey", draft.peerPublicKey) { editDraft = draft.copy(peerPublicKey = it) }
+                        WarpDraftField(
+                            "PersistentKeepalive",
+                            draft.keepalive,
+                        ) { editDraft = draft.copy(keepalive = it) }
+                    }
+                    WarpDraftSection("AmneziaWG") {
+                        WarpDraftField("Jc", draft.jc) { editDraft = draft.copy(jc = it) }
+                        WarpDraftField("Jmin", draft.jmin) { editDraft = draft.copy(jmin = it) }
+                        WarpDraftField("Jmax", draft.jmax) { editDraft = draft.copy(jmax = it) }
+                        WarpDraftField("S1", draft.s1) { editDraft = draft.copy(s1 = it) }
+                        WarpDraftField("S2", draft.s2) { editDraft = draft.copy(s2 = it) }
+                        WarpDraftField("H1", draft.h1) { editDraft = draft.copy(h1 = it) }
+                        WarpDraftField("H2", draft.h2) { editDraft = draft.copy(h2 = it) }
+                        WarpDraftField("H3", draft.h3) { editDraft = draft.copy(h3 = it) }
+                        WarpDraftField("H4", draft.h4) { editDraft = draft.copy(h4 = it) }
+                    }
                 }
             },
             confirmButton = {
@@ -319,6 +358,24 @@ internal fun WarpProfileSettingsScreen(
                 TextButton(onClick = { deleteTarget = null }) { Text("Отмена") }
             },
         )
+    }
+}
+
+@Composable
+private fun WarpDraftSection(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
+            content()
+        }
     }
 }
 

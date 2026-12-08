@@ -1,10 +1,11 @@
 package ru.ozero.desktop.engines.masterdns
 
-import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -44,7 +45,7 @@ class MasterDnsDesktopAdapter(
     private val allocateRetryPort: () -> Int = {
         ServerSocket(0, 1, InetAddress.getByName(LOOPBACK_HOST)).use { it.localPort }
     },
-) : DesktopProxyEngine, AutoCloseable {
+) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
 
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
@@ -443,7 +444,7 @@ private fun launchMasterDnsProcess(
         .directory(directory.toFile())
         .redirectErrorStream(true)
     clearProxyEnvironment(builder.environment())
-    return builder.start()
+    return startParentBoundProcess(builder)
 }
 
 internal fun clearProxyEnvironment(environment: MutableMap<String, String>) {

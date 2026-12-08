@@ -380,7 +380,19 @@ private fun DesktopSubscriptionsSection(
                     )
                     if (group.lastUpdated > 0) {
                         Text(
-                            "Обновлено: ${java.time.Instant.ofEpochMilli(group.lastUpdated)}",
+                            "Обновлено: ${DesktopLogTimestampFormatter.format(
+                                java.time.Instant.ofEpochMilli(group.lastUpdated),
+                            )}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                    if (group.lastAttemptAt > 0) {
+                        val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
+                        Text(
+                            "Последняя проверка: ${DesktopLogTimestampFormatter.format(
+                                java.time.Instant.ofEpochMilli(group.lastAttemptAt),
+                            )} · $attemptResult",
                             style = MaterialTheme.typography.bodySmall,
                             color = OzeroDesktopPalette.Text2,
                         )

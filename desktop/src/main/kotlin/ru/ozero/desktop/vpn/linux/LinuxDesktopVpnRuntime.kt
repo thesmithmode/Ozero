@@ -93,6 +93,9 @@ class LinuxDesktopVpnRuntime(
     val selectedEngineId: String?
         get() = selectedEngine
 
+    val tunnelInterfaceName: String
+        get() = tunnelConfig.interfaceName
+
     val engineState: ByeDpiDesktopEngine.State?
         get() = (activeEngine as? BundledByeDpiRuntime)?.state()
 

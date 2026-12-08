@@ -155,10 +155,10 @@ object DesktopProxyEngineFactory {
 
     private class ManagedDesktopProxyEngine(
         private val engineId: String,
-        private val delegate: DesktopProxyEngine,
+        private val delegate: DesktopLoopbackOnlyProxyEngine,
         private val workspace: Path,
         private val runtimeBinary: Path,
-    ) : DesktopProxyEngine, AutoCloseable {
+    ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
         override val id: String get() = delegate.id
 
         override fun start(configJson: String): ProxyEngineSession {
