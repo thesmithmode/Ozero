@@ -380,7 +380,9 @@ private fun DesktopSubscriptionsSection(
                     )
                     if (group.lastUpdated > 0) {
                         Text(
-                            "Обновлено: ${java.time.Instant.ofEpochMilli(group.lastUpdated)}",
+                            "Обновлено: ${DesktopLogTimestampFormatter.format(
+                                java.time.Instant.ofEpochMilli(group.lastUpdated),
+                            )}",
                             style = MaterialTheme.typography.bodySmall,
                             color = OzeroDesktopPalette.Text2,
                         )
