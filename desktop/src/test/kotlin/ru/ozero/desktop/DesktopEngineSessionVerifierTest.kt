@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,11 +14,26 @@ class DesktopEngineSessionVerifierTest {
         val verified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "WARP",
             activePolicyEngineId = "warp",
-            markPolicyRuntime = { calls += "policy"; true },
-            markWarp = { calls += "warp"; true },
-            markFptn = { calls += "fptn"; true },
-            markByeDpi = { calls += "byedpi"; true },
-            markUrNetwork = { calls += "urnetwork"; true },
+            markPolicyRuntime = {
+                calls += "policy"
+                true
+            },
+            markWarp = {
+                calls += "warp"
+                true
+            },
+            markFptn = {
+                calls += "fptn"
+                true
+            },
+            markByeDpi = {
+                calls += "byedpi"
+                true
+            },
+            markUrNetwork = {
+                calls += "urnetwork"
+                true
+            },
         )
 
         assertTrue(verified)
@@ -31,11 +47,26 @@ class DesktopEngineSessionVerifierTest {
         val verified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "SINGBOX",
             activePolicyEngineId = "masque",
-            markPolicyRuntime = { calls += "policy"; true },
-            markWarp = { calls += "warp"; true },
-            markFptn = { calls += "fptn"; true },
-            markByeDpi = { calls += "byedpi"; true },
-            markUrNetwork = { calls += "urnetwork"; true },
+            markPolicyRuntime = {
+                calls += "policy"
+                true
+            },
+            markWarp = {
+                calls += "warp"
+                true
+            },
+            markFptn = {
+                calls += "fptn"
+                true
+            },
+            markByeDpi = {
+                calls += "byedpi"
+                true
+            },
+            markUrNetwork = {
+                calls += "urnetwork"
+                true
+            },
         )
 
         assertFalse(verified)
@@ -43,7 +74,7 @@ class DesktopEngineSessionVerifierTest {
     }
 
     @Test
-    fun `stale cleanup leaves a newer active engine alone`() = kotlinx.coroutines.runBlocking {
+    fun `stale cleanup leaves a newer active engine alone`() = runBlocking {
         var disconnectCalls = 0
 
         val cleanupComplete = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
@@ -65,20 +96,50 @@ class DesktopEngineSessionVerifierTest {
         val chainVerified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "BYEDPI",
             activePolicyEngineId = "byedpi-singbox",
-            markPolicyRuntime = { calls += "policy"; true },
-            markWarp = { calls += "warp"; true },
-            markFptn = { calls += "fptn"; true },
-            markByeDpi = { calls += "byedpi"; true },
-            markUrNetwork = { calls += "urnetwork"; true },
+            markPolicyRuntime = {
+                calls += "policy"
+                true
+            },
+            markWarp = {
+                calls += "warp"
+                true
+            },
+            markFptn = {
+                calls += "fptn"
+                true
+            },
+            markByeDpi = {
+                calls += "byedpi"
+                true
+            },
+            markUrNetwork = {
+                calls += "urnetwork"
+                true
+            },
         )
         val standaloneVerified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "BYEDPI",
             activePolicyEngineId = null,
-            markPolicyRuntime = { calls += "policy"; true },
-            markWarp = { calls += "warp"; true },
-            markFptn = { calls += "fptn"; true },
-            markByeDpi = { calls += "byedpi"; true },
-            markUrNetwork = { calls += "urnetwork"; true },
+            markPolicyRuntime = {
+                calls += "policy"
+                true
+            },
+            markWarp = {
+                calls += "warp"
+                true
+            },
+            markFptn = {
+                calls += "fptn"
+                true
+            },
+            markByeDpi = {
+                calls += "byedpi"
+                true
+            },
+            markUrNetwork = {
+                calls += "urnetwork"
+                true
+            },
         )
 
         assertTrue(chainVerified)
