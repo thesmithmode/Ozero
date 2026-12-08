@@ -13,9 +13,9 @@ class DesktopNavigationTargetTest {
     }
 
     @Test
-    fun `parameters keeps the server screen for other engines`() {
+    fun `parameters opens the dedicated Sing-box screen instead of the server catalog`() {
         assertEquals(
-            DesktopTab.Servers to null,
+            DesktopTab.Settings to SettingsDestination.Singbox,
             desktopNavigationTarget(DesktopTab.Servers, "SINGBOX"),
         )
     }

@@ -2,13 +2,13 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -35,13 +35,12 @@ fun DesktopEngineChipsRow(
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberLazyListState()
+    val scroll = rememberScrollState()
     val engines = (engineOrder + DesktopEngineOption.GFVPN.name)
         .distinct()
         .mapNotNull { id -> DesktopEngineOption.entries.firstOrNull { it.name == id } }
     Column(modifier) {
-        LazyRow(
-            state = scroll,
+        Row(
             modifier = Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
                 .pointerInput(scroll) {
                     awaitPointerEventScope {
@@ -55,11 +54,12 @@ fun DesktopEngineChipsRow(
                             }
                         }
                     }
-                },
-            contentPadding = PaddingValues(horizontal = 16.dp),
+                }
+                .horizontalScroll(scroll)
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(listOf(null) + engines, key = { it?.name ?: "AUTO" }) { engine ->
+            for (engine in listOf(null) + engines) {
                 val id = engine?.name
                 FilterChip(
                     selected = selectedEngineId == id,

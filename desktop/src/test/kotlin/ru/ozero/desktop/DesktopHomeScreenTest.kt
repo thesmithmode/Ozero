@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -232,7 +232,7 @@ class DesktopHomeScreenTest {
         }
 
         onAllNodesWithText("WARP handshake failed").assertCountEquals(1)
-        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("BYEDPI")
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI").performScrollTo()
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
             .assertIsDisplayed()
             .performClick()
@@ -252,7 +252,7 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("BYEDPI")
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI").performScrollTo()
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
             .assertIsDisplayed()
             .assertIsEnabled()
@@ -288,8 +288,9 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
-            moveTo(centerLeft.copy(x = width / 8f))
+            moveTo(centerLeft.copy(x = 2f))
             press()
+            moveTo(center)
             moveTo(centerRight)
             release()
         }
@@ -307,7 +308,7 @@ class DesktopHomeScreenTest {
                 )
             }
 
-            onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performScrollToKey("GFVPN")
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo()
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
                 .assertIsDisplayed()
                 .assertIsNotEnabled()
