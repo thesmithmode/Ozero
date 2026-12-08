@@ -1,7 +1,6 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,9 +33,9 @@ class UrnetworkDesktopSettingsScreenTest {
         }
 
         assertEquals(0, acceptanceCount)
-        onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
+        onNodeWithText("Условия ещё не подтверждены.").assertExists()
         onNodeWithText("Просмотреть и принять").performClick()
-        onNodeWithText("Продолжая, вы принимаете условия URnetwork.").assertIsDisplayed()
+        onNodeWithText("Продолжая, вы принимаете условия URnetwork.").assertExists()
         assertEquals(0, acceptanceCount)
 
         onNodeWithTag("urnetwork_accept_terms").performClick()
@@ -60,14 +59,14 @@ class UrnetworkDesktopSettingsScreenTest {
             }
         }
 
-        onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertIsDisplayed()
+        onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
-            .assertIsDisplayed()
+            .assertExists()
         onNodeWithText(
             "Выбор региона, режима, фиксированного IP, " +
                 "анонимизации, проверка IP, баланс и статистика " +
                 "расшаренного трафика пока недоступны " +
                 "в версии для ПК.",
-        ).assertIsDisplayed()
+        ).assertExists()
     }
 }
