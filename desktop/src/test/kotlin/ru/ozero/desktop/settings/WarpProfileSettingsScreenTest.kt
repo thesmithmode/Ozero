@@ -35,6 +35,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
+import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 
 @OptIn(ExperimentalTestApi::class)
@@ -188,6 +189,20 @@ class WarpProfileSettingsScreenTest {
         click("Сгенерировать")
         click("Импорт .conf")
         assertTrue(calls.events.containsAll(listOf("copy", "generate", "import")))
+    }
+
+    @Test
+    fun `profile editor exposes DNS presets through the existing edit action`() = runComposeUiTest {
+        val calls = Calls().apply { acceptEdit = true }
+        val profile = slot("dns", "DNS WARP", ipv6 = false)
+        render(State(listOf(profile), "dns", stopped), calls)
+
+        click("Изменить")
+        onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick()
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+
+        assertEquals(DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", "), calls.edits.single().dns)
     }
 
     @Test
