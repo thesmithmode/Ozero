@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.filterToOne
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -159,6 +161,20 @@ class OzeroDesktopAppNavigationTest {
                 assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
+
+                clickDock("Настройки")
+                val settings = onNodeWithTag("desktop-settings-list")
+                settings.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, 600f) }
+                settle()
+                val scrollBefore = settings.fetchSemanticsNode()
+                    .config[SemanticsProperties.VerticalScrollAxisRange].value()
+                assertTrue(scrollBefore > 0f)
+                clickText("О приложении")
+                back()
+                val scrollAfter = settings.fetchSemanticsNode()
+                    .config[SemanticsProperties.VerticalScrollAxisRange].value()
+                assertEquals(scrollBefore, scrollAfter)
+                back()
 
                 clickDock("Туннелирование")
                 back()

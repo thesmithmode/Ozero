@@ -111,6 +111,8 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "ROUTE_CONFLICT" -> "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение."
     "RESOLVER_UNAVAILABLE" ->
         "Не удалось проверить маршрутизацию DNS через systemd-resolved. Проверьте службу и журнал, затем повторите."
+    "RESOLVER_ACCESS_DENIED" ->
+        "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
     "ROUTING_POLICY_UNVERIFIED" ->
         "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
             "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
@@ -279,7 +281,7 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
-    "RESOLVER_UNAVAILABLE", "ROUTING_POLICY_UNVERIFIED",
+    "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {

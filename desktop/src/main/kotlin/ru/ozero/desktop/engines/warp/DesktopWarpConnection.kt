@@ -657,7 +657,10 @@ class DesktopWarpConnection : AutoCloseable {
     private fun safeError(failure: Throwable): String {
         linuxHelperInstallHint(failure)?.let { return it }
         val errorCode = linuxHelperFailureDetails(failure)?.errorCode
-        if (errorCode in setOf("ROUTE_CONFLICT", "RESOLVER_UNAVAILABLE", "ROUTING_POLICY_UNVERIFIED")) {
+        val actionableCodes = setOf(
+            "ROUTE_CONFLICT", "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED",
+        )
+        if (errorCode in actionableCodes) {
             return linuxHelperFailureText(requireNotNull(errorCode), JSONObject())
         }
         return when {

@@ -183,6 +183,13 @@ class HelperError(Exception):
     pass
 
 
+class WarpStartupCleanupError(HelperError):
+    def __init__(self, startup_failure, cleanup_failure):
+        super().__init__("WARP setup failed; cleanup is incomplete and Stop must be retried")
+        self.startup_failure = startup_failure
+        self.cleanup_failure = cleanup_failure
+
+
 class ByeDpiPortUnavailable(HelperError):
     pass
 
@@ -192,6 +199,10 @@ class MissingHelperDependency(HelperError):
 
 
 class ResolverInspectionError(HelperError):
+    pass
+
+
+class ResolverAccessError(ResolverInspectionError):
     pass
 
 
@@ -2681,8 +2692,9 @@ def resolved_dns_root_route_devices_from_text(output):
     return devices
 
 
-def resolved_status(arguments, optional=False):
-    command = "resolvectl " + " ".join(arguments)
+def resolved_status(arguments, optional=False, inspection=True):
+    command = "resolvectl " + (" ".join(arguments) if inspection else arguments[0])
+    stage = "DNS route state could not be inspected" if inspection else "The WARP DNS settings could not be applied"
     try:
         result = subprocess.run(
             [RESOLVECTL_PATH, *arguments],
@@ -2701,11 +2713,11 @@ def resolved_status(arguments, optional=False):
         raise MissingHelperDependency("resolvectl is unavailable") from None
     except subprocess.TimeoutExpired:
         raise ResolverInspectionError(
-            f"DNS route state could not be inspected: {command} timed out after {IP_TIMEOUT_SECONDS}s"
+            f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s"
         ) from None
     except OSError as failure:
         raise ResolverInspectionError(
-            f"DNS route state could not be inspected: could not execute {command} (errno {failure.errno})"
+            f"{stage}: could not execute {command} (errno {failure.errno})"
         ) from None
     if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
         raise ResolverInspectionError(f"DNS route inspection returned excessive output: {command}")
@@ -2719,8 +2731,9 @@ def resolved_status(arguments, optional=False):
         elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
             reason = "systemd-resolved/D-Bus is unavailable"
         if reason is not None or not optional:
-            raise ResolverInspectionError(
-                f"DNS route state could not be inspected: {command} exited with status "
+            error = ResolverAccessError if reason == "access denied" else ResolverInspectionError
+            raise error(
+                f"{stage}: {command} exited with status "
                 f"{result.returncode} ({reason or 'resolver status unavailable'})"
             )
     return result
@@ -4196,26 +4209,7 @@ def ensure_awg_uapi_directory():
 
 
 def run_resolvectl(arguments):
-    try:
-        result = subprocess.run(
-            [RESOLVECTL_PATH, *arguments],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=IP_TIMEOUT_SECONDS,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-            shell=False,
-        )
-    except FileNotFoundError:
-        raise MissingHelperDependency("resolvectl is unavailable") from None
-    except (OSError, subprocess.TimeoutExpired):
-        raise HelperError("The WARP DNS settings could not be applied") from None
-    if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
-        raise HelperError("The WARP DNS operation returned excessive output")
-    if result.returncode != 0:
-        raise HelperError("The WARP DNS settings could not be applied")
+    resolved_status(arguments, inspection=False)
 
 
 def revert_warp_dns(interface_name):
@@ -4512,15 +4506,15 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         state["phase"] = "active"
         write_state(state)
         return process, start_ticks
-    except (HelperError, OSError, subprocess.SubprocessError, ValueError):
+    except (HelperError, OSError, subprocess.SubprocessError, ValueError) as startup_failure:
         if listener is not None:
             listener.close()
         if tun_descriptor is not None:
             os.close(tun_descriptor)
         try:
             cleanup_warp_state(state)
-        except HelperError:
-            raise HelperError("WARP setup failed; cleanup is incomplete and Stop must be retried") from None
+        except HelperError as cleanup_failure:
+            raise WarpStartupCleanupError(startup_failure, cleanup_failure) from None
         raise
 
 
@@ -6369,6 +6363,8 @@ class SessionBroker:
             interface_name = getattr(root_cause, "interface_name", None)
             params = {"interface": interface_name} if interface_name else {}
             return "ROUTE_CONFLICT", params
+        if isinstance(root_cause, ResolverAccessError):
+            return "RESOLVER_ACCESS_DENIED", {}
         if isinstance(root_cause, ResolverInspectionError):
             return "RESOLVER_UNAVAILABLE", {}
         if isinstance(root_cause, ResidualRoutingPolicyError):
@@ -6399,7 +6395,7 @@ class SessionBroker:
                 self.error_output.flush()
 
     @staticmethod
-    def _root_cause(failure):
+    def _root_cause(failure, stop_before=None):
         seen = set()
         current = failure
         while current is not None and id(current) not in seen:
@@ -6407,7 +6403,7 @@ class SessionBroker:
             nested = current.__cause__
             if nested is None and not current.__suppress_context__:
                 nested = current.__context__
-            if nested is None:
+            if nested is None or nested is stop_before:
                 return current
             current = nested
         return failure
@@ -6433,7 +6429,7 @@ class SessionBroker:
         text = re.sub(r"[^\x20-\x7e]", "?", text)
         return text[:limit]
 
-    def _emit_diagnostic(self, operation, failure, request_id=None, mode=None):
+    def _emit_diagnostic(self, operation, failure, request_id=None, mode=None, stop_before=None):
         if operation not in {"start", "stop", "request"}:
             operation = "request"
         safe_request_id = (
@@ -6443,7 +6439,11 @@ class SessionBroker:
             else None
         )
         safe_mode = mode if isinstance(mode, str) and mode in DIAGNOSTIC_REQUEST_MODES else None
-        root = self._root_cause(failure)
+        if isinstance(failure, WarpStartupCleanupError):
+            self._emit_diagnostic("start", failure.startup_failure, request_id, mode)
+            self._emit_diagnostic("stop", failure.cleanup_failure, request_id, mode, failure.startup_failure)
+            return
+        root = self._root_cause(failure, stop_before=stop_before)
         type_name = self._diagnostic_text(type(root).__name__, MAX_DIAGNOSTIC_TYPE_CHARS)
         message = self._diagnostic_text(str(root), MAX_DIAGNOSTIC_MESSAGE_CHARS)
         frames = []
