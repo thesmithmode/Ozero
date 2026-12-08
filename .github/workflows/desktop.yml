@@ -1329,9 +1329,14 @@ jobs:
             $smokeResultPath = Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'
             Remove-Item -LiteralPath $smokeResultPath -Force -ErrorAction SilentlyContinue
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
-            Invoke-InstalledOzeroCommand `
-              -ArgumentList '--windows-package-smoke' `
-              -TimeoutSeconds 300
+            $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
+            try {
+              Invoke-InstalledOzeroCommand `
+                -ArgumentList '--windows-package-smoke' `
+                -TimeoutSeconds 300
+            } finally {
+              Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
+            }
             if (-not (Test-Path -LiteralPath $smokeResultPath -PathType Leaf)) {
               throw 'Installed Windows application did not complete its IPv4-only WARP smoke.'
             }

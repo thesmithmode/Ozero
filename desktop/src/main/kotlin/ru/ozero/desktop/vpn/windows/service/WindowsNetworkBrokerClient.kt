@@ -377,7 +377,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 }
                 try {
                     onStage("service-identity-check-entered")
-                    api.verifyServiceServer(handle)
+                    api.verifyServiceServer(handle, onStage)
                     onStage("service-identity-verified")
                     return PipeConnection(handle, api)
                 } catch (failure: Throwable) {
@@ -430,30 +430,34 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             k("CloseHandle").invokeInt(arrayOf(handle))
         }
 
-        fun verifyServiceServer(pipe: Pointer) {
+        fun verifyServiceServer(pipe: Pointer, onStage: (String) -> Unit) {
             val pidOut = Memory(4)
-            check(k("GetNamedPipeServerProcessId").invokeInt(arrayOf(pipe, pidOut)) != 0) {
-                "Could not authenticate network service process"
-            }
+            val readPid = k("GetNamedPipeServerProcessId").invokeInt(arrayOf(pipe, pidOut)) != 0
+            val pidError = if (readPid) 0 else Native.getLastError()
+            onStage("service-identity-pid succeeded=$readPid win32Error=$pidError")
+            check(readPid) { "Could not authenticate network service process" }
             val process = k("OpenProcess").invokePointer(
                 arrayOf(0x1000, 0, pidOut.getInt(0)),
             )
-            check(process != null && Pointer.nativeValue(process) != 0L) {
-                "Could not authenticate network service process"
-            }
+            val opened = process != null && Pointer.nativeValue(process) != 0L
+            val processError = if (opened) 0 else Native.getLastError()
+            onStage("service-identity-process succeeded=$opened win32Error=$processError")
+            checkNotNull(process?.takeIf { opened }) { "Could not authenticate network service process" }
             try {
                 val path = Memory(32 * 1024L)
                 val chars = Memory(4).also { it.setInt(0, 16 * 1024) }
-                check(k("QueryFullProcessImageNameW").invokeInt(arrayOf(process, 0, path, chars)) != 0) {
-                    "Could not authenticate network service executable"
-                }
+                val queried = k("QueryFullProcessImageNameW").invokeInt(arrayOf(process, 0, path, chars)) != 0
+                val imageError = if (queried) 0 else Native.getLastError()
+                onStage("service-identity-image-query succeeded=$queried win32Error=$imageError")
+                check(queried) { "Could not authenticate network service executable" }
                 val actual = path.getWideString(0).replace('/', '\\')
                 val programFiles = System.getenv("ProgramFiles")
-                    ?: throw IllegalStateException("ProgramFiles is required for the Windows network service")
+                onStage("service-identity-program-files-present=${programFiles != null}")
+                checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
                 val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
-                require(actual.equals(expected, ignoreCase = true)) {
-                    "Named-pipe server is not the installed Ozero network service"
-                }
+                val matches = actual.equals(expected, ignoreCase = true)
+                onStage("service-identity-path-matches=$matches")
+                require(matches) { "Named-pipe server is not the installed Ozero network service" }
             } finally {
                 k("CloseHandle").invokeInt(arrayOf(process))
             }

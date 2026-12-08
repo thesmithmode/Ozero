@@ -176,6 +176,17 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
         self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
 
+    def test_installed_windows_hev_smoke_proves_http_dns_reconnect_and_route_restore(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
+        self.assertIn("repeat(cycles)", smoke)
+        self.assertIn("requestInstalledHttpMarker(destination, port)", smoke)
+        self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
+        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", smoke)
+        self.assertIn('reportStage("package:hev-reconnect-verified")', smoke)
+
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")

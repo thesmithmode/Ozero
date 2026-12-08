@@ -16,7 +16,7 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 
 internal object DesktopWindowsPackageSmoke {
-    fun run() {
+    fun run(reportStage: (String) -> Unit = {}) {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows package smoke is available only on Windows"
         }
@@ -25,33 +25,10 @@ internal object DesktopWindowsPackageSmoke {
         }
         runBlocking { DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false) }
         WindowsNetworkBrokerClient.shared.healthCheck()
+        reportStage("package:health-verified")
         verifyInstalledWarpFailureRollback()
-        val hevRequest = WindowsNetworkBrokerProtocol.Request.StartHev(
-            requestId = UUID.randomUUID(),
-            leaseId = UUID.randomUUID(),
-            proxyHost = "127.0.0.1",
-            proxyPort = 10_999,
-            interfaceName = "ozero",
-            mtu = 1500,
-            ipv4Address = "198.18.0.1",
-            ipv6Address = "fc00::1",
-            udpMode = true,
-            wintunRingCapacityBytes = 4_194_304,
-            startupGraceMillis = 250,
-            routePlan = RoutePlan(
-                interfaceName = "ozero",
-                addresses = listOf("198.18.0.1/15", "fc00::1/64"),
-                mtu = 1500,
-                fwmark = null,
-                tunnelRoutes = emptyList(),
-                bypassRoutes = listOf("198.51.100.8/32"),
-                egressOnly = true,
-            ),
-        )
-        val hev = WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)
-        check(!hev.awaitExit(500)) { "Installed HEV broker session exited during startup" }
-        hev.close()
-        check(hev.awaitExit(100)) { "Installed HEV broker session did not stop" }
+        reportStage("package:warp-rollback-verified")
+        verifyInstalledHevTraffic(reportStage)
         val userTemp = System.getenv("LOCALAPPDATA")
             ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
             ?: error("The Windows package smoke user directory is not configured")
@@ -60,6 +37,63 @@ internal object DesktopWindowsPackageSmoke {
             ?: error("The Windows package smoke result path is not configured")
         check(resultPath.parent == userTemp) { "The Windows package smoke result must stay in the user temp directory" }
         Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
+    }
+
+    private fun verifyInstalledHevTraffic(reportStage: (String) -> Unit) {
+        val destination = "203.0.113.7"
+        val prefix = "$destination/32"
+        val port = 18_080
+        val marker = "OZERO_INSTALLED_WINDOWS_HEV_MARKER"
+        val cycles = 2
+        val routesBefore = routeSnapshot(setOf(prefix))
+        check(routesBefore.isEmpty()) { "The installed HEV probe route already exists" }
+        ControlledSocksUpstream(destination, port, marker, cycles).use { upstream ->
+            repeat(cycles) { cycle ->
+                reportStage(if (cycle == 0) "package:hev-first-start" else "package:hev-reconnect")
+                val hevRequest = WindowsNetworkBrokerProtocol.Request.StartHev(
+                    requestId = UUID.randomUUID(),
+                    leaseId = UUID.randomUUID(),
+                    proxyHost = "127.0.0.1",
+                    proxyPort = upstream.port,
+                    interfaceName = "ozero",
+                    mtu = 1500,
+                    ipv4Address = "198.18.0.1",
+                    ipv6Address = "fc00::1",
+                    udpMode = true,
+                    wintunRingCapacityBytes = 4_194_304,
+                    startupGraceMillis = 250,
+                    routePlan = RoutePlan(
+                        interfaceName = "ozero",
+                        addresses = listOf("198.18.0.1/15", "fc00::1/64"),
+                        mtu = 1500,
+                        fwmark = null,
+                        tunnelRoutes = listOf(prefix),
+                        bypassRoutes = emptyList(),
+                    ),
+                )
+                val hev = WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)
+                try {
+                    check(!hev.awaitExit(100)) { "Installed HEV broker session exited during startup" }
+                    check(routeSnapshot(setOf(prefix)).any { it.startsWith("$prefix|") }) {
+                        "Installed HEV did not install the controlled tunnel route"
+                    }
+                    check(requestInstalledHttpMarker(destination, port).contains(marker)) {
+                        "HTTP marker did not return through the installed Windows tunnel"
+                    }
+                    InstalledDnsProbe.verify(destination)
+                    reportStage("package:hev-http-dns-verified")
+                } finally {
+                    hev.close()
+                }
+                check(hev.awaitExit(100)) { "Installed HEV broker session did not stop" }
+                check(routeSnapshot(setOf(prefix)) == routesBefore) {
+                    "Installed HEV did not restore its affected route after disconnect"
+                }
+                reportStage("package:hev-route-restored")
+            }
+            upstream.awaitRequests()
+        }
+        reportStage("package:hev-reconnect-verified")
     }
 
     private fun verifyInstalledWarpFailureRollback() {

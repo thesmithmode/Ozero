@@ -1,8 +1,5 @@
 package ru.ozero.desktop
 
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -19,6 +16,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
     private const val TEST_DESTINATION = "203.0.113.7"
     private const val TEST_PORT = 18_080
+    private const val CONNECTION_CYCLES = 2
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
@@ -35,15 +33,14 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 
         val initialNetwork = networkSnapshot()
         reportStage("initial-network-snapshot-captured")
-        val upstream = ControlledSocksUpstream(TEST_DESTINATION, TEST_PORT, HTTP_MARKER)
+        val upstream = ControlledSocksUpstream(TEST_DESTINATION, TEST_PORT, HTTP_MARKER, CONNECTION_CYCLES)
         val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
         val helperProcess = AtomicReference<Process?>()
         val helperDiagnostics = InstalledHelperDiagnosticCapture()
         val brokerClient = createInstalledBrokerClient(helperProcess, pkexecAuthorized, helperDiagnostics)
         val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(brokerClient)
         val connection = SingboxDesktopConnection()
-        val directProbe = DirectProbeServer(DIRECT_MARKER)
-        var tunnelInterface: String? = null
+        val directProbe = DirectProbeServer(DIRECT_MARKER, probes = CONNECTION_CYCLES + 1)
         var connected = false
         var connectionStopped = false
         try {
@@ -51,63 +48,71 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 "Ordinary loopback network failed before the installed VPN connection"
             }
             reportStage("direct-loopback-probe-passed")
-            reportStage("connect-started")
-            val attempt = connection.connectWithOutcome(profile)
-            val outcome = attempt.get(75, TimeUnit.SECONDS)
-            if (outcome != DesktopEngineStartOutcome.Started) {
-                reportStage("connect-failed")
-                reportStage(
-                    if (helperDiagnostics.await()) "helper-diagnostic-captured" else "helper-diagnostic-unavailable",
-                )
-                val failure = connection.snapshot().diagnosticFailure
-                throw IllegalStateException(
-                    "Installed app did not complete its normal VPN connect path: $outcome",
-                    failure,
-                )
-            }
-            connected = true
-            reportStage("connect-completed")
-            reportStage("bundled-sing-box-connected")
-            check(
-                connection.snapshot().state ==
-                    ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED,
-            ) {
-                "Installed app did not retain an active VPN session after connect"
-            }
+            repeat(CONNECTION_CYCLES) { cycle ->
+                reportStage(if (cycle == 0) "initial-cycle" else "reconnect-cycle")
+                reportStage("connect-started")
+                val attempt = connection.connectWithOutcome(profile)
+                val outcome = attempt.get(75, TimeUnit.SECONDS)
+                if (outcome != DesktopEngineStartOutcome.Started) {
+                    reportStage("connect-failed")
+                    if (helperDiagnostics.await()) {
+                        reportStage("helper-diagnostic-captured")
+                    } else {
+                        reportStage("helper-diagnostic-unavailable")
+                    }
+                    val failure = connection.snapshot().diagnosticFailure
+                    throw IllegalStateException(
+                        "Installed app did not complete its normal VPN connect path: $outcome",
+                        failure,
+                    )
+                }
+                connected = true
+                reportStage("connect-completed")
+                reportStage("bundled-sing-box-connected")
+                check(
+                    connection.snapshot().state ==
+                        ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                ) {
+                    "Installed app did not retain an active VPN session after connect"
+                }
 
-            tunnelInterface = activeTunnelInterface()
-            val activeRoute = ip("-4", "route", "get", TEST_DESTINATION)
-            check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
-                "The controlled profile destination is not routed through the HEV tunnel"
-            }
-            reportStage("tunnel-route-verified")
-            val tunneledResponse = requestThroughTunnel()
-            check(tunneledResponse.contains(HTTP_MARKER)) {
-                "The marker response did not return through the installed HEV tunnel"
-            }
-            upstream.awaitMarkerRequest()
-            check(upstream.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
-                "The controlled SOCKS upstream did not receive the expected VPN destination"
-            }
+                val tunnelInterface = activeTunnelInterface()
+                val activeRoute = ip("-4", "route", "get", TEST_DESTINATION)
+                check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
+                    "The controlled profile destination is not routed through the HEV tunnel"
+                }
+                reportStage("tunnel-route-verified")
+                val tunneledResponse = requestThroughTunnel()
+                check(tunneledResponse.contains(HTTP_MARKER)) {
+                    "The marker response did not return through the installed HEV tunnel"
+                }
+                check(upstream.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
+                    "The controlled SOCKS upstream did not receive the expected VPN destination"
+                }
 
-            reportStage("marker-traffic-through-tunnel-verified")
-            connection.disconnect()
-            awaitDisconnected(connection)
-            connected = false
-            reportStage("disconnect-completed")
-            check(networkSnapshot() == initialNetwork) {
-                "Disconnect did not restore the isolated network routes, rules, and interfaces"
+                reportStage("marker-traffic-through-tunnel-verified")
+                InstalledDnsProbe.verify(TEST_DESTINATION)
+                reportStage("dns-tcp-through-tunnel-verified")
+                connection.disconnect()
+                awaitDisconnected(connection)
+                connected = false
+                reportStage("disconnect-completed")
+                check(networkSnapshot() == initialNetwork) {
+                    "Disconnect did not restore the isolated network routes, rules, and interfaces"
+                }
+                check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
+                    "The VPN destination remained routed after disconnect"
+                }
+                check(ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
+                    "The HEV tunnel interface remained after disconnect"
+                }
+                check(directProbe.request() == DIRECT_MARKER) {
+                    "Ordinary loopback network was not available after VPN disconnect"
+                }
+                reportStage("network-restoration-verified")
             }
-            check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
-                "The VPN destination remained routed after disconnect"
-            }
-            check(tunnelInterface?.let { ip("link", "show", "dev", it).exitCode != 0 } == true) {
-                "The HEV tunnel interface remained after disconnect"
-            }
-            check(directProbe.request() == DIRECT_MARKER) {
-                "Ordinary loopback network was not available after VPN disconnect"
-            }
-            reportStage("network-restoration-verified")
+            upstream.awaitRequests()
+            reportStage("reconnect-and-cleanup-verified")
         } finally {
             if (connected) {
                 connection.disconnect()
@@ -291,17 +296,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         return names.single()
     }
 
-    private fun requestThroughTunnel(): String {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(TEST_DESTINATION, TEST_PORT), 8_000)
-            socket.soTimeout = 8_000
-            socket.getOutputStream().write(
-                "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
-                    .toByteArray(StandardCharsets.US_ASCII),
-            )
-            return socket.getInputStream().readBytes().toString(StandardCharsets.US_ASCII)
-        }
-    }
+    private fun requestThroughTunnel(): String = requestInstalledHttpMarker(TEST_DESTINATION, TEST_PORT)
 
     internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
         !snapshot.operationPending &&
