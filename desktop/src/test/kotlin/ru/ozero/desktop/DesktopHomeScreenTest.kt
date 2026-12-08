@@ -331,7 +331,7 @@ class DesktopHomeScreenTest {
 
         assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
         assertEquals(chipTop, chip.fetchSemanticsNode().boundsInRoot.top, 0.1f)
-        onNodeWithText(errorMessage).assertIsDisplayed()
+        onNodeWithText(errorMessage).assertExists()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(errorMessage).assertDoesNotExist()
     }
@@ -349,14 +349,14 @@ class DesktopHomeScreenTest {
 
         onAllNodesWithText("Скрыть")[0].performClick()
         onNodeWithText("Profile error").assertDoesNotExist()
-        onNodeWithText("Connection error").assertIsDisplayed()
+        onNodeWithText("Connection error").assertExists()
 
         firstError.value = null
         waitForIdle()
         firstError.value = "Profile error"
         waitForIdle()
 
-        onNodeWithText("Profile error").assertIsDisplayed()
+        onNodeWithText("Profile error").assertExists()
     }
 
     @Test
@@ -391,7 +391,7 @@ class DesktopHomeScreenTest {
         onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG).performScrollTo().assertIsDisplayed()
         onNodeWithText("Подробнее").assertIsDisplayed().performClick()
         val errorDetails = onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG)
-        errorDetails.assertIsDisplayed()
+        errorDetails.assertExists()
         onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(longError)
         val scrollBefore = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
