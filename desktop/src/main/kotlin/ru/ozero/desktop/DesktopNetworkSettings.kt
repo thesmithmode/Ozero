@@ -1,12 +1,13 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.enginewarp.DnsPresets
 
@@ -77,7 +79,12 @@ internal fun DesktopDnsSettingsScreen(
                 onDismissRequest = { dialogOpen = false },
                 title = { Text("DNS-сервер") },
                 text = {
-                    Column(modifier = Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
+                    Column(
+                        modifier = Modifier
+                            .height(360.dp)
+                            .verticalScroll(rememberScrollState())
+                            .selectableGroup(),
+                    ) {
                         Text(
                             "Для policy-TUN используется основной IPv4-адрес выбранного пресета.",
                             style = MaterialTheme.typography.bodySmall,
@@ -86,17 +93,20 @@ internal fun DesktopDnsSettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
+                                    .selectable(
+                                        selected = preset.id == settings.selectedPresetId,
+                                        role = Role.RadioButton,
+                                    ) {
                                         settings.onPresetSelected(preset.id)
                                         dialogOpen = false
                                     }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 6.dp)
+                                    .testTag("desktop-dns-preset-${preset.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 RadioButton(
                                     selected = preset.id == settings.selectedPresetId,
                                     onClick = null,
-                                    modifier = Modifier.testTag("desktop-dns-preset-${preset.id}"),
                                 )
                                 Column(modifier = Modifier.padding(start = 8.dp)) {
                                     Text(preset.name)
