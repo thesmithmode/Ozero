@@ -242,7 +242,7 @@ def publish(staged_root: Path, native_root: Path, prefixes: list[str]) -> None:
             shutil.rmtree(backup)
 
 
-def fetch(run_id: str, source_sha: str, platform: str) -> None:
+def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None = None) -> None:
     if not re.fullmatch(r"[0-9]+", run_id):
         raise FetchError("Run ID must be a positive integer.")
     if not re.fullmatch(r"[0-9a-f]{40,64}", source_sha):
@@ -309,6 +309,10 @@ def fetch(run_id: str, source_sha: str, platform: str) -> None:
     native_root = resource_root / "native"
     if native_root.is_symlink():
         raise FetchError("Refusing to replace a symbolic link native resource root.")
+    if archive_dir is not None:
+        archive_dir = archive_dir.absolute()
+        if archive_dir.is_symlink() or not archive_dir.is_dir():
+            raise FetchError("Archive directory must exist as a real directory, not a symbolic link.")
     with tempfile.TemporaryDirectory(prefix="ozero-native-fetch-", dir=resource_root) as directory:
         temporary_root = Path(directory)
         download_root = temporary_root / "archives"
@@ -322,8 +326,13 @@ def fetch(run_id: str, source_sha: str, platform: str) -> None:
             artifact_id = artifact.get("id")
             if type(artifact_id) is not int or artifact_id <= 0:
                 raise FetchError("GitHub returned an invalid artifact ID.")
-            archive_path = download_root / f"{component}.zip"
-            gh(["api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"], output=archive_path)
+            if archive_dir is None:
+                archive_path = download_root / f"{artifact['name']}.zip"
+                gh(["api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"], output=archive_path)
+            else:
+                archive_path = archive_dir / f"{artifact['name']}.zip"
+                if archive_path.is_symlink() or not archive_path.is_file():
+                    raise FetchError("A required native artifact ZIP is missing or is not a regular file.")
             extract_artifact(archive_path, digest, stage_root, prefix, required)
             prefixes.append(prefix)
             executable_paths.add(required_primary)
@@ -340,9 +349,14 @@ def main() -> int:
     parser.add_argument("--run-id", required=True, help="Completed Desktop packages run ID with successful native jobs")
     parser.add_argument("--sha", required=True, help="Exact full source commit SHA for the workflow run")
     parser.add_argument("--platform", choices=sorted(PLATFORMS), required=True)
+    parser.add_argument(
+        "--archive-dir",
+        type=Path,
+        help="Use local native-<platform>-<component>.zip files while still checking live run metadata and digests",
+    )
     arguments = parser.parse_args()
     try:
-        fetch(arguments.run_id, arguments.sha, arguments.platform)
+        fetch(arguments.run_id, arguments.sha, arguments.platform, arguments.archive_dir)
     except FetchError as error:
         print(str(error), file=sys.stderr)
         return 1
