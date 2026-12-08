@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.enginewarp.DnsPresets
 
@@ -36,12 +37,12 @@ internal data class DesktopDnsSettings(
 
 internal data class DesktopNetworkSettings(
     val ipv6: DesktopIpv6Settings,
-    val dns: DesktopDnsSettings,
+    val dnsPresetId: String,
 )
 
 @Composable
-internal fun DesktopDnsSettingsEntry(settings: DesktopDnsSettings, onOpen: () -> Unit) {
-    val selected = DnsPresets.ALL.first { it.id == settings.selectedPresetId }
+internal fun DesktopDnsSettingsEntry(selectedPresetId: String, onOpen: () -> Unit) {
+    val selected = DnsPresets.ALL.first { it.id == selectedPresetId }
     SettingsNavRow(
         "DNS для TUN",
         "${selected.name} · ${selected.servers.first { '.' in it }}",
@@ -50,13 +51,20 @@ internal fun DesktopDnsSettingsEntry(settings: DesktopDnsSettings, onOpen: () ->
 }
 
 @Composable
-internal fun DesktopDnsSettingsScreen(modifier: Modifier = Modifier, settings: DesktopDnsSettings) {
+internal fun DesktopDnsSettingsScreen(
+    modifier: Modifier = Modifier,
+    settings: DesktopDnsSettings,
+    preferencesError: String? = null,
+) {
     var dialogOpen by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(
             "Общий DNS для движков ПК-версии, подключённых через policy-TUN.",
             style = MaterialTheme.typography.bodySmall,
         )
+        preferencesError?.let { error ->
+            Text(error, color = MaterialTheme.colorScheme.error)
+        }
         SettingsNavRow(
             "DNS-сервер",
             DnsPresets.ALL.first { it.id == settings.selectedPresetId }.let { preset ->
@@ -85,7 +93,11 @@ internal fun DesktopDnsSettingsScreen(modifier: Modifier = Modifier, settings: D
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                RadioButton(selected = preset.id == settings.selectedPresetId, onClick = null)
+                                RadioButton(
+                                    selected = preset.id == settings.selectedPresetId,
+                                    onClick = null,
+                                    modifier = Modifier.testTag("desktop-dns-preset-${preset.id}"),
+                                )
                                 Column(modifier = Modifier.padding(start = 8.dp)) {
                                     Text(preset.name)
                                     Text(
