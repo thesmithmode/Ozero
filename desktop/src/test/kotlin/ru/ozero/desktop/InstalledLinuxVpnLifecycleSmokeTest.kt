@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.net.InetAddress
 import java.net.Socket
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -21,13 +22,27 @@ class InstalledLinuxVpnLifecycleSmokeTest {
     }
 
     @Test
-    fun `controlled upstream verifies HTTP and DNS for both connection cycles`() {
+    fun `controlled upstream verifies IPv4 IPv6 HTTP and DNS for both connection cycles`() {
         val destination = "203.0.113.7"
+        val ipv6Destination = "2001:db8::7"
         val port = 18_080
         val marker = "test-marker"
-        ControlledSocksUpstream(destination, port, marker, cycles = 2).use { upstream ->
+        ControlledSocksUpstream(
+            destination,
+            port,
+            marker,
+            cycles = 2,
+            ipv6Destination = ipv6Destination,
+        ).use { upstream ->
             repeat(2) {
                 connectToProbe(upstream.port, port).use { socket ->
+                    socket.getOutputStream().write(
+                        "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
+                            .toByteArray(),
+                    )
+                    assertTrue(socket.getInputStream().readBytes().decodeToString().endsWith(marker))
+                }
+                connectToProbe(upstream.port, port, InetAddress.getByName(ipv6Destination).address).use { socket ->
                     socket.getOutputStream().write(
                         "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
                             .toByteArray(),
@@ -43,15 +58,19 @@ class InstalledLinuxVpnLifecycleSmokeTest {
         }
     }
 
-    private fun connectToProbe(upstreamPort: Int, port: Int): Socket {
+    private fun connectToProbe(upstreamPort: Int, port: Int, destination: ByteArray? = null): Socket {
         val socket = Socket("127.0.0.1", upstreamPort).apply { soTimeout = 2_000 }
         try {
             socket.getOutputStream().write(byteArrayOf(5, 1, 0))
             assertArrayEquals(byteArrayOf(5, 0), socket.getInputStream().readNBytes(2))
+            val address = destination ?: byteArrayOf(203.toByte(), 0, 113, 7)
             socket.getOutputStream().write(
-                byteArrayOf(5, 1, 0, 1, 203.toByte(), 0, 113, 7, (port shr 8).toByte(), port.toByte()),
+                byteArrayOf(5, 1, 0, if (address.size == 16) 4 else 1) +
+                    address + byteArrayOf((port shr 8).toByte(), port.toByte()),
             )
-            assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0), socket.getInputStream().readNBytes(10))
+            val response = socket.getInputStream().readNBytes(4)
+            assertArrayEquals(byteArrayOf(5, 0, 0, 1), response)
+            assertArrayEquals(byteArrayOf(127, 0, 0, 1, 0, 0), socket.getInputStream().readNBytes(6))
             return socket
         } catch (failure: Throwable) {
             socket.close()

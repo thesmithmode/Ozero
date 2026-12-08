@@ -17,6 +17,7 @@ internal class ControlledSocksUpstream(
     private val destinationPort: Int,
     private val marker: String,
     private val cycles: Int,
+    private val ipv6Destination: String? = null,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
@@ -37,8 +38,9 @@ internal class ControlledSocksUpstream(
         try {
             server.soTimeout = 90_000
             repeat(cycles) {
-                serveOneRequest(destinationPort)
-                serveOneRequest(InstalledDnsProbe.PORT)
+                serveOneRequest(destination, destinationPort)
+                ipv6Destination?.let { serveOneRequest(it, destinationPort) }
+                serveOneRequest(destination, InstalledDnsProbe.PORT)
             }
             requests.complete(Unit)
         } catch (failure: Throwable) {
@@ -46,7 +48,7 @@ internal class ControlledSocksUpstream(
         }
     }
 
-    private fun serveOneRequest(expectedPort: Int) {
+    private fun serveOneRequest(expectedDestination: String, expectedPort: Int) {
         server.accept().use { client ->
             client.soTimeout = 10_000
             val input = client.getInputStream()
@@ -73,7 +75,9 @@ internal class ControlledSocksUpstream(
             val portBytes = readExact(input, 2)
             val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
             observedDestination.set("$host:$port")
-            check(host == destination && port == expectedPort) {
+            val receivedAddress = runCatching { InetAddress.getByName(host).hostAddress }.getOrNull()
+            val expectedAddress = runCatching { InetAddress.getByName(expectedDestination).hostAddress }.getOrNull()
+            check(receivedAddress == expectedAddress && port == expectedPort) {
                 "The installed VPN routed an unexpected destination through the controlled upstream"
             }
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
