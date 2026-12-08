@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +27,13 @@ internal fun DesktopAboutScreen(
     openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     appVersionName: String = desktopAppVersionName(),
 ) {
+    val buttonColors = desktopAboutLinkButtonColorPolicy(OzeroDesktopPalette)
+    val linkButtonColors = ButtonDefaults.buttonColors(
+        containerColor = buttonColors.containerColor,
+        contentColor = buttonColors.contentColor,
+        disabledContainerColor = buttonColors.disabledContainerColor,
+        disabledContentColor = buttonColors.disabledContentColor,
+    )
     val osName = System.getProperty("os.name", "Unknown")
     val architecture = System.getProperty("os.arch", "Unknown")
     val javaVersion = Runtime.version().toString()
@@ -81,6 +89,8 @@ internal fun DesktopAboutScreen(
             enabled = canOpenLinks,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
+            colors = linkButtonColors,
+            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
         ) {
             Text("Открыть страницу проекта")
         }
@@ -93,8 +103,17 @@ internal fun DesktopAboutScreen(
             enabled = canOpenLinks,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
+            colors = linkButtonColors,
+            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
         ) {
             Text("Канал Ozero в Telegram")
+        }
+        if (!canOpenLinks) {
+            Text(
+                text = "Система не позволяет открывать ссылки из Ozero.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
     }
 }
