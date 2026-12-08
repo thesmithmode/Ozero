@@ -181,6 +181,7 @@ import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
+import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
 import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -4774,10 +4775,7 @@ private fun SettingsDestinationPage(
     modifier: Modifier = Modifier,
 ) {
     val message = when (destination) {
-        SettingsDestination.GfVpn ->
-            "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
-                "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
-                "но выбор не запускает VPN."
+        SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
         SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
         SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
             "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +
