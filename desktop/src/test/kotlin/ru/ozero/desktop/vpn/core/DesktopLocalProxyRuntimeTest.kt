@@ -57,7 +57,7 @@ class DesktopLocalProxyRuntimeTest {
     @Test
     fun `cleans up the engine when startup fails`() {
         val engineClosed = AtomicBoolean()
-        val engine = object : DesktopProxyEngine, AutoCloseable {
+        val engine = object : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
             override val id = "fixture"
             override fun start(configJson: String): ProxyEngineSession = error("fixture startup failed")
             override fun close() {
