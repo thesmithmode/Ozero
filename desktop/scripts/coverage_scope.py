@@ -16,6 +16,7 @@ SOURCE_PREFIXES = (
 SOURCE_SUFFIXES = {".kt", ".java"}
 BUILD_CONFIGURATIONS = {
     "detekt.yml",
+    "desktop/detekt-baseline.xml",
     "desktop/detekt-desktop.yml",
     "build.gradle.kts",
     "settings.gradle.kts",
@@ -26,6 +27,7 @@ BUILD_CONFIGURATIONS = {
     "shared-routing-ui/build.gradle.kts",
     ".github/workflows/desktop.yml",
     "desktop/scripts/coverage_scope.py",
+    "desktop/scripts/verify_coverage_baseline.py",
     "desktop/tests/test_coverage_scope.py",
     "desktop/gradle.properties",
     "gradle.properties",

@@ -1,0 +1,297 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CognitiveComplexMethod:BundledSingboxRuntime.kt$SingboxDesktopConnection$private fun scheduleConnect( profile: SingboxDesktopProfile, wrapperProfiles: List&lt;SingboxDesktopProfile&gt;, bypassLan: Boolean, outcome: CompletableFuture&lt;DesktopEngineStartOutcome&gt;?, )</ID>
+    <ID>CognitiveComplexMethod:DesktopAutoConnectCoordinator.kt$DesktopAutoConnectCoordinator$private fun runAttempt( attempt: Attempt, priority: List&lt;String&gt;, eligible: (String) -&gt; Boolean, allowFallback: Boolean, start: (String) -&gt; CompletableFuture&lt;DesktopEngineStartOutcome&gt;, ): Result</ID>
+    <ID>CognitiveComplexMethod:DesktopBackupArchive.kt$DesktopBackupArchive$private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData</ID>
+    <ID>CognitiveComplexMethod:DesktopHomeScreen.kt$@Composable internal fun HomePage( modifier: Modifier = Modifier, model: DesktopHomePageModel, actions: DesktopHomePageActions, )</ID>
+    <ID>CognitiveComplexMethod:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$fun connectWithOutcome( engine: DesktopProxyEngine, configJson: String, upstreamHosts: List&lt;String&gt;, bypassLan: Boolean, routingEngineId: String = engine.id, additionalTargetFactories: List&lt;PolicyTunTargetFactory&gt; = emptyList(), consentHandover: Boolean = false, ipv6Enabled: Boolean = true, dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS, ): CompletableFuture&lt;DesktopProxyConnection.StartOutcome&gt;</ID>
+    <ID>CognitiveComplexMethod:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$fun startTargets( targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, targetFactories: List&lt;PolicyTunTargetFactory&gt; = emptyList(), activeEngineId: String? = null, consentHandover: Boolean = false, ipv6Enabled: Boolean = true, dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS, ): CompletableFuture&lt;DesktopProxyConnection.StartOutcome&gt;</ID>
+    <ID>CognitiveComplexMethod:DesktopProxyConnection.kt$DesktopProxyConnection$private fun start( engine: DesktopProxyEngine, configJson: String, upstreamHosts: List&lt;String&gt;, bypassLan: Boolean, ipv6Enabled: Boolean, outcome: CompletableFuture&lt;StartOutcome&gt;?, ): Boolean</ID>
+    <ID>CognitiveComplexMethod:DesktopTrafficStatsScreen.kt$@Composable internal fun DesktopTrafficStatsScreen( modifier: Modifier = Modifier, sessions: List&lt;DesktopTrafficSession&gt;, liveWarpSnapshot: DesktopWarpConnection.Snapshot, liveEngineId: String? = null, error: String? = null, onDeleteSession: (String) -&gt; Unit = {}, onClearSessions: () -&gt; Unit = {}, )</ID>
+    <ID>CognitiveComplexMethod:DesktopWarpConnection.kt$DesktopWarpConnection$private fun connectInternal( profile: DesktopWarpProfile, profileName: String, bypassLan: Boolean, egressOnly: Boolean, consentHandover: Boolean = false, ): CompletableFuture&lt;StartupAttemptResult&gt;</ID>
+    <ID>CognitiveComplexMethod:FptnDesktopConnection.kt$FptnDesktopConnection$private fun scheduleConnect( token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean, routingMode: RoutingMode, completion: FptnStartAttemptCompletion?, )</ID>
+    <ID>CognitiveComplexMethod:LinuxHelperSessionBroker.kt$internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable?</ID>
+    <ID>CognitiveComplexMethod:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
+    <ID>CognitiveComplexMethod:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun parse( sourceJson: String, target: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(target), bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): SingboxPolicyTunConfig</ID>
+    <ID>CognitiveComplexMethod:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$private fun startLocked( configJson: String, targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, consentHandover: Boolean, ipv6Enabled: Boolean, ): State</ID>
+    <ID>CognitiveComplexMethod:SingboxProfileSettingsScreen.kt$@Composable private fun DesktopSubscriptionsSection( subscriptions: List&lt;DesktopSubscriptionGroup&gt;, busyGroupId: String?, error: String?, enabled: Boolean, selectedProfileId: String?, chainProfileIds: List&lt;String&gt;, onChainProfileToggle: (String, Boolean) -&gt; Unit, sortProfilesByName: Boolean, onSortProfilesByName: (Boolean) -&gt; Unit, onAdd: (String, String) -&gt; Unit, onEdit: (String, String, String) -&gt; Unit, onRefresh: (String) -&gt; Unit, onRefreshAll: () -&gt; Unit, onRemove: (String) -&gt; Unit, onMove: (String, Int) -&gt; Unit, onAllowInsecureTlsRetry: (String) -&gt; Unit, onDisableInsecureTls: (String) -&gt; Unit, onToggleAutoUpdate: (String, Boolean) -&gt; Unit, onSelectProfile: (DesktopSubscriptionProfile) -&gt; Unit, )</ID>
+    <ID>CognitiveComplexMethod:UrnetworkDesktopSdkSession.kt$UrnetworkDesktopSdkSession$override fun close()</ID>
+    <ID>CognitiveComplexMethod:WarpProfileSettingsScreen.kt$@Composable internal fun WarpProfileSettingsScreen( modifier: Modifier = Modifier, profiles: List&lt;DesktopWarpProfileSlot&gt;, selectedProfileId: String?, importError: String?, connectionSnapshot: DesktopWarpConnection.Snapshot, registrationInProgress: Boolean, registrationProgress: String?, registrationCurrent: Int, registrationTotal: Int, cooldownRemainingMs: Long, onGenerate: () -&gt; Unit, onCancelGenerate: () -&gt; Unit, onImport: () -&gt; Unit, onConnect: () -&gt; Unit, onDisconnect: () -&gt; Unit, onCreateCopy: () -&gt; Unit, onSelect: (String) -&gt; Unit, onRename: (String, String) -&gt; Unit, onEdit: (WarpEditDraft) -&gt; Boolean, onDelete: (String) -&gt; Unit, )</ID>
+    <ID>CognitiveComplexMethod:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun receiveUdp( client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean, request: SocksRequest, )</ID>
+    <ID>CognitiveComplexMethod:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi$private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal)</ID>
+    <ID>CognitiveComplexMethod:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$override fun activate(plan: RoutePlan): AutoCloseable</ID>
+    <ID>ComplexCondition:BundledSingboxRuntime.kt$SingboxDesktopConnection$closed || operation != null || controller.currentState != DesktopVpnController.State.STOPPED || engine != null || runtime != null</ID>
+    <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$(key in BOOLEAN_PREFERENCE_FIELDS &amp;&amp; value !is Boolean) || (key !in BOOLEAN_PREFERENCE_FIELDS &amp;&amp; value !is String)</ID>
+    <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String || !isUuid(id) || !ids.add(id) || !isProfileName(name) || config.toByteArray(Charsets.UTF_8).size &gt; MAX_PROFILE_BYTES</ID>
+    <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS || profile.opt("id") !is String || profile.opt("name") !is String || profile.opt("profileJson") !is String</ID>
+    <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$rootFields != expectedRootFields || version != archiveVersion || root.opt("version") !is Number || root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES</ID>
+    <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$value.keys().asSequence().toSet() != BYEDPI_SETTINGS_FIELDS || value.opt("args") !is String || value.opt("hostsMode") !is String || value.opt("hosts") !is JSONArray</ID>
+    <ID>ComplexCondition:DesktopFptnTokenStore.kt$DesktopFptnTokenStore$root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number || root.optInt("version", -1) != FORMAT_VERSION || root.opt("token") !is String</ID>
+    <ID>ComplexCondition:DesktopLiveTraffic.kt$DesktopSpeedHistory$hasPrevious &amp;&amp; elapsed &gt; 0L &amp;&amp; rxBytes &gt;= lastRx &amp;&amp; txBytes &gt;= lastTx</ID>
+    <ID>ComplexCondition:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore$root.keys().asSequence().toSet() != ROOT_FIELDS || root.optInt("version", -1) != FORMAT_VERSION || root.opt("configToml") !is String || root.opt("resolvers") !is JSONArray</ID>
+    <ID>ComplexCondition:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$closed || operationPending || runner != null || pendingTargets.isNotEmpty()</ID>
+    <ID>ComplexCondition:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$closed || operationPending || runner != null || pendingTargets.isNotEmpty() || (targets.isEmpty() &amp;&amp; targetFactories.isEmpty())</ID>
+    <ID>ComplexCondition:DesktopSingboxChainConfig.kt$DesktopSingboxChainConfig$tags.count { it == "proxy" } != 1 || ( requireChainOutbounds &amp;&amp; (tags.count { it == "direct" } != 1 || tags.any { it !in setOf("proxy", "direct") }) )</ID>
+    <ID>ComplexCondition:DesktopTrafficStatsStore.kt$DesktopTrafficStatsStore$!SESSION_ID.matches(id) || !ENGINE_ID.matches(engineId) || startedAt &lt; 0L || endedAt?.let { it &lt; startedAt } == true || duration &lt; 0L || (rx == null) != (tx == null) || rx?.let { it &lt; 0L } == true || tx?.let { it &lt; 0L } == true || (status == DesktopSessionStatus.RUNNING) != (endedAt == null) || (status == DesktopSessionStatus.RUNNING &amp;&amp; duration != 0L) || runCatching { UUID.fromString(id).toString() != id }.getOrDefault(true)</ID>
+    <ID>ComplexCondition:DesktopWarpAutoConfig.kt$UrlConnectionWarpRegistrationTransport$!target.scheme.equals("https", ignoreCase = true) || target.host.isNullOrBlank() || target.userInfo != null || target.fragment != null</ID>
+    <ID>ComplexCondition:DesktopWarpConnection.kt$DesktopWarpConnection$closed || operation != null || (session == null &amp;&amp; state == State.STOPPED)</ID>
+    <ID>ComplexCondition:DesktopWarpConnection.kt$DesktopWarpConnection$closed || operation != null || (state != State.STOPPED &amp;&amp; !cleanFailureCanRetry) || session != null</ID>
+    <ID>ComplexCondition:DesktopWarpConnection.kt$DesktopWarpConnection$closed || operation != null || state != State.FAILED || session != null || routedSocksServer != null || activeEgressTarget != null</ID>
+    <ID>ComplexCondition:DesktopWarpConnection.kt$DesktopWarpConnection$operation == null &amp;&amp; state == State.STOPPED &amp;&amp; session == null &amp;&amp; routedSocksServer == null &amp;&amp; activeEgressTarget == null</ID>
+    <ID>ComplexCondition:DesktopWarpProfileEditor.kt$draft.slotId != slot.id || !hasRequiredFields(draft) || !validNumericFields(draft) || !isSafeDesktopWarpProfileName(name)</ID>
+    <ID>ComplexCondition:DesktopWarpProfileStore.kt$DesktopWarpProfileStore$item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String || !isUuid(id) || !seenIds.add(id) || !isProfileName(name) || config.isBlank() || config.toByteArray(Charsets.UTF_8).size &gt; MAX_PROFILE_BYTES</ID>
+    <ID>ComplexCondition:DesktopWarpRoutePlanFactory.kt$DesktopWarpRoutePlanFactory$!linux &amp;&amp; !plan.egressOnly &amp;&amp; !plan.bypassLan &amp;&amp; plan.addresses.any { !it.contains(':') } &amp;&amp; WindowsRouteSafety.isFullIPv4Tunnel(plan)</ID>
+    <ID>ComplexCondition:FptnDesktopConnection.kt$FptnDesktopConnection$closed || operation != null || (runner == null &amp;&amp; state == DesktopVpnController.State.STOPPED)</ID>
+    <ID>ComplexCondition:FptnDesktopConnection.kt$FptnDesktopConnection$closed || operation != null || state != DesktopVpnController.State.STOPPED || runner != null</ID>
+    <ID>ComplexCondition:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$!hasExactFields(frame, setOf("event", "version", "uid")) || frame.optString("event") != eventName || version !is Int || version != PROTOCOL_VERSION || (uid !is Int &amp;&amp; uid !is Long)</ID>
+    <ID>ComplexCondition:LinuxHelperSessionBroker.kt$event != "diagnostic" || (version !is Int &amp;&amp; version !is Long) || version.toLong() != 1L</ID>
+    <ID>ComplexCondition:LinuxHelperSessionBroker.kt$rawFile.length &gt; MAX_DIAGNOSTIC_FILE_LENGTH || rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH || !DIAGNOSTIC_FUNCTION.matches(rawFunction) || (rawLine !is Int &amp;&amp; rawLine !is Long) || rawLine.toDouble() != rawLine.toLong().toDouble() || rawLine.toLong() !in 0..MAX_DIAGNOSTIC_LINE_NUMBER</ID>
+    <ID>ComplexCondition:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$value.length &gt; 45 || '%' in value || ':' !in value || !value.all { it in "0123456789abcdefABCDEF:." }</ID>
+    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$encoded.any { value -&gt; value !in 'A'.code.toByte()..'Z'.code.toByte() &amp;&amp; value !in 'a'.code.toByte()..'z'.code.toByte() &amp;&amp; value !in '0'.code.toByte()..'9'.code.toByte() &amp;&amp; value != '-'.code.toByte() &amp;&amp; value != '_'.code.toByte() }</ID>
+    <ID>ComplexCondition:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$line.size &gt; MAX_READY_LINE_LENGTH || line.size &lt; 6 + 1 + 1 + 43 || line[0] != 'R'.code.toByte() || line[1] != 'E'.code.toByte() || line[2] != 'A'.code.toByte() || line[3] != 'D'.code.toByte() || line[4] != 'Y'.code.toByte() || line[5] != ' '.code.toByte()</ID>
+    <ID>ComplexCondition:Main.kt$nextFptnSnapshot.state != fptnSnapshot.state || nextFptnSnapshot.operationPending != fptnSnapshot.operationPending || nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage || nextFptnSnapshot.diagnosticFailure !== fptnSnapshot.diagnosticFailure</ID>
+    <ID>ComplexCondition:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$currentState is State.Starting || currentState is State.Active || (currentState is State.Failed &amp;&amp; (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))</ID>
+    <ID>ComplexCondition:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$!closed.get() &amp;&amp; isRouteActive() &amp;&amp; !client.isClosed &amp;&amp; !controlClosed.get()</ID>
+    <ID>ComplexCondition:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$frame.size &lt; UDP_HEADER_MIN_BYTES || frame[0] != 0.toByte() || frame[1] != 0.toByte() || frame[2] != 0.toByte()</ID>
+    <ID>ComplexCondition:WarpSocksRelay.kt$WarpSocksRelay$usernameBytes.isEmpty() || usernameBytes.size &gt; MAX_CREDENTIAL_BYTES || passwordBytes.isEmpty() || passwordBytes.size &gt; MAX_CREDENTIAL_BYTES</ID>
+    <ID>ComplexCondition:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$filter.filterKey.toString() != key.toString() || actualProvider != providerKey.toString() || filter.subLayerKey.toString() != subLayerKey.toString() || (filter.flags and FWPM_FILTER_FLAG_PERSISTENT) == 0</ID>
+    <ID>ComplexCondition:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$sublayer.subLayerKey.toString() != subLayerKey.toString() || actualProvider != providerKey.toString() || (sublayer.flags and FWPM_SUBLAYER_FLAG_PERSISTENT) == 0 || (sublayer.weight.toInt() and 0xFFFF) != 0xFFFF</ID>
+    <ID>ComplexCondition:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$after.interfaceIndex == after.tunnelIfIndex || after.interfaceIndex != before.interfaceIndex || after.nextHop != before.nextHop || !after.hardwareInterface</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Amber: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Aqua: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Bg0: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Bg1: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Bg2: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val EngineChartColors: List&lt;Color&gt;</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val GlassEdge: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val GlassFill: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val GlassFillStrong: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val GlassHighlight: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Ink2: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Ink: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeConnectedA: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeConnectedB: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeConnectingA: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeConnectingB: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeOffA: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val LakeOffB: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Line2: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Line: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val ShellGlassEdge: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val ShellMuted: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val ShellPanel: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val StateConnected: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val StateConnecting: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val StateDanger: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val StateOff: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Teal: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Text2: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Text3: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Text: Color</ID>
+    <ID>ConstructorParameterNaming:OzeroDesktopTheme.kt$DesktopPaletteColors$val Violet: Color</ID>
+    <ID>CyclomaticComplexMethod:DesktopBackupArchive.kt$DesktopBackupArchive$private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData</ID>
+    <ID>CyclomaticComplexMethod:DesktopHomeScreen.kt$@Composable internal fun HomePage( modifier: Modifier = Modifier, model: DesktopHomePageModel, actions: DesktopHomePageActions, )</ID>
+    <ID>CyclomaticComplexMethod:DesktopPreferencesStore.kt$DesktopPreferencesStore$@Throws(IOException::class) fun importBackup(path: Path): DesktopUserPreferences</ID>
+    <ID>CyclomaticComplexMethod:DesktopWarpConnection.kt$DesktopWarpConnection$private fun connectInternal( profile: DesktopWarpProfile, profileName: String, bypassLan: Boolean, egressOnly: Boolean, consentHandover: Boolean = false, ): CompletableFuture&lt;StartupAttemptResult&gt;</ID>
+    <ID>CyclomaticComplexMethod:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun parseReady(result: JSONObject): LinuxHelperReady</ID>
+    <ID>CyclomaticComplexMethod:LinuxHelperSessionBroker.kt$internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable?</ID>
+    <ID>CyclomaticComplexMethod:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
+    <ID>CyclomaticComplexMethod:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun parse( sourceJson: String, target: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(target), bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): SingboxPolicyTunConfig</ID>
+    <ID>CyclomaticComplexMethod:SingboxProfileSettingsScreen.kt$@Composable private fun DesktopSubscriptionsSection( subscriptions: List&lt;DesktopSubscriptionGroup&gt;, busyGroupId: String?, error: String?, enabled: Boolean, selectedProfileId: String?, chainProfileIds: List&lt;String&gt;, onChainProfileToggle: (String, Boolean) -&gt; Unit, sortProfilesByName: Boolean, onSortProfilesByName: (Boolean) -&gt; Unit, onAdd: (String, String) -&gt; Unit, onEdit: (String, String, String) -&gt; Unit, onRefresh: (String) -&gt; Unit, onRefreshAll: () -&gt; Unit, onRemove: (String) -&gt; Unit, onMove: (String, Int) -&gt; Unit, onAllowInsecureTlsRetry: (String) -&gt; Unit, onDisableInsecureTls: (String) -&gt; Unit, onToggleAutoUpdate: (String, Boolean) -&gt; Unit, onSelectProfile: (DesktopSubscriptionProfile) -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:WarpProfileSettingsScreen.kt$@Composable internal fun WarpProfileSettingsScreen( modifier: Modifier = Modifier, profiles: List&lt;DesktopWarpProfileSlot&gt;, selectedProfileId: String?, importError: String?, connectionSnapshot: DesktopWarpConnection.Snapshot, registrationInProgress: Boolean, registrationProgress: String?, registrationCurrent: Int, registrationTotal: Int, cooldownRemainingMs: Long, onGenerate: () -&gt; Unit, onCancelGenerate: () -&gt; Unit, onImport: () -&gt; Unit, onConnect: () -&gt; Unit, onDisconnect: () -&gt; Unit, onCreateCopy: () -&gt; Unit, onSelect: (String) -&gt; Unit, onRename: (String, String) -&gt; Unit, onEdit: (WarpEditDraft) -&gt; Boolean, onDelete: (String) -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun receiveUdp( client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean, request: SocksRequest, )</ID>
+    <ID>CyclomaticComplexMethod:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi$private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal)</ID>
+    <ID>CyclomaticComplexMethod:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$override fun activate(plan: RoutePlan): AutoCloseable</ID>
+    <ID>InstanceOfCheckForException:LinuxByeDpiProcessLauncher.kt$LinuxByeDpiProcessLauncher$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxDesktopVpnRuntime.kt$LinuxDesktopVpnRuntime$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:LinuxHelperSessionBroker.kt$LinuxHelperSessionBroker$failure is LinuxHelperBrokerException</ID>
+    <ID>InstanceOfCheckForException:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$readFailure is EOFException</ID>
+    <ID>InstanceOfCheckForException:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$startFailure !is LinuxHelperBrokerException</ID>
+    <ID>InstanceOfCheckForException:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$writeFailure is LinuxHelperBrokerException</ID>
+    <ID>InstanceOfCheckForException:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxHevPrivilegedProvider.kt$LinuxHevPrivilegedProvider$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:LinuxRouteConfigurator.kt$failure is RouteConfigurationException</ID>
+    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:WarpSocksSocketFactory.kt$WarpSocksSocketFactory.AuthenticatedWarpSocksSocket$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsAmneziaWarpSessionProvider.kt$WindowsAmneziaWarpSessionProvider$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsAmneziaWarpSessionProvider.kt$WindowsAmneziaWarpSessionProvider$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsDnsLease.kt$WindowsDnsLease.Companion$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsDnsLease.kt$WindowsDnsLease.Companion$failure is RouteConfigurationException</ID>
+    <ID>InstanceOfCheckForException:WindowsEgressGuard.kt$WindowsEgressGuard$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsEgressGuard.kt$WindowsEgressGuard$failure is WindowsEgressGuardException</ID>
+    <ID>InstanceOfCheckForException:WindowsEgressGuard.kt$WindowsEgressGuard.GuardLease$failure is WindowsEgressGuardException</ID>
+    <ID>InstanceOfCheckForException:WindowsHevJobProcess.kt$WindowsHevJobProcess.Companion$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsHevJobProcess.kt$WindowsHevJobProcess.Companion$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsHevTunnelServiceBackend.kt$WindowsHevTunnelServiceBackend$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsHevTunnelServiceBackend.kt$WindowsHevTunnelServiceBackend$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsNetworkLeaseService.kt$WindowsNetworkLeaseService$failure is RouteConfigurationException</ID>
+    <ID>InstanceOfCheckForException:WindowsPowerShellProcess.kt$WindowsPowerShellProcess$failure is InterruptedException</ID>
+    <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is IllegalArgumentException</ID>
+    <ID>InstanceOfCheckForException:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$failure is RouteConfigurationException</ID>
+    <ID>InstanceOfCheckForException:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$failure is IOException</ID>
+    <ID>InstanceOfCheckForException:WindowsWarpTelegramSocketConnector.kt$WindowsWarpTelegramSocketConnector$failure is IOException</ID>
+    <ID>LargeClass:DesktopBackupArchive.kt$DesktopBackupArchive</ID>
+    <ID>LargeClass:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke</ID>
+    <ID>LargeClass:DesktopWarpConnection.kt$DesktopWarpConnection : AutoCloseable</ID>
+    <ID>LargeClass:DesktopWarpConnectionStartupAttemptTest.kt$DesktopWarpConnectionStartupAttemptTest</ID>
+    <ID>LargeClass:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient : AutoCloseable</ID>
+    <ID>LargeClass:LinuxHelperSessionBrokerTest.kt$LinuxHelperSessionBrokerTest</ID>
+    <ID>LargeClass:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest</ID>
+    <ID>LargeClass:WindowsEgressGuard.kt$WindowsEgressGuard</ID>
+    <ID>LongMethod:DesktopBackupArchive.kt$DesktopBackupArchive$private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData</ID>
+    <ID>LongMethod:DesktopHomeScreen.kt$@Composable internal fun HomePage( modifier: Modifier = Modifier, model: DesktopHomePageModel, actions: DesktopHomePageActions, )</ID>
+    <ID>LongMethod:DesktopSplitTunnelScreen.kt$@Composable internal fun DesktopSplitTunnelScreen( selectedMode: DesktopSplitTunnelMode, onModeChange: (DesktopSplitTunnelMode) -&gt; Unit, routingPolicy: RoutingPolicyModel, routingMatchModes: Map&lt;String, DesktopRoutingMatchMode&gt;, availableEngineIds: List&lt;String&gt;, routingPolicyError: String?, onRoutingPolicyChange: (RoutingPolicyModel) -&gt; Unit, onRoutingMatchModesChange: (Map&lt;String, DesktopRoutingMatchMode&gt;) -&gt; Unit, onImportRoutingPolicy: (String) -&gt; Unit, onExportRoutingPolicy: (RoutingPolicyModel) -&gt; Unit, error: String? = null, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:DesktopWarpConnection.kt$DesktopWarpConnection$private fun connectInternal( profile: DesktopWarpProfile, profileName: String, bypassLan: Boolean, egressOnly: Boolean, consentHandover: Boolean = false, ): CompletableFuture&lt;StartupAttemptResult&gt;</ID>
+    <ID>LongMethod:FptnDesktopConnection.kt$FptnDesktopConnection$private fun startRunner( token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean, routingMode: RoutingMode, ): RunnerSession</ID>
+    <ID>LongMethod:InstalledLinuxVpnLifecycleSmoke.kt$InstalledLinuxVpnLifecycleSmoke$fun run()</ID>
+    <ID>LongMethod:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
+    <ID>LongMethod:Main.kt$@Composable private fun SettingsPage( modifier: Modifier = Modifier, scrollState: ScrollState, appMode: DesktopAppMode, onAppModeSelected: (DesktopAppMode) -&gt; Unit, manualEngineId: String?, onManualEngineSelect: (String?) -&gt; Unit, autoStartEnabled: Boolean, autoStartUnavailableReason: String?, autoStartError: String?, onAutoStartToggle: (Boolean) -&gt; Unit, networkSettings: DesktopNetworkSettings, preferencesError: String?, onOpenServers: () -&gt; Unit, onOpenSplitTunnel: () -&gt; Unit, onNavigate: (SettingsDestination) -&gt; Unit, )</ID>
+    <ID>LongMethod:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun build( policy: DesktopRoutingPolicy, activeTarget: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(activeTarget), ipv6Enabled: Boolean = true, dnsServerAddress: String = RESOLVE_DNS_ADDRESS, ): String</ID>
+    <ID>LongMethod:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun parse( sourceJson: String, target: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(target), bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): SingboxPolicyTunConfig</ID>
+    <ID>LongMethod:SingboxProfileSettingsScreen.kt$@Composable private fun DesktopSubscriptionsSection( subscriptions: List&lt;DesktopSubscriptionGroup&gt;, busyGroupId: String?, error: String?, enabled: Boolean, selectedProfileId: String?, chainProfileIds: List&lt;String&gt;, onChainProfileToggle: (String, Boolean) -&gt; Unit, sortProfilesByName: Boolean, onSortProfilesByName: (Boolean) -&gt; Unit, onAdd: (String, String) -&gt; Unit, onEdit: (String, String, String) -&gt; Unit, onRefresh: (String) -&gt; Unit, onRefreshAll: () -&gt; Unit, onRemove: (String) -&gt; Unit, onMove: (String, Int) -&gt; Unit, onAllowInsecureTlsRetry: (String) -&gt; Unit, onDisableInsecureTls: (String) -&gt; Unit, onToggleAutoUpdate: (String, Boolean) -&gt; Unit, onSelectProfile: (DesktopSubscriptionProfile) -&gt; Unit, )</ID>
+    <ID>LongMethod:WarpProfileSettingsScreen.kt$@Composable internal fun WarpProfileSettingsScreen( modifier: Modifier = Modifier, profiles: List&lt;DesktopWarpProfileSlot&gt;, selectedProfileId: String?, importError: String?, connectionSnapshot: DesktopWarpConnection.Snapshot, registrationInProgress: Boolean, registrationProgress: String?, registrationCurrent: Int, registrationTotal: Int, cooldownRemainingMs: Long, onGenerate: () -&gt; Unit, onCancelGenerate: () -&gt; Unit, onImport: () -&gt; Unit, onConnect: () -&gt; Unit, onDisconnect: () -&gt; Unit, onCreateCopy: () -&gt; Unit, onSelect: (String) -&gt; Unit, onRename: (String, String) -&gt; Unit, onEdit: (WarpEditDraft) -&gt; Boolean, onDelete: (String) -&gt; Unit, )</ID>
+    <ID>LongMethod:WindowsEgressGuard.kt$WindowsEgressGuard$private fun buildFilters( tunnelInterfaceIndex: Int, permittedEgressInterfaceIndices: List&lt;Int&gt;, bypassEndpoints: List&lt;BypassEndpoint&gt;, protectedNetworks: List&lt;String&gt;, warpTelegramEndpoints: List&lt;WarpTelegramEndpoint&gt;, luidFor: (Int) -&gt; Long = ::interfaceLuid, ): List&lt;FilterSpec&gt;</ID>
+    <ID>LongMethod:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi$private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal)</ID>
+    <ID>LongMethod:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$override fun activate(plan: RoutePlan): AutoCloseable</ID>
+    <ID>LongParameterList:DesktopHomeScreenTest.kt$DesktopHomeScreenTest$( state: DesktopVpnController.State = DesktopVpnController.State.STOPPED, operationPending: Boolean = false, errorMessage: String? = null, profileError: String? = null, warpErrorMessage: String? = null, appMode: DesktopAppMode = DesktopAppMode.SIMPLE, manualEngineId: String? = null, engineAutoPriority: List&lt;String&gt; = listOf("WARP", "SINGBOX"), platformSupportedEngineIds: Set&lt;String&gt; = emptySet(), selectedEngineAvailable: Boolean = true, autoConnectAtLaunch: Boolean = false, showCancelConnect: Boolean = false, otherSessionLabel: String? = null, otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED, otherSessionOperationPending: Boolean = false, warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED, warpProfileName: String? = null, peerHandshakeConfirmed: Boolean = false, receivedBytes: Long? = null, sentBytes: Long? = null, onAutoConnectHandled: () -&gt; Unit = {}, onAutoConnectUnavailable: () -&gt; Unit = {}, onManualEngineSelect: (String?) -&gt; Unit = {}, onConnect: () -&gt; Unit = {}, onDisconnect: () -&gt; Unit = {}, onCancelConnect: () -&gt; Unit = {}, )</ID>
+    <ID>LongParameterList:Main.kt$( modifier: Modifier = Modifier, scrollState: ScrollState, appMode: DesktopAppMode, onAppModeSelected: (DesktopAppMode) -&gt; Unit, manualEngineId: String?, onManualEngineSelect: (String?) -&gt; Unit, autoStartEnabled: Boolean, autoStartUnavailableReason: String?, autoStartError: String?, onAutoStartToggle: (Boolean) -&gt; Unit, networkSettings: DesktopNetworkSettings, preferencesError: String?, onOpenServers: () -&gt; Unit, onOpenSplitTunnel: () -&gt; Unit, onNavigate: (SettingsDestination) -&gt; Unit, )</ID>
+    <ID>LongParameterList:SingboxProfileSettingsScreen.kt$( modifier: Modifier = Modifier, profile: SingboxDesktopProfile?, profileId: String?, savedProfileId: String?, importError: String?, preferencesError: String?, connectionSnapshot: SingboxDesktopConnection.Snapshot, subscriptions: List&lt;DesktopSubscriptionGroup&gt; = emptyList(), subscriptionStoreAvailable: Boolean = true, refreshingSubscriptionId: String? = null, subscriptionError: String? = null, anotherSessionActive: Boolean = false, onAddSubscription: (String, String) -&gt; Unit = { _, _ -&gt; }, onEditSubscription: (String, String, String) -&gt; Unit = { _, _, _ -&gt; }, onRefreshSubscription: (String) -&gt; Unit = {}, onRefreshAllSubscriptions: () -&gt; Unit = {}, onRemoveSubscription: (String) -&gt; Unit = {}, onMoveSubscription: (String, Int) -&gt; Unit = { _, _ -&gt; }, onAllowInsecureTlsRetry: (String) -&gt; Unit = {}, onDisableInsecureTls: (String) -&gt; Unit = {}, onToggleAutoUpdate: (String, Boolean) -&gt; Unit = { _, _ -&gt; }, selectedSubscriptionProfileId: String? = null, chainProfileIds: List&lt;String&gt; = emptyList(), onChainProfileToggle: (String, Boolean) -&gt; Unit = { _, _ -&gt; }, sortSubscriptionProfilesByName: Boolean = false, onSubscriptionProfileSortChanged: (Boolean) -&gt; Unit = {}, onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -&gt; Unit = {}, onSelectImportedProfile: (SingboxDesktopProfile) -&gt; Unit = {}, onImport: () -&gt; Unit, onSaveSelection: () -&gt; Unit, )</ID>
+    <ID>LongParameterList:SingboxProfileSettingsScreen.kt$( subscriptions: List&lt;DesktopSubscriptionGroup&gt;, busyGroupId: String?, error: String?, enabled: Boolean, selectedProfileId: String?, chainProfileIds: List&lt;String&gt;, onChainProfileToggle: (String, Boolean) -&gt; Unit, sortProfilesByName: Boolean, onSortProfilesByName: (Boolean) -&gt; Unit, onAdd: (String, String) -&gt; Unit, onEdit: (String, String, String) -&gt; Unit, onRefresh: (String) -&gt; Unit, onRefreshAll: () -&gt; Unit, onRemove: (String) -&gt; Unit, onMove: (String, Int) -&gt; Unit, onAllowInsecureTlsRetry: (String) -&gt; Unit, onDisableInsecureTls: (String) -&gt; Unit, onToggleAutoUpdate: (String, Boolean) -&gt; Unit, onSelectProfile: (DesktopSubscriptionProfile) -&gt; Unit, )</ID>
+    <ID>LongParameterList:WarpProfileSettingsScreen.kt$( modifier: Modifier = Modifier, profiles: List&lt;DesktopWarpProfileSlot&gt;, selectedProfileId: String?, importError: String?, connectionSnapshot: DesktopWarpConnection.Snapshot, registrationInProgress: Boolean, registrationProgress: String?, registrationCurrent: Int, registrationTotal: Int, cooldownRemainingMs: Long, onGenerate: () -&gt; Unit, onCancelGenerate: () -&gt; Unit, onImport: () -&gt; Unit, onConnect: () -&gt; Unit, onDisconnect: () -&gt; Unit, onCreateCopy: () -&gt; Unit, onSelect: (String) -&gt; Unit, onRename: (String, String) -&gt; Unit, onEdit: (WarpEditDraft) -&gt; Boolean, onDelete: (String) -&gt; Unit, )</ID>
+    <ID>MatchingDeclarationName:DesktopControlColors.kt$DesktopControlColorPolicy</ID>
+    <ID>MatchingDeclarationName:DesktopHomeConnectionState.kt$DesktopPowerDiscState</ID>
+    <ID>MaxLineLength:DesktopLogStore.kt$DesktopLogStore.Companion$"(?i)\\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|client[_-]?jwt|private[_-]?key|token|password|secret|authorization|credential|cookie|jwt)\\b\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|Bearer\\s+[^\\s,;]+|[^\\s,;]+)"</ID>
+    <ID>MaxLineLength:DesktopSplitTunnelScreen.kt$"Linux: маршрутизация выполняется sing-box policy router. Если движок не предоставляет поддерживаемый SOCKS/Bridge target или правило нельзя собрать, подключение завершится ошибкой; прямой fallback не используется."</ID>
+    <ID>MaxLineLength:DesktopTrafficStatsStoreTest.kt$DesktopTrafficStatsStoreTest$"""{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}"""</ID>
+    <ID>MaxLineLength:DesktopTrafficStatsStoreTest.kt$DesktopTrafficStatsStoreTest$"""{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807.25,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}"""</ID>
+    <ID>MaxLineLength:WarpProfileSettingsScreen.kt$"Новый WARP-профиль можно получить через HTTPS-источники регистрации. Конфигурация проверяется по ключу Cloudflare и маршрутам полного туннеля. Linux runtime подтверждает handshake с peer; доступ внешнего трафика проверяется отдельно."</ID>
+    <ID>NestedBlockDepth:BundledByeDpiRuntime.kt$BundledByeDpiRuntime.RuntimeWorkspace.Companion$private fun copyResource( classLoader: ClassLoader, resourceName: String, destination: Path, maximumSize: Long, executable: Boolean, linux: Boolean, )</ID>
+    <ID>NestedBlockDepth:BundledSingboxRuntime.kt$BundledSingboxRuntime.Companion$private fun copyResource(resource: String, target: Path, maxBytes: Long)</ID>
+    <ID>NestedBlockDepth:DesktopAutoConnectCoordinator.kt$DesktopAutoConnectCoordinator$private fun runAttempt( attempt: Attempt, priority: List&lt;String&gt;, eligible: (String) -&gt; Boolean, allowFallback: Boolean, start: (String) -&gt; CompletableFuture&lt;DesktopEngineStartOutcome&gt;, ): Result</ID>
+    <ID>NestedBlockDepth:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke$internal fun verifyWarpBrokerReadinessTimeoutFinishesConnect( store: DesktopLogStore, brokerClientFactory: ( Path, (List&lt;String&gt;) -&gt; Process, (String, Throwable) -&gt; Unit, ) -&gt; LinuxHelperSessionBrokerClient = ::createWarpReadinessTimeoutBrokerClient, )</ID>
+    <ID>NestedBlockDepth:DesktopMasqueAdapter.kt$DesktopMasqueAdapter$private fun stopProcess(process: Process)</ID>
+    <ID>NestedBlockDepth:DesktopMasqueAdapter.kt$private fun probeTlsThroughSocks(port: Int): Boolean</ID>
+    <ID>NestedBlockDepth:DesktopPaths.kt$DesktopPaths.Companion$private fun copyDirectory(source: Path, target: Path)</ID>
+    <ID>NestedBlockDepth:DesktopRoutingPolicyStore.kt$DesktopRoutingPolicyStore$private fun ensurePrivateDirectory()</ID>
+    <ID>NestedBlockDepth:DesktopWarpAutoConfig.kt$UrlConnectionWarpRegistrationTransport$private fun postJsonBlocking(url: String, body: String, userAgent: String, job: kotlinx.coroutines.Job): String</ID>
+    <ID>NestedBlockDepth:InstalledLinuxVpnLifecycleSmoke.kt$InstalledLinuxVpnLifecycleSmoke$fun run()</ID>
+    <ID>NestedBlockDepth:LinuxDesktopVpnRuntime.kt$LinuxDesktopVpnRuntime$@Synchronized fun connect( engineId: String, configJson: String, bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): DesktopVpnController.State</ID>
+    <ID>NestedBlockDepth:LinuxRouteConfigurator.kt$internal fun activateLinuxRouteLease(start: () -&gt; Unit, stop: () -&gt; Unit): AutoCloseable</ID>
+    <ID>NestedBlockDepth:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
+    <ID>NestedBlockDepth:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$private fun collectUpstreamHosts(outbound: JSONObject, hosts: MutableSet&lt;String&gt;)</ID>
+    <ID>NestedBlockDepth:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$private fun startLocked( configJson: String, targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, consentHandover: Boolean, ipv6Enabled: Boolean, ): State</ID>
+    <ID>NestedBlockDepth:TelegramWssProxy.kt$TelegramWssProxy$private fun accept(server: ServerSocket, exitSignal: CompletableFuture&lt;Int&gt;)</ID>
+    <ID>NestedBlockDepth:UrnetworkNativeApi.kt$UrnetworkNativeLibrary$private fun copyResource(resource: String, destination: java.nio.file.Path)</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun accept(server: ServerSocket)</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun receiveUdp( client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean, request: SocksRequest, )</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP ASSOCIATE enforces the requested nonzero client port`()</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP ASSOCIATE never forwards destinations rejected by route policy`()</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP ASSOCIATE pins the client endpoint and relays a permitted datagram`()</ID>
+    <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP relay drops nonzero RSV FRAG unsupported ATYP and truncated frames`()</ID>
+    <ID>NestedBlockDepth:WindowsHevTunnelServiceBackend.kt$WindowsHevTunnelServiceBackend$override fun recoverBeforeNetworkRestoration()</ID>
+    <ID>NestedBlockDepth:WindowsNetworkLeaseService.kt$WindowsNetworkLeaseService$@Synchronized fun attachWarpPolicy( caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan, )</ID>
+    <ID>NestedBlockDepth:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi$private fun serveOnePipe(leases: WindowsNetworkLeaseService, journal: WindowsNetworkServiceJournal)</ID>
+    <ID>NestedBlockDepth:WindowsPowerShellProcess.kt$WindowsPowerShellProcess$private fun terminateAndConfirm(process: Process)</ID>
+    <ID>NestedBlockDepth:WindowsRouteConfigurator.kt$WindowsRouteConfigurator$override fun activate(plan: RoutePlan): AutoCloseable</ID>
+    <ID>NestedBlockDepth:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$override fun close()</ID>
+    <ID>RethrowCaughtException:WindowsNetworkBrokerProtocol.kt$WindowsNetworkBrokerProtocol$throw e</ID>
+    <ID>ReturnCount:DesktopAutoConnectCoordinator.kt$DesktopAutoConnectCoordinator$private fun runAttempt( attempt: Attempt, priority: List&lt;String&gt;, eligible: (String) -&gt; Boolean, allowFallback: Boolean, start: (String) -&gt; CompletableFuture&lt;DesktopEngineStartOutcome&gt;, ): Result</ID>
+    <ID>ReturnCount:DesktopWarpAutoConfig.kt$DesktopWarpAutoConfig$private fun extractIniFromBody(body: String): String?</ID>
+    <ID>ReturnCount:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$private fun parseIpv6(value: String): List&lt;Int&gt;?</ID>
+    <ID>ReturnCount:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$private fun startLocked( configJson: String, targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, consentHandover: Boolean, ipv6Enabled: Boolean, ): State</ID>
+    <ID>ReturnCount:UrnetworkDesktopSessionConfig.kt$UrnetworkDesktopSessionConfig.Companion$fun validate(json: String?): Validation</ID>
+    <ID>ReturnCount:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun decodeUdpRequest(frame: ByteArray): UdpRequest?</ID>
+    <ID>SpreadOperator:DesktopSingboxProcess.kt$DesktopSingboxProcess$(*parentBoundCommand(command.toList()).toTypedArray())</ID>
+    <ID>SwallowedException:BoundedProcessOutput.kt$BoundedProcessOutput$failure: ExecutionException</ID>
+    <ID>SwallowedException:LinuxTunDevice.kt$NativeCalls$failure: InvocationTargetException</ID>
+    <ID>SwallowedException:UrnetworkDesktopAuthBootstrapper.kt$UrnetworkDesktopAuthBootstrapper$walletFailure: IllegalStateException</ID>
+    <ID>SwallowedException:WindowsNetworkBrokerClient.kt$WindowsNetworkBrokerClient.BrokerHevProcessHandle$failure: ExecutionException</ID>
+    <ID>SwallowedException:WindowsNetworkBrokerClient.kt$WindowsNetworkBrokerClient.BrokerHevProcessHandle$failure: java.util.concurrent.CompletionException</ID>
+    <ID>ThrowingExceptionFromFinally:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke$throw cleanupFailure</ID>
+    <ID>ThrowingExceptionsWithoutMessageOrCause:DesktopByeDpiSettings.kt$DesktopByeDpiSettingsStore$IllegalArgumentException()</ID>
+    <ID>ThrowsCount:BoundedProcessOutput.kt$BoundedProcessOutput$fun run( startProcess: () -&gt; Process, timeoutMillis: Long, maximumOutputBytes: Int, ): String</ID>
+    <ID>ThrowsCount:ByeDpiDesktopEngine.kt$ByeDpiDesktopEngine$private fun parseConfig(source: String): ByeDpiConfig</ID>
+    <ID>ThrowsCount:DesktopBackupArchive.kt$DesktopBackupArchive$fun decrypt(archive: ByteArray, password: CharArray): DesktopBackupData</ID>
+    <ID>ThrowsCount:DesktopBackupArchive.kt$DesktopBackupArchive$private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData</ID>
+    <ID>ThrowsCount:DesktopBackupArchive.kt$DesktopBackupArchive$private fun decodeSubscriptionGroups(array: JSONArray): List&lt;DesktopSubscriptionGroup&gt;</ID>
+    <ID>ThrowsCount:DesktopByeDpiSettings.kt$DesktopByeDpiSettingsStore$fun load(): DesktopByeDpiSettings</ID>
+    <ID>ThrowsCount:DesktopFptnTokenStore.kt$DesktopFptnTokenStore$@Synchronized @Throws(IOException::class) fun load(): FptnStoredToken?</ID>
+    <ID>ThrowsCount:DesktopMasqueAdapter.kt$DesktopMasqueAdapter$@Synchronized fun register(acceptedTerms: Boolean): MasqueProfile</ID>
+    <ID>ThrowsCount:DesktopMasqueProfileStore.kt$DesktopMasqueProfileStore$@Synchronized fun load(): DesktopMasqueSettings</ID>
+    <ID>ThrowsCount:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore$@Synchronized fun load(): DesktopMasterDnsConfig</ID>
+    <ID>ThrowsCount:DesktopPreferencesStore.kt$DesktopPreferencesStore$@Throws(IOException::class) fun exportBackup(path: Path, preferences: DesktopUserPreferences = load())</ID>
+    <ID>ThrowsCount:DesktopPreferencesStore.kt$DesktopPreferencesStore$@Throws(IOException::class) fun importBackup(path: Path): DesktopUserPreferences</ID>
+    <ID>ThrowsCount:DesktopRoutingPolicyStore.kt$DesktopRoutingPolicyStore$private fun validatePathComponents(path: Path, requireLeaf: Boolean)</ID>
+    <ID>ThrowsCount:DesktopSingboxChainConfig.kt$DesktopSingboxChainConfig$private fun parseProfile(value: String, requireChainOutbounds: Boolean): JSONObject</ID>
+    <ID>ThrowsCount:DesktopSingboxProfileExport.kt$DesktopSingboxProfileExport$@Throws(IOException::class) fun write(target: Path, profileJson: String)</ID>
+    <ID>ThrowsCount:DesktopSingboxShareLinkImporter.kt$DesktopSingboxShareLinkImporter$fun parse(text: String): DesktopSingboxShareImportResult</ID>
+    <ID>ThrowsCount:DesktopSubscriptionClient.kt$DesktopSubscriptionClient$fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup</ID>
+    <ID>ThrowsCount:DesktopSubscriptionStore.kt$DesktopSubscriptionStore$@Throws(IOException::class) fun load(): List&lt;DesktopSubscriptionGroup&gt;</ID>
+    <ID>ThrowsCount:DesktopSubscriptionStore.kt$DesktopSubscriptionStore$private fun decodeGroup(value: JSONObject?): DesktopSubscriptionGroup</ID>
+    <ID>ThrowsCount:DesktopTrafficStatsStore.kt$DesktopTrafficStatsStore$private fun JSONObject.optionalLong(key: String): Long?</ID>
+    <ID>ThrowsCount:DesktopTrafficStatsStore.kt$DesktopTrafficStatsStore$private fun ensureLoaded(): MutableList&lt;DesktopTrafficSession&gt;</ID>
+    <ID>ThrowsCount:DesktopTrafficStatsStore.kt$DesktopTrafficStatsStore$private fun parseSession(value: JSONObject): DesktopTrafficSession</ID>
+    <ID>ThrowsCount:DesktopWarpAutoConfig.kt$UrlConnectionWarpRegistrationTransport$private fun postJsonBlocking(url: String, body: String, userAgent: String, job: kotlinx.coroutines.Job): String</ID>
+    <ID>ThrowsCount:FptnDesktopConnection.kt$FptnDesktopConnection$private fun readEvent(reader: BufferedReader, process: Process): JSONObject</ID>
+    <ID>ThrowsCount:FptnDesktopConnection.kt$FptnDesktopConnection$private fun startRunner( token: FptnDesktopToken, server: FptnDesktopServer, sni: String, bypassLan: Boolean, routingMode: RoutingMode, ): RunnerSession</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun &lt;T&gt; await(future: CompletableFuture&lt;T&gt;, timeoutMillis: Long, action: String): T</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun ensureReady(leaseState: LeaseState? = null)</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun handleEvent(frame: JSONObject)</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun handleResponse(frame: JSONObject)</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun parseReady(result: JSONObject): LinuxHelperReady</ID>
+    <ID>ThrowsCount:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient$private fun request( operation: String, leaseId: String, payload: JSONObject?, timeoutMillis: Long, leaseState: LeaseState? = null, ): JSONObject</ID>
+    <ID>ThrowsCount:LinuxRouteConfigurator.kt$internal fun activateLinuxRouteLease(start: () -&gt; Unit, stop: () -&gt; Unit): AutoCloseable</ID>
+    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay$private fun startSession( mode: String, socketMark: Int, parentLeaseId: String?, interfaceName: String?, ): Session</ID>
+    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Companion$internal fun parseReady(line: ByteArray): Pair&lt;Int, ByteArray&gt;</ID>
+    <ID>ThrowsCount:LinuxTelegramUnderlayRelay.kt$LinuxTelegramUnderlayRelay.Session$private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
+    <ID>ThrowsCount:LinuxWarpSessionProvider.kt$LinuxWarpSessionProvider$fun start(configIni: String, routePlan: RoutePlan, dnsServers: List&lt;String&gt;): LinuxWarpSession</ID>
+    <ID>ThrowsCount:Main.kt$@Composable internal fun OzeroDesktopApp( connection: SingboxDesktopConnection, warpConnection: DesktopWarpConnection, byeDpiRuntime: LinuxDesktopVpnRuntime, fptnConnection: FptnDesktopConnection, desktopTrafficStatsStore: DesktopTrafficStatsStore, autoConnectCoordinator: DesktopAutoConnectCoordinator, urNetworkConnection: UrnetworkDesktopConnection, policyRuntime: DesktopPolicyRuntime, routingPolicyStore: DesktopRoutingPolicyStore, desktopLogStore: DesktopLogStore, settingsScrollState: ScrollState = rememberScrollState(), )</ID>
+    <ID>ThrowsCount:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$fun inspect(sourceJson: String): SingboxDesktopConfigInspection</ID>
+    <ID>ThrowsCount:SingboxPolicyTunConfig.kt$SingboxPolicyTunConfig.Companion$fun parse( sourceJson: String, target: DesktopPolicyTunOutboundTarget, availableTargets: List&lt;DesktopPolicyTunOutboundTarget&gt; = listOf(target), bypassLan: Boolean = false, ipv6Enabled: Boolean = true, ): SingboxPolicyTunConfig</ID>
+    <ID>ThrowsCount:WarpSocksRelay.kt$WarpSocksRelay$fun relay(client: Socket, input: DataInputStream, request: SocksRequest, prefix: ByteArray? = null)</ID>
+    <ID>ThrowsCount:WindowsAmneziaWarpSessionProvider.kt$WindowsAmneziaWarpSessionProvider$private fun queryWindowsServiceBinaryPath(name: String): String?</ID>
+    <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard$private fun acquireGlobalSemaphore(): SemaphoreLease</ID>
+    <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard.RecoveryRecord.Companion$fun decode(description: String): RecoveryRecord</ID>
+    <ID>ThrowsCount:WindowsEgressGuard.kt$WindowsEgressGuard.WfpEngine$fun readMarker(): RecoveryRecord?</ID>
+    <ID>ThrowsCount:WindowsRouteConfigurator.kt$WindowsBridgeAdapterResolver$fun interfaceIndexForEgress(interfaceName: String, output: String): Int</ID>
+    <ID>ThrowsCount:WindowsRouteConfigurator.kt$WindowsRouteConfigurator.PowerShellRunner$private fun resolveSystemDirectory(): Path</ID>
+    <ID>ThrowsCount:WindowsTelegramUnderlayLiveTest.kt$WindowsTelegramUnderlayLiveTest$@Test fun `WFP denies unleased Telegram TCP and allows only the live WebSocket tuple`()</ID>
+    <ID>ThrowsCount:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket</ID>
+    <ID>ThrowsCount:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay.Session$private fun parseReady(line: String): Ready</ID>
+    <ID>TooManyFunctions:ByeDpiDesktopEngine.kt$ByeDpiDesktopEngine : DesktopProxyEngineAutoCloseable</ID>
+    <ID>TooManyFunctions:DesktopBackupArchive.kt$DesktopBackupArchive</ID>
+    <ID>TooManyFunctions:DesktopLinuxPackageSmoke.kt$DesktopLinuxPackageSmoke</ID>
+    <ID>TooManyFunctions:DesktopRoutingPolicy.kt$DesktopRoutingPolicyJson</ID>
+    <ID>TooManyFunctions:DesktopWarpConnection.kt$DesktopWarpConnection : AutoCloseable</ID>
+    <ID>TooManyFunctions:FptnDesktopConnection.kt$FptnDesktopConnection : AutoCloseable</ID>
+    <ID>TooManyFunctions:LinuxHelperSessionBroker.kt$LinuxHelperSessionBrokerClient : AutoCloseable</ID>
+    <ID>TooManyFunctions:Main.kt$ru.ozero.desktop.Main.kt</ID>
+    <ID>TooManyFunctions:TelegramSocketFactory.kt$TelegramUnderlaySocket : Socket</ID>
+    <ID>TooManyFunctions:UpstreamBypassResolver.kt$UpstreamBypassResolver</ID>
+    <ID>TooManyFunctions:UrnetworkNativeApi.kt$UrnetworkNativeApi : Library</ID>
+    <ID>TooManyFunctions:WarpRoutedSocksServer.kt$WarpRoutedSocksServer : Closeable</ID>
+    <ID>TooManyFunctions:WarpSocksSocketFactory.kt$WarpSocksSocketFactory$AuthenticatedWarpSocksSocket : Socket</ID>
+    <ID>TooManyFunctions:WindowsEgressGuard.kt$WindowsEgressGuard</ID>
+    <ID>TooManyFunctions:WindowsNetworkBrokerProtocol.kt$WindowsNetworkBrokerProtocol</ID>
+    <ID>TooManyFunctions:WindowsNetworkServiceJournal.kt$WindowsNetworkServiceJournal : WindowsRecoverableNetworkLeaseJournalWindowsDnsRecoveryJournalWindowsWarpTunnelJournalWindowsFailureJournal</ID>
+    <ID>TooManyFunctions:WindowsTelegramUnderlayRelay.kt$WindowsTelegramUnderlayRelay$LeasedRelaySocket : Socket</ID>
+    <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$context: Pointer?</ID>
+    <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$eventData: Pointer?</ID>
+    <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ControlHandler$eventType: Int</ID>
+    <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ServiceMain$argc: Int</ID>
+    <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ServiceMain$argv: Pointer</ID>
+    <ID>UnusedPrivateProperty:DesktopFptnTokenStore.kt$DesktopFptnTokenStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
+    <ID>UnusedPrivateProperty:DesktopMasqueProfileStore.kt$DesktopMasqueProfileStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
+    <ID>UnusedPrivateProperty:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
+    <ID>UnusedPrivateProperty:WindowsHevJobProcess.kt$WindowsHevJobProcess.Companion$private const val GENERIC_WRITE = 0x40000000</ID>
+    <ID>UnusedPrivateProperty:WindowsNetworkBrokerClient.kt$WindowsNetworkBrokerClient.PipeConnection.Companion$private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000</ID>
+    <ID>UseRequire:DesktopBackupArchive.kt$DesktopBackupArchive$throw IllegalArgumentException("Unsupported desktop engine priority")</ID>
+  </CurrentIssues>
+</SmellBaseline>

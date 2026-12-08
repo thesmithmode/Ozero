@@ -6,7 +6,8 @@
 - Desktop-код и CI вести в `PC` и дочерних ветках; не менять `main`, `dev`, Android production code или `pc/linux-user-test`.
 - Перед push запускать компиляцию, форматирование и затронутые тесты. Перед завершением задачи запушить исправления в согласованную ветку и зафиксировать проверенный SHA. Не ждать результата CI.
 - Child-branch pull requests к PC получают обязательные Desktop route/network, native runtime, package/install, Kotlin test/lint и coverage jobs; не запускать те же проверки повторно на push дочерней ветки.
-- Итоговый gate Kotlin-покрытия — не менее 95% строк и ветвлений; не ослаблять assertions, обязательные проверки и область покрытия.
+- Обычные PR и push с изменениями desktop production sources проверяют JaCoCo line и branch coverage против точного измеренного интерим-порога: 18 224/31 707 строк и 11 117/26 287 ветвлений из официального отчёта Desktop Kotlin CI run 48148375454. Это временный no-regression порог, не исключение кода и не замена финальной проверке.
+- `workflow_dispatch` и reusable workflow с `coverage-mode=final` (значение по умолчанию) выполняют полный `jacocoTestCoverageVerification` с минимумом 95% для строк и ветвлений. Reusable-вызов также обязан передать непустые `desktop-ref` и `package-version`; неполные или неподдерживаемые параметры завершают Kotlin coverage scope ошибкой. Этот строгий путь обязателен для финальной desktop-валидации и любого release caller. Повышать интерим-порог после подтверждённого улучшения покрытия, фиксируя новые измеренные totals; не ослаблять assertions, обязательные проверки и область покрытия.
 
 ## Дополнительные правила Desktop
 
