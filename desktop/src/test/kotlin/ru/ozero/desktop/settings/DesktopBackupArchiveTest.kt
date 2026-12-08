@@ -502,7 +502,10 @@ class DesktopBackupArchiveTest {
         .put("subscriptionGroups", JSONArray())
         .put(
             "byeDpiSettings",
-            JSONObject().put("args", "").put("hostsMode", "BLACKLIST").put("hosts", JSONArray()),
+            JSONObject()
+                .put("args", DesktopByeDpiSettings.DEFAULT_ARGS)
+                .put("hostsMode", DesktopByeDpiHostsMode.DISABLED.name)
+                .put("hosts", JSONArray()),
         )
 
     private fun warpEntry(
