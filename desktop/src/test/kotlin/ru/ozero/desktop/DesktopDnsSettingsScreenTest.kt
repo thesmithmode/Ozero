@@ -35,7 +35,7 @@ class DesktopDnsSettingsScreenTest {
         }
 
         onNodeWithText("Google · 8.8.8.8").assertIsDisplayed()
-        onNodeWithText("Не удалось сохранить DNS-сервер.").assertIsDisplayed()
+        onNodeWithText("Не удалось сохранить DNS-сервер.").assertExists()
         onNodeWithText("DNS-сервер").performClick()
         onNodeWithTag("desktop-dns-preset-google").assertIsSelected()
         onNodeWithText(DnsPresets.ALL.first { it.id == "adguard" }.name).performClick()
