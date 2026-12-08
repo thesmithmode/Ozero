@@ -112,10 +112,29 @@ class HelperRouteConflictTest(unittest.TestCase):
             helper.validate_route_network_state(INTERFACE)
         mutation.assert_not_called()
 
-    def test_leftover_main_lookup_is_not_mistaken_for_an_empty_vpn_table(self):
+    def test_suppressed_main_lookup_is_inert_only_when_main_has_no_specific_routes(self):
         rule = {"priority": 9002, "table": "main", "dport": 53, "not": None, "suppress_prefixlen": 0}
+        default = {"dst": "default", "dev": "eth0"}
+
+        def query(arguments, **_kwargs):
+            if arguments == ["-4", "rule", "show"]:
+                return [rule]
+            if arguments[-2:] == ["table", "main"]:
+                return [default]
+            return []
+
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
-                mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], []]), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
+                mock.patch.object(helper, "run_ip") as mutation:
+            helper.validate_route_network_state(INTERFACE)
+        mutation.assert_not_called()
+
+        main_routes = [default, {"dst": "192.0.2.0/24", "dev": "eth0"}]
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], main_routes]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
                 self.assertRaisesRegex(helper.ResidualRoutingPolicyError, "IPv4 priority 9002"):
             helper.validate_route_network_state(INTERFACE)
 
