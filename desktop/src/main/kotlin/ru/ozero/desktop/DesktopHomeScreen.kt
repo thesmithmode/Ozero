@@ -71,7 +71,7 @@ internal fun HomePage(
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
     val activeProxyEndpoint = connection.activeProxyEndpoint
-    val verifiedIpInfo = connection.verifiedIpInfo
+    val connectionIpMetadata = connection.ipMetadata
     val warpSnapshot = model.session.warpSnapshot
     val appMode = model.controls.appMode
     val manualEngineId = model.controls.manualEngineId
@@ -139,7 +139,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
-                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
+                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
                 DesktopPowerDisc(
                     state = powerDiscState,
                     enabled = powerDiscEnabled,
@@ -192,7 +192,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
-                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
+                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -245,7 +245,7 @@ internal fun HomePage(
 internal class DesktopHomePageConnection(
     val snapshot: SingboxDesktopConnection.Snapshot,
     val activeProxyEndpoint: SocksEndpoint?,
-    val verifiedIpInfo: DesktopIpInfo?,
+    val ipMetadata: DesktopConnectionIpMetadata?,
 )
 
 internal class DesktopHomePageModel(
@@ -293,7 +293,7 @@ internal class DesktopHomePageActions(
 )
 
 @Composable
-private fun DesktopIpInfoCard(info: DesktopIpInfo) {
+private fun DesktopIpInfoCard(info: DesktopIpInfo?) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
@@ -304,21 +304,29 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text("Внешний адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                info.countryCode?.let { code ->
-                    Text(
-                        text = desktopCountryFlag(code),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
+            Text("IP-адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+            if (info == null) {
                 Text(
-                    text = info.ip,
+                    "IP не определён",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = OzeroDesktopPalette.Text,
                 )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    info.countryCode?.let { code ->
+                        Text(
+                            text = desktopCountryFlag(code),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    Text(
+                        text = info.ip,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = OzeroDesktopPalette.Text,
+                    )
+                }
             }
-            listOfNotNull(info.city, info.country).takeIf { it.isNotEmpty() }?.let { location ->
+            info?.let { listOfNotNull(it.city, it.country) }?.takeIf { it.isNotEmpty() }?.let { location ->
                 Text(
                     location.joinToString(", "),
                     style = MaterialTheme.typography.bodySmall,
