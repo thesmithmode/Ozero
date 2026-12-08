@@ -146,6 +146,13 @@ class NetworkManagerStateTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
             helper.conflicting_resolved_dns_tunnel("ozero0")
 
+    def test_legacy_resolver_status_rejects_success_without_a_recognized_status(self):
+        for output in (b"", b"unknown", b"\xff"):
+            with self.subTest(output=output), \
+                    mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(output)]), \
+                    self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status text"):
+                helper.conflicting_resolved_dns_tunnel("ozero0")
+
     def test_dns_activation_failure_retries_once_and_hides_raw_stderr(self):
         result = subprocess.CompletedProcess([], 1, b"", b"org.freedesktop.resolve1 activation timed out: private data")
         with mock.patch.object(helper.subprocess, "run", return_value=result) as run, \

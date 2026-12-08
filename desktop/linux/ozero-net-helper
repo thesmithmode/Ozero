@@ -2790,7 +2790,12 @@ def conflicting_resolved_dns_tunnel(interface_name):
                 devices.append(device)
     else:
         result = resolved_status(["status"])
-        output = result.stdout.decode("utf-8", "replace")
+        try:
+            output = result.stdout.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
+        if not re.search(r"(?m)^(?:Global:?|Link [0-9]+ \([^)]+\):?)[ \t]*$", output):
+            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
         devices = resolved_dns_root_route_devices_from_text(output)
     for device in devices:
         if device == interface_name:
@@ -3205,6 +3210,18 @@ def inactive_early_lookup(rule, family):
     table = rule.get("table", rule.get("lookup"))
     if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
         return False
+    if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
+        if rule["suppress_prefixlen"] != 0:
+            return False
+        try:
+            routes = query_ip_json(["-" + str(family), "route", "show", "table", "main"])
+        except HelperError:
+            return False
+        return isinstance(routes, list) and all(
+            isinstance(route, dict) and route.get("dst") == "default"
+            and route.get("type", "unicast") == "unicast"
+            for route in routes
+        )
     if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
         return False
     table = int(table)
