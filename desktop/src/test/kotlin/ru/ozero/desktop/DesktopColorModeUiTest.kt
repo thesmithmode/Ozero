@@ -2,33 +2,52 @@ package ru.ozero.desktop
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Path
 import kotlin.math.pow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopColorModeUiTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
     @Test
-    fun `appearance controls report the selected color mode`() = runComposeUiTest {
-        var selectedMode = DesktopColorMode.SYSTEM
+    fun `inline color mode choices persist system light and dark preferences`() = runComposeUiTest {
+        val preferencesStore = DesktopPreferencesStore(temporaryDirectory.resolve("color-mode.properties"))
+        var selectedMode by mutableStateOf(preferencesStore.load().colorMode)
         setContent {
             OzeroDesktopTheme(selectedMode) {
-                DesktopColorModeSettingsScreen(selectedMode, onModeSelected = { selectedMode = it })
+                DesktopColorModeSettingsScreen(
+                    selectedMode = selectedMode,
+                    onModeSelected = { mode ->
+                        preferencesStore.save(preferencesStore.load().copy(colorMode = mode))
+                        selectedMode = mode
+                    },
+                )
             }
         }
 
-        onNodeWithText("Светлая").performClick()
+        listOf(DesktopColorMode.SYSTEM, DesktopColorMode.LIGHT, DesktopColorMode.DARK).forEach { mode ->
+            onNodeWithText(mode.title).performClick()
+            waitForIdle()
 
-        assertEquals(DesktopColorMode.LIGHT, selectedMode)
+            assertEquals(mode, preferencesStore.load().colorMode)
+        }
     }
 
     @Test
