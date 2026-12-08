@@ -96,7 +96,10 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
     ),
     DNS_RESOLVER(
         "resolvectl is unavailable",
-        "Для настройки DNS нужен resolvectl. Установите пакет: sudo apt install systemd-resolved.",
+        "Для безопасной маршрутизации DNS VPN нужен systemd-resolved и /usr/bin/resolvectl. " +
+            "В Debian/Ubuntu установите пакет sudo apt install systemd-resolved, затем включите службу " +
+            "командой sudo systemctl enable --now systemd-resolved и повторите подключение. " +
+            "Ozero не переключает системный резолвер; dnsmasq и пользовательский resolv.conf не поддерживаются.",
     );
 
     companion object {
@@ -119,7 +122,9 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
-        "Не удалось проверить маршрутизацию DNS через systemd-resolved. Проверьте службу и журнал, затем повторите."
+        "systemd-resolved недоступен для маршрутизации DNS VPN. В Debian/Ubuntu проверьте службу командой " +
+            "sudo systemctl enable --now systemd-resolved, затем повторите подключение. " +
+            "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
     "ROUTING_POLICY_UNVERIFIED" ->
