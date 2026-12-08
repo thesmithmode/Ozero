@@ -20,7 +20,10 @@ internal fun startParentBoundProcess(builder: ProcessBuilder): Process {
 
 private fun isLinuxParentBoundCommand(command: List<String>): Boolean =
     System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-        command.size >= 3 && command[0] == SETPRIV && command[1] == "--pdeathsig=TERM" && command[2] == "--"
+        command.size >= 3 &&
+        command[0] == SETPRIV &&
+        command[1] == "--pdeathsig=TERM" &&
+        command[2] == "--"
 
 private object LinuxParentBoundProcessLauncher {
     private val requests = LinkedBlockingQueue<LaunchRequest>()
