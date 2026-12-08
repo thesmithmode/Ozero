@@ -5,12 +5,21 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class ByeDpiDesktopStartTest {
+    @Test
+    fun `only an explicit chain preference and a configured profile select the chain`() {
+        assertFalse(shouldUseByeDpiSingboxChain(profileConfigured = false, chainEnabled = false))
+        assertFalse(shouldUseByeDpiSingboxChain(profileConfigured = true, chainEnabled = false))
+        assertFalse(shouldUseByeDpiSingboxChain(profileConfigured = false, chainEnabled = true))
+        assertTrue(shouldUseByeDpiSingboxChain(profileConfigured = true, chainEnabled = true))
+    }
+
     @Test
     fun `standalone start rejects a platform without full tunnel support`() {
         var runtimeCalled = false
@@ -25,7 +34,7 @@ class ByeDpiDesktopStartTest {
             capabilities = capabilities,
             settings = DesktopByeDpiSettings(),
             bypassLan = false,
-            connectRuntime = { _, _, _ ->
+            connectRuntime = { _, _, _, _ ->
                 runtimeCalled = true
                 DesktopVpnController.State.ACTIVE_UNVERIFIED
             },
@@ -44,7 +53,7 @@ class ByeDpiDesktopStartTest {
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(args = "unsupported-option"),
             bypassLan = false,
-            connectRuntime = { _, _, _ ->
+            connectRuntime = { _, _, _, _ ->
                 runtimeCalled = true
                 DesktopVpnController.State.ACTIVE_UNVERIFIED
             },
@@ -62,12 +71,14 @@ class ByeDpiDesktopStartTest {
     @Test
     fun `standalone start dispatches ByeDPI when no sing-box profile is selected`() {
         val dispatched = mutableListOf<Triple<String, String, Boolean>>()
+        val ipv6Settings = mutableListOf<Boolean>()
         val outcome = startStandaloneByeDpi(
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(),
             bypassLan = true,
-            connectRuntime = { engineId, config, bypass ->
+            connectRuntime = { engineId, config, bypass, ipv6 ->
                 dispatched += Triple(engineId, config, bypass)
+                ipv6Settings += ipv6
                 DesktopVpnController.State.ACTIVE_UNVERIFIED
             },
             startupCleanupComplete = { true },
@@ -78,7 +89,28 @@ class ByeDpiDesktopStartTest {
         assertEquals(1, dispatched.size)
         assertEquals("byedpi", dispatched.single().first)
         assertEquals(true, dispatched.single().third)
+        assertEquals(listOf(true), ipv6Settings)
         assertEquals(0, JSONObject(dispatched.single().second).getInt("socksPort"))
+    }
+
+    @Test
+    fun `standalone start forwards IPv6 preference to the Linux route owner`() {
+        var ipv6Enabled: Boolean? = null
+        val outcome = startStandaloneByeDpi(
+            capabilities = availableCapabilities(),
+            settings = DesktopByeDpiSettings(),
+            bypassLan = false,
+            connectRuntime = { _, _, _, enabled ->
+                ipv6Enabled = enabled
+                DesktopVpnController.State.ACTIVE_UNVERIFIED
+            },
+            startupCleanupComplete = { true },
+            failure = { null },
+            ipv6Enabled = false,
+        ).get(5, TimeUnit.SECONDS)
+
+        assertEquals(DesktopEngineStartOutcome.Started, outcome)
+        assertFalse(ipv6Enabled ?: true)
     }
 
     @Test
@@ -87,7 +119,7 @@ class ByeDpiDesktopStartTest {
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(),
             bypassLan = false,
-            connectRuntime = { _, _, _ -> throw IllegalStateException("runtime startup failed") },
+            connectRuntime = { _, _, _, _ -> throw IllegalStateException("runtime startup failed") },
             startupCleanupComplete = { false },
             failure = { IllegalStateException("cleanup lease remains active") },
         ).get(5, TimeUnit.SECONDS)
@@ -103,7 +135,7 @@ class ByeDpiDesktopStartTest {
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(),
             bypassLan = false,
-            connectRuntime = { _, _, _ -> DesktopVpnController.State.STOPPED },
+            connectRuntime = { _, _, _, _ -> DesktopVpnController.State.STOPPED },
             startupCleanupComplete = { true },
             failure = { null },
         ).get(5, TimeUnit.SECONDS)
@@ -117,7 +149,7 @@ class ByeDpiDesktopStartTest {
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(),
             bypassLan = false,
-            connectRuntime = { _, _, _ -> DesktopVpnController.State.STARTING },
+            connectRuntime = { _, _, _, _ -> DesktopVpnController.State.STARTING },
             startupCleanupComplete = { true },
             failure = { null },
         ).get(5, TimeUnit.SECONDS)
@@ -134,7 +166,7 @@ class ByeDpiDesktopStartTest {
             capabilities = availableCapabilities(),
             settings = DesktopByeDpiSettings(),
             bypassLan = false,
-            connectRuntime = { _, _, _ -> throw IllegalStateException() },
+            connectRuntime = { _, _, _, _ -> throw IllegalStateException() },
             startupCleanupComplete = { true },
             failure = { null },
         ).get(5, TimeUnit.SECONDS)

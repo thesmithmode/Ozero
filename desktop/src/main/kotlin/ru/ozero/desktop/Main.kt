@@ -115,6 +115,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
+import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -239,9 +240,6 @@ internal fun desktopNavigationTarget(
             else -> SettingsDestination.AutoMode
         }
     }
-
-private fun linuxByeDpiNeedsSingbox(profile: SingboxDesktopProfile?): Boolean =
-    profile == null && System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
 
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
@@ -691,7 +689,6 @@ internal fun OzeroDesktopApp(
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
     var colorModeSaveError by remember { mutableStateOf<String?>(null) }
-    var returnToByeDpi by remember { mutableStateOf(false) }
     var settingsSource by remember { mutableStateOf(DesktopTab.Settings) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
@@ -2710,11 +2707,20 @@ internal fun OzeroDesktopApp(
                 DesktopEngineOption.BYEDPI.name -> {
                     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                         val selected = profile
-                        if (selected == null) {
-                            val message = "Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN."
-                            recordDesktopEvent(DesktopLogStore.Level.WARN, "ByeDPI", message)
-                            failedBeforeStart(message)
+                        if (!shouldUseByeDpiSingboxChain(selected != null, userPreferences.desktopProxyChainEnabled)) {
+                            startStandaloneByeDpi(
+                                capabilities = byeDpiCapabilities,
+                                settings = byeDpiSettings,
+                                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                                    byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
+                                },
+                                startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                                failure = { byeDpiRuntime.failure },
+                                ipv6Enabled = userPreferences.ipv6Enabled,
+                            )
                         } else {
+                            val chainProfile = checkNotNull(selected)
                             runCatching { byeDpiSettings.runtimeConfig() }.fold(
                                 onSuccess = { byeDpiConfig ->
                                     runCatching {
@@ -2726,7 +2732,7 @@ internal fun OzeroDesktopApp(
                                     }.fold(
                                         onSuccess = { additionalTargets ->
                                             startByeDpiSingboxChainWithOutcome(
-                                                selected,
+                                                chainProfile,
                                                 policyRuntime,
                                                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                                                 byeDpiConfig,
@@ -2752,11 +2758,12 @@ internal fun OzeroDesktopApp(
                             capabilities = byeDpiCapabilities,
                             settings = byeDpiSettings,
                             bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                            connectRuntime = { id, config, bypassLan ->
-                                byeDpiRuntime.connect(id, config, bypassLan)
+                            connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                                byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
                             },
                             startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
                             failure = { byeDpiRuntime.failure },
+                            ipv6Enabled = userPreferences.ipv6Enabled,
                         )
                     }
                 }
@@ -3329,10 +3336,7 @@ internal fun OzeroDesktopApp(
                                 selectedTab.screenTitle
                             },
                             onBack = {
-                                if (returnToByeDpi && settingsDestination == SettingsDestination.Singbox) {
-                                    returnToByeDpi = false
-                                    settingsDestination = SettingsDestination.ByeDpi
-                                } else if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
+                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
                                     settingsDestination = null
                                     selectedTab = settingsSource
                                 } else {
@@ -3827,14 +3831,6 @@ internal fun OzeroDesktopApp(
                                 if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
                                 operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
                                 settings = byeDpiSettings,
-                                onOpenRequiredProfile = if (linuxByeDpiNeedsSingbox(profile)) {
-                                    {
-                                        returnToByeDpi = true
-                                        settingsDestination = SettingsDestination.Singbox
-                                    }
-                                } else {
-                                    null
-                                },
                                 settingsError = byeDpiSettingsError,
                                 settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending &&
@@ -4201,7 +4197,6 @@ internal fun ByeDpiDesktopSettingsScreen(
     onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    onOpenRequiredProfile: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -4224,12 +4219,11 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.titleMedium,
         )
         if (!available) InfoCard(unavailableReason)
-        if (onOpenRequiredProfile != null) {
-            InfoCard("Для запуска ByeDPI на Linux сначала выберите или импортируйте профиль Sing-box.")
-            TextButton(onClick = onOpenRequiredProfile) { Text("Открыть настройки Sing-box") }
-        }
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
+        InfoCard(
+            "ByeDPI запускается через системный туннель. " +
+                "Цепочку с Sing-box можно включить в настройках Auto-режима.",
+        )
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,
@@ -4239,7 +4233,7 @@ internal fun ByeDpiDesktopSettingsScreen(
         if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
-                enabled = available && !operationPending && onOpenRequiredProfile == null,
+                enabled = available && !operationPending,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
             ) {
@@ -4513,7 +4507,7 @@ private fun SettingsPage(
         SettingsNavRow(
             "ByeDPI args",
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                "Для запуска на Linux выберите профиль Sing-box"
+                "Самостоятельный запуск или цепочка с Sing-box"
             } else {
                 "Настройки обхода ТСПУ"
             },
