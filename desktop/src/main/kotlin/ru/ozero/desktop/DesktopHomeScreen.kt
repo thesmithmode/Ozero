@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -583,16 +584,20 @@ private fun HomeConnectionControls(
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
     val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
-    LaunchedEffect(currentErrors, suppressedEngineErrors) {
+    var dismissedErrors by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(currentErrors, suppressedEngineErrors, dismissedErrors) {
         val suppressed = suppressedEngineErrors?.second.orEmpty()
         if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
             suppressedEngineErrors = null
+        }
+        if (dismissedErrors.isNotEmpty() && dismissedErrors.intersect(currentErrors).isEmpty()) {
+            dismissedErrors = emptySet()
         }
     }
     val suppressedForSelection = suppressedEngineErrors
         ?.takeIf { it.first == manualEngineId }
         ?.second.orEmpty()
-    val visibleErrors = currentErrors.filterNot(suppressedForSelection::contains)
+    val visibleErrors = currentErrors.filterNot { it in suppressedForSelection || it in dismissedErrors }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -620,10 +625,53 @@ private fun HomeConnectionControls(
                 Text("Переключить движок")
             }
         }
-        visibleErrors.forEach { InfoCard(it) }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                visibleErrors.forEach { error ->
+                    HomeErrorCard(error) { dismissedErrors = dismissedErrors + error }
+                }
+            }
+        }
         if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
             TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
                 Text("Открыть настройки движка")
+            }
+        }
+                Text("Открыть настройки движка")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text2,
+            )
+            TextButton(onClick = onDismiss) {
+                Text("Скрыть")
             }
         }
     }
