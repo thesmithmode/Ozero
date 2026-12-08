@@ -12,9 +12,10 @@ class OperaServerAddressTest {
         assertEquals(OperaServerAddress("vpn.example", "198.51.100.8", 443), address)
         assertEquals("vpn.example,198.51.100.8:443", address.toStoredValue())
         assertEquals(address, OperaServerAddress.parse(address.toStoredValue()))
-        assertEquals(address.toStoredValue(), OperaDesktopConfig.parse(
+        val config = OperaDesktopConfig.parse(
             org.json.JSONObject().put("serverAddress", address.toStoredValue()).toString(),
-        ).serverAddress)
+        )
+        assertEquals(address.toStoredValue(), config.serverAddress)
     }
 
     @Test

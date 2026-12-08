@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextClearance
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,6 +57,7 @@ class DesktopOperaSettingsScreenTest {
     fun `invalid endpoint edit does not replace current saved endpoint`() = runComposeUiTest {
         val currentEndpoint = "vpn.example,198.51.100.8:443"
         val saved = mutableStateOf<String?>(currentEndpoint)
+        val saveCalls = mutableStateOf(0)
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(700.dp, 900.dp)) {
@@ -65,18 +68,21 @@ class DesktopOperaSettingsScreenTest {
                         autoEnabled = false,
                         saveError = null,
                         onAutoEnabledChange = {},
-                        onSave = { _, _, address -> saved.value = address },
+                        onSave = { _, _, address ->
+                            saveCalls.value++
+                            saved.value = address
+                        },
                     )
                 }
             }
         }
 
-        onNodeWithText("Порт").performTextClearance()
-        onNodeWithText("Порт").performTextInput("70000")
+        onNode(hasSetTextAction() and hasText("443")).performTextReplacement("70000")
         onNodeWithText("Сохранить").performClick()
 
         onNodeWithText("Проверьте сервер, IPv4 и порт (1–65535).")
             .assertIsDisplayed()
         assertEquals(currentEndpoint, saved.value)
+        assertEquals(0, saveCalls.value)
     }
 }
