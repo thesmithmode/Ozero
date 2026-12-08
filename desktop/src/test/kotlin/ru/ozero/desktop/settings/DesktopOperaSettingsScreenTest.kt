@@ -8,6 +8,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -47,5 +49,34 @@ class DesktopOperaSettingsScreenTest {
         onNodeWithText("Сохранить").performClick()
 
         assertEquals(Triple("AS", "RANDOM", null), saved.value)
+    }
+
+    @Test
+    fun `invalid endpoint edit does not replace current saved endpoint`() = runComposeUiTest {
+        val currentEndpoint = "vpn.example,198.51.100.8:443"
+        val saved = mutableStateOf<String?>(currentEndpoint)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = saved.value,
+                        autoEnabled = false,
+                        saveError = null,
+                        onAutoEnabledChange = {},
+                        onSave = { _, _, address -> saved.value = address },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Порт").performTextClearance()
+        onNodeWithText("Порт").performTextInput("70000")
+        onNodeWithText("Сохранить").performClick()
+
+        onNodeWithText("Проверьте сервер, IPv4 и порт (1–65535).")
+            .assertIsDisplayed()
+        assertEquals(currentEndpoint, saved.value)
     }
 }

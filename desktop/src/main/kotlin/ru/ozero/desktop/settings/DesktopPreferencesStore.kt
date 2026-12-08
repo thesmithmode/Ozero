@@ -18,11 +18,12 @@ import java.util.Properties
 import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
+import ru.ozero.desktop.engines.opera.OperaServerAddress
 import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
-private const val MAX_OPERA_ADDRESS_LENGTH = 512
+private const val MAX_OPERA_ADDRESS_LENGTH = OperaServerAddress.MAX_STORED_LENGTH
 private const val MAX_FPTN_SNI_LENGTH = 253
 internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_SINGBOX_CHAIN_PROFILES = 8
