@@ -22,7 +22,12 @@ internal class DesktopTrafficSessionRecorder(
 ) {
     private data class ActiveSession(
         val id: String,
+        val engineId: String,
         var lastCheckpointAt: Long,
+        var pendingReceivedBytes: Long? = null,
+        var pendingSentBytes: Long? = null,
+        var persistedReceivedBytes: Long? = null,
+        var persistedSentBytes: Long? = null,
     )
 
     private val sessions = mutableMapOf<String, ActiveSession>()
@@ -45,27 +50,13 @@ internal class DesktopTrafficSessionRecorder(
             }
         }
 
-        sessions.toMap().forEach { (sourceId, session) ->
-            val observation = bySource[sourceId] ?: return@forEach
-            when (observation.phase) {
-                DesktopTrafficSessionPhase.STOPPED,
-                DesktopTrafficSessionPhase.FAILED -> {
-                    store.finishSession(
-                        id = session.id,
-                        endedAt = now,
-                        failed = observation.phase == DesktopTrafficSessionPhase.FAILED,
-                    )
-                    sessions.remove(sourceId)
-                    finishedSession = true
-                }
-                DesktopTrafficSessionPhase.STARTING,
-                DesktopTrafficSessionPhase.ACTIVE,
-                DesktopTrafficSessionPhase.STOPPING -> {
-                    if (now - session.lastCheckpointAt >= checkpointIntervalMs) {
-                        store.checkpoint()
-                        session.lastCheckpointAt = now
-                    }
-                }
+        observations.forEach { observation ->
+            val existing = sessions[observation.sourceId] ?: return@forEach
+            if (observation.phase == DesktopTrafficSessionPhase.ACTIVE && existing.engineId != observation.engineId) {
+                flushTraffic(existing)
+                store.finishSession(existing.id, endedAt = now)
+                sessions.remove(observation.sourceId)
+                finishedSession = true
             }
         }
 
@@ -73,6 +64,7 @@ internal class DesktopTrafficSessionRecorder(
             if (observation.phase == DesktopTrafficSessionPhase.ACTIVE && observation.sourceId !in sessions) {
                 sessions[observation.sourceId] = ActiveSession(
                     id = store.startSession(observation.engineId, now),
+                    engineId = observation.engineId,
                     lastCheckpointAt = now,
                 )
             }
@@ -81,10 +73,60 @@ internal class DesktopTrafficSessionRecorder(
                 val received = observation.receivedBytes
                 val sent = observation.sentBytes
                 if (received != null && sent != null) {
-                    store.updateTraffic(session.id, received, sent)
+                    if (received != session.persistedReceivedBytes || sent != session.persistedSentBytes) {
+                        session.pendingReceivedBytes = received
+                        session.pendingSentBytes = sent
+                    }
                 }
             }
         }
+
+        sessions.toMap().forEach { (sourceId, session) ->
+            when (bySource[sourceId]?.phase) {
+                DesktopTrafficSessionPhase.STOPPED,
+                DesktopTrafficSessionPhase.FAILED -> {
+                    flushTraffic(session)
+                    store.finishSession(
+                        id = session.id,
+                        endedAt = now,
+                        failed = bySource[sourceId]?.phase == DesktopTrafficSessionPhase.FAILED,
+                    )
+                    sessions.remove(sourceId)
+                    finishedSession = true
+                }
+                DesktopTrafficSessionPhase.STARTING,
+                DesktopTrafficSessionPhase.ACTIVE,
+                DesktopTrafficSessionPhase.STOPPING,
+                null -> Unit
+            }
+        }
+
+        val checkpointDue = sessions.values.any { now - it.lastCheckpointAt >= checkpointIntervalMs }
+        if (checkpointDue) {
+            sessions.values.forEach(::flushTraffic)
+            store.checkpoint()
+            sessions.values.forEach { it.lastCheckpointAt = now }
+        }
         return finishedSession
+    }
+
+    @Synchronized
+    fun finishAllSessions(endedAt: Long, failed: Boolean) {
+        require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        sessions.values.toList().forEach { session ->
+            flushTraffic(session)
+            store.finishSession(session.id, endedAt = endedAt, failed = failed)
+        }
+        sessions.clear()
+    }
+
+    private fun flushTraffic(session: ActiveSession) {
+        val received = session.pendingReceivedBytes ?: return
+        val sent = session.pendingSentBytes ?: return
+        store.updateTraffic(session.id, received, sent)
+        session.persistedReceivedBytes = received
+        session.persistedSentBytes = sent
+        session.pendingReceivedBytes = null
+        session.pendingSentBytes = null
     }
 }
