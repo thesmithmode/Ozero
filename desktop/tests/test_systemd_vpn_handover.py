@@ -167,6 +167,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             ("12345678-1234-4234-8234-123456789abc", "vpn", "tun0"),
             ("12345678-1234-4234-8234-123456789abd", "vpn", "tun0"),
         ]
+        handoff = mock.Mock()
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
             mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]),
@@ -178,9 +179,10 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         ):
             with self.assertRaises(helper.RouteConflictError):
                 helper.validate_route_network_state(
-                    "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=mock.Mock(),
+                    "ozero-sbox", allow_managed_vpn_handover=True, on_handoff=handoff,
                 )
         detect.assert_not_called()
+        handoff.assert_not_called()
 
     def test_restore_refuses_non_vpn_system_units(self):
         with self.assertRaises(helper.HelperError):

@@ -12,6 +12,8 @@ internal fun warpStartupFailureOutcome(
     return DesktopEngineStartOutcome.Failed(
         errorCode = details?.errorCode,
         conflictInterface = details?.conflictInterface,
+        conflictOwner = details?.conflictOwner,
+        handoverManager = details?.handoverManager,
         cleanupComplete = cleanupComplete,
         message = safeError?.takeIf(String::isNotBlank) ?: if (cleanupComplete) {
             "Не удалось запустить WARP."
