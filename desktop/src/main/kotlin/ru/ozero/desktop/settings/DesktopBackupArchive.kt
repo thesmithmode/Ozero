@@ -199,7 +199,6 @@ internal object DesktopBackupArchive {
         preferences.lastTabId?.let { preferenceJson.put("lastTabId", it) }
         preferences.lastEngineId?.let { preferenceJson.put("lastEngineId", it) }
         preferences.selectedServerId?.let { preferenceJson.put("selectedServerId", it) }
-        preferences.fptnServerId?.let { preferenceJson.put("fptnServerId", it) }
         preferences.manualEngineId?.let { preferenceJson.put("manualEngineId", it) }
         if (preferences.singboxChainProfileIds.isNotEmpty()) {
             preferenceJson.put("singboxChainProfileIds", preferences.singboxChainProfileIds.joinToString(","))
@@ -311,8 +310,6 @@ internal object DesktopBackupArchive {
                 lastEngineId = preferencesJson.optString("lastEngineId").takeIf { preferencesJson.has("lastEngineId") },
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
-                fptnServerId = preferencesJson.optString("fptnServerId")
-                    .takeIf { preferencesJson.has("fptnServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
                 ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
                 dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
@@ -718,8 +715,7 @@ internal object DesktopBackupArchive {
     private val SUBSCRIPTION_PROFILE_FIELDS = setOf("id", "name", "profileJson")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
-        "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "fptnServerId",
-        "autoConnect", "ipv6Enabled", "dnsPresetId",
+        "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect", "ipv6Enabled", "dnsPresetId",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode",

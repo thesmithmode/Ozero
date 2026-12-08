@@ -1614,7 +1614,7 @@ internal fun OzeroDesktopApp(
                                 ?.removePrefix(WARP_PROFILE_ID_PREFIX)
                             var preferences = backup.preferences
                             val restoredFptnSelection = FptnDesktopServerSelection.resolve(
-                                preferences.fptnServerId,
+                                userPreferences.fptnServerId,
                                 restoredFptnToken?.servers.orEmpty(),
                             )
                             preferences = preferences.copy(fptnServerId = restoredFptnSelection.serverId)
@@ -1700,6 +1700,7 @@ internal fun OzeroDesktopApp(
                                     restoredFptnToken?.servers.orEmpty(),
                                 ).server
                                 fptnImportError = null
+                                fptnServerPreferenceError = null
                                 masterDnsConfig = restoredMasterDnsConfig
                                 masterDnsError = null
                                 byeDpiSettings = backup.byeDpiSettings
@@ -2120,6 +2121,7 @@ internal fun OzeroDesktopApp(
                             storedToken.token.servers,
                         ).server
                         fptnImportError = null
+                        fptnServerPreferenceError = null
                     }
                     FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
                     FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."

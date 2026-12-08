@@ -260,12 +260,13 @@ class DesktopPreferencesStoreTest {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         val backupFile = temporaryDirectory.resolve("backup.properties")
         val store = DesktopPreferencesStore(settingsFile)
+        store.save(DesktopUserPreferences(fptnServerId = FPTN_SERVER_ID))
         val preferences = DesktopUserPreferences(
             languageTag = "en-GB",
             lastTabId = "home.main",
             lastEngineId = "engine_warp",
             selectedServerId = "server-7",
-            fptnServerId = FPTN_SERVER_ID,
+            fptnServerId = BACKUP_FPTN_SERVER_ID,
             autoConnect = true,
             ipv6Enabled = true,
             dnsPresetId = "adguard",
@@ -281,14 +282,13 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
-                "fptnServerId",
                 "autoConnect", "ipv6Enabled", "dnsPresetId", "singboxChainProfileIds", "urNetworkTermsAccepted",
                 "colorMode", "appMode",
             ),
             readProperties(backupFile).stringPropertyNames(),
         )
         assertEquals("2", readProperties(backupFile).getProperty("schemaVersion"))
-        assertEquals(FPTN_SERVER_ID, readProperties(backupFile).getProperty("fptnServerId"))
+        assertFalse(readProperties(backupFile).containsKey("fptnServerId"))
 
         val imported = store.importBackup(backupFile)
 
@@ -406,5 +406,6 @@ class DesktopPreferencesStoreTest {
     private companion object {
         const val MAX_FILE_SIZE_BYTES = 16 * 1024
         const val FPTN_SERVER_ID = "fptn-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val BACKUP_FPTN_SERVER_ID = "fptn-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
 }

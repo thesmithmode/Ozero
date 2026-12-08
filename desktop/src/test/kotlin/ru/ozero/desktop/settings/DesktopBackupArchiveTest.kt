@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 
 class DesktopBackupArchiveTest {
     @TempDir
@@ -72,7 +71,6 @@ class DesktopBackupArchiveTest {
                 operaRegion = "AS",
                 operaSelection = "RANDOM",
                 operaServerAddress = "vpn.example,198.51.100.8:443",
-                fptnServerId = FPTN_SERVER_ID,
                 colorMode = DesktopColorMode.LIGHT,
                 appMode = DesktopAppMode.EXPERT,
             ),
@@ -165,22 +163,6 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
-    fun `legacy backup without FPTN selection uses the current token fallback`() {
-        val password = "correct horse battery staple".toCharArray()
-        val restored = DesktopBackupArchive.decrypt(
-            legacyArchive(versionSixDocument().toString(), 6, password),
-            password,
-        )
-        val first = FptnDesktopServer("North", "north.example", 443, "fingerprint", "US")
-
-        assertEquals(null, restored.preferences.fptnServerId)
-        assertEquals(
-            first,
-            FptnDesktopServerSelection.resolve(restored.preferences.fptnServerId, listOf(first)).server,
-        )
-    }
-
-    @Test
     fun `decrypt rejects outer and inner version mismatch`() {
         val password = "correct horse battery staple".toCharArray()
         val mismatched = legacyArchive(versionSixDocument().toString(), 5, password)
@@ -203,15 +185,11 @@ class DesktopBackupArchiveTest {
             JSONArray().put(warpEntry(name = "../outside")),
         )
         val unsupportedRoot = versionSixDocument().put("archivePath", "../../outside")
-        val unsupportedPreference = versionSixDocument().put(
-            "preferences",
-            JSONObject().put("autoConnect", false).put("unexpected", "value"),
-        )
         val unsupportedProfile = versionSixDocument(
             JSONArray().put(warpEntry().put("archivePath", "../../outside")),
         )
 
-        listOf(traversal, unsupportedRoot, unsupportedProfile, unsupportedPreference).forEach { document ->
+        listOf(traversal, unsupportedRoot, unsupportedProfile).forEach { document ->
             assertThrows(java.io.IOException::class.java) {
                 DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
             }
@@ -571,7 +549,6 @@ class DesktopBackupArchiveTest {
     }
 
     private companion object {
-        const val FPTN_SERVER_ID = "fptn-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         private fun fptnToken(username: String, password: String): String {
             val json = JSONObject()
                 .put("username", username)
