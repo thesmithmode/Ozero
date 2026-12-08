@@ -289,7 +289,7 @@ internal enum class SettingsDestination(val title: String) {
     Warp("WARP"),
     Singbox("Sing-box"),
     Logs("Логи"),
-    TrafficStats("История сессий"),
+    TrafficStats("Статистика трафика"),
     Backup("Экспорт / Импорт"),
     About("О приложении"),
 }
@@ -4825,7 +4825,7 @@ private fun SettingsPage(
         DesktopKillSwitchInfo()
         SettingsDivider()
         SettingsNavRow(
-            "История сессий",
+            "Статистика трафика",
             "Сохранённые VPN-сессии со статистикой трафика",
             onClick = { onNavigate(SettingsDestination.TrafficStats) },
         )
