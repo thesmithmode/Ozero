@@ -195,7 +195,6 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
 import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
-import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
