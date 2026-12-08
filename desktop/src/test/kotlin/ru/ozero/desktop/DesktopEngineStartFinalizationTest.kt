@@ -53,4 +53,29 @@ class DesktopEngineStartFinalizationTest {
         assertFalse(metadataLookupStarted)
         assertEquals(1, disconnectCalls)
     }
+
+    @Test
+    fun `cancelled stale start does not verify or start metadata lookup`() = runBlocking {
+        var verificationCalls = 0
+        var metadataLookupStarted = false
+        var disconnectCalls = 0
+
+        val outcome = finalizeDesktopEngineStart(
+            startedOutcome = DesktopEngineStartOutcome.Cancelled,
+            advanceActiveSession = {
+                verificationCalls += 1
+                true
+            },
+            disconnectSessions = {
+                disconnectCalls += 1
+                true
+            },
+            onSessionActive = { metadataLookupStarted = true },
+        )
+
+        assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
+        assertEquals(0, verificationCalls)
+        assertEquals(0, disconnectCalls)
+        assertFalse(metadataLookupStarted)
+    }
 }
