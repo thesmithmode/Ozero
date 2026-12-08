@@ -4898,7 +4898,7 @@ private fun SettingsDestinationPage(
 }
 
 @Composable
-private fun DesktopLogsScreen(
+internal fun DesktopLogsScreen(
     modifier: Modifier = Modifier,
     entries: List<String>,
     error: String?,
@@ -4911,6 +4911,7 @@ private fun DesktopLogsScreen(
 ) {
     var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
     var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
+    var showClearConfirmation by remember { mutableStateOf(false) }
     val components = remember(entries) { DesktopLogFilter.components(entries) }
     if (selectedComponent !in components) selectedComponent = DesktopLogFilter.ALL
     val filteredEntries = remember(entries, selectedComponent, selectedLevel) {
@@ -4968,20 +4969,54 @@ private fun DesktopLogsScreen(
             color = OzeroDesktopPalette.Text3,
             fontSize = 11.sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Обновить") }
-            Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
-            }, enabled = filteredEntries.isNotEmpty()) { Text("Копировать") }
-            TextButton(onClick = {
-                onExport(DesktopLogExport.sanitize(filteredEntries.joinToString("\n", postfix = "\n") { it.source }))
-            }, enabled = filteredEntries.isNotEmpty()) { Text("Экспорт") }
-            TextButton(onClick = onClear, enabled = entries.isNotEmpty()) {
+        OutlinedButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Обновить") }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
+                },
+                enabled = filteredEntries.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) { Text("Копировать") }
+            TextButton(
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onExport(DesktopLogExport.sanitize(filteredEntries.joinToString("\n", postfix = "\n") { it.source }))
+                },
+                enabled = filteredEntries.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) { Text("Экспорт .log") }
+            TextButton(
+                modifier = Modifier.weight(1f),
+                onClick = { showClearConfirmation = true },
+                enabled = entries.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) {
                 Text("Очистить", color = OzeroDesktopPalette.StateDanger)
             }
         }
         actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
+    }
+    if (showClearConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmation = false },
+            title = { Text("Очистить журнал?") },
+            text = { Text("Все сохранённые записи журнала будут удалены.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirmation = false
+                    onClear()
+                }) { Text("Очистить журнал") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmation = false }) { Text("Отмена") }
+            },
+        )
     }
 }
 
