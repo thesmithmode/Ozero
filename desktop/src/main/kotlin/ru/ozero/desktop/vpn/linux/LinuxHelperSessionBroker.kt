@@ -307,19 +307,21 @@ private val HELPER_ERROR_CODES = setOf(
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
-    "ROUTE_CONFLICT" -> params.length() == 0 || run {
-        val keys = params.keys().asSequence().toSet()
-        val interfaceName = params.optString("interface")
-        val owner = params.optString("owner")
-        val manager = params.optString("handoverManager")
-        keys.contains("interface") && interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
-            ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
-            (
-                "handoverManager" !in keys ||
-                    manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
-                ) &&
-            keys.all { it in setOf("interface", "owner", "handoverManager") }
-    }
+    "ROUTE_CONFLICT" -> params.length() == 0 ||
+        run {
+            val keys = params.keys().asSequence().toSet()
+            val interfaceName = params.optString("interface")
+            val owner = params.optString("owner")
+            val manager = params.optString("handoverManager")
+            keys.contains("interface") &&
+                interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
+                ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
+                (
+                    "handoverManager" !in keys ||
+                        manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
+                    ) &&
+                keys.all { it in setOf("interface", "owner", "handoverManager") }
+        }
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
