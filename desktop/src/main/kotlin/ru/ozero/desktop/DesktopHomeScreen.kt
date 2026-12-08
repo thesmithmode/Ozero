@@ -678,16 +678,19 @@ private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
                     Text("Скрыть")
                 }
             }
-            Text(
-                text = message,
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .testTag(HOME_ERROR_MESSAGE_TEST_TAG),
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroDesktopPalette.Text2,
-            )
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
         }
     }
 }
