@@ -340,7 +340,6 @@ class DesktopPreferencesStore(
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
-            preferences.fptnServerId?.let { setProperty(KEY_FPTN_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
             setProperty(KEY_IPV6_ENABLED, preferences.ipv6Enabled.toString())
             setProperty(KEY_DNS_PRESET_ID, preferences.dnsPresetId)
@@ -414,7 +413,6 @@ class DesktopPreferencesStore(
             KEY_LAST_TAB_ID,
             KEY_LAST_ENGINE_ID,
             KEY_SELECTED_SERVER_ID,
-            KEY_FPTN_SERVER_ID,
             KEY_AUTO_CONNECT,
             KEY_IPV6_ENABLED,
             KEY_DNS_PRESET_ID,
@@ -466,6 +464,7 @@ class DesktopPreferencesStore(
             } else {
                 DesktopColorMode.DARK
             }
+        val localFptnServerId = load().fptnServerId
 
         val preferences = try {
             DesktopUserPreferences(
@@ -473,7 +472,7 @@ class DesktopPreferencesStore(
                 lastTabId = properties.getProperty(KEY_LAST_TAB_ID),
                 lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
-                fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
+                fptnServerId = localFptnServerId,
                 autoConnect = autoConnect,
                 ipv6Enabled = ipv6Enabled,
                 dnsPresetId = properties.getProperty(KEY_DNS_PRESET_ID)

@@ -29,7 +29,7 @@ class FptnDesktopServerSelectionTest {
     }
 
     @Test
-    fun `selection resolves valid id and falls back for missing or stale id`() {
+    fun `restored token keeps a matching local id and otherwise falls back`() {
         val first = server("North", "north.example", 443)
         val second = server("South", "south.example", 8443)
         val secondId = FptnDesktopServerSelection.serverId(second)
