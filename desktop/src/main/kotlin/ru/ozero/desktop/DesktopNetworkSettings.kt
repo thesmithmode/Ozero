@@ -21,7 +21,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.enginewarp.DnsPresets
+
+internal fun desktopIpv6Available(manualEngineId: String?): Boolean = manualEngineId == null ||
+    manualEngineId in setOf(
+        DesktopEngineOption.BYEDPI.name,
+        DesktopEngineOption.FPTN.name,
+        DesktopEngineOption.MASQUE.name,
+        DesktopEngineOption.SINGBOX.name,
+        DesktopEngineOption.URNETWORK.name,
+        DesktopEngineOption.WARP.name,
+    )
+
+internal fun desktopIpv6Summary(available: Boolean): String = if (available) {
+    "IPv6 трафик маршрутизируется через VPN только если выбранный движок и его профиль поддерживают IPv6. " +
+        "Настройка не добавляет поддержку IPv6 движку или профилю."
+} else {
+    "Выбранный движок не маршрутизирует IPv6 через VPN. Настройка сохранена для движков с поддержкой IPv6."
+}
 
 internal data class DesktopIpv6Settings(
     val enabled: Boolean,
