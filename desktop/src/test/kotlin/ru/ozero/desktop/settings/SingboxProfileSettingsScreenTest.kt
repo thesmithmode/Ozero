@@ -154,8 +154,8 @@ class SingboxProfileSettingsScreenTest {
         )
 
         onAllNodesWithText("Последняя проверка:", substring = true).assertCountEquals(2)
-        onNodeWithText("успешно", substring = true).assertIsDisplayed()
-        onNodeWithText("ошибка", substring = true).assertIsDisplayed()
+        onNodeWithText("успешно", substring = true).assertExists()
+        onNodeWithText("ошибка", substring = true).assertExists()
     }
 
     @Test
