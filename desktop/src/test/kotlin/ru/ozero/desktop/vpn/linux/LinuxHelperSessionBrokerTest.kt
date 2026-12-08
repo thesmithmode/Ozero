@@ -48,7 +48,13 @@ class LinuxHelperSessionBrokerTest {
         val cause = LinuxHelperBrokerException(resolvectl.response, missingDependency = resolvectl)
         val wrapped = IllegalStateException("Wrapped helper failure", cause)
         assertTrue(nmcli.installHint.contains("sudo apt install network-manager"))
-        assertTrue(requireNotNull(linuxHelperInstallHint(wrapped)).contains("sudo apt install systemd-resolved"))
+        val dnsHint = requireNotNull(linuxHelperInstallHint(wrapped))
+        assertTrue(dnsHint.contains("sudo apt install systemd-resolved"))
+        assertTrue(dnsHint.contains("sudo systemctl enable --now systemd-resolved"))
+        assertTrue(dnsHint.contains("dnsmasq"))
+        assertTrue(dnsHint.contains("Ozero не переключает системный резолвер"))
+        assertEquals(dnsHint, LinuxHelperDependency.DNS_RESOLVER.installHint)
+        assertTrue(linuxHelperFailureText("RESOLVER_UNAVAILABLE", JSONObject()).contains("systemctl enable --now"))
         assertEquals(null, LinuxHelperDependency.fromResponse("An unrecognized helper error"))
     }
 
