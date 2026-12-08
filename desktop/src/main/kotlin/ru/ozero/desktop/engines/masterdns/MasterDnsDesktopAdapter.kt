@@ -91,14 +91,26 @@ class MasterDnsDesktopAdapter(
         ) {
             is MasterDnsDesktopState.Running -> {
                 synchronized(this) {
+                    if (currentState != result) {
+                        throw IllegalStateException(
+                            "MasterDNS startup was superseded before the proxy session was published",
+                        )
+                    }
                     val child = process
                         ?: throw IllegalStateException("MasterDNS process was not available after startup")
-                    check(currentState == result) { "MasterDNS stopped before the proxy session was published" }
+                    val generation = lifecycleGeneration
                     ProxyEngineSession(
                         "127.0.0.1",
                         result.socksPort,
                         onExit = child.onExit().thenApply { it.exitValue() },
-                    ) { stop() }
+                    ) {
+                        synchronized(this) {
+                            if (generation == lifecycleGeneration && process === child) {
+                                lifecycleGeneration++
+                                stopLocked()
+                            }
+                        }
+                    }
                 }
             }
             is MasterDnsDesktopState.Failed -> throw IllegalStateException(result.reason)
@@ -147,7 +159,7 @@ class MasterDnsDesktopAdapter(
     private fun startAttempt(config: MasterDnsDesktopConfig, generation: Long): MasterDnsDesktopState {
         val preparation = synchronized(this) {
             if (generation != lifecycleGeneration) {
-                MasterDnsStartPreparation.Complete(currentState)
+                MasterDnsStartPreparation.Complete(MasterDnsDesktopState.Idle)
             } else {
                 val validationFailure = validateStartup(config)
                 if (validationFailure != null) {
@@ -160,7 +172,7 @@ class MasterDnsDesktopAdapter(
         return when (preparation) {
             is MasterDnsStartPreparation.Complete -> preparation.state
             is MasterDnsStartPreparation.Ready ->
-                awaitReadiness(config, preparation.child, preparation.logFile)
+                awaitReadiness(config, preparation.child, preparation.logFile, generation)
         }
     }
 
@@ -224,18 +236,23 @@ class MasterDnsDesktopAdapter(
         config: MasterDnsDesktopConfig,
         child: Process,
         logFile: Path,
+        generation: Long,
     ): MasterDnsDesktopState {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (nanoTime() < deadline) {
             val startupState = synchronized(this) {
-                if (process === child && currentState == MasterDnsDesktopState.Starting) null else currentState
+                when {
+                    generation != lifecycleGeneration || process !== child -> MasterDnsDesktopState.Idle
+                    currentState == MasterDnsDesktopState.Starting -> null
+                    else -> currentState
+                }
             }
             if (startupState != null) return startupState
-            if (!child.isAlive) return handleExitedChild(config, child, logFile)
+            if (!child.isAlive) return handleExitedChild(config, child, logFile, generation)
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
                 return synchronized(this) {
-                    if (process !== child) {
-                        currentState
+                    if (generation != lifecycleGeneration || process !== child) {
+                        MasterDnsDesktopState.Idle
                     } else {
                         MasterDnsDesktopState.Running(config.socksPort, logFile).also { currentState = it }
                     }
@@ -246,7 +263,9 @@ class MasterDnsDesktopAdapter(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return synchronized(this) {
-                    if (process !== child) return@synchronized currentState
+                    if (generation != lifecycleGeneration || process !== child) {
+                        return@synchronized MasterDnsDesktopState.Idle
+                    }
                     recordLogFile(logFile)
                     stopLocked()
                     fail("Interrupted waiting for MasterDNS readiness")
@@ -254,7 +273,9 @@ class MasterDnsDesktopAdapter(
             }
         }
         return synchronized(this) {
-            if (process !== child) return@synchronized currentState
+            if (generation != lifecycleGeneration || process !== child) {
+                return@synchronized MasterDnsDesktopState.Idle
+            }
             recordLogFile(logFile)
             stopProcess()
             recordProcessTail()
@@ -276,15 +297,16 @@ class MasterDnsDesktopAdapter(
     }
 
     private fun currentStateIfStale(generation: Long): MasterDnsDesktopState? = synchronized(this) {
-        if (generation == lifecycleGeneration) null else currentState
+        if (generation == lifecycleGeneration) null else MasterDnsDesktopState.Idle
     }
 
     private fun handleExitedChild(
         config: MasterDnsDesktopConfig,
         child: Process,
         logFile: Path,
+        generation: Long,
     ): MasterDnsDesktopState = synchronized(this) {
-        if (process !== child) return@synchronized currentState
+        if (generation != lifecycleGeneration || process !== child) return@synchronized MasterDnsDesktopState.Idle
         val exitCode = runCatching { child.exitValue() }.getOrNull()
         recordLogFile(logFile)
         val outputTail = recordProcessTail()

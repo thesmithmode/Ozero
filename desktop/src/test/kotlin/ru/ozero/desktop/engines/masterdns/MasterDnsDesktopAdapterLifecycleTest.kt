@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -176,6 +177,84 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         assertEquals(MasterDnsDesktopState.Idle, state)
         assertEquals(1, launches)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `superseded retry does not publish a newer start as its session`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val enteredPortAllocation = CountDownLatch(1)
+        val releasePortAllocation = CountDownLatch(1)
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val replacementChild = FakeProcess(cooperativeStop = true)
+        val launches = AtomicReference(0)
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ ->
+                if (launches.getAndSet(1) == 0) conflictedChild else replacementChild
+            },
+            readinessProbe = { _, port, _, _, _ -> port == 18_000 },
+            allocateRetryPort = {
+                enteredPortAllocation.countDown()
+                releasePortAllocation.await()
+                18_001
+            },
+        )
+        val staleSession = AtomicReference<ru.ozero.desktop.vpn.core.ProxyEngineSession?>()
+        val staleFailure = AtomicReference<Throwable?>()
+        val staleStart = Thread {
+            try {
+                staleSession.set(adapter.start(configJson()))
+            } catch (failure: Throwable) {
+                staleFailure.set(failure)
+            }
+        }
+        staleStart.start()
+
+        assertTrue(enteredPortAllocation.await(2, TimeUnit.SECONDS))
+        val currentSession = adapter.start(configJson())
+        try {
+            releasePortAllocation.countDown()
+            staleStart.join(2_000)
+
+            assertFalse(staleStart.isAlive)
+            assertNull(staleSession.get())
+            assertTrue(staleFailure.get() is IllegalStateException)
+            assertTrue(replacementChild.isAlive)
+            assertTrue(adapter.state() is MasterDnsDesktopState.Running)
+        } finally {
+            releasePortAllocation.countDown()
+            currentSession.close()
+        }
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `closing an old session does not stop a newer child`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val children = mutableListOf<FakeProcess>()
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> FakeProcess(cooperativeStop = true).also(children::add) },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+
+        val oldSession = adapter.start(configJson())
+        val currentSession = adapter.start(configJson())
+        try {
+            oldSession.close()
+
+            assertEquals(2, children.size)
+            assertTrue(children[1].isAlive)
+            assertTrue(adapter.state() is MasterDnsDesktopState.Running)
+        } finally {
+            currentSession.close()
+        }
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
         assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
 
@@ -458,6 +537,13 @@ class MasterDnsDesktopAdapterLifecycleTest {
         resolvers = listOf("1.1.1.1"),
         socksPort = 18_000,
     )
+
+    private fun configJson(): String = org.json.JSONObject()
+        .put("configToml", config().configToml)
+        .put("resolvers", org.json.JSONArray(config().resolvers))
+        .put("socksPort", config().socksPort)
+        .put("executable", adapterExecutable().toAbsolutePath().toString())
+        .toString()
 
     private fun jsonEscaped(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
