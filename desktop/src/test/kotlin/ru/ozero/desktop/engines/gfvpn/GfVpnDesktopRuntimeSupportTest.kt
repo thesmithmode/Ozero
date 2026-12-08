@@ -20,7 +20,10 @@ class GfVpnDesktopRuntimeSupportTest {
 
     @Test
     fun `server selection notice makes clear it cannot connect`() {
-        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("runtime gfVPN недоступен"))
-        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("не подключает VPN"))
+        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("Windows и Linux"))
+        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("только на Android"))
+        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("статичный список ID"))
+        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("не проверяет доступность серверов"))
+        assertTrue(GfVpnDesktopRuntimeSupport.USER_NOTICE.contains("не запускает VPN"))
     }
 }
