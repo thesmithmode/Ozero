@@ -249,10 +249,13 @@ class DesktopSingboxProcess(
             if (readinessProbe == null) {
                 return !process.waitFor(150, TimeUnit.MILLISECONDS) && process.isAlive && isCurrent(operation)
             }
+            if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive || !isCurrent(operation)) {
+                return false
+            }
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
             while (true) {
                 if (!isCurrent(operation) || !process.isAlive) return false
-                if (readinessProbe()) return true
+                if (readinessProbe()) return process.isAlive && isCurrent(operation)
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) return false
                 LockSupport.parkNanos(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(50)))

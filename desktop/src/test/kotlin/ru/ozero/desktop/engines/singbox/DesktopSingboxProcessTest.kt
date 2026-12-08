@@ -153,8 +153,14 @@ class DesktopSingboxProcessTest {
         override fun waitFor(): Int = if (alive) error("process is still running") else 0
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
         override fun exitValue(): Int = if (alive) error("process is still running") else 0
-        override fun destroy() { alive = false }
-        override fun destroyForcibly(): Process { alive = false; return this }
+        override fun pid(): Long = 1
+        override fun destroy() {
+            alive = false
+        }
+        override fun destroyForcibly(): Process {
+            alive = false
+            return this
+        }
         override fun isAlive(): Boolean = alive
     }
 }
