@@ -640,6 +640,7 @@ internal fun OzeroDesktopApp(
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
+    settingsScrollState: ScrollState = rememberScrollState(),
 ) {
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
@@ -674,7 +675,6 @@ internal fun OzeroDesktopApp(
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
     var colorModeSaveError by remember { mutableStateOf<String?>(null) }
-    val settingsScrollState = rememberScrollState()
     var returnToByeDpi by remember { mutableStateOf(false) }
     var settingsSource by remember { mutableStateOf(DesktopTab.Settings) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }

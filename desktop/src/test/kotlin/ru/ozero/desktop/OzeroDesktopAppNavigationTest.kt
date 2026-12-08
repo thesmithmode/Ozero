@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
@@ -110,6 +111,7 @@ class OzeroDesktopAppNavigationTest {
         try {
             runComposeUiTest {
                 mainClock.autoAdvance = false
+                val settingsScroll = ScrollState(0)
                 setContent {
                     Box(Modifier.size(460.dp, 800.dp)) {
                         OzeroDesktopApp(
@@ -123,6 +125,7 @@ class OzeroDesktopAppNavigationTest {
                             policyRuntime,
                             routingPolicyStore,
                             logStore,
+                            settingsScrollState = settingsScroll,
                         )
                     }
                 }
@@ -164,7 +167,7 @@ class OzeroDesktopAppNavigationTest {
 
                 clickDock("Настройки")
                 val settings = onNodeWithTag("desktop-settings-list")
-                settings.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, 600f) }
+                runOnIdle { settingsScroll.dispatchRawDelta(600f) }
                 settle()
                 val scrollBefore = settings.fetchSemanticsNode()
                     .config[SemanticsProperties.VerticalScrollAxisRange].value()
