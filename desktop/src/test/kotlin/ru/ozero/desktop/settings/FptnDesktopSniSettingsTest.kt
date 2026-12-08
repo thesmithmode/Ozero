@@ -1,0 +1,65 @@
+package ru.ozero.desktop.settings
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class FptnDesktopSniSettingsTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `custom SNI survives reload and missing setting uses default`() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+
+        assertEquals(DEFAULT_FPTN_SNI_DOMAIN, store.load().fptnSniDomain)
+        val saved = DesktopFptnSniSettings.save(store, store.load(), "  edge.example  ")
+        assertTrue(saved.preferences != null)
+
+        assertEquals("edge.example", DesktopPreferencesStore(settingsFile).load().fptnSniDomain)
+        assertTrue(Files.readString(settingsFile).contains("fptnSniDomain=edge.example"))
+    }
+
+    @Test
+    fun `reset stores the default SNI value`() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+        val custom = DesktopFptnSniSettings.save(store, store.load(), "edge.example")
+        val current = requireNotNull(custom.preferences)
+
+        val reset = DesktopFptnSniSettings.save(store, current, DEFAULT_FPTN_SNI_DOMAIN)
+
+        assertEquals(DEFAULT_FPTN_SNI_DOMAIN, requireNotNull(reset.preferences).fptnSniDomain)
+        assertEquals(DEFAULT_FPTN_SNI_DOMAIN, DesktopPreferencesStore(settingsFile).load().fptnSniDomain)
+    }
+
+    @Test
+    fun `invalid SNI draft does not overwrite existing setting`() {
+        val settingsFile = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+        val custom = DesktopFptnSniSettings.save(store, store.load(), "edge.example")
+        val current = requireNotNull(custom.preferences)
+        val previousContents = Files.readString(settingsFile)
+
+        val result = DesktopFptnSniSettings.save(store, current, "https://bad.example:443")
+
+        assertNull(result.preferences)
+        assertTrue(result.error != null)
+        assertEquals(previousContents, Files.readString(settingsFile))
+        assertEquals("edge.example", store.load().fptnSniDomain)
+    }
+
+    @Test
+    fun `SNI validation accepts hostnames and rejects malformed labels`() {
+        assertEquals("edge-2.example", DesktopFptnSniSettings.validate("edge-2.example"))
+        assertNull(DesktopFptnSniSettings.validate("-edge.example"))
+        assertNull(DesktopFptnSniSettings.validate("edge..example"))
+        assertNull(DesktopFptnSniSettings.validate("edge.example."))
+        assertNull(DesktopFptnSniSettings.validate("edge.example:443"))
+    }
+}
