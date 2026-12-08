@@ -1,6 +1,8 @@
 package ru.ozero.desktop.vpn.core
 
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnel
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
@@ -24,9 +26,13 @@ internal interface DesktopProxyRuntimeController {
     fun stop(): DesktopVpnController.State
 }
 
-class DesktopVpnController(
-    private val routeConfigurator: RouteConfigurator = PlatformRouteConfigurator(),
+class DesktopVpnController internal constructor(
+    private val routeConfigurator: RouteConfigurator,
+    private val runtimeIdentityProvider: () -> HevRuntimeIdentity,
 ) : AutoCloseable {
+    constructor(routeConfigurator: RouteConfigurator = PlatformRouteConfigurator()) :
+        this(routeConfigurator, HevRuntimeResolver::current)
+
     enum class State {
         STOPPED,
         STARTING,
@@ -84,7 +90,13 @@ class DesktopVpnController(
         try {
             val startedProxy = engine.start(configJson)
             proxySession = startedProxy
-            val startedTunnel = HevSocksTunnel.start(startedProxy, privilegedProvider, tunnelConfig, routePlan)
+            val startedTunnel = HevSocksTunnel.startWithRuntime(
+                startedProxy,
+                privilegedProvider,
+                tunnelConfig,
+                routePlan,
+                runtimeIdentityProvider(),
+            )
             tunnel = startedTunnel
             proxySession = null
             check(startedTunnel.isProcessAlive()) { "HEV process exited before route activation" }

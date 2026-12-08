@@ -148,11 +148,24 @@ class HevSocksTunnel private constructor(
             provider: HevPrivilegedProvider,
             config: HevSocksTunnelConfig = HevSocksTunnelConfig(),
             routePlan: RoutePlan? = null,
+        ): HevSocksTunnel = startWithRuntime(
+            proxySession,
+            provider,
+            config,
+            routePlan,
+            HevRuntimeResolver.current(),
+        )
+
+        internal fun startWithRuntime(
+            proxySession: ProxyEngineSession,
+            provider: HevPrivilegedProvider,
+            config: HevSocksTunnelConfig,
+            routePlan: RoutePlan?,
+            runtime: HevRuntimeIdentity,
         ): HevSocksTunnel {
             var process: HevProcessHandle? = null
             try {
                 val endpoint = normalizeLoopbackEndpoint(proxySession)
-                val runtime = HevRuntimeResolver.current()
                 val socketMark = if (runtime.platform == HevRuntimePlatform.LINUX_X86_64) LINUX_SOCKET_MARK else null
                 val request = HevPrivilegedStartRequest(
                     runtime = runtime,

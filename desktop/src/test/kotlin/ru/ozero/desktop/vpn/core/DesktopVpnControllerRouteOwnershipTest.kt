@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
+import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
@@ -34,7 +36,7 @@ class DesktopVpnControllerRouteOwnershipTest {
                 port = 1080,
             ) { }
         }
-        val controller = DesktopVpnController(configurator)
+        val controller = DesktopVpnController(configurator, ::testRuntimeIdentity)
 
         try {
             assertEquals(
@@ -63,4 +65,21 @@ class DesktopVpnControllerRouteOwnershipTest {
             exit.complete(0)
         }
     }
+
+    private fun testRuntimeIdentity(): HevRuntimeIdentity =
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            HevRuntimeIdentity(
+                version = "2.20.0",
+                platform = HevRuntimePlatform.WINDOWS_X86_64,
+                executableSha256 = "0".repeat(64),
+                wintunDllSha256 = "1".repeat(64),
+            )
+        } else {
+            HevRuntimeIdentity(
+                version = "2.20.0-ozero.1",
+                platform = HevRuntimePlatform.LINUX_X86_64,
+                executableSha256 = "0".repeat(64),
+                wintunDllSha256 = null,
+            )
+        }
 }
