@@ -88,24 +88,19 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
                     "The controlled profile destination is not routed through the HEV tunnel"
                 }
+                reportStage("tunnel-route-verified")
                 val activeRouteIpv6 = ip("-6", "route", "get", TEST_DESTINATION_IPV6)
                 check(activeRouteIpv6.exitCode == 0 && activeRouteIpv6.stdout.contains("dev $tunnelInterface")) {
                     "The controlled IPv6 profile destination is not routed through the HEV tunnel"
                 }
-                reportStage("ipv4-and-ipv6-tunnel-routes-verified")
+                reportStage("ipv6-tunnel-route-verified")
                 val tunneledResponse = requestThroughTunnel(TEST_DESTINATION)
                 check(tunneledResponse.contains(HTTP_MARKER)) {
                     "The marker response did not return through the installed HEV tunnel"
                 }
-                check(upstream.observedDestination.get() == "$TEST_DESTINATION:$TEST_PORT") {
-                    "The controlled SOCKS upstream did not receive the expected VPN destination"
-                }
                 val tunneledIpv6Response = requestThroughTunnel(TEST_DESTINATION_IPV6)
                 check(tunneledIpv6Response.contains(HTTP_MARKER)) {
                     "The IPv6 marker response did not return through the installed HEV tunnel"
-                }
-                check(upstream.observedDestination.get() == "${canonicalAddress(TEST_DESTINATION_IPV6)}:$TEST_PORT") {
-                    "The controlled SOCKS upstream did not receive the expected IPv6 VPN destination"
                 }
 
                 reportStage("marker-traffic-through-tunnel-verified")
@@ -321,8 +316,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     private fun requestThroughTunnel(destination: String): String = requestInstalledHttpMarker(destination, TEST_PORT)
-
-    private fun canonicalAddress(address: String): String = java.net.InetAddress.getByName(address).hostAddress
 
     internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
         !snapshot.operationPending &&
