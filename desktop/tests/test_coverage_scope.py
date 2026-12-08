@@ -16,6 +16,8 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             "singbox-subscription/src/main/java/ru/ozero/singboxsubscription/parser/Parser.java",
             "engines-core/src/main/java/ru/ozero/enginescore/Engine.java",
             "desktop/build.gradle.kts",
+            "detekt.yml",
+            "desktop/detekt-desktop.yml",
             "shared-routing-ui/build.gradle.kts",
             "buildSrc/build.gradle.kts",
             "buildSrc/settings.gradle.kts",

@@ -8,6 +8,16 @@ import org.junit.jupiter.api.Test
 
 class LinuxRouteCleanupTest {
     @Test
+    fun `sing-box helper accepts only the supported address sets`() {
+        val addresses = RoutePlan.SINGBOX_TUN_ADDRESSES
+        assertEquals(true, isSupportedSingboxTunAddresses(addresses.take(1)))
+        assertEquals(true, isSupportedSingboxTunAddresses(addresses))
+        assertEquals(false, isSupportedSingboxTunAddresses(emptyList()))
+        assertEquals(false, isSupportedSingboxTunAddresses(addresses.reversed()))
+        assertEquals(false, isSupportedSingboxTunAddresses(listOf("10.89.0.2/30")))
+    }
+
+    @Test
     fun `failed rollback remains available for retry`() {
         val startFailure = RouteConfigurationException("start failed")
         val cleanupFailure = IllegalStateException("cleanup failed")

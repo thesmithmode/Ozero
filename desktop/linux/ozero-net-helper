@@ -3830,7 +3830,12 @@ def remove_route_operation(operation, plan):
     run_ip(arguments, allow_missing=True)
 
 
-def start_routes(lease_id, uid, plan):
+def start_routes(lease_id, uid, plan, cancel_event=None):
+    def check_cancelled(include_global=True):
+        if (include_global and STOP_REQUESTED) or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("Route setup was interrupted")
+
+    check_cancelled(include_global=False)
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A route lease with this ID already exists")
     ensure_no_route_lease()
@@ -3865,12 +3870,15 @@ def start_routes(lease_id, uid, plan):
         state_created = True
 
     try:
+        check_cancelled(include_global=False)
         validate_bridge_route_tables_available(plan)
+        check_cancelled(include_global=False)
         validate_route_network_state(
             plan["interfaceName"],
             allow_managed_vpn_handover=plan["consentHandover"],
             on_handoff=record_handoff,
         )
+        check_cancelled(include_global=False)
     except HelperError as failure:
         if state_created:
             try:
@@ -3885,13 +3893,13 @@ def start_routes(lease_id, uid, plan):
         write_state(state, create=True)
     try:
         for operation in planned_route_operations(plan):
-            if STOP_REQUESTED:
-                raise HelperError("Route setup was interrupted")
+            check_cancelled()
             # Journal the exact operation first. If the helper is interrupted after the
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
             add_route_operation(operation, plan)
+        check_cancelled()
         state["phase"] = "active"
         write_state(state)
     except HelperError as failure:
@@ -7069,7 +7077,7 @@ def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
     cleanup = lambda: stop_owned_lease(lease_id, uid)
     if mode == "routes":
         with lease_lock():
-            start_routes(lease_id, uid, request)
+            start_routes(lease_id, uid, request, cancel_event)
         return SessionBrokerLease({}, cleanup)
     if mode == "fptn-tun":
         with lease_lock():

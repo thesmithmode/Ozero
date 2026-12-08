@@ -22,7 +22,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux sing-box TUN provisioning can only run on Linux"
         }
-        require(addresses == RoutePlan.SINGBOX_TUN_ADDRESSES) {
+        require(isSupportedSingboxTunAddresses(addresses)) {
             "Linux sing-box TUN addresses must match the helper-owned policy interface"
         }
         require(mtu == RoutePlan.SINGBOX_TUN_MTU) {
@@ -190,6 +190,9 @@ class LinuxRouteConfigurator : RouteConfigurator {
         const val FPTN_INTERFACE_NAME = "ozero-fptn"
     }
 }
+
+internal fun isSupportedSingboxTunAddresses(addresses: List<String>): Boolean =
+    addresses == RoutePlan.SINGBOX_TUN_ADDRESSES || addresses == RoutePlan.SINGBOX_TUN_ADDRESSES.take(1)
 
 class LinuxHelperLease internal constructor(
     val leaseId: String,
