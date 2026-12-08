@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.DesktopUiText
 
 /**
  * Owns the staged CIADPI process and returns its verified loopback SOCKS5 endpoint.
@@ -404,7 +405,7 @@ object ByeDpiDesktopSupport {
         val linuxAvailable = linux && LinuxByeDpiProcessLauncher.isAvailable()
         val reason = when {
             linuxAvailable -> "ByeDPI uses marked CIADPI outbound sockets on Linux x86_64"
-            linux -> "ByeDPI requires the packaged root-owned runtime and network helper on Linux"
+            linux -> DesktopUiText.byeDpiLinuxPrerequisite
             else -> "ByeDPI full-tunnel use is unavailable on Windows until process-scoped WFP routing is available"
         }
         return ByeDpiDesktopCapabilities(
