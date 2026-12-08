@@ -316,7 +316,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             [], karing_rules,
             [{"dst": "default", "dev": "karing0"}],
             [{"ifname": "karing0", "linkinfo": {"info_kind": "tun"}}],
-            [], standard_rules, [], standard_rules,
+            [], standard_rules, [], [], [], standard_rules, [],
         ]
         profile_uuid = "12345678-1234-4234-8234-123456789abc"
         nmcli_results = [
@@ -331,6 +331,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "query_ip_json", side_effect=route_queries),
             mock.patch.object(helper, "find_tunnel_fd_owner", return_value=(1000, "karing")),
             mock.patch.object(helper.subprocess, "run", side_effect=nmcli_results) as run,
+            mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "run_ip") as run_ip,
         ):
             helper.validate_route_network_state(
@@ -463,7 +464,11 @@ class SplitTunnelRouteTest(unittest.TestCase):
         ]
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], standard_rules, [], standard_rules]),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], standard_rules, [], [], [], standard_rules, []],
+            ),
             mock.patch.object(helper, "find_tunnel_fd_owner") as owner_lookup,
         ):
             helper.validate_route_network_state("ozero-sbox")
@@ -483,6 +488,179 @@ class SplitTunnelRouteTest(unittest.TestCase):
 
         self.assertIsNone(conflict)
 
+    def test_main_table_def1_route_through_foreign_tunnel_blocks_start(self):
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[
+                    [],
+                    rules,
+                    [
+                        {"dst": "default", "dev": "enp1s0"},
+                        {"dst": "0.0.0.0/1", "dev": "tun0"},
+                    ],
+                ],
+            ),
+            mock.patch.object(
+                helper,
+                "describe_tunnel_route",
+                return_value=("main", "tun0", "openvpn uid=0"),
+            ),
+            mock.patch.object(helper, "run_ip") as run_ip,
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox")
+
+        self.assertIn("table main device tun0", raised.exception.safe_message)
+        self.assertEqual("tun0", raised.exception.interface_name)
+        run_ip.assert_not_called()
+
+    def test_main_default_route_through_foreign_tunnel_blocks_start(self):
+        rules = [
+            {"priority": 0, "src": "all", "table": "local"},
+            {"priority": 32766, "src": "all", "table": "main"},
+            {"priority": 32767, "src": "all", "table": "default"},
+        ]
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[[], rules, [{"dst": "default", "dev": "tailscale0"}]],
+            ),
+            mock.patch.object(
+                helper,
+                "describe_tunnel_route",
+                return_value=("main", "tailscale0", "tailscaled uid=0"),
+            ),
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox")
+
+        self.assertIn("tailscale0", raised.exception.safe_message)
+
+    def test_tailscale_table_52_route_is_classified_as_a_foreign_tunnel(self):
+        rule = {"priority": 5230, "fwmark": "0x80000/0xff0000", "table": 52}
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                side_effect=[
+                    [],
+                    [rule],
+                    [{"dst": "100.64.0.0/10", "dev": "tailscale0"}],
+                    [{"ifname": "tailscale0", "linkinfo": {}}],
+                ],
+            ),
+            mock.patch.object(helper, "find_tunnel_fd_owner", return_value=None),
+        ):
+            with self.assertRaises(helper.RouteConflictError) as raised:
+                helper.validate_route_network_state("ozero-sbox")
+
+        self.assertIn("table 52 device tailscale0", raised.exception.safe_message)
+
+    def test_fakeip_address_on_foreign_tunnel_is_reported_as_conflict(self):
+        with (
+            mock.patch.object(
+                helper,
+                "query_ip_json",
+                return_value=[
+                    {
+                        "ifname": "clash0",
+                        "addr_info": [
+                            {"family": "inet", "local": "198.18.0.1", "prefixlen": 32},
+                        ],
+                    },
+                ],
+            ),
+            mock.patch.object(
+                helper,
+                "describe_tunnel_device",
+                return_value=("FakeIP", "clash0", "mihomo uid=1000"),
+            ) as describe_tunnel,
+        ):
+            conflict = helper.describe_fakeip_address_conflict("ozero")
+
+        self.assertEqual(("FakeIP", "clash0", "mihomo uid=1000"), conflict)
+        describe_tunnel.assert_called_once_with("FakeIP", "clash0")
+
+    def test_resolved_route_only_root_domain_on_tunnel_is_reported(self):
+        status = {
+            "Interfaces": [
+                {
+                    "Index": 12,
+                    "Name": "vpn0",
+                    "Domains": [{"Name": ".", "RouteOnly": True}],
+                },
+            ],
+        }
+        with (
+            mock.patch.object(
+                helper.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [],
+                    0,
+                    helper.json.dumps(status).encode(),
+                    b"",
+                ),
+            ) as run,
+            mock.patch.object(
+                helper,
+                "describe_tunnel_device",
+                return_value=("DNS", "vpn0", "openvpn uid=0"),
+            ),
+        ):
+            conflict = helper.conflicting_resolved_dns_tunnel("ozero")
+
+        self.assertEqual(("DNS", "vpn0", "openvpn uid=0"), conflict)
+        self.assertEqual(
+            [helper.RESOLVECTL_PATH, "--json=short", "status"],
+            run.call_args.args[0],
+        )
+
+    def test_resolved_text_status_parser_finds_root_route_domain_per_link(self):
+        output = """Global
+       DNS Domain: example.net
+
+Link 2 (enp1s0)
+       DNS Domain: lan
+
+Link 7 (vpn0)
+       DNS Domain: corp.example ~.
+"""
+
+        self.assertEqual(
+            ["vpn0"],
+            helper.resolved_dns_root_route_devices_from_text(output),
+        )
+
+    def test_route_destination_matcher_covers_def1_fakeip_tailscale_and_ipv6(self):
+        cases = (
+            ({"dst": "0.0.0.0/1"}, 4, True),
+            ({"dst": "128.0.0.0/1"}, 4, True),
+            ({"dst": "198.18.0.1/32"}, 4, True),
+            ({"dst": "100.64.0.0/10"}, 4, True),
+            ({"dst": "::/1"}, 6, True),
+            ({"dst": "8000::/1"}, 6, True),
+            ({"dst": "10.0.0.0/8"}, 4, False),
+            ({"dst": "198.18.0.0/15"}, 6, False),
+        )
+        for route, family, expected in cases:
+            with self.subTest(route=route, family=family):
+                self.assertEqual(
+                    expected,
+                    helper.route_matches_competing_tunnel_destination(route, family),
+                )
+
     def test_route_preflight_preserves_standard_local_main_and_default_rules(self):
         standard_rules = [
             {"priority": 0, "src": "all", "table": "local"},
@@ -494,7 +672,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(
                 helper,
                 "query_ip_json",
-                side_effect=[[], standard_rules, [], standard_rules],
+                side_effect=[[], standard_rules, [], [], [], standard_rules, []],
             ) as query_ip_json,
         ):
             helper.validate_route_network_state("ozero-sbox")
