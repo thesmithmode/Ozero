@@ -14,14 +14,15 @@ enum class DesktopEngineOption(val displayName: String) {
     GFVPN("gfVPN"),
 }
 
+/** Android's default priority projected onto desktop engines; gfVPN is Android-only and TGWSS is manual-only. */
 val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.WARP.name,
+    DesktopEngineOption.URNETWORK.name,
     DesktopEngineOption.BYEDPI.name,
     DesktopEngineOption.MASTERDNS.name,
     DesktopEngineOption.SINGBOX.name,
     DesktopEngineOption.FPTN.name,
     DesktopEngineOption.MASQUE.name,
-    DesktopEngineOption.URNETWORK.name,
 )
 
 /** TGWSS remains a visible but disabled desktop option until its runtime owns the routing lifecycle. */
