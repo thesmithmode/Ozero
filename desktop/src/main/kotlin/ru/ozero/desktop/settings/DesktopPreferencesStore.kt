@@ -46,7 +46,7 @@ enum class DesktopAppMode(
 
 /**
  * The complete allowlist of non-secret preferences persisted by the desktop client.
- * IDs are deliberately opaque, bounded identifiers; this type does not accept profiles or JSON.
+ * Persisted values are bounded nonsecret preferences; this type does not accept profiles or JSON.
  */
 data class DesktopUserPreferences(
     val languageTag: String? = null,
