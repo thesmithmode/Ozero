@@ -10,7 +10,7 @@ Open-source Android VPN client supporting multiple transport engines and traffic
 
 ## Experimental desktop preview
 
-The experimental `PC` branch contains a Compose Desktop preview shell. The desktop workflow is configured to build Windows x64 `.exe` and Linux x64 Debian `.deb` packages as GitHub Actions artifacts. The UI is still a preview; VPN connectivity and system-wide traffic routing have not been verified. These packages are not yet a ready desktop VPN client.
+The experimental `PC` branch contains a Compose Desktop preview shell. The desktop workflow is configured to build Windows x64 `.exe` and Linux x64 Debian `.deb` packages as GitHub Actions artifacts. Linux packages target Debian/Ubuntu; RPM, AppImage, and Flatpak are not supported. The UI is still a preview; VPN connectivity and system-wide traffic routing have not been verified. These packages are not yet a ready desktop VPN client.
 
 ## Requirements
 

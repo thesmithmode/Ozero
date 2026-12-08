@@ -85,6 +85,9 @@ internal class DesktopEngineSwitch(
         }
     }
 
+    suspend fun disconnectSessions(sessions: List<Session>): Boolean =
+        withTimeoutOrNull(timeoutMillis) { sessions.all { stop(it) } } ?: false
+
     private fun isCancelled(attempt: Attempt): Boolean = synchronized(lock) { attempt.cancelled }
 
     private suspend fun waitForPreviousStart(attempt: Attempt, predecessor: Attempt, sessions: List<Session>) {

@@ -23,6 +23,8 @@ internal class SingboxPolicyTunConfig private constructor(
     val bridgeRouteTables: List<Int>,
     val warpTelegramRoutes: List<WarpTelegramRoute>,
     val bypassLan: Boolean,
+    val ipv6Enabled: Boolean,
+    val dnsServerAddress: String,
     internal val sourceJson: String,
 ) {
     override fun toString(): String =
@@ -41,7 +43,10 @@ internal class SingboxPolicyTunConfig private constructor(
             policy: DesktopRoutingPolicy,
             activeTarget: DesktopPolicyTunOutboundTarget,
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(activeTarget),
+            ipv6Enabled: Boolean = true,
+            dnsServerAddress: String = RESOLVE_DNS_ADDRESS,
         ): String {
+            require(isIpv4Literal(dnsServerAddress)) { "The policy DNS resolver must be an IPv4 address." }
             val targets = normalizeTargets(activeTarget, availableTargets)
             targets.forEach { target ->
                 require(target.upstreamHosts.isNotEmpty()) {
@@ -83,6 +88,8 @@ internal class SingboxPolicyTunConfig private constructor(
                 .mapNotNull { routeRules.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
                 .toSet()
             val usedBridge = targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
+            val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
+            val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
             val dns = JSONObject()
                 .put(
                     "servers",
@@ -108,7 +115,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 JSONObject()
                     .put("type", "udp")
                     .put("tag", realDnsTag)
-                    .put("server", RESOLVE_DNS_ADDRESS)
+                    .put("server", dnsServerAddress)
                     .put("server_port", 53)
                     .apply {
                         // A Bridge outbound carries only L3 packets and cannot dial DNS sockets;
@@ -144,7 +151,7 @@ internal class SingboxPolicyTunConfig private constructor(
                         JSONObject()
                             .put("type", "tun")
                             .put("interface_name", RoutePlan.SINGBOX_LINUX_INTERFACE)
-                            .put("address", JSONArray(RoutePlan.SINGBOX_TUN_ADDRESSES))
+                            .put("address", JSONArray(tunAddresses(effectiveIpv6Enabled)))
                             .put("mtu", RoutePlan.SINGBOX_TUN_MTU)
                             .put("auto_route", false)
                             .put("strict_route", true)
@@ -182,6 +189,7 @@ internal class SingboxPolicyTunConfig private constructor(
             target: DesktopPolicyTunOutboundTarget,
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(target),
             bypassLan: Boolean = false,
+            ipv6Enabled: Boolean = true,
         ): SingboxPolicyTunConfig {
             require(sourceJson.isNotBlank()) { "sing-box policy TUN configuration is empty." }
             require(sourceJson.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
@@ -212,7 +220,7 @@ internal class SingboxPolicyTunConfig private constructor(
             val addressesJson = inbound.optJSONArray("address")
                 ?: throw IllegalArgumentException("sing-box TUN address must be an array.")
             val addresses = (0 until addressesJson.length()).map { addressesJson.getString(it) }
-            require(addresses == RoutePlan.SINGBOX_TUN_ADDRESSES) {
+            require(addresses == tunAddresses(true) || addresses == tunAddresses(false)) {
                 "sing-box TUN addresses must match the helper-owned policy interface."
             }
             val mtuValue = inbound.opt("mtu") as? Number
@@ -227,13 +235,7 @@ internal class SingboxPolicyTunConfig private constructor(
 
             val targets = normalizeTargets(target, availableTargets)
             val expectedTargets = targets.associateBy {
-                if (it.engineId ==
-                    target.engineId
-                ) {
-                    "engine"
-                } else {
-                    targetTag(it.engineId)
-                }
+                if (it.engineId == target.engineId) "engine" else targetTag(it.engineId)
             }
             val bridgeTags = expectedTargets.filterValues(DesktopPolicyTunOutboundTarget::isBridge).keys
             require(!isLinuxHost() || bridgeTags.size <= 1) {
@@ -329,35 +331,36 @@ internal class SingboxPolicyTunConfig private constructor(
                 .toSet()
             val usedBridge = expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
+            val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, expectedTargets)
+            require(addresses == tunAddresses(effectiveIpv6Enabled)) {
+                "sing-box TUN addresses do not match the requested IPv6 capability."
+            }
             val dns = root.optJSONObject("dns")
                 ?: throw IllegalArgumentException("sing-box policy TUN must contain DNS settings.")
             val dnsServers = dns.optJSONArray("servers")
                 ?: throw IllegalArgumentException("sing-box policy DNS servers must be an array.")
-            if (usedBridge) {
-                val resolveServer = (0 until dnsServers.length())
-                    .mapNotNull { dnsServers.optJSONObject(it) }
-                    .singleOrNull { it.optString("tag") == RESOLVE_DNS_TAG }
-                    ?: throw IllegalArgumentException("Bridge routing requires a protected real-DNS resolver.")
-                require(
-                    resolveServer.optString("type") == "udp" &&
-                        resolveServer.optString("server") == RESOLVE_DNS_ADDRESS &&
-                        resolveServer.optInt("server_port", -1) == 53
-                ) { "The bridge DNS resolver configuration is invalid." }
-                val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
-                val protectedResolver = if (activeBridgeInterface != null) {
+            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            val resolveServer = (0 until dnsServers.length())
+                .mapNotNull { dnsServers.optJSONObject(it) }
+                .singleOrNull { it.optString("tag") == realDnsTag }
+                ?: throw IllegalArgumentException("The policy configuration requires a protected real-DNS resolver.")
+            val dnsServerAddress = resolveServer.optString("server")
+            require(
+                resolveServer.optString("type") == "udp" &&
+                    isIpv4Literal(dnsServerAddress) &&
+                    resolveServer.optInt("server_port", -1) == 53 &&
+                    dns.optString("final") == realDnsTag
+            ) { "The policy DNS resolver configuration is invalid." }
+            val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
+            val protectedResolver = if (resolveServer.has("bind_interface")) {
+                activeBridgeInterface != null &&
                     resolveServer.optString("bind_interface") == activeBridgeInterface &&
-                        !resolveServer.has("detour")
-                } else {
-                    resolveServer.optString("detour") == "engine" && !resolveServer.has("bind_interface")
-                }
-                require(protectedResolver) {
-                    "Real-DNS resolution must use the active protected engine, never physical direct egress."
-                }
+                    !resolveServer.has("detour")
             } else {
-                require(
-                    (0 until dnsServers.length()).mapNotNull { dnsServers.optJSONObject(it) }
-                        .none { it.optString("tag") == RESOLVE_DNS_TAG }
-                ) { "An unused real-DNS resolver must not remain in the policy configuration." }
+                resolveServer.optString("detour") == "engine"
+            }
+            require(protectedResolver) {
+                "Real-DNS resolution must use the active protected engine, never physical direct egress."
             }
             require(!isWindowsHost() || "direct" !in usedTags) {
                 "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
@@ -409,8 +412,39 @@ internal class SingboxPolicyTunConfig private constructor(
                 bridgeRouteTables = bridgeTags.indices.map { BRIDGE_TABLE_INDEX_BASE + it },
                 warpTelegramRoutes = warpTelegramRoutes,
                 bypassLan = bypassLan,
+                ipv6Enabled = effectiveIpv6Enabled,
+                dnsServerAddress = dnsServerAddress,
                 sourceJson = sourceJson,
             )
+        }
+
+        private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
+            if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())
+
+        private fun isIpv4Literal(address: String): Boolean {
+            val octets = address.split('.')
+            return octets.size == 4 &&
+                octets.all { octet ->
+                    octet.isNotEmpty() &&
+                        (octet == "0" || !octet.startsWith('0')) &&
+                        octet.toIntOrNull()?.let { it in 0..255 } == true
+                }
+        }
+
+        private fun supportsIpv6(
+            usedTags: Set<String>,
+            tagsByEngineId: Map<String, String>,
+            targets: List<DesktopPolicyTunOutboundTarget>,
+        ): Boolean = usedTags.all { tag ->
+            tag in setOf("direct", "block") ||
+                targets.any { target -> tagsByEngineId[target.engineId] == tag && target.supportsIpv6 }
+        }
+
+        private fun supportsIpv6(
+            usedTags: Set<String>,
+            targetsByTag: Map<String, DesktopPolicyTunOutboundTarget>,
+        ): Boolean = usedTags.all { tag ->
+            tag in setOf("direct", "block") || targetsByTag[tag]?.supportsIpv6 == true
         }
 
         private fun validateOutboundReferences(tags: Map<String, JSONObject>) {
@@ -476,6 +510,7 @@ internal interface DesktopPolicyTunOutboundTarget {
     val host: String?
     val port: Int?
     val parentHelperLeaseId: String?
+    val supportsIpv6: Boolean get() = false
     fun outboundJson(): JSONObject
 }
 
@@ -484,6 +519,7 @@ internal data class DesktopPolicyTunBridgeTarget(
     override val interfaceName: String,
     override val upstreamHosts: List<String>,
     override val parentHelperLeaseId: String? = null,
+    override val supportsIpv6: Boolean = engineId.lowercase() in setOf("warp", "fptn", "urnetwork"),
 ) : DesktopPolicyTunOutboundTarget {
     init {
         require(engineId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")))
@@ -509,5 +545,10 @@ internal class DesktopPolicyTunProxyTarget(
     override val host: String get() = proxy.endpointHost
     override val port: Int get() = proxy.endpointPort
     override val parentHelperLeaseId: String? = null
+    override val supportsIpv6: Boolean get() = engineId.lowercase() in IPV6_PROXY_ENGINES
     override fun outboundJson(): JSONObject = JSONObject(proxy.singboxOutboundJson())
+
+    private companion object {
+        val IPV6_PROXY_ENGINES = setOf("singbox", "masque", "byedpi-singbox")
+    }
 }

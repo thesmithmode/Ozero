@@ -41,6 +41,7 @@ RESOLVECTL_PATH = "/usr/bin/resolvectl"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
 SINGBOX_PATH = "/usr/libexec/ozero/sing-box"
 STATE_DIRECTORY = "/run/ozero-vpn"
+PACKAGE_SHUTDOWN_MARKER_PATH = STATE_DIRECTORY + "/package-shutdown"
 HEV_CONFIG_DIRECTORY = "/run/ozero-vpn-config"
 HEV_SHA256_PATH = "/usr/libexec/ozero/hev-runtime.sha256"
 LOCK_PATH = STATE_DIRECTORY + "/lock"
@@ -49,6 +50,7 @@ PLAN_VERSION = 1
 STATE_VERSION = 1
 POLICY_TUN_INTERFACE = "ozero-sbox"
 POLICY_TUN_ADDRESSES = ["10.89.0.1/30", "fd89::1/126"]
+POLICY_TUN_IPV4_ADDRESSES = [POLICY_TUN_ADDRESSES[0]]
 # Equal to the smallest Bridge target MTU (WARP 1280): Bridge answers bigger packets with
 # ICMP from a local address, which Linux drops as martian, so TLS stalls.
 POLICY_TUN_MTU = 1280
@@ -94,6 +96,7 @@ MAX_SINGBOX_CONFIG_BYTES = 196608
 MAX_SESSION_WORKERS = 32
 MAX_SESSION_LEASES = 32
 MAX_WORKER_JOIN_SECONDS = 30
+MAX_PACKAGE_SHUTDOWN_SECONDS = 1020
 MAX_STOP_WAITERS_PER_START = 16
 MAX_DIAGNOSTIC_FRAME_BYTES = 8192
 MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
@@ -809,7 +812,7 @@ def validate_singbox_tun_request(value):
         raise HelperError("The sing-box TUN interface name is invalid")
     if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
         raise HelperError("The sing-box TUN MTU is invalid")
-    addresses = require_list(value["addresses"], 2, 2, "The sing-box TUN addresses are invalid")
+    addresses = require_list(value["addresses"], 1, 2, "The sing-box TUN addresses are invalid")
     canonical = []
     for raw in addresses:
         try:
@@ -819,7 +822,7 @@ def validate_singbox_tun_request(value):
         if address in canonical:
             raise HelperError("The sing-box TUN addresses contain duplicates")
         canonical.append(address)
-    if canonical != POLICY_TUN_ADDRESSES:
+    if canonical not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES):
         raise HelperError("The sing-box TUN addresses are unsupported")
     parent_lease_id = value.get("parentLeaseId")
     if parent_lease_id is not None:
@@ -1575,20 +1578,26 @@ def read_broker_manifest(pid):
     return {**value, "leaseIds": lease_ids}
 
 
-def recover_orphaned_broker_manifests():
+def read_broker_manifests():
     ensure_state_directory()
     try:
         names = os.listdir(STATE_DIRECTORY)
     except OSError:
         raise HelperError("The helper session state is unavailable") from None
+    manifests = []
     for name in sorted(names):
         match = re.fullmatch(r"broker-([1-9][0-9]{0,9})\.json", name)
         if match is None:
             continue
-        pid = int(match.group(1))
-        manifest = read_broker_manifest(pid)
-        if manifest is None:
-            continue
+        manifest = read_broker_manifest(int(match.group(1)))
+        if manifest is not None:
+            manifests.append(manifest)
+    return manifests
+
+
+def recover_orphaned_broker_manifests():
+    for manifest in read_broker_manifests():
+        pid = manifest["pid"]
         if proc_start_ticks(pid) == manifest["startTicks"]:
             continue
         for lease_id in reversed(manifest["leaseIds"]):
@@ -1596,6 +1605,154 @@ def recover_orphaned_broker_manifests():
         with contextlib.suppress(FileNotFoundError):
             os.unlink(broker_manifest_path(pid))
         fsync_state_directory()
+
+
+def package_shutdown_in_progress():
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(PACKAGE_SHUTDOWN_MARKER_PATH, flags)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise HelperError("The package maintenance state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+            or info.st_size != len(b"shutdown\n")
+        ):
+            raise HelperError("The package maintenance state is not trusted")
+        if os.read(descriptor, 32) != b"shutdown\n":
+            raise HelperError("The package maintenance state is invalid")
+        return True
+    finally:
+        os.close(descriptor)
+
+
+def write_package_shutdown_marker():
+    ensure_state_directory()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(PACKAGE_SHUTDOWN_MARKER_PATH, flags, 0o600)
+    except FileExistsError:
+        if package_shutdown_in_progress():
+            return
+        raise HelperError("The package maintenance state is invalid") from None
+    except OSError:
+        raise HelperError("The package maintenance state could not be written") from None
+    try:
+        write_all(descriptor, b"shutdown\n")
+        os.fsync(descriptor)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(PACKAGE_SHUTDOWN_MARKER_PATH)
+        raise HelperError("The package maintenance state could not be written") from None
+    finally:
+        os.close(descriptor)
+    fsync_state_directory()
+
+
+def remove_package_shutdown_marker():
+    if not package_shutdown_in_progress():
+        return
+    try:
+        os.unlink(PACKAGE_SHUTDOWN_MARKER_PATH)
+        fsync_state_directory()
+    except OSError:
+        raise HelperError("The package maintenance state could not be removed") from None
+
+
+def send_broker_sigterm(pid, start_ticks):
+    if proc_start_ticks(pid) != start_ticks:
+        return None
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise HelperError("Safe helper shutdown is unavailable on this Linux kernel")
+    try:
+        descriptor = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return None
+    except OSError:
+        raise HelperError("A VPN helper process could not be inspected") from None
+    try:
+        if proc_start_ticks(pid) != start_ticks:
+            os.close(descriptor)
+            return None
+        signal.pidfd_send_signal(descriptor, signal.SIGTERM, None, 0)
+    except ProcessLookupError:
+        os.close(descriptor)
+        return None
+    except OSError:
+        os.close(descriptor)
+        raise HelperError("A VPN helper process could not be stopped") from None
+    return descriptor
+
+
+def wait_for_broker_exit(descriptor, timeout_seconds):
+    poller = select.poll()
+    poller.register(descriptor, select.POLLIN | select.POLLHUP | select.POLLERR)
+    return bool(poller.poll(max(1, int(timeout_seconds * 1000))))
+
+
+def close_process_handle(descriptor):
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
+def recover_remaining_lease_state():
+    while True:
+        pending = set(lease_files())
+        if not pending:
+            return
+        for lease_id in sorted(pending, reverse=True):
+            state = read_state(lease_id)
+            if state is None:
+                continue
+            try:
+                stop_owned_lease(lease_id, state["uid"])
+            except HelperError:
+                continue
+        if set(lease_files()) == pending:
+            raise HelperError("A VPN network lease could not be fully removed")
+
+
+def shutdown_package_sessions():
+    ensure_state_directory()
+    with lease_lock():
+        write_package_shutdown_marker()
+    deadline = time.monotonic() + MAX_PACKAGE_SHUTDOWN_SECONDS
+    process_handles = []
+    try:
+        for manifest in read_broker_manifests():
+            descriptor = send_broker_sigterm(manifest["pid"], manifest["startTicks"])
+            if descriptor is not None:
+                process_handles.append(descriptor)
+        for descriptor in process_handles:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not wait_for_broker_exit(descriptor, remaining):
+                raise HelperError("A VPN helper did not finish network cleanup")
+        for manifest in read_broker_manifests():
+            if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+                raise HelperError("A VPN helper remained active during package maintenance")
+        recover_orphaned_broker_manifests()
+        recover_remaining_lease_state()
+    finally:
+        for descriptor in process_handles:
+            close_process_handle(descriptor)
+
+
+def resume_package_sessions():
+    if not package_shutdown_in_progress():
+        return
+    for manifest in read_broker_manifests():
+        if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+            raise HelperError("A VPN helper is active during package recovery")
+    recover_orphaned_broker_manifests()
+    recover_remaining_lease_state()
+    with lease_lock():
+        remove_package_shutdown_marker()
 
 
 def planned_route_operations(plan):
@@ -3844,7 +4001,7 @@ def start_singbox_tun(lease_id, uid, gid, request):
         ])
         run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "alias", "Ozero sing-box " + lease_id])
         run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "mtu", str(POLICY_TUN_MTU)])
-        for address in POLICY_TUN_ADDRESSES:
+        for address in request["addresses"]:
             run_ip(["address", "add", address, "dev", POLICY_TUN_INTERFACE])
         run_ip(["link", "set", "dev", POLICY_TUN_INTERFACE, "up"])
         ensure_singbox_tun_interface(state, state)
@@ -4063,6 +4220,10 @@ def create_warp_tun(interface_name):
         fcntl.ioctl(descriptor, TUNSETIFF, request, True)
         attached = bytes(request[:16]).split(b"\0", 1)[0].decode("ascii", "strict")
         if attached != interface_name:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
             raise HelperError("Linux created an unexpected tunnel interface")
         return descriptor
     except (OSError, UnicodeDecodeError, struct.error):
@@ -4730,12 +4891,16 @@ def terminate_owned_process(state):
             signal.pidfd_send_signal(pidfd, signal.SIGTERM)
         except ProcessLookupError:
             return
+        except OSError:
+            raise HelperError("The tunnel process could not be safely stopped") from None
         if wait_pidfd(pidfd, HEV_STOP_TIMEOUT_SECONDS):
             return
         try:
             signal.pidfd_send_signal(pidfd, signal.SIGKILL)
         except ProcessLookupError:
             return
+        except OSError:
+            raise HelperError("The tunnel process could not be safely stopped") from None
         if not wait_pidfd(pidfd, HEV_STOP_TIMEOUT_SECONDS):
             raise HelperError("The tunnel process did not stop")
     finally:
@@ -5014,7 +5179,7 @@ def stop_lease(lease_id, uid, started_process=None, started_mode=None, start_tic
         if started_process is not None:
             terminate_started_child(started_process, start_ticks)
             if started_mode == "hev":
-                remove_hev_config(lease_id)
+                remove_hev_config(lease_id, uid)
         return
     if state["uid"] != uid:
         if started_process is not None:
@@ -5676,7 +5841,18 @@ class TgwssRelaySession:
 SINGBOX_TAG_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SINGBOX_FAKEIP_INET4_RANGE = "198.18.0.0/15"
 SINGBOX_FAKEIP_INET6_RANGE = "fc00::/18"
-SINGBOX_REAL_DNS_SERVER = "1.1.1.1"
+SINGBOX_REAL_DNS_SERVERS = {
+    "1.1.1.1",
+    "162.159.36.1",
+    "8.8.8.8",
+    "77.88.8.8",
+    "94.140.14.14",
+    "9.9.9.9",
+    "84.21.189.133",
+    "111.88.96.50",
+    "77.239.113.0",
+    "95.182.120.241",
+}
 SINGBOX_LOOPBACK_SOCKS_HOSTS = {"127.0.0.1", "::1"}
 SINGBOX_MAX_OUTBOUNDS = 16
 SINGBOX_MAX_ROUTE_RULES = 1024
@@ -5734,7 +5910,7 @@ def validate_singbox_policy_config(config):
     if (
         inbound["type"] != "tun"
         or inbound["interface_name"] != POLICY_TUN_INTERFACE
-        or inbound["address"] != POLICY_TUN_ADDRESSES
+        or inbound["address"] not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES)
         or type(inbound["mtu"]) is not int
         or inbound["mtu"] != POLICY_TUN_MTU
         or inbound["auto_route"] is not False
@@ -5812,7 +5988,7 @@ def validate_singbox_policy_config(config):
             raise HelperError("sing-box real DNS must use a protected engine outbound")
     if (
         real_dns["type"] != "udp"
-        or real_dns["server"] != SINGBOX_REAL_DNS_SERVER
+        or real_dns["server"] not in SINGBOX_REAL_DNS_SERVERS
         or type(real_dns["server_port"]) is not int
         or real_dns["server_port"] != 53
     ):
@@ -6536,12 +6712,15 @@ class SessionBroker:
     def run(self):
         if self.persistent_recovery:
             recover_orphaned_broker_manifests()
-            self._manifest_pid = os.getpid()
-            self._manifest_start_ticks = proc_start_ticks(self._manifest_pid)
-            if self._manifest_start_ticks is None:
-                raise HelperError("The helper session identity is unavailable")
-            with self._manifest_lock:
-                self._write_manifest()
+            with lease_lock():
+                if package_shutdown_in_progress():
+                    raise HelperError("The VPN helper is stopped for package maintenance")
+                self._manifest_pid = os.getpid()
+                self._manifest_start_ticks = proc_start_ticks(self._manifest_pid)
+                if self._manifest_start_ticks is None:
+                    raise HelperError("The helper session identity is unavailable")
+                with self._manifest_lock:
+                    self._write_manifest()
         self._write_frame({"event": "ready", "version": 1, "uid": self.uid})
         try:
             self._read_and_dispatch()
@@ -7022,10 +7201,19 @@ def main(arguments):
     global STOP_REQUESTED
     try:
         if len(arguments) != 2:
-            raise HelperError("Usage: ozero-net-helper session")
+            raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
         operation = arguments[1]
+        if operation in {"shutdown", "resume"}:
+            if os.geteuid() != 0:
+                raise HelperError("Package maintenance requires root privileges")
+            validate_installation()
+            if operation == "shutdown":
+                shutdown_package_sessions()
+            else:
+                resume_package_sessions()
+            return 0
         if operation != "session":
-            raise HelperError("Usage: ozero-net-helper session")
+            raise HelperError("Usage: ozero-net-helper session|shutdown|resume")
         STOP_REQUESTED = False
         uid, gid = validate_caller_identity()
         sys.stdout.write(json.dumps({"event": "authorized", "version": 1, "uid": uid}, separators=(",", ":")) + "\n")

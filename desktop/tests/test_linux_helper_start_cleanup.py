@@ -175,7 +175,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
         self.assertNotIn("READY", output.getvalue())
         self.assertTrue(process.terminated)
         terminate.assert_called_once_with(process)
-        remove_config.assert_called_once_with("12345678-1234-4234-8234-123456789abc")
+        remove_config.assert_called_once_with("12345678-1234-4234-8234-123456789abc", 1000)
 
     def test_missing_record_does_not_signal_a_reused_process_identity(self):
         process = StartedProcess()
@@ -285,7 +285,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
 
         self.assertEqual(process.returncode, 0)
         terminate.assert_not_called()
-        remove_config.assert_called_once_with("12345678-1234-4234-8234-123456789abc")
+        remove_config.assert_called_once_with("12345678-1234-4234-8234-123456789abc", 1000)
 
     def test_cleanup_error_preserves_the_original_readiness_failure(self):
         process = StartedProcess()
@@ -392,7 +392,7 @@ class LinuxHelperStartCleanupTest(unittest.TestCase):
             config_exists = True
             return "/tmp/fake-hev-config"
 
-        def fake_remove_config(_lease_id):
+        def fake_remove_config(_lease_id, _uid):
             nonlocal config_exists
             config_exists = False
 

@@ -203,7 +203,11 @@ patched_scripts = []
 for name in ("preinst", "postinst", "prerm", "postrm"):
     path = control_directory / name
     if not path.exists():
-        continue
+        if name == "postrm":
+            path.write_text("#!/bin/sh\n", encoding="utf-8", newline="\n")
+            path.chmod(0o755)
+        else:
+            continue
     if path.is_symlink() or not path.is_file():
         raise SystemExit(f"Debian maintainer script is not a regular file: {name}")
     try:
@@ -229,6 +233,54 @@ if not {"postinst", "prerm"}.issubset(patched_scripts):
     raise SystemExit(
         "Debian package is missing the expected xdg-desktop-menu install or removal script"
     )
+
+hooks = {
+    "postinst": (
+        'if [ "${1:-}" = "configure" ]; then\n'
+        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
+        '    printf "%s\\n" "Ozero could not resume VPN sessions after package setup." >&2\n'
+        '    exit 1\n'
+        '  fi\n'
+        'fi\n'
+    ),
+    "prerm": (
+        'if [ "${1:-}" = "remove" ] || [ "${1:-}" = "upgrade" ]; then\n'
+        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper shutdown; then\n'
+        '    printf "%s\\n" "Ozero could not stop VPN sessions; package change was cancelled." >&2\n'
+        '    exit 1\n'
+        '  fi\n'
+        'fi\n'
+    ),
+    "postrm": (
+        'case "${1:-}" in\n'
+        '  abort-upgrade|abort-remove|abort-deconfigure)\n'
+        '    if [ -x /usr/libexec/ozero/ozero-net-helper ]; then\n'
+        '      if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper resume; then\n'
+        '        printf "%s\\n" "Ozero could not resume VPN sessions after package recovery." >&2\n'
+        '        exit 1\n'
+        '      fi\n'
+        '    fi\n'
+        '    ;;\n'
+        'esac\n'
+        'if [ "${1:-}" = "remove" ] && [ -x /usr/libexec/ozero/ozero-net-helper ]; then\n'
+        '  if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/libexec/ozero/ozero-net-helper shutdown; then\n'
+        '    printf "%s\\n" "Ozero could not complete VPN cleanup after package removal." >&2\n'
+        '    exit 1\n'
+        '  fi\n'
+        'fi\n'
+    ),
+}
+for name, hook in hooks.items():
+    path = control_directory / name
+    content = path.read_text(encoding="utf-8")
+    lines = content.splitlines(keepends=True)
+    if not lines or not lines[0].startswith("#!"):
+        raise SystemExit(f"Debian maintainer script has no interpreter line: {name}")
+    if "/usr/libexec/ozero/ozero-net-helper" in content:
+        raise SystemExit(f"Debian maintainer script already contains Ozero lifecycle commands: {name}")
+    script = lines[0] + hook + "".join(lines[1:])
+    path.write_text(script, encoding="utf-8", newline="\n")
+    path.chmod(0o755)
 PY
 
 # Reject symlinked or non-directory components before adding fixed system paths.

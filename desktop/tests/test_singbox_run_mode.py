@@ -305,7 +305,7 @@ class SingboxRunValidationTest(unittest.TestCase):
             config["dns"]["servers"][0][key] = value
             cases.append(config)
         for key, value in (
-            ("server", "8.8.8.8"),
+            ("server", "203.0.113.53"),
             ("server_port", 5353),
             ("type", "tcp"),
             ("detour", "direct"),
@@ -344,6 +344,14 @@ class SingboxRunValidationTest(unittest.TestCase):
         for index, config in enumerate(cases):
             with self.subTest(case=index):
                 self.assert_rejected(config)
+
+    def test_all_supported_dns_preset_servers_are_accepted_for_socks_and_bridge(self):
+        for server in sorted(helper.SINGBOX_REAL_DNS_SERVERS):
+            for config_factory in (socks_config, bridge_config):
+                with self.subTest(server=server, mode=config_factory.__name__):
+                    config = config_factory()
+                    config["dns"]["servers"][1]["server"] = server
+                    helper.validate_singbox_run_request(run_request(config))
 
     def test_route_options_and_rules_use_only_the_generated_vocabulary(self):
         cases = []

@@ -988,6 +988,10 @@ internal class LinuxHelperSessionBrokerClient(
         runCatching { diagnosticLogger(message, failureCause) }
     }
 
+    internal fun recordShutdownFailure(failureCause: Throwable) {
+        recordFailure("Linux helper lease cleanup failed during shutdown", failureCause)
+    }
+
     private fun hasExactFields(frame: JSONObject, expected: Set<String>): Boolean =
         frame.keys().asSequence().toSet() == expected
 
@@ -1205,8 +1209,9 @@ internal object LinuxHelperSessionBroker {
             if (shutdownHookInstalled.compareAndSet(false, true)) {
                 Runtime.getRuntime().addShutdownHook(
                     Thread({
-                        runCatching { client?.close() }.onFailure {
-                            System.err.println("Ozero Linux helper lease cleanup failed during shutdown")
+                        client?.let { activeClient ->
+                            runCatching { activeClient.close() }
+                                .onFailure(activeClient::recordShutdownFailure)
                         }
                     }, "ozero-linux-helper-broker-shutdown"),
                 )

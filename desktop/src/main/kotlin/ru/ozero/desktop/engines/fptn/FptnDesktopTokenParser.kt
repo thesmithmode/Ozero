@@ -130,7 +130,7 @@ object FptnDesktopTokenParser {
             val read = input.read(output, total, output.size - total)
             if (read <= 0) break
             total += read
-            if (total > maxBytes) throw IllegalArgumentException("token exceeds size limit")
+            require(total <= maxBytes) { "token exceeds size limit" }
         }
         return output.copyOf(total)
     }

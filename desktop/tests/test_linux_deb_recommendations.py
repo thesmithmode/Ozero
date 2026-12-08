@@ -91,6 +91,48 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         "xdg-desktop-menu uninstall /opt/ozero/lib/ozero-Ozero.desktop",
                         (control_directory / "prerm").read_text(encoding="utf-8"),
                     )
+                    postinst = control_directory / "postinst"
+                    prerm = control_directory / "prerm"
+                    postrm = control_directory / "postrm"
+                    self.assertIn("ozero-net-helper resume", postinst.read_text(encoding="utf-8"))
+                    self.assertIn("ozero-net-helper shutdown", prerm.read_text(encoding="utf-8"))
+                    self.assertIn("abort-upgrade|abort-remove|abort-deconfigure", postrm.read_text(encoding="utf-8"))
+                    self.assertTrue(os.access(postrm, os.X_OK))
+                    for script in (postinst, prerm, postrm):
+                        subprocess.run(["/bin/sh", "-n", str(script)], check=True)
+
+                    operations = directory / "maintenance-operations"
+                    fake_helper = directory / "fake-ozero-helper"
+                    fake_helper.write_text(
+                        "#!/bin/sh\n"
+                        f"printf '%s\\n' \"$1\" >> {str(operations)!r}\n",
+                        encoding="utf-8",
+                    )
+                    fake_helper.chmod(0o755)
+                    fake_bin = directory / "bin"
+                    fake_bin.mkdir()
+                    fake_xdg = fake_bin / "xdg-desktop-menu"
+                    fake_xdg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                    fake_xdg.chmod(0o755)
+                    for script in (postinst, prerm, postrm):
+                        content = script.read_text(encoding="utf-8").replace(
+                            "/usr/libexec/ozero/ozero-net-helper",
+                            str(fake_helper),
+                        )
+                        script.write_text(content, encoding="utf-8")
+                    environment = {**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}
+                    subprocess.run(
+                        ["/bin/sh", str(postinst), "configure"], check=True, env=environment,
+                    )
+                    subprocess.run(["/bin/sh", str(prerm), "upgrade"], check=True, env=environment)
+                    subprocess.run(["/bin/sh", str(prerm), "remove"], check=True, env=environment)
+                    subprocess.run(["/bin/sh", str(prerm), "deconfigure"], check=True, env=environment)
+                    subprocess.run(["/bin/sh", str(postrm), "abort-upgrade"], check=True, env=environment)
+                    subprocess.run(["/bin/sh", str(postrm), "remove"], check=True, env=environment)
+                    self.assertEqual(
+                        ["resume", "shutdown", "shutdown", "resume", "shutdown"],
+                        operations.read_text(encoding="utf-8").splitlines(),
+                    )
 
                 self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux"}, set(depends))
                 expected_nm = "network-manager (>= 1.20)" if recommendations else "network-manager"

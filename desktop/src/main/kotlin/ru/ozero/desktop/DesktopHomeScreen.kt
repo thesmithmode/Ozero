@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
@@ -64,34 +65,38 @@ import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 @Composable
 internal fun HomePage(
     modifier: Modifier = Modifier,
-    profileError: String?,
-    connectionSnapshot: SingboxDesktopConnection.Snapshot,
-    activeProxyEndpoint: SocksEndpoint?,
-    warpSnapshot: DesktopWarpConnection.Snapshot,
-    appMode: DesktopAppMode,
-    manualEngineId: String?,
-    engineAutoPriority: List<String>,
-    platformSupportedEngineIds: Set<String>,
-    selectedEngineAvailable: Boolean,
-    autoConnectAtLaunch: Boolean,
-    onAutoConnectHandled: () -> Unit,
-    onAutoConnectUnavailable: () -> Unit,
-    operaConfigured: Boolean,
-    masqueConfigured: Boolean,
-    masterDnsConfigured: Boolean,
-    onManualEngineSelect: (String?) -> Unit,
-    otherSessionActive: Boolean,
-    otherSessionLabel: String?,
-    otherSessionState: DesktopVpnController.State,
-    otherSessionOperationPending: Boolean,
-    showCancelConnect: Boolean,
-    onCancelConnect: () -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onDisconnectOther: () -> Unit,
-    liveTraffic: DesktopLiveTraffic = DesktopLiveTraffic.EMPTY,
-    showSwitchEngine: Boolean = false,
+    model: DesktopHomePageModel,
+    actions: DesktopHomePageActions,
 ) {
+    val profileError = model.profileError
+    val connection = model.session.connection
+    val connectionSnapshot = connection.snapshot
+    val activeProxyEndpoint = connection.activeProxyEndpoint
+    val verifiedIpInfo = connection.verifiedIpInfo
+    val warpSnapshot = model.session.warpSnapshot
+    val appMode = model.controls.appMode
+    val manualEngineId = model.controls.manualEngineId
+    val engineAutoPriority = model.controls.engineAutoPriority
+    val platformSupportedEngineIds = model.controls.platformSupportedEngineIds
+    val selectedEngineAvailable = model.controls.selectedEngineAvailable
+    val autoConnectAtLaunch = model.autoConnectAtLaunch
+    val onAutoConnectHandled = actions.onAutoConnectHandled
+    val onAutoConnectUnavailable = actions.onAutoConnectUnavailable
+    val operaConfigured = model.controls.operaConfigured
+    val masqueConfigured = model.controls.masqueConfigured
+    val masterDnsConfigured = model.controls.masterDnsConfigured
+    val onManualEngineSelect = actions.onManualEngineSelect
+    val otherSessionActive = model.session.otherSession.active
+    val otherSessionLabel = model.session.otherSession.label
+    val otherSessionState = model.session.otherSession.state
+    val otherSessionOperationPending = model.session.otherSession.operationPending
+    val showCancelConnect = model.showCancelConnect
+    val onCancelConnect = actions.onCancelConnect
+    val onConnect = actions.onConnect
+    val onDisconnect = actions.onDisconnect
+    val onDisconnectOther = actions.onDisconnectOther
+    val liveTraffic = model.session.liveTraffic
+    val showSwitchEngine = model.controls.showSwitchEngine
     val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
     val latestOnConnect by rememberUpdatedState(onConnect)
     LaunchedEffect(autoConnectAtLaunch) {
@@ -135,6 +140,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
+                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
                 DesktopPowerDisc(
                     state = powerDiscState,
                     enabled = powerDiscEnabled,
@@ -186,6 +192,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
+                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -234,6 +241,98 @@ internal fun HomePage(
     }
 }
 
+internal class DesktopHomePageConnection(
+    val snapshot: SingboxDesktopConnection.Snapshot,
+    val activeProxyEndpoint: SocksEndpoint?,
+    val verifiedIpInfo: DesktopIpInfo?,
+)
+
+internal class DesktopHomePageModel(
+    val profileError: String?,
+    val session: DesktopHomePageSession,
+    val controls: DesktopHomePageControls,
+    val autoConnectAtLaunch: Boolean,
+    val showCancelConnect: Boolean,
+)
+
+internal class DesktopHomePageSession(
+    val connection: DesktopHomePageConnection,
+    val warpSnapshot: DesktopWarpConnection.Snapshot,
+    val otherSession: DesktopHomeOtherSession,
+    val liveTraffic: DesktopLiveTraffic,
+)
+
+internal class DesktopHomeOtherSession(
+    val active: Boolean,
+    val label: String?,
+    val state: DesktopVpnController.State,
+    val operationPending: Boolean,
+)
+
+internal class DesktopHomePageControls(
+    val appMode: DesktopAppMode,
+    val manualEngineId: String?,
+    val engineAutoPriority: List<String>,
+    val platformSupportedEngineIds: Set<String>,
+    val selectedEngineAvailable: Boolean,
+    val operaConfigured: Boolean,
+    val masqueConfigured: Boolean,
+    val masterDnsConfigured: Boolean,
+    val showSwitchEngine: Boolean,
+)
+
+internal class DesktopHomePageActions(
+    val onAutoConnectHandled: () -> Unit,
+    val onAutoConnectUnavailable: () -> Unit,
+    val onManualEngineSelect: (String?) -> Unit,
+    val onCancelConnect: () -> Unit,
+    val onConnect: () -> Unit,
+    val onDisconnect: () -> Unit,
+    val onDisconnectOther: () -> Unit,
+)
+
+@Composable
+private fun DesktopIpInfoCard(info: DesktopIpInfo) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text("Внешний адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                info.countryCode?.let { code ->
+                    Text(
+                        text = desktopCountryFlag(code),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                Text(
+                    text = info.ip,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = OzeroDesktopPalette.Text,
+                )
+            }
+            listOfNotNull(info.city, info.country).takeIf { it.isNotEmpty() }?.let { location ->
+                Text(
+                    location.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text3,
+                )
+            }
+        }
+    }
+}
+
+private fun desktopCountryFlag(countryCode: String): String {
+    if (countryCode.length != 2 || !countryCode.all { it in 'A'..'Z' }) return countryCode
+    return countryCode.map { code -> String(Character.toChars(0x1F1E6 + code.code - 'A'.code)) }.joinToString("")
+}
+
 @Composable
 private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier = Modifier) {
     val clipboardManager = LocalClipboardManager.current
@@ -279,7 +378,8 @@ private fun HomeDesktopConnectionStatus(
             text = when {
                 otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
                 otherSessionOperationPending -> "Подключение…"
-                otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Подключено"
+                otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+                otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
                 otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка соединения"
                 else -> "Подключение…"
             },
@@ -295,7 +395,12 @@ private fun HomeDesktopConnectionStatus(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text3,
         )
-        if (otherSessionLabel == "WARP" && otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+        if (otherSessionLabel == "WARP" &&
+            otherSessionState in setOf(
+                DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                DesktopVpnController.State.VERIFIED,
+            )
+        ) {
             val warpDetail = desktopWarpHomeStatus(warpSnapshot)
             Text(
                 text = warpDetail,
@@ -347,7 +452,7 @@ private fun DesktopConnectionStatus(snapshot: SingboxDesktopConnection.Snapshot)
         if (snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending) {
             Text(
                 text = if (snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                    "sing-box · трафик не проверен"
+                    "sing-box · проверка подключения…"
                 } else {
                     "sing-box"
                 },

@@ -9,7 +9,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopHomeConnectionStateTest {
     @Test
-    fun `backdrop is connected when any engine is active even if another is starting`() {
+    fun `backdrop stays connecting until any engine is verified`() {
         val singbox = singbox(DesktopVpnController.State.STARTING)
         val warp = warp(DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
 
@@ -20,10 +20,10 @@ class DesktopHomeConnectionStateTest {
             byeDpi = DesktopVpnController.State.STOPPED,
         )
 
-        assertEquals(OzeroDesktopBackdropState.Connected, result)
+        assertEquals(OzeroDesktopBackdropState.Connecting, result)
         listOf(
             desktopHomeBackdropState(
-                singbox = singbox(DesktopVpnController.State.ACTIVE_UNVERIFIED),
+                singbox = singbox(DesktopVpnController.State.VERIFIED),
                 warp = warp(DesktopWarpConnection.State.STOPPED),
                 proxy = proxy(DesktopVpnController.State.STOPPED),
                 byeDpi = DesktopVpnController.State.STOPPED,
@@ -31,16 +31,25 @@ class DesktopHomeConnectionStateTest {
             desktopHomeBackdropState(
                 singbox = singbox(DesktopVpnController.State.STOPPED),
                 warp = warp(DesktopWarpConnection.State.STOPPED),
-                proxy = proxy(DesktopVpnController.State.ACTIVE_UNVERIFIED),
+                proxy = proxy(DesktopVpnController.State.VERIFIED),
                 byeDpi = DesktopVpnController.State.STOPPED,
             ),
             desktopHomeBackdropState(
                 singbox = singbox(DesktopVpnController.State.STOPPED),
-                warp = warp(DesktopWarpConnection.State.STOPPED),
+                warp = warp(DesktopWarpConnection.State.VERIFIED),
                 proxy = proxy(DesktopVpnController.State.STOPPED),
-                byeDpi = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                byeDpi = DesktopVpnController.State.VERIFIED,
             ),
         ).forEach { assertEquals(OzeroDesktopBackdropState.Connected, it) }
+        assertEquals(
+            OzeroDesktopBackdropState.Connecting,
+            desktopHomeBackdropState(
+                singbox(DesktopVpnController.State.STOPPED),
+                warp(DesktopWarpConnection.State.STOPPED),
+                proxy(DesktopVpnController.State.STOPPED),
+                DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            ),
+        )
     }
 
     @Test
@@ -141,10 +150,12 @@ class DesktopHomeConnectionStateTest {
 
     @Test
     fun `singbox home state prioritizes active then connecting and exposes status text`() {
-        val connected = singbox(DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        val checking = singbox(DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        val connected = singbox(DesktopVpnController.State.VERIFIED)
         val connecting = singbox(DesktopVpnController.State.STOPPED, operationPending = true)
         val failed = singbox(DesktopVpnController.State.FAILED)
 
+        assertEquals(DesktopPowerDiscState.Connecting, checking.powerDiscState())
         assertEquals(DesktopPowerDiscState.Connected, connected.powerDiscState())
         assertEquals(DesktopPowerDiscState.Connecting, connecting.powerDiscState())
         assertEquals(
@@ -156,6 +167,7 @@ class DesktopHomeConnectionStateTest {
             singbox(DesktopVpnController.State.STOPPED, disconnecting = true).powerDiscState(),
         )
         assertEquals(DesktopPowerDiscState.Off, singbox(DesktopVpnController.State.STOPPED).powerDiscState())
+        assertEquals("Проверка подключения…", connectionStatusText(checking))
         assertEquals("Подключено", connectionStatusText(connected))
         assertEquals("Подключение…", connectionStatusText(connecting))
         assertEquals("Подключение…", connectionStatusText(singbox(DesktopVpnController.State.STARTING)))
@@ -173,6 +185,7 @@ class DesktopHomeConnectionStateTest {
             DesktopWarpConnection.State.STOPPED to DesktopVpnController.State.STOPPED,
             DesktopWarpConnection.State.STARTING to DesktopVpnController.State.STARTING,
             DesktopWarpConnection.State.ACTIVE_UNVERIFIED to DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            DesktopWarpConnection.State.VERIFIED to DesktopVpnController.State.VERIFIED,
             DesktopWarpConnection.State.STOPPING to DesktopVpnController.State.STOPPING,
             DesktopWarpConnection.State.FAILED to DesktopVpnController.State.FAILED,
         )

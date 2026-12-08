@@ -988,6 +988,17 @@ jobs:
             exit "$status"
           fi
 
+      - name: Verify Debian upgrade and removal stop active VPN sessions
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          sudo python desktop/tests/smoke_linux_deb_package_lifecycle.py \
+            --owner-uid "$(id -u)" \
+            --package-file "${packages[0]}"
+
       - name: Purge installed Debian package and verify removal
         timeout-minutes: 5
         shell: bash

@@ -657,9 +657,14 @@ private fun DesktopWarpConnection.Snapshot.statusLabel(): String = when (state) 
     DesktopWarpConnection.State.STOPPED -> "отключён"
     DesktopWarpConnection.State.STARTING -> "запуск"
     DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> if (peerHandshakeConfirmed) {
-        "туннель запущен, handshake подтверждён; внешний трафик не проверен"
+        "проверка внешнего трафика…"
     } else {
-        "туннель запущен; handshake и внешний трафик не проверены"
+        "проверка внешнего трафика…"
+    }
+    DesktopWarpConnection.State.VERIFIED -> if (peerHandshakeConfirmed) {
+        "подключён, handshake подтверждён"
+    } else {
+        "подключён"
     }
     DesktopWarpConnection.State.STOPPING -> "остановка"
     DesktopWarpConnection.State.FAILED -> "ошибка или требуется очистка"

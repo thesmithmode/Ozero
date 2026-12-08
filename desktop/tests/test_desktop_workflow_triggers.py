@@ -96,6 +96,19 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('if [[ -z "$diagnostic" ]]; then', linux_package)
         self.assertIn('exit "$status"', linux_package)
 
+    def test_linux_package_lifecycle_smoke_upgrades_and_removes_with_active_vpn(self):
+        linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        lifecycle = "Verify Debian upgrade and removal stop active VPN sessions"
+        purge = "Purge installed Debian package and verify removal"
+
+        self.assertLess(linux_package.index(lifecycle), linux_package.index(purge))
+        self.assertIn("smoke_linux_deb_package_lifecycle.py", linux_package)
+        smoke_source = (REPOSITORY_ROOT / "desktop/tests/smoke_linux_deb_package_lifecycle.py").read_text()
+        self.assertIn('"--raw-extract"', smoke_source)
+        self.assertIn('run_dpkg("--install", str(upgrade_file))', smoke_source)
+        self.assertIn('run_dpkg("--remove", package_name)', smoke_source)
+        self.assertIn('start_active_vpn(namespace, arguments.owner_uid, shim)', smoke_source)
+
     def test_network_functional_smokes_run_independently_of_package_builds(self):
         workflow = ".github/workflows/desktop.yml"
         linux_route_preflight = job_block(workflow, "linux-route-preflight")
@@ -257,7 +270,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LAUNCHER_EXIT", step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_COMMAND_EXIT", step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=", main)
-        self.assertIn("failure.printStackTrace(System.err)", main)
+        self.assertIn('System.out.println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=', main)
         self.assertIn("SingboxDesktopConnection()", smoke)
         self.assertNotIn("engineFactoryOverride", smoke)
         self.assertIn("ControlledSocksUpstream", smoke)

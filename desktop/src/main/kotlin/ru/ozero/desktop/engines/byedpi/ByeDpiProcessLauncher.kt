@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.parentBoundCommand
 
 internal interface ByeDpiManagedProcess {
     val pid: Long
@@ -32,7 +33,7 @@ internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
             add("-N")
             addAll(arguments)
         }
-        val process = ProcessBuilder(command)
+        val process = ProcessBuilder(parentBoundCommand(command))
             .directory(executable.parent?.toFile())
             .redirectErrorStream(true)
             .start()

@@ -10,7 +10,6 @@ internal object DesktopApplicationExceptionLogging {
     fun recordCaught(component: String, operation: String, failure: Throwable) {
         if (failure is kotlinx.coroutines.CancellationException) return
         runCatching { caughtFailureStore.appendCaughtFailure(component, operation, failure) }
-            .onFailure { System.err.println("Desktop diagnostics unavailable: ${it.javaClass.name}") }
     }
 
     fun installDefaultUncaughtExceptionHandler(store: DesktopLogStore = DesktopLogStore()) {

@@ -84,6 +84,33 @@ class HelperSuperviseTunnelProcessesTest(unittest.TestCase):
                 helper.supervise_bydpi(self.lease_id, 1000, 1000, process, 25)
             patches.cleanup.assert_called_once()
 
+    def test_bydpi_stops_after_readiness_on_shutdown_or_control_eof(self):
+        process = mock.Mock(pid=4242)
+        process.poll.side_effect = [None]
+        state = self.state("byedpi", process)
+        with self.patches("byedpi", process, state) as patches, \
+                mock.patch.object(helper, "STOP_REQUESTED", _StopFlag([False, True])):
+            self.assertEqual(0, helper.supervise_bydpi(self.lease_id, 1000, 1000, process, 25))
+            patches.stop.assert_called_once()
+
+        process.poll.side_effect = [None, None]
+        with self.patches("byedpi", process, state) as patches:
+            helper.select.select.side_effect = [([], [], []), ([0], [], [])]
+            helper.os.read.return_value = b""
+            self.assertEqual(0, helper.supervise_bydpi(self.lease_id, 1000, 1000, process, 25))
+            patches.stop.assert_called_once()
+
+    def test_bydpi_rejects_control_data_after_readiness(self):
+        process = mock.Mock(pid=4242)
+        process.poll.side_effect = [None, None]
+        state = self.state("byedpi", process)
+        with self.patches("byedpi", process, state) as patches:
+            helper.select.select.side_effect = [([], [], []), ([0], [], [])]
+            helper.os.read.return_value = b"unexpected"
+            with self.assertRaisesRegex(helper.HelperError, "control input contains unexpected data"):
+                helper.supervise_bydpi(self.lease_id, 1000, 1000, process, 25)
+            patches.stop.assert_called_once()
+
     def test_hev_readiness_then_health_check_failure_marks_lease_failed(self):
         process = mock.Mock(pid=4242)
         process.poll.side_effect = [None, None]
@@ -242,6 +269,14 @@ class _Stdout:
 
 class _Patches(contextlib.ExitStack):
     pass
+
+
+class _StopFlag:
+    def __init__(self, values):
+        self.values = iter(values)
+
+    def __bool__(self):
+        return next(self.values)
 
 
 if __name__ == "__main__":

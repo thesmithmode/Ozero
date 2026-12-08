@@ -19,7 +19,12 @@ class DesktopMasterDnsConnectionPresentationTest {
                 actionLabel = "Подключение…",
             ),
             DesktopVpnController.State.ACTIVE_UNVERIFIED to DesktopMasterDnsConnectionPresentation(
-                status = "Туннель активен; внешний трафик не проверен",
+                status = "Проверка подключения…",
+                action = DesktopMasterDnsConnectionAction.DISCONNECT,
+                actionLabel = "Отключить MasterDNS",
+            ),
+            DesktopVpnController.State.VERIFIED to DesktopMasterDnsConnectionPresentation(
+                status = "Подключено; внешний трафик проверен",
                 action = DesktopMasterDnsConnectionAction.DISCONNECT,
                 actionLabel = "Отключить MasterDNS",
             ),

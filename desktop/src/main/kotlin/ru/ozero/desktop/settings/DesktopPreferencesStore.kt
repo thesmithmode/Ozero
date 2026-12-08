@@ -15,8 +15,10 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Properties
+import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
+import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
@@ -31,6 +33,14 @@ private fun isIdentifier(value: String): Boolean =
 private fun isLanguageTag(value: String): Boolean =
     value.length <= MAX_LANGUAGE_TAG_LENGTH && LANGUAGE_TAG.matches(value)
 
+enum class DesktopAppMode(
+    val title: String,
+    val hint: String,
+) {
+    SIMPLE("Простой", "Одна кнопка и страна. Ozero выберет протокол сам."),
+    EXPERT("Экспертный", "Ручной выбор движка, статистика трафика, расширенные настройки."),
+}
+
 /**
  * The complete allowlist of non-secret preferences persisted by the desktop client.
  * IDs are deliberately opaque, bounded identifiers; this type does not accept profiles or JSON.
@@ -42,6 +52,8 @@ data class DesktopUserPreferences(
     val selectedServerId: String? = null,
     val autoConnect: Boolean = false,
     val splitTunnelMode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
+    val ipv6Enabled: Boolean = false,
+    val dnsPresetId: String = "cf",
     val manualEngineId: String? = null,
     val singboxChainProfileIds: List<String> = emptyList(),
     val engineAutoPriority: List<String> = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
@@ -52,8 +64,10 @@ data class DesktopUserPreferences(
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
+    val appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
 ) {
     init {
+        require(DnsPresets.ALL.any { it.id == dnsPresetId }) { "dnsPresetId must match a supported DNS preset" }
         require(languageTag == null || isLanguageTag(languageTag)) {
             "languageTag must be a short BCP 47-style language tag"
         }
@@ -113,7 +127,46 @@ class DesktopPreferencesStore(
     /** Loads known keys only; missing or malformed values fall back to defaults. */
     @Throws(IOException::class)
     fun load(): DesktopUserPreferences {
-        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return DesktopUserPreferences()
+        return preferencesFrom(readSettingsProperties())
+    }
+
+    /**
+     * Moves the old java.util.prefs app mode into the allowlisted settings file once.
+     * Existing settings-file values always win over the legacy value.
+     */
+    @Throws(IOException::class)
+    fun loadMigratingLegacyAppMode(): DesktopUserPreferences {
+        val properties = readSettingsProperties()
+        val preferences = preferencesFrom(properties)
+        if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
+        if (properties?.containsKey(KEY_APP_MODE) == true) {
+            clearLegacyAppMode()
+            return preferences
+        }
+
+        val legacyMode = runCatching {
+            Preferences.userRoot()
+                .node(LEGACY_PREFERENCES_NODE)
+                .get(LEGACY_APP_MODE_KEY, null)
+                ?.let { DesktopAppMode.valueOf(it) }
+        }.getOrNull()
+        val migrated = preferences.copy(appMode = legacyMode ?: DesktopAppMode.SIMPLE)
+        save(migrated)
+        clearLegacyAppMode()
+        return migrated
+    }
+
+    private fun clearLegacyAppMode() {
+        runCatching {
+            Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
+                remove(LEGACY_APP_MODE_KEY)
+                flush()
+            }
+        }
+    }
+
+    private fun readSettingsProperties(): Properties? {
+        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return null
         if (!Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop preferences path is not a regular file")
         }
@@ -133,9 +186,14 @@ class DesktopPreferencesStore(
             properties.load(ByteArrayInputStream(bytes))
         } catch (_: IllegalArgumentException) {
             // A malformed Properties escape should not prevent the desktop app from starting.
-            return DesktopUserPreferences()
+            return null
         }
 
+        return properties
+    }
+
+    private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
+        if (properties == null) return DesktopUserPreferences()
         return DesktopUserPreferences(
             languageTag = properties.getProperty(KEY_LANGUAGE_TAG)?.takeIf(::isLanguageTag),
             lastTabId = properties.getProperty(KEY_LAST_TAB_ID)?.takeIf(::isIdentifier),
@@ -145,6 +203,9 @@ class DesktopPreferencesStore(
             splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
                 ?.let { runCatching { DesktopSplitTunnelMode.valueOf(it) }.getOrNull() }
                 ?: DesktopSplitTunnelMode.ALL,
+            ipv6Enabled = properties.getProperty(KEY_IPV6_ENABLED) == "true",
+            dnsPresetId = properties.getProperty(KEY_DNS_PRESET_ID)
+                ?.takeIf { id -> DnsPresets.ALL.any { it.id == id } } ?: "cf",
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
             singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
@@ -179,6 +240,9 @@ class DesktopPreferencesStore(
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
                 ?: DesktopColorMode.DARK,
+            appMode = properties.getProperty(KEY_APP_MODE)
+                ?.let { runCatching { DesktopAppMode.valueOf(it) }.getOrNull() }
+                ?: DesktopAppMode.SIMPLE,
         )
     }
 
@@ -195,6 +259,8 @@ class DesktopPreferencesStore(
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
             setProperty(KEY_SPLIT_TUNNEL_MODE, preferences.splitTunnelMode.name)
+            setProperty(KEY_IPV6_ENABLED, preferences.ipv6Enabled.toString())
+            setProperty(KEY_DNS_PRESET_ID, preferences.dnsPresetId)
             if (preferences.singboxChainProfileIds.isNotEmpty()) {
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
@@ -207,6 +273,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
+            setProperty(KEY_APP_MODE, preferences.appMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -254,11 +321,14 @@ class DesktopPreferencesStore(
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
             preferences.selectedServerId?.let { setProperty(KEY_SELECTED_SERVER_ID, it) }
             setProperty(KEY_AUTO_CONNECT, preferences.autoConnect.toString())
+            setProperty(KEY_IPV6_ENABLED, preferences.ipv6Enabled.toString())
+            setProperty(KEY_DNS_PRESET_ID, preferences.dnsPresetId)
             if (preferences.singboxChainProfileIds.isNotEmpty()) {
                 setProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS, preferences.singboxChainProfileIds.joinToString(","))
             }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
+            setProperty(KEY_APP_MODE, preferences.appMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -324,20 +394,31 @@ class DesktopPreferencesStore(
             KEY_LAST_ENGINE_ID,
             KEY_SELECTED_SERVER_ID,
             KEY_AUTO_CONNECT,
+            KEY_IPV6_ENABLED,
+            KEY_DNS_PRESET_ID,
             KEY_SINGBOX_CHAIN_PROFILE_IDS,
             KEY_URNETWORK_TERMS_ACCEPTED,
             KEY_COLOR_MODE,
+            KEY_APP_MODE,
         )
         if (properties.stringPropertyNames().any { it !in allowedKeys }) {
             throw IOException("Desktop preferences backup contains unsupported fields")
         }
-        if (properties.getProperty(KEY_BACKUP_SCHEMA_VERSION) != BACKUP_SCHEMA_VERSION) {
+        val backupVersion = properties.getProperty(KEY_BACKUP_SCHEMA_VERSION)
+        if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS ||
+            (backupVersion == BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE))
+        ) {
             throw IOException("Desktop preferences backup version is unsupported")
         }
         val autoConnect = when (properties.getProperty(KEY_AUTO_CONNECT)) {
             "true" -> true
             "false" -> false
             else -> throw IOException("Desktop preferences backup has an invalid auto-connect value")
+        }
+        val ipv6Enabled = when (properties.getProperty(KEY_IPV6_ENABLED)) {
+            null, "false" -> false
+            "true" -> true
+            else -> throw IOException("Desktop preferences backup has an invalid IPv6 value")
         }
         val chainIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
             ?.split(',')
@@ -371,9 +452,19 @@ class DesktopPreferencesStore(
                 lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
                 autoConnect = autoConnect,
+                ipv6Enabled = ipv6Enabled,
+                dnsPresetId = properties.getProperty(KEY_DNS_PRESET_ID)
+                    ?.takeIf { id -> DnsPresets.ALL.any { it.id == id } } ?: "cf",
                 singboxChainProfileIds = chainIds,
                 urNetworkTermsAccepted = urNetworkTermsAccepted,
                 colorMode = colorMode,
+                appMode = properties.getProperty(KEY_APP_MODE)
+                    ?.let { runCatching { DesktopAppMode.valueOf(it) }.getOrNull() }
+                    ?: if (properties.containsKey(KEY_APP_MODE)) {
+                        throw IOException("Desktop preferences backup has an invalid app mode")
+                    } else {
+                        DesktopAppMode.SIMPLE
+                    },
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -409,8 +500,12 @@ class DesktopPreferencesStore(
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
         private const val KEY_AUTO_CONNECT = "autoConnect"
         private const val KEY_SPLIT_TUNNEL_MODE = "splitTunnelMode"
+        private const val KEY_IPV6_ENABLED = "ipv6Enabled"
+        private const val KEY_DNS_PRESET_ID = "dnsPresetId"
         private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
-        private const val BACKUP_SCHEMA_VERSION = "1"
+        private const val LEGACY_BACKUP_SCHEMA_VERSION = "1"
+        private const val BACKUP_SCHEMA_VERSION = "2"
+        private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(LEGACY_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
@@ -421,6 +516,9 @@ class DesktopPreferencesStore(
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_COLOR_MODE = "colorMode"
+        private const val KEY_APP_MODE = "appMode"
+        private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
+        private const val LEGACY_APP_MODE_KEY = "app_mode"
 
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"

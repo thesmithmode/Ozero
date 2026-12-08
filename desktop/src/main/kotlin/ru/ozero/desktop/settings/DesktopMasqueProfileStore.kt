@@ -20,12 +20,12 @@ data class DesktopMasqueSettings(
     val profile: MasqueProfile? = null,
     val transport: MasqueTransport = MasqueTransport.AUTO,
 ) {
-    fun engineConfigJson(): String {
+    fun engineConfigJson(ipv6Enabled: Boolean = true): String {
         val configuredProfile = profile ?: throw IllegalStateException("MASQUE profile is not configured")
         return JSONObject()
             .put("profileJson", configuredProfile.exportJson())
             .put("transport", transport.name)
-            .put("ipv6Enabled", true)
+            .put("ipv6Enabled", ipv6Enabled)
             .toString()
     }
 }

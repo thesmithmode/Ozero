@@ -26,6 +26,7 @@ internal class DesktopPolicyRuntime(
     private var engineId: String? = null
     private var liveEngineIds: List<String> = emptyList()
     private var activeProxyEndpoint: SocksEndpoint? = null
+    private var verified = false
     private var operationPending = false
     private var disconnecting = false
     private var closed = false
@@ -41,6 +42,7 @@ internal class DesktopPolicyRuntime(
         val vpnState = when {
             operationPending && !disconnecting -> DesktopVpnController.State.STARTING
             disconnecting -> DesktopVpnController.State.STOPPING
+            state == SingboxPolicyTunRunner.State.Active && verified -> DesktopVpnController.State.VERIFIED
             state == SingboxPolicyTunRunner.State.Active -> DesktopVpnController.State.ACTIVE_UNVERIFIED
             state == SingboxPolicyTunRunner.State.Starting -> DesktopVpnController.State.STARTING
             state == SingboxPolicyTunRunner.State.Stopping -> DesktopVpnController.State.STOPPING
@@ -61,9 +63,17 @@ internal class DesktopPolicyRuntime(
             liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
             diagnosticFailure = diagnosticFailure,
             activeProxyEndpoint = activeProxyEndpoint.takeIf {
-                vpnState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+                vpnState.isActive()
             },
         )
+    }
+
+    fun markVerified(): Boolean = synchronized(lock) {
+        if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
+            return@synchronized false
+        }
+        verified = true
+        true
     }
 
     fun connectWithOutcome(
@@ -74,6 +84,8 @@ internal class DesktopPolicyRuntime(
         routingEngineId: String = engine.id,
         additionalTargetFactories: List<PolicyTunTargetFactory> = emptyList(),
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
+        dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
@@ -86,6 +98,7 @@ internal class DesktopPolicyRuntime(
             engineId = routingEngineId
             liveEngineIds = emptyList()
             activeProxyEndpoint = null
+            verified = false
             errorMessage = null
             diagnosticFailure = null
             cancelStartRequested = false
@@ -110,9 +123,15 @@ internal class DesktopPolicyRuntime(
                 }
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()
-                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
+                val config = SingboxPolicyTunConfig.build(
+                    policy,
+                    liveTargets.first(),
+                    liveTargets,
+                    ipv6Enabled,
+                    dnsServerAddress,
+                )
                 targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover)
+                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 synchronized(lock) {
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
@@ -178,6 +197,8 @@ internal class DesktopPolicyRuntime(
         targetFactories: List<PolicyTunTargetFactory> = emptyList(),
         activeEngineId: String? = null,
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
+        dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
@@ -219,9 +240,15 @@ internal class DesktopPolicyRuntime(
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 activeRunner = runnerFactory()
                 val policy = policyStore.load()
-                val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
+                val config = SingboxPolicyTunConfig.build(
+                    policy,
+                    liveTargets.first(),
+                    liveTargets,
+                    ipv6Enabled,
+                    dnsServerAddress,
+                )
                 targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover)
+                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 synchronized(lock) {
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
@@ -367,6 +394,7 @@ internal class DesktopPolicyRuntime(
             }
             operationPending = true
             disconnecting = true
+            verified = false
             errorMessage = null
         }
         executor.execute {
@@ -384,6 +412,7 @@ internal class DesktopPolicyRuntime(
                             engineId = null
                             liveEngineIds = emptyList()
                             activeProxyEndpoint = null
+                            verified = false
                         }
                         errorMessage = if (stopped) null else "Policy target cleanup failed; retry disconnect."
                     }
@@ -416,6 +445,9 @@ internal class DesktopPolicyRuntime(
         }
         return result
     }
+
+    private fun DesktopVpnController.State.isActive(): Boolean =
+        this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
     fun stopAndClose(timeoutSeconds: Long = 20): Boolean {
         val stopped = try {

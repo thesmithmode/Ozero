@@ -34,7 +34,6 @@ import javax.crypto.spec.SecretKeySpec
 internal data class DesktopBackupData(
     val preferences: DesktopUserPreferences,
     val warpProfiles: List<DesktopWarpProfileSlot>,
-    val appMode: String = "SIMPLE",
     val singboxProfileJson: String? = null,
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
@@ -45,7 +44,7 @@ internal data class DesktopBackupData(
     val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
 ) {
     override fun toString(): String =
-        "DesktopBackupData(appMode=$appMode, warpProfiles=${warpProfiles.size}, " +
+        "DesktopBackupData(warpProfiles=${warpProfiles.size}, " +
             "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
             "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null}, " +
             "hasMasterDnsConfig=${masterDnsConfigToml.isNotEmpty()}, " +
@@ -176,7 +175,6 @@ internal object DesktopBackupArchive {
     }
 
     private fun encode(data: DesktopBackupData): ByteArray {
-        require(data.appMode in APP_MODES) { "Desktop app mode is invalid" }
         require(data.warpProfiles.size <= MAX_PROFILES) { "Too many WARP profiles in backup" }
         require(data.warpProfiles.all { isProfileName(it.name) }) { "WARP profile names are invalid" }
         DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
@@ -187,6 +185,8 @@ internal object DesktopBackupArchive {
         val preferences = data.preferences
         val preferenceJson = JSONObject()
             .put("autoConnect", preferences.autoConnect)
+            .put("ipv6Enabled", preferences.ipv6Enabled)
+            .put("dnsPresetId", preferences.dnsPresetId)
             .put("splitTunnelMode", preferences.splitTunnelMode.name)
             .put("desktopProxyChainEnabled", preferences.desktopProxyChainEnabled)
             .put("engineAutoPriority", preferences.engineAutoPriority.joinToString(","))
@@ -227,7 +227,7 @@ internal object DesktopBackupArchive {
             .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(data.byeDpiSettings.hosts)))
         return JSONObject()
             .put("version", FORMAT_VERSION)
-            .put("appMode", data.appMode)
+            .put("appMode", preferences.appMode.name)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
@@ -311,6 +311,8 @@ internal object DesktopBackupArchive {
                 selectedServerId = preferencesJson.optString("selectedServerId")
                     .takeIf { preferencesJson.has("selectedServerId") },
                 autoConnect = preferencesJson.optBoolean("autoConnect", false),
+                ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
+                dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
                 splitTunnelMode = runCatching {
                     DesktopSplitTunnelMode.valueOf(preferencesJson.optString("splitTunnelMode", "ALL"))
                 }.getOrDefault(DesktopSplitTunnelMode.ALL),
@@ -331,6 +333,7 @@ internal object DesktopBackupArchive {
                 } else {
                     DesktopColorMode.DARK
                 },
+                appMode = DesktopAppMode.valueOf(root.getString("appMode")),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -459,7 +462,6 @@ internal object DesktopBackupArchive {
         return DesktopBackupData(
             preferences = preferences,
             warpProfiles = profiles,
-            appMode = root.optString("appMode"),
             singboxProfileJson = singboxProfileJson,
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
@@ -713,13 +715,13 @@ internal object DesktopBackupArchive {
     private val SUBSCRIPTION_PROFILE_FIELDS = setOf("id", "name", "profileJson")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val PREFERENCE_FIELDS = setOf(
-        "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
+        "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect", "ipv6Enabled", "dnsPresetId",
         "splitTunnelMode", "manualEngineId", "singboxChainProfileIds", "engineAutoPriority",
         "desktopProxyChainEnabled", "operaRegion", "operaSelection", "operaServerAddress",
         "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
     )
     private val BOOLEAN_PREFERENCE_FIELDS =
-        setOf("autoConnect", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
+        setOf("autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
     private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

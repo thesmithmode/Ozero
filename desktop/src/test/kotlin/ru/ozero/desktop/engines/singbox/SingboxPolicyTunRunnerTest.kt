@@ -51,7 +51,7 @@ class SingboxPolicyTunRunnerTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             SingboxPolicyTunConfig.parse(
-                validConfig(24000).replace("\"auto_route\":false", "\"auto_route\":true"),
+                validConfig(24000).replace("\"auto_route\": false", "\"auto_route\": true"),
                 target,
             )
         }
@@ -65,7 +65,7 @@ class SingboxPolicyTunRunnerTest {
     fun `policy config includes process detection dns hijack and sniff actions`() {
         val target = target()
         val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
-        val json = SingboxPolicyTunConfig.build(policy, target)
+        val json = SingboxPolicyTunConfig.build(policy, target, dnsServerAddress = "77.88.8.8")
         val root = org.json.JSONObject(json)
         assertTrue(root.getJSONObject("route").getBoolean("find_process"))
         assertEquals("sniff", root.getJSONObject("route").getJSONArray("rules").getJSONObject(0).getString("action"))
@@ -77,7 +77,38 @@ class SingboxPolicyTunRunnerTest {
         assertEquals("hijack-dns", portFallbackRule.getString("action"))
         assertEquals(53, portFallbackRule.getJSONArray("port").getInt(0))
         assertEquals("fakeip", root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("type"))
+        assertEquals("77.88.8.8", SingboxPolicyTunConfig.parse(json, target).dnsServerAddress)
         target.close()
+    }
+
+    @Test
+    fun `IPv6 addresses follow the preference and outbound capabilities`() {
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        val opera = target()
+        val operaJson = SingboxPolicyTunConfig.build(policy, opera)
+        val operaInbound = org.json.JSONObject(operaJson).getJSONArray("inbounds").getJSONObject(0)
+        assertEquals(
+            listOf("10.89.0.1/30"),
+            (0 until operaInbound.getJSONArray("address").length())
+                .map(operaInbound.getJSONArray("address")::getString),
+        )
+        assertFalse(SingboxPolicyTunConfig.parse(operaJson, opera).ipv6Enabled)
+
+        val masque = targetWithCloseAction(mutableListOf(), "MASQUE", 24001) {}
+        val masqueJson = SingboxPolicyTunConfig.build(policy, masque)
+        val masqueInbound = org.json.JSONObject(masqueJson).getJSONArray("inbounds").getJSONObject(0)
+        assertEquals(2, masqueInbound.getJSONArray("address").length())
+        assertTrue(SingboxPolicyTunConfig.parse(masqueJson, masque).ipv6Enabled)
+
+        val ipv4OnlyJson = SingboxPolicyTunConfig.build(policy, masque, ipv6Enabled = false)
+        assertFalse(SingboxPolicyTunConfig.parse(ipv4OnlyJson, masque, ipv6Enabled = false).ipv6Enabled)
+        assertEquals(
+            1,
+            org.json.JSONObject(ipv4OnlyJson).getJSONArray("inbounds").getJSONObject(0)
+                .getJSONArray("address").length(),
+        )
+        opera.close()
+        masque.close()
     }
 
     @Test
@@ -606,7 +637,26 @@ class SingboxPolicyTunRunnerTest {
     )
 
     private fun validConfig(port: Int) =
-        """{"log":{"level":"warn"},"inbounds":[{"type":"tun","interface_name":"ozero-sbox","address":["10.89.0.1/30","fd89::1/126"],"mtu":1280,"auto_route":false,"strict_route":true}],"outbounds":[{"type":"socks","tag":"engine","server":"127.0.0.1","server_port":$port},{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"dns":{"servers":[{"type":"fakeip","tag":"ozero-fakeip"}],"rules":[{"action":"route","server":"ozero-fakeip"}],"final":"ozero-fakeip"},"route":{"find_process":true,"auto_detect_interface":true,"final":"engine","rules":[]}}"""
+        """
+        {
+          "log": {"level": "warn"},
+          "inbounds": [{"type": "tun", "interface_name": "ozero-sbox", "address": ["10.89.0.1/30"], "mtu": 1280, "auto_route": false, "strict_route": true}],
+          "outbounds": [
+            {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": $port},
+            {"type": "direct", "tag": "direct"},
+            {"type": "block", "tag": "block"}
+          ],
+          "dns": {
+            "servers": [
+              {"type": "fakeip", "tag": "ozero-fakeip"},
+              {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1", "server_port": 53, "detour": "engine"}
+            ],
+            "rules": [{"action": "route", "server": "ozero-fakeip"}],
+            "final": "ozero-engine-dns"
+          },
+          "route": {"find_process": true, "auto_detect_interface": true, "final": "engine", "rules": []}
+        }
+        """.trimIndent()
 
     private class FakeProcess(
         private val events: MutableList<String>,

@@ -8,7 +8,7 @@
 
 ## Desktop preview (экспериментальная сборка)
 
-Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push в `PC` и дочерние `pc/**`, pull request в `PC`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты.
+Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push в `PC` и дочерние `pc/**`, pull request в `PC`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты. Linux-пакет рассчитан только на Debian/Ubuntu-совместимые системы; RPM, AppImage и Flatpak пока не поддерживаются.
 
 Перед упаковкой workflow подготавливает проверенные native-runtime assets. Локальная упаковка требует те же файлы в `desktop/src/main/resources/native`. Команды упаковки по текущему workflow:
 

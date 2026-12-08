@@ -36,15 +36,15 @@ internal object DesktopLinuxPackageSmoke {
         installedPackageSmoke: Boolean = false,
         installedHelperSmoke: (DesktopLogStore) -> Unit = ::runInstalledHelperSessionSmoke,
     ) {
-        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=started")
-        System.err.flush()
+        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=started")
+        System.out.flush()
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux package smoke is available only on Linux"
         }
         runBlocking {
             withContext(Dispatchers.Main) { Unit }
-            System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=main-dispatcher-ready")
-            System.err.flush()
+            System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=main-dispatcher-ready")
+            System.out.flush()
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = true)
             val directory = Files.createTempDirectory("ozero-package-smoke-")
             val store = DesktopLogStore(directory.resolve("desktop.log"))
@@ -90,15 +90,15 @@ internal object DesktopLinuxPackageSmoke {
                 check(entries.none { it.contains("package-smoke-secret") })
 
                 if (installedPackageSmoke) {
-                    System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
-                    System.err.flush()
+                    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
+                    System.out.flush()
                     installedHelperSmoke(store)
-                    System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-complete")
-                    System.err.flush()
+                    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-complete")
+                    System.out.flush()
                 }
             } catch (failure: Throwable) {
                 val logEntries = runCatching { store.readRecent() }.getOrDefault(emptyList())
-                System.err.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
+                System.out.println("OZERO_LINUX_PACKAGE_SMOKE_FAILURE: ${failureDiagnostic(failure, logEntries)}")
                 throw failure
             } finally {
                 runtime.close()
@@ -107,8 +107,8 @@ internal object DesktopLinuxPackageSmoke {
         }
         println("OZERO_LINUX_PACKAGE_SMOKE_OK")
         System.out.flush()
-        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=complete")
-        System.err.flush()
+        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=complete")
+        System.out.flush()
     }
 
     internal fun failureDiagnostic(failure: Throwable, logEntries: List<String>): String {
@@ -679,8 +679,8 @@ internal object DesktopLinuxPackageSmoke {
     private fun newLeaseId(): String = UUID.randomUUID().toString()
 
     private fun reportPhase(phase: String) {
-        System.err.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=$phase")
-        System.err.flush()
+        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=$phase")
+        System.out.flush()
     }
 
     private val INSTALLED_HELPER_REQUEST_DIAGNOSTIC = Regex(

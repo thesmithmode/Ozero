@@ -43,7 +43,7 @@ class DesktopEngineSwitchTest {
             assertEquals(DesktopEngineStartOutcome.Started, result)
             val expected = when (previousState) {
                 State.STARTING -> listOf("cancel", "stop", "start")
-                State.ACTIVE_UNVERIFIED, State.FAILED -> listOf("stop", "start")
+                State.ACTIVE_UNVERIFIED, State.VERIFIED, State.FAILED -> listOf("stop", "start")
                 State.STOPPING, State.STOPPED -> listOf("start")
             }
             assertEquals(expected, events, previousState.name)

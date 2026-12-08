@@ -15,6 +15,21 @@ loader.exec_module(helper)
 
 
 class WarpEgressModeTest(unittest.TestCase):
+    def test_warp_request_rejects_invalid_schema_dns_and_profile_values(self):
+        valid = warp_egress_request(addresses=["10.64.0.2/32"], allowed_ips="0.0.0.0/0")
+        invalid_requests = (
+            {**valid, "unexpected": True},
+            {**valid, "dnsServers": [" 1.1.1.1"]},
+            {**valid, "dnsServers": ["not-an-ip"]},
+            {**valid, "dnsServers": ["0.0.0.0"]},
+            {**valid, "dnsServers": ["224.0.0.1"]},
+            {**valid, "dnsServers": ["1.1.1.1", "1.1.1.1"]},
+            {**valid, "profile": ""},
+        )
+        for request in invalid_requests:
+            with self.subTest(request=request), self.assertRaises(helper.HelperError):
+                helper.validate_warp_request(request)
+
     def test_vpn_handover_consent_defaults_to_false_and_is_strictly_boolean(self):
         request = warp_egress_request(
             addresses=["10.64.0.2/32"],

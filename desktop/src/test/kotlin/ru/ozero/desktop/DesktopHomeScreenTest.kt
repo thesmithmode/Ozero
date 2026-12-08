@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -87,7 +89,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `connected home shows unverified status and disconnect callback`() = runComposeUiTest {
+    fun `unverified home shows checking status and disconnect callback`() = runComposeUiTest {
         var disconnectCount = 0
         setContent {
             home(
@@ -96,8 +98,8 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("Подключено").assertIsDisplayed()
-        onNodeWithText("sing-box · трафик не проверен").assertIsDisplayed()
+        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithText("sing-box · проверка подключения…").assertIsDisplayed()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, disconnectCount)
@@ -337,44 +339,59 @@ class DesktopHomeScreenTest {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
-                    profileError = profileError,
-                    connectionSnapshot = SingboxDesktopConnection.Snapshot(
-                        state = state,
-                        operationPending = operationPending,
-                        disconnecting = false,
-                        errorMessage = errorMessage,
+                    model = DesktopHomePageModel(
+                        profileError = profileError,
+                        session = DesktopHomePageSession(
+                            connection = DesktopHomePageConnection(
+                                snapshot = SingboxDesktopConnection.Snapshot(
+                                    state = state,
+                                    operationPending = operationPending,
+                                    disconnecting = false,
+                                    errorMessage = errorMessage,
+                                ),
+                                activeProxyEndpoint = null,
+                                verifiedIpInfo = null,
+                            ),
+                            warpSnapshot = DesktopWarpConnection.Snapshot(
+                                state = warpState,
+                                operationPending = false,
+                                errorMessage = warpErrorMessage,
+                                activeProfileName = warpProfileName,
+                                peerHandshakeConfirmed = peerHandshakeConfirmed,
+                                receivedBytes = receivedBytes,
+                                sentBytes = sentBytes,
+                            ),
+                            otherSession = DesktopHomeOtherSession(
+                                active = false,
+                                label = otherSessionLabel,
+                                state = otherSessionState,
+                                operationPending = otherSessionOperationPending,
+                            ),
+                            liveTraffic = DesktopLiveTraffic.EMPTY,
+                        ),
+                        controls = DesktopHomePageControls(
+                            appMode = appMode,
+                            manualEngineId = manualEngineId,
+                            engineAutoPriority = engineAutoPriority,
+                            platformSupportedEngineIds = platformSupportedEngineIds,
+                            selectedEngineAvailable = selectedEngineAvailable,
+                            operaConfigured = false,
+                            masqueConfigured = false,
+                            masterDnsConfigured = false,
+                            showSwitchEngine = false,
+                        ),
+                        autoConnectAtLaunch = autoConnectAtLaunch,
+                        showCancelConnect = showCancelConnect,
                     ),
-                    activeProxyEndpoint = null,
-                    warpSnapshot = DesktopWarpConnection.Snapshot(
-                        state = warpState,
-                        operationPending = false,
-                        errorMessage = warpErrorMessage,
-                        activeProfileName = warpProfileName,
-                        peerHandshakeConfirmed = peerHandshakeConfirmed,
-                        receivedBytes = receivedBytes,
-                        sentBytes = sentBytes,
+                    actions = DesktopHomePageActions(
+                        onAutoConnectHandled = onAutoConnectHandled,
+                        onAutoConnectUnavailable = onAutoConnectUnavailable,
+                        onManualEngineSelect = onManualEngineSelect,
+                        onCancelConnect = onCancelConnect,
+                        onConnect = onConnect,
+                        onDisconnect = onDisconnect,
+                        onDisconnectOther = {},
                     ),
-                    appMode = appMode,
-                    manualEngineId = manualEngineId,
-                    engineAutoPriority = engineAutoPriority,
-                    platformSupportedEngineIds = platformSupportedEngineIds,
-                    selectedEngineAvailable = selectedEngineAvailable,
-                    autoConnectAtLaunch = autoConnectAtLaunch,
-                    onAutoConnectHandled = onAutoConnectHandled,
-                    onAutoConnectUnavailable = onAutoConnectUnavailable,
-                    operaConfigured = false,
-                    masqueConfigured = false,
-                    masterDnsConfigured = false,
-                    onManualEngineSelect = onManualEngineSelect,
-                    otherSessionActive = false,
-                    otherSessionLabel = otherSessionLabel,
-                    otherSessionState = otherSessionState,
-                    otherSessionOperationPending = otherSessionOperationPending,
-                    showCancelConnect = showCancelConnect,
-                    onCancelConnect = onCancelConnect,
-                    onConnect = onConnect,
-                    onDisconnect = onDisconnect,
-                    onDisconnectOther = {},
                 )
             }
         }

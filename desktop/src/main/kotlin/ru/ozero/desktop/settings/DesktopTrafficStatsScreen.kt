@@ -81,7 +81,11 @@ internal fun DesktopTrafficStatsScreen(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (liveWarpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED) {
+        if (liveWarpSnapshot.state in setOf(
+                DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                DesktopWarpConnection.State.VERIFIED,
+            )
+        ) {
             item {
                 if (liveWarpSnapshot.receivedBytes != null && liveWarpSnapshot.sentBytes != null) {
                     LiveTrafficRow(liveWarpSnapshot.receivedBytes, liveWarpSnapshot.sentBytes)
