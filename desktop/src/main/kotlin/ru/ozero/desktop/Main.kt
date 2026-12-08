@@ -1843,9 +1843,13 @@ internal fun OzeroDesktopApp(
             val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
             val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
                 when {
-                    nextProxyConnectionSnapshot.state.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
-                        "policy:${nextProxyConnectionSnapshot.engineId}:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
-                    nextByeDpiState.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                    nextProxyConnectionSnapshot.state.verifiedTrafficHistoryPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                        "policy:${policyTrafficHistoryEngineId(nextProxyConnectionSnapshot.engineId)}:" +
+                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                    standaloneByeDpiTrafficHistoryPhase(
+                        activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
+                        standalonePhase = nextByeDpiState.trafficSessionPhase(),
+                    ) == DesktopTrafficSessionPhase.ACTIVE ->
                         "byedpi:${byeDpiRuntime.selectedEngineId}:${byeDpiRuntime.tunnelInterfaceName}"
                     else -> null
                 }
@@ -1883,7 +1887,7 @@ internal fun OzeroDesktopApp(
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
             }
-            // WARP exposes counters from its connection; Linux policy TUN counters are sampled separately.
+            // WARP exposes native counters; verified Linux policy TUN traffic is attributed to its routed engine.
             val liveReceived = nextWarpConnectionSnapshot.receivedBytes
             val liveSent = nextWarpConnectionSnapshot.sentBytes
             if (warpActive && liveReceived != null && liveSent != null) {
@@ -1956,11 +1960,11 @@ internal fun OzeroDesktopApp(
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "proxy",
-                                engineId = nextProxyConnectionSnapshot.engineId ?: "PROXY",
+                                engineId = policyTrafficHistoryEngineId(nextProxyConnectionSnapshot.engineId),
                                 phase = if (nextProxyConnectionSnapshot.disconnecting) {
                                     DesktopTrafficSessionPhase.STOPPING
                                 } else {
-                                    nextProxyConnectionSnapshot.state.trafficSessionPhase()
+                                    nextProxyConnectionSnapshot.state.verifiedTrafficHistoryPhase()
                                 },
                                 receivedBytes = activeLinuxTraffic?.receivedBytes
                                     ?.takeIf {
@@ -1976,28 +1980,14 @@ internal fun OzeroDesktopApp(
                             DesktopTrafficSessionObservation(
                                 sourceId = "byedpi",
                                 engineId = "BYEDPI",
-                                phase = nextByeDpiState.trafficSessionPhase(),
+                                phase = standaloneByeDpiTrafficHistoryPhase(
+                                    activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
+                                    standalonePhase = nextByeDpiState.trafficSessionPhase(),
+                                ),
                                 receivedBytes = activeLinuxTraffic?.receivedBytes
                                     ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
                                 sentBytes = activeLinuxTraffic?.sentBytes
                                     ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "fptn",
-                                engineId = "FPTN",
-                                phase = nextFptnSnapshot.state.trafficSessionPhase(),
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "urnetwork",
-                                engineId = "URNETWORK",
-                                phase = when (urNetworkSnapshot.state) {
-                                    UrnetworkDesktopConnection.State.STARTING -> DesktopTrafficSessionPhase.STARTING
-                                    UrnetworkDesktopConnection.State.CONNECTED,
-                                    UrnetworkDesktopConnection.State.VERIFIED -> DesktopTrafficSessionPhase.ACTIVE
-                                    UrnetworkDesktopConnection.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
-                                    UrnetworkDesktopConnection.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
-                                    UrnetworkDesktopConnection.State.FAILED -> DesktopTrafficSessionPhase.FAILED
-                                },
                             ),
                         ),
                         now = nowMs,
