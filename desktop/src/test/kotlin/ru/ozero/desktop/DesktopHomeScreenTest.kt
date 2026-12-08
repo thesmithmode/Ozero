@@ -33,6 +33,14 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenTest {
+    private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
+
+    private data class UnconfiguredEngineFixture(
+        val supported: Boolean = false,
+        val needsConfiguration: Boolean = false,
+        val onOpenSettings: () -> Unit = {},
+    )
+
     @Test
     fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
         setContent {
@@ -67,18 +75,20 @@ class DesktopHomeScreenTest {
         var settingsCount = 0
         val singboxSetupMessage = "Импортируйте или выберите профиль " + "Sing-box в его настройках."
         val setupMessage = mutableStateOf<String?>(null)
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(
+            supported = true,
+            needsConfiguration = true,
+            onOpenSettings = { settingsCount++ },
+        )
         setContent {
             home(
                 profileError = setupMessage.value,
                 manualEngineId = DesktopEngineOption.SINGBOX.name,
                 selectedEngineAvailable = false,
-                selectedEngineSupported = true,
-                selectedEngineNeedsConfiguration = true,
                 onConnect = {
                     connectCount++
                     setupMessage.value = singboxSetupMessage
                 },
-                onOpenManualEngineSettings = { settingsCount++ },
             )
         }
 
@@ -480,8 +490,6 @@ class DesktopHomeScreenTest {
         engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
         platformSupportedEngineIds: Set<String> = emptySet(),
         selectedEngineAvailable: Boolean = true,
-        selectedEngineSupported: Boolean = false,
-        selectedEngineNeedsConfiguration: Boolean = false,
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
         otherSessionLabel: String? = null,
@@ -498,7 +506,6 @@ class DesktopHomeScreenTest {
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
-        onOpenManualEngineSettings: () -> Unit = {},
     ) {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopTheme {
@@ -539,8 +546,8 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             platformSupportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
-                            selectedEngineSupported = selectedEngineSupported,
-                            selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
+                            selectedEngineSupported = unconfiguredEngineFixture.supported,
+                            selectedEngineNeedsConfiguration = unconfiguredEngineFixture.needsConfiguration,
                             operaConfigured = false,
                             masqueConfigured = false,
                             masterDnsConfigured = false,
@@ -557,7 +564,7 @@ class DesktopHomeScreenTest {
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
                         onDisconnectOther = {},
-                        onOpenManualEngineSettings = onOpenManualEngineSettings,
+                        onOpenManualEngineSettings = unconfiguredEngineFixture.onOpenSettings,
                     ),
                 )
             }
