@@ -177,6 +177,9 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopFptnSniSettings
+import ru.ozero.desktop.settings.FptnSniEditorUiActions
+import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
@@ -2097,36 +2100,20 @@ internal fun OzeroDesktopApp(
             }
         }
     }
-    val saveFptnSni: () -> Unit = {
-        val candidate = fptnSniDraft.trim()
-        val validSni = candidate.length <= 253 &&
-            Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?").matches(candidate)
-        if (!validSni) {
-            fptnSniError = "Укажите корректный домен SNI."
-        } else {
-            val updated = userPreferences.copy(fptnSniDomain = candidate)
-            try {
-                preferencesStore.save(updated)
-                userPreferences = updated
-                fptnSni = candidate
-                fptnSniDraft = candidate
-                fptnSniError = null
-            } catch (_: Exception) {
-                fptnSniError = "Не удалось сохранить домен SNI. Предыдущее значение сохранено."
-            }
-        }
-    }
-    val resetFptnSni: () -> Unit = {
-        val updated = userPreferences.copy(fptnSniDomain = DEFAULT_FPTN_SNI_DOMAIN)
-        try {
-            preferencesStore.save(updated)
+    val updateFptnSni: (String) -> Unit = { candidate ->
+        val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
+        result.preferences?.let { updated ->
             userPreferences = updated
-            fptnSni = DEFAULT_FPTN_SNI_DOMAIN
-            fptnSniDraft = DEFAULT_FPTN_SNI_DOMAIN
-            fptnSniError = null
-        } catch (_: Exception) {
-            fptnSniError = "Не удалось восстановить значение SNI. Предыдущее значение сохранено."
+            fptnSni = updated.fptnSniDomain
+            fptnSniDraft = updated.fptnSniDomain
         }
+        fptnSniError = result.error
+    }
+    val saveFptnSni: () -> Unit = { updateFptnSni(fptnSniDraft) }
+    val resetFptnSni: () -> Unit = { updateFptnSni(DEFAULT_FPTN_SNI_DOMAIN) }
+    val updateFptnSniDraft: (String) -> Unit = { draft ->
+        fptnSniDraft = draft
+        fptnSniError = null
     }
     val disconnectFptn: () -> Unit = {
         cancelDesktopIpMetadataLookup()
@@ -3963,18 +3950,18 @@ internal fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 servers = fptnToken?.servers.orEmpty(),
                                 selectedServer = selectedFptnServer,
-                                sni = fptnSni,
-                                sniDraft = fptnSniDraft,
-                                sniError = fptnSniError,
+                                sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
+                                sniEditorActions = FptnSniEditorUiActions(
+                                    onChange = updateFptnSniDraft,
+                                    onSave = saveFptnSni,
+                                    onReset = resetFptnSni,
+                                ),
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
                                 failure = fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
                                 onSelectServer = { selectedFptnServer = it },
-                                onSniChange = { fptnSniDraft = it; fptnSniError = null },
-                                onSaveSni = saveFptnSni,
-                                onResetSni = resetFptnSni,
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
