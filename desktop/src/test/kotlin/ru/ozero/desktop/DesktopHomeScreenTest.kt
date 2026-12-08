@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -388,10 +390,10 @@ class DesktopHomeScreenTest {
         val errorMessageScroll = onNodeWithTag(HOME_ERROR_MESSAGE_TEST_TAG)
         val scrollBefore = errorMessageScroll.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        errorMessageScroll.performMouseInput {
-            moveTo(center)
-            repeat(20) { scroll(1f) }
-        }
+        val maxScroll = errorMessageScroll.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+        assertTrue(maxScroll > 0f)
+        errorMessageScroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
         val scrollAfter = errorMessageScroll.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(scrollAfter > scrollBefore)
