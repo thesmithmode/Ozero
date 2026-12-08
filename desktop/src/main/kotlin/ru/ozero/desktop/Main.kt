@@ -2590,16 +2590,16 @@ internal fun OzeroDesktopApp(
         }
     }
     val engineSwitch = remember { DesktopEngineSwitch() }
-    val switchSessions = remember(
+    val switchSessionsByOwner = remember(
         policyRuntime, connection, warpConnection, fptnConnection, byeDpiRuntime, urNetworkConnection,
     ) {
-        listOf(
-            DesktopEngineSwitch.Session(
+        linkedMapOf(
+            "POLICY" to DesktopEngineSwitch.Session(
                 readState = { policyRuntime.snapshot().state },
                 cancelStart = { policyRuntime.cancelConnect() },
                 stop = { policyRuntime.disconnect().await() },
             ),
-            DesktopEngineSwitch.Session(
+            "CONNECTION" to DesktopEngineSwitch.Session(
                 readState = {
                     val current = connection.snapshot()
                     when {
@@ -2611,7 +2611,7 @@ internal fun OzeroDesktopApp(
                 cancelStart = { connection.cancelConnect() },
                 stop = { connection.disconnect() },
             ),
-            DesktopEngineSwitch.Session(
+            "WARP" to DesktopEngineSwitch.Session(
                 readState = {
                     val current = warpConnection.snapshot()
                     when {
@@ -2627,7 +2627,7 @@ internal fun OzeroDesktopApp(
                 cancelStart = { warpConnection.cancelConnect() },
                 stop = { warpConnection.disconnect() },
             ),
-            DesktopEngineSwitch.Session(
+            "FPTN" to DesktopEngineSwitch.Session(
                 readState = {
                     val current = fptnConnection.snapshot()
                     if (current.operationPending && current.state == DesktopVpnController.State.STOPPED) {
@@ -2639,12 +2639,12 @@ internal fun OzeroDesktopApp(
                 cancelStart = { fptnConnection.cancelConnect() },
                 stop = { fptnConnection.disconnect() },
             ),
-            DesktopEngineSwitch.Session(
+            "BYEDPI" to DesktopEngineSwitch.Session(
                 readState = { byeDpiRuntime.state },
                 cancelStart = { byeDpiRuntime.cancelConnect() },
                 stop = { runInterruptible(Dispatchers.IO) { byeDpiRuntime.stop() } },
             ),
-            DesktopEngineSwitch.Session(
+            "URNETWORK" to DesktopEngineSwitch.Session(
                 readState = {
                     when (urNetworkConnection.snapshot().state) {
                         UrnetworkDesktopConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
@@ -2660,6 +2660,7 @@ internal fun OzeroDesktopApp(
             ),
         )
     }
+    val switchSessions = switchSessionsByOwner.values.toList()
     val startIdleDesktopEngine: DesktopEngineStarter = { engineId, consentHandover, warpProfileForAttempt ->
         if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
@@ -3163,22 +3164,53 @@ internal fun OzeroDesktopApp(
                         null
                     }
                     if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                    val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+                        attemptedEngineId = engineId,
+                        singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
+                            userPreferences.desktopProxyChainEnabled,
+                        byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
+                            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+                            shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
+                    )
                     val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                     if (started != DesktopEngineStartOutcome.Started) return@connect started
 
                     val finalized = finalizeDesktopEngineStart(
                         startedOutcome = started,
                         advanceActiveSession = {
-                            listOf(
-                                policyRuntime.markVerified(),
-                                connection.markVerified(),
-                                warpConnection.markVerified(),
-                                fptnConnection.markVerified(),
-                                byeDpiRuntime.markVerified(),
-                                urNetworkConnection.markVerified(),
-                            ).any { it }
+                            DesktopEngineSessionVerifier.markVerified(
+                                attemptedEngineId = engineId,
+                                activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                expectedPolicyEngineId = expectedPolicyEngineId,
+                                markPolicyRuntime = policyRuntime::markVerified,
+                                markWarp = warpConnection::markVerified,
+                                markFptn = fptnConnection::markVerified,
+                                markByeDpi = byeDpiRuntime::markVerified,
+                                markUrNetwork = urNetworkConnection::markVerified,
+                            )
                         },
-                        disconnectSessions = { engineSwitch.disconnectSessions(switchSessions) },
+                        disconnectSessions = {
+                            val activePolicyEngineId = policyRuntime.snapshot().engineId
+                            val ownerSessionNames = when (engineId) {
+                                DesktopEngineOption.WARP.name -> listOf("POLICY", "WARP")
+                                DesktopEngineOption.FPTN.name -> listOf("POLICY", "FPTN")
+                                DesktopEngineOption.URNETWORK.name -> listOf("POLICY", "URNETWORK")
+                                DesktopEngineOption.BYEDPI.name -> if (expectedPolicyEngineId != null) {
+                                    listOf("POLICY")
+                                } else {
+                                    listOf("BYEDPI")
+                                }
+                                else -> listOf("POLICY")
+                            }
+                            DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
+                                attemptedEngineId = engineId,
+                                activePolicyEngineId = activePolicyEngineId,
+                                expectedPolicyEngineId = expectedPolicyEngineId,
+                            ) {
+                                val ownerSessions = ownerSessionNames.mapNotNull(switchSessionsByOwner::get)
+                                engineSwitch.disconnectSessions(ownerSessions)
+                            }
+                        },
                         onSessionActive = {
                             lateinit var lookupJob: Job
                             lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
