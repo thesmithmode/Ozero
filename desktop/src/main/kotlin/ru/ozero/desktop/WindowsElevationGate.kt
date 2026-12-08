@@ -56,8 +56,8 @@ internal object WindowsElevationGate {
             token?.let {
                 kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
             }
-            advapi32?.dispose()
-            kernel32.dispose()
+            advapi32?.close()
+            kernel32.close()
         }
     }
 

@@ -195,7 +195,7 @@ private class WintunAdapterMutex private constructor(
     override fun close() {
         runCatching { kernel32.getFunction("ReleaseMutex", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
         runCatching { kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
-        kernel32.dispose()
+        kernel32.close()
     }
 
     companion object {
@@ -215,7 +215,7 @@ private class WintunAdapterMutex private constructor(
                     }
                 }
             } catch (failure: Throwable) {
-                kernel32.dispose()
+                kernel32.close()
                 throw failure
             }
         }
@@ -451,7 +451,7 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
         throw WintunException("The loaded Wintun DLL does not export $name", cause = e)
     }
 
-    override fun close() = library.dispose()
+    override fun close() = library.close()
 
     companion object {
         private const val ERROR_ACCESS_DENIED = 5
@@ -471,7 +471,7 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
             return try {
                 WintunApi(library)
             } catch (failure: Throwable) {
-                runCatching { library.dispose() }
+                runCatching { library.close() }
                 throw failure
             }
         }

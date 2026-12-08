@@ -216,7 +216,7 @@ internal class WindowsHevJobProcess private constructor(
                 listOfNotNull(outputRead, outputWrite, inputNull).filter(::validHandle).forEach {
                     runCatching { k("CloseHandle").invokeInt(arrayOf(it)) }
                 }
-                kernel.dispose()
+                kernel.close()
                 if (failure is IllegalArgumentException || failure is IOException) {
                     throw failure
                 }

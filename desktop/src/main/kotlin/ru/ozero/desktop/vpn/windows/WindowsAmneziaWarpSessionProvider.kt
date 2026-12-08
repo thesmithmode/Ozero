@@ -215,7 +215,7 @@ class WindowsAmneziaWarpSessionProvider {
                 "The Windows WARP service path is a reparse point or is unavailable."
             }
         } finally {
-            kernel.dispose()
+            kernel.close()
         }
     }
 
@@ -265,7 +265,7 @@ class WindowsAmneziaWarpSessionProvider {
             manager?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
                 advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
             }
-            advapi.dispose()
+            advapi.close()
         }
     }
 
@@ -322,8 +322,8 @@ class WindowsAmneziaWarpSessionProvider {
             }
             inputMemory.clear(plaintext.size.toLong())
             plaintext.fill(0)
-            crypt32?.dispose()
-            kernel32?.dispose()
+            crypt32?.close()
+            kernel32?.close()
         }
     }
 
