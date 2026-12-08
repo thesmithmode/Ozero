@@ -648,7 +648,8 @@ class DesktopWarpConnection : AutoCloseable {
 
     private fun safeError(): String = when (currentPlatform()) {
         HostPlatform.LINUX ->
-            "Подключение WARP не удалось. Проверьте установку helper/runtime, права pkexec и поддержку systemd-resolved."
+            "Подключение WARP не удалось. Проверьте пакет systemd-resolved и работу службы, " +
+                "установку helper/runtime и права pkexec."
         HostPlatform.WINDOWS ->
             "Подключение WARP не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
         HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
