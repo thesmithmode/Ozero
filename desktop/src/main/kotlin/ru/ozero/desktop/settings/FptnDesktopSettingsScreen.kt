@@ -25,6 +25,11 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal fun canSelectFptnServer(
+    state: DesktopVpnController.State,
+    operationPending: Boolean,
+): Boolean = state == DesktopVpnController.State.STOPPED && !operationPending
+
 @Composable
 fun FptnDesktopSettingsScreen(
     modifier: Modifier = Modifier,
@@ -46,7 +51,7 @@ fun FptnDesktopSettingsScreen(
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
-    val canSelectServer = state == DesktopVpnController.State.STOPPED && !operationPending
+    val canSelectServer = canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
