@@ -7,16 +7,37 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.awt.Desktop
 import java.net.URI
+import ru.ozero.desktop.DesktopPaletteColors
 import ru.ozero.desktop.OzeroDesktopPalette
+
+internal data class DesktopAboutLinkButtonColorPolicy(
+    val containerColor: Color,
+    val contentColor: Color,
+    val disabledContainerColor: Color,
+    val disabledContentColor: Color,
+    val disabledBorderColor: Color,
+)
+
+internal fun desktopAboutLinkButtonColorPolicy(
+    palette: DesktopPaletteColors,
+): DesktopAboutLinkButtonColorPolicy = DesktopAboutLinkButtonColorPolicy(
+    containerColor = palette.StateConnected,
+    contentColor = palette.Ink,
+    disabledContainerColor = palette.Bg1,
+    disabledContentColor = palette.Text2,
+    disabledBorderColor = palette.StateOff,
+)
 
 @Composable
 internal fun DesktopAboutScreen(
@@ -26,6 +47,13 @@ internal fun DesktopAboutScreen(
     openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     appVersionName: String = desktopAppVersionName(),
 ) {
+    val buttonColors = desktopAboutLinkButtonColorPolicy(OzeroDesktopPalette)
+    val linkButtonColors = ButtonDefaults.buttonColors(
+        containerColor = buttonColors.containerColor,
+        contentColor = buttonColors.contentColor,
+        disabledContainerColor = buttonColors.disabledContainerColor,
+        disabledContentColor = buttonColors.disabledContentColor,
+    )
     val osName = System.getProperty("os.name", "Unknown")
     val architecture = System.getProperty("os.arch", "Unknown")
     val javaVersion = Runtime.version().toString()
@@ -81,6 +109,8 @@ internal fun DesktopAboutScreen(
             enabled = canOpenLinks,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
+            colors = linkButtonColors,
+            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
         ) {
             Text("Открыть страницу проекта")
         }
@@ -93,8 +123,17 @@ internal fun DesktopAboutScreen(
             enabled = canOpenLinks,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
+            colors = linkButtonColors,
+            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
         ) {
             Text("Канал Ozero в Telegram")
+        }
+        if (!canOpenLinks) {
+            Text(
+                text = "В системе не найден браузер для открытия ссылок.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
     }
 }
