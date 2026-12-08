@@ -42,7 +42,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
-import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
@@ -110,7 +109,6 @@ class OzeroDesktopAppNavigationTest {
             UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
         )
         val trafficStatsStore = DesktopTrafficStatsStore()
-        val trafficSessionRecorder = DesktopTrafficSessionRecorder(trafficStatsStore)
         val autoConnectCoordinator = DesktopAutoConnectCoordinator()
         val logStore = DesktopLogStore()
         try {
@@ -125,7 +123,6 @@ class OzeroDesktopAppNavigationTest {
                             byeDpiRuntime,
                             fptnConnection,
                             trafficStatsStore,
-                            trafficSessionRecorder,
                             autoConnectCoordinator,
                             urNetworkConnection,
                             policyRuntime,
