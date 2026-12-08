@@ -371,6 +371,23 @@ internal object WindowsEgressGuard {
 
         validateWarpTelegramEndpoints(tunnelInterfaceIndex, warpTelegramEndpoints)
 
+        val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
+            val address = RouteInputs.ip(endpoint.address)
+            require(address.literal == endpoint.address && address.family == 4) {
+                "WARP Telegram endpoint must be a canonical IPv4 literal"
+            }
+            require(TelegramDestination.resolve(address.literal, 443) != null) {
+                "WARP Telegram endpoint is outside the allowlist"
+            }
+            require(endpoint.interfaceIndex > 0 && endpoint.interfaceIndex != tunnelInterfaceIndex) {
+                "WARP Telegram endpoint must use a separate adapter"
+            }
+            "${address.literal}:${endpoint.interfaceIndex}"
+        }
+        require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
+            "Duplicate WARP Telegram endpoint/interface route"
+        }
+
         ownedRoutes.forEach { route ->
             val network = RouteInputs.network(route.destinationPrefix)
             val nextHop = RouteInputs.ip(route.nextHop)

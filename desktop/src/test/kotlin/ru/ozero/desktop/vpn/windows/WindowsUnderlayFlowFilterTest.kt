@@ -158,6 +158,33 @@ class WindowsUnderlayFlowFilterTest {
         }
     }
 
+    @Test
+    fun `WARP Telegram endpoint block has lower priority than only an exact future flow permit`() {
+        val filters = WindowsEgressGuard.buildFiltersForTest(
+            tunnelInterfaceIndex = 7,
+            permittedEgressInterfaceIndices = emptyList(),
+            bypassEndpoints = emptyList(),
+            protectedNetworks = emptyList(),
+            warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
+            interfaceLuidResolver = { it.toLong() },
+        )
+        val endpointBlock = filters.single { it.label == "block unleased Telegram TCP on WARP interface 12" }
+
+        assertEquals("09e61aea-d214-46e2-9b21-b26b0b2f28c8", endpointBlock.layer.toString())
+        assertEquals(0x1001, endpointBlock.action)
+        assertEquals(1, endpointBlock.weight)
+        assertEquals(9, endpointBlock.flags)
+        assertEquals(
+            setOf(
+                "4cd62a49-59c3-4969-b7f3-bda5d32890a4",
+                "b235ae9a-1d64-49b8-a44c-5ff3d9095045",
+                "3971ef2b-623e-4f9a-8cb1-6e79b806b9a7",
+            ),
+            endpointBlock.conditions.map { it.fieldKey.toString() }.toSet(),
+        )
+        assertTrue(filters.any { it.label == "block non-tunnel TCP/UDP IPv6 egress" })
+    }
+
     private fun flow(
         interfaceIndex: Int = 2,
         localAddress: String = "192.168.10.20",
