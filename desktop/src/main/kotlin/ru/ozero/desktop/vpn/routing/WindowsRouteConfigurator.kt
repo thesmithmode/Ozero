@@ -443,6 +443,7 @@ class WindowsRouteConfigurator internal constructor(
         @Synchronized
         override fun close() {
             if (closed) return
+            WindowsEgressGuard.assertNoActiveWarpTelegramFlows()
             val failures = mutableListOf<Throwable>()
             entries.asReversed().forEach { entry ->
                 runCatching { runner.removeRoute(entry) }.onFailure(failures::add)
