@@ -435,6 +435,7 @@ internal class WindowsNetworkServiceJournal private constructor(
             "blocking-mode-reset-complete",
             "authentication-entered",
             "authentication-complete",
+            "frame-length-read-entered",
             "frame-read-entered",
             "health-request-decoded",
             "request-handler-entered",
