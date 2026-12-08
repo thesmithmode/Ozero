@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -38,12 +40,19 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
+    private var homeWindowFixture = HomeWindowFixture()
 
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
         val engineIdsNeedingConfiguration: Set<String> = emptySet(),
         val selectionAccepted: Boolean = true,
         val onOpenSettings: (String) -> Unit = {},
+    )
+
+    private data class HomeWindowFixture(
+        val width: Dp = 460.dp,
+        val height: Dp = 800.dp,
+        val fontScale: Float = 1f,
     )
 
     @Test
@@ -349,17 +358,18 @@ class DesktopHomeScreenTest {
     fun `compact home scrolls to the power control and long error at large text scale`() = runComposeUiTest {
         val error = mutableStateOf<String?>(null)
         val longError = (1..18).joinToString(" ") { "Нет настроенного протокола $it." }
+        homeWindowFixture = HomeWindowFixture(width = 320.dp, height = 480.dp, fontScale = 1.8f)
         setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, homeWindowFixture.fontScale),
+            ) {
                 home(
                     appMode = DesktopAppMode.EXPERT,
                     manualEngineId = "WARP",
                     engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
                     platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
                     profileError = error.value,
-                    width = 320.dp,
-                    height = 480.dp,
                 )
             }
         }
@@ -373,8 +383,16 @@ class DesktopHomeScreenTest {
 
         power.performScrollTo().assertIsDisplayed()
         assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
-        onNodeWithText(longError).performScrollTo().assertIsDisplayed()
-        onNodeWithText("Скрыть").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG).performScrollTo().assertIsDisplayed()
+        onNodeWithText(longError).assertExists()
+        val errorMessageScroll = onNodeWithTag(HOME_ERROR_MESSAGE_TEST_TAG)
+        val scrollBefore = errorMessageScroll.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        errorMessageScroll.performTouchInput { swipeUp() }
+        val scrollAfter = errorMessageScroll.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertTrue(scrollAfter > scrollBefore)
+        onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(longError).assertDoesNotExist()
     }
 
@@ -681,10 +699,8 @@ class DesktopHomeScreenTest {
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
-        width: Dp = 460.dp,
-        height: Dp = 800.dp,
     ) {
-        Box(Modifier.size(width, height)) {
+        Box(Modifier.size(homeWindowFixture.width, homeWindowFixture.height)) {
             OzeroDesktopTheme {
                 HomePage(
                     model = DesktopHomePageModel(
@@ -747,5 +763,4 @@ class DesktopHomeScreenTest {
             }
         }
     }
-
 }

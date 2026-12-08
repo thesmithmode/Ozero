@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -59,6 +60,9 @@ import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
+
+internal const val HOME_ERROR_SLOT_TEST_TAG = "desktop-home-error-slot"
+internal const val HOME_ERROR_MESSAGE_TEST_TAG = "desktop-home-error-message"
 
 @Composable
 internal fun HomePage(
@@ -629,7 +633,8 @@ private fun HomeConnectionControls(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp),
+                .height(104.dp)
+                .testTag(HOME_ERROR_SLOT_TEST_TAG),
         ) {
             Column(
                 modifier = Modifier
@@ -678,7 +683,8 @@ private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .testTag(HOME_ERROR_MESSAGE_TEST_TAG),
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
