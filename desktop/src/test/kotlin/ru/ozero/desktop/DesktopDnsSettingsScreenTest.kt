@@ -13,7 +13,6 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.enginewarp.DnsPresets
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopDnsSettingsScreenTest {
@@ -38,7 +37,7 @@ class DesktopDnsSettingsScreenTest {
         onNodeWithText("Не удалось сохранить DNS-сервер.").assertExists()
         onNodeWithText("DNS-сервер").performClick()
         onNodeWithTag("desktop-dns-preset-google").assertIsSelected()
-        onNodeWithText(DnsPresets.ALL.first { it.id == "adguard" }.name).performClick()
+        onNodeWithTag("desktop-dns-preset-adguard").performClick()
 
         assertEquals(listOf("adguard"), selectedPresets)
     }
