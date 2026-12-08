@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -665,18 +667,21 @@ private fun HomeConnectionControls(
             onDismissRequest = { errorDetails = null },
             title = { Text("Сообщение об ошибке") },
             text = {
-                Column(
+                val detailLines = messages.flatMap { it.lines() }
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp)
-                        .verticalScroll(rememberScrollState())
+                        .height(240.dp)
                         .testTag(HOME_ERROR_DETAILS_TEST_TAG),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    messages.forEach { message ->
+                    items(detailLines) { messageLine ->
                         Text(
-                            text = message,
-                            modifier = Modifier.testTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG),
+                            text = messageLine,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 32.dp)
+                                .testTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG),
                             style = MaterialTheme.typography.bodyMedium,
                             color = OzeroDesktopPalette.Text2,
                         )
