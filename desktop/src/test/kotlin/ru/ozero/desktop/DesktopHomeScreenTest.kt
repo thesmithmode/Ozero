@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -109,7 +110,9 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-        onNodeWithText(singboxSetupMessage).assertExists()
+        onNodeWithText("Подробнее").assertIsDisplayed().performClick()
+        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(singboxSetupMessage)
+        onNodeWithText("Закрыть").assertIsDisplayed().performClick()
         onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
 
         assertEquals(1, connectCount)
@@ -385,21 +388,24 @@ class DesktopHomeScreenTest {
 
         power.performScrollTo().assertIsDisplayed()
         assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
-        val errorSlot = onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG)
-        errorSlot.performScrollTo().assertIsDisplayed()
-        onNodeWithText(longError).assertExists()
-        val scrollBefore = errorSlot.fetchSemanticsNode()
+        onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG).performScrollTo().assertIsDisplayed()
+        onNodeWithText("Подробнее").assertIsDisplayed().performClick()
+        val errorDetails = onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG)
+        errorDetails.assertIsDisplayed()
+        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(longError)
+        val scrollBefore = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        val maxScroll = errorSlot.fetchSemanticsNode()
+        val maxScroll = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
         assertTrue(maxScroll > 0f)
-        errorSlot.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
-        val scrollAfter = errorSlot.fetchSemanticsNode()
+        errorDetails.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
+        val scrollAfter = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(scrollAfter > scrollBefore)
-        errorSlot.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -maxScroll) }
+        errorDetails.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -maxScroll) }
+        onNodeWithText("Закрыть").assertIsDisplayed().performClick()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
-        onNodeWithText(longError).assertDoesNotExist()
+        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertDoesNotExist()
     }
 
     @Test
