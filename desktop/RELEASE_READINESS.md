@@ -12,6 +12,12 @@ Status for PC `8aafa66ba` (2026-12-08). This is a verification summary, not a re
 
 The available environment could not query GitHub Actions for a run on current PC, so run 48153202232 is a baseline result, not a claim about newer CI. Check the current PC runs and PR #613 before treating these states as current CI outcomes.
 
+## Smoke code in the installed entrypoint
+
+The current CI smoke switches are part of the installed desktop entrypoint. `--linux-package-smoke`, `--linux-installed-vpn-smoke`, and `--linux-bye-dpi-ui-smoke` run through the installed Debian launcher; `--windows-package-smoke` runs through the installed Windows executable. They verify installed behavior, so moving their implementations to a test-only source set would remove the code those checks exercise from the package. No one of these switches is a dev-only smoke that can be extracted alone while preserving the current installed acceptance coverage.
+
+Keep the installed package checks intact until a separate harness can exercise the installed application without bundling the full smoke implementations and their test seams. In particular, the ByeDPI render uses the production settings screen, and the Linux and Windows lifecycle checks exercise package-specific runtime paths. Treat P-01 as an architectural separation task across the CI launcher contract and smoke harnesses, not as a source-file move.
+
 ## Engine evidence matrix
 
 “Isolated” means a test endpoint or network namespace; it is not public VPN egress. Shared routing or tunnel tests do not prove each engine's server connection.
