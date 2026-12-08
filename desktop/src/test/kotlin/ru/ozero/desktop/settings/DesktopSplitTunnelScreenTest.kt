@@ -67,6 +67,8 @@ class DesktopSplitTunnelScreenTest {
         onAllNodesWithText(allDescription).assertCountEquals(0)
         onAllNodesWithText(bypassLanDescription).assertCountEquals(1)
         onNodeWithText("Группы маршрутизации").assertExists()
+        onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
+        onNodeWithText("Активный движок").assertExists()
     }
 
     @Test
@@ -137,7 +139,6 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
             "Системный трафик направляется через VPN.",
         )
-        onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()
         onNodeWithText("Группы маршрутизации").assertExists()
@@ -152,6 +153,7 @@ class DesktopSplitTunnelScreenTest {
             .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue(finalScroll.value() > 0f)
         assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
+        onNodeWithText("Движок").performScrollTo().assertIsDisplayed()
         onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
     }
 }
