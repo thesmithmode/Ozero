@@ -17,6 +17,49 @@ VPN_RULE = {"priority": 1000, "table": 52, "iif": "wg0"}
 
 
 class HelperRouteConflictTest(unittest.TestCase):
+    def test_handover_manager_requires_a_confirmed_supported_owner(self):
+        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+                mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
+                mock.patch.object(helper, "wgquick_unit_for_device", return_value=None):
+            self.assertIsNone(helper.recognized_vpn_handover_manager("tailscale0", None))
+            self.assertIsNone(helper.recognized_vpn_handover_manager("wg0", "wireguard"))
+
+        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("uuid", "vpn", "wg0")):
+            self.assertEqual(
+                "network-manager",
+                helper.recognized_vpn_handover_manager("wg0", "wireguard"),
+            )
+        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+                mock.patch.object(helper, "openvpn_unit_for_device", return_value=({"unit": "openvpn-client@work.service"}, None)):
+            self.assertEqual(
+                "systemd-openvpn",
+                helper.recognized_vpn_handover_manager("tun0", "openvpn uid=0"),
+            )
+        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+                mock.patch.object(helper, "wgquick_unit_for_device", return_value={"unit": "wg-quick@wg0.service"}):
+            self.assertEqual(
+                "systemd-wg-quick",
+                helper.recognized_vpn_handover_manager("wg0", "wireguard"),
+            )
+
+    def test_active_tunnel_conflict_keeps_validated_interface_and_owner_but_not_guess(self):
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [VPN_RULE]]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "tailscale0", "tailscaled uid=1000")), \
+                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+                mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
+                mock.patch.object(helper, "wgquick_unit_for_device", return_value=None), \
+                self.assertRaises(helper.RouteConflictError) as raised:
+            helper.validate_route_network_state(INTERFACE)
+
+        self.assertEqual("tailscale0", raised.exception.interface_name)
+        self.assertEqual("tailscaled", raised.exception.owner_name)
+        self.assertIsNone(raised.exception.handover_manager)
+        self.assertEqual(
+            ("ROUTE_CONFLICT", {"interface": "tailscale0", "owner": "tailscaled"}),
+            helper.SessionBroker._safe_error_payload("route conflict", raised.exception),
+        )
+
     def run_clean_validation(self):
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", return_value=[]), \

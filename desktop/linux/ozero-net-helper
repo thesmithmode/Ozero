@@ -219,12 +219,18 @@ class WireGuardObservationError(HelperError):
 
 
 class RouteConflictError(HelperError):
-    def __init__(self, message, safe_message=None, interface_name=None):
+    def __init__(self, message, safe_message=None, interface_name=None, owner_name=None, handover_manager=None):
         super().__init__(message)
         self.safe_message = safe_message
         self.interface_name = interface_name if isinstance(interface_name, str) and re.fullmatch(
             r"[A-Za-z0-9_.-]{1,15}", interface_name
         ) else None
+        self.owner_name = owner_name if isinstance(owner_name, str) and re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,128}", owner_name
+        ) else None
+        self.handover_manager = handover_manager if handover_manager in {
+            "network-manager", "systemd-openvpn", "systemd-wg-quick"
+        } else None
 
 
 class SessionCapacityError(HelperError):
@@ -2629,6 +2635,34 @@ def describe_tunnel_device(table, device):
     return table, device, owner
 
 
+def safe_tunnel_owner_name(owner):
+    if not isinstance(owner, str):
+        return None
+    match = re.fullmatch(r"([A-Za-z0-9_.-]{1,128})(?: uid=[0-9]{1,10})?", owner)
+    return match[1] if match is not None else None
+
+
+def recognized_vpn_handover_manager(device, owner):
+    try:
+        if network_manager_vpn_for_device(device) is not None:
+            return "network-manager"
+    except HelperError:
+        pass
+    if owner == "openvpn uid=0":
+        try:
+            if openvpn_unit_for_device(device) is not None:
+                return "systemd-openvpn"
+        except HelperError:
+            pass
+    if owner == "wireguard":
+        try:
+            if wgquick_unit_for_device(device) is not None:
+                return "systemd-wg-quick"
+        except HelperError:
+            pass
+    return None
+
+
 def describe_tunnel_route(table, route):
     if not isinstance(route, dict):
         return None
@@ -3259,7 +3293,9 @@ def validate_route_network_state(
         raise HelperError("The tunnel interface is unavailable")
 
     def report_conflict(table, device, owner):
-        owner_text = " owner " + owner if owner else ""
+        owner_name = safe_tunnel_owner_name(owner)
+        owner_text = " owner " + owner_name if owner_name else ""
+        handover_manager = recognized_vpn_handover_manager(device, owner)
         safe_message = (
             f"Active VPN route: table {table} device {device}{owner_text}. "
             "Turn it off in its app or NetworkManager, then retry; "
@@ -3277,6 +3313,7 @@ def validate_route_network_state(
                     f"Active VPN route: table {table} device {device}{owner_text}. "
                     "NetworkManager state could not be verified; Ozero left routes and processes unchanged.",
                     interface_name=device,
+                    owner_name=owner_name,
                 ) from None
         if managed_vpn is not None:
             connection_uuid = managed_vpn[0]
@@ -3295,6 +3332,8 @@ def validate_route_network_state(
                     f"Active VPN route: table {table} device {device}{owner_text}. "
                     "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
                     interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
                 ) from None
             return True
         if (
@@ -3316,6 +3355,8 @@ def validate_route_network_state(
                         f"Active VPN route: table {table} device {device}{owner_text}. "
                         "OpenVPN could not be disconnected safely.",
                         interface_name=device,
+                        owner_name=owner_name,
+                        handover_manager=handover_manager,
                     ) from None
                 return True
         if (
@@ -3336,6 +3377,8 @@ def validate_route_network_state(
                         f"Active VPN route: table {table} device {device}{owner_text}. "
                         "WireGuard could not be disconnected safely.",
                         interface_name=device,
+                        owner_name=owner_name,
+                        handover_manager=handover_manager,
                     ) from None
                 return True
         if allow_managed_vpn_handover:
@@ -3348,6 +3391,8 @@ def validate_route_network_state(
             "An active VPN route or DNS policy conflicts with the Ozero tunnel",
             safe_message,
             interface_name=device,
+            owner_name=owner_name,
+            handover_manager=handover_manager,
         )
 
     for family in FAMILIES:
@@ -6400,7 +6445,15 @@ class SessionBroker:
             or message.startswith("A conflicting VPN route policy")
         ):
             interface_name = getattr(root_cause, "interface_name", None)
-            params = {"interface": interface_name} if interface_name else {}
+            owner_name = getattr(root_cause, "owner_name", None)
+            handover_manager = getattr(root_cause, "handover_manager", None)
+            params = {}
+            if interface_name:
+                params["interface"] = interface_name
+            if owner_name:
+                params["owner"] = owner_name
+            if handover_manager:
+                params["handoverManager"] = handover_manager
             return "ROUTE_CONFLICT", params
         if isinstance(root_cause, ResolverAccessError):
             return "RESOLVER_ACCESS_DENIED", {}
