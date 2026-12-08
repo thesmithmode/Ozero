@@ -121,6 +121,7 @@ import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -179,6 +180,7 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
@@ -774,7 +776,12 @@ internal fun OzeroDesktopApp(
         mutableStateOf(loadedFptnToken.getOrNull()?.token)
     }
     var selectedFptnServer by remember(fptnTokenStore) {
-        mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
+        mutableStateOf(
+            FptnDesktopServerSelection.resolve(
+                userPreferences.fptnServerId,
+                loadedFptnToken.getOrNull()?.token?.servers.orEmpty(),
+            ).server,
+        )
     }
     var fptnSni by remember { mutableStateOf(userPreferences.fptnSniDomain) }
     var fptnSniDraft by remember { mutableStateOf(userPreferences.fptnSniDomain) }
@@ -782,6 +789,7 @@ internal fun OzeroDesktopApp(
     var fptnImportError by remember {
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
+    var fptnServerPreferenceError by remember { mutableStateOf<String?>(null) }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
@@ -1606,6 +1614,11 @@ internal fun OzeroDesktopApp(
                                 }
                                 ?.removePrefix(WARP_PROFILE_ID_PREFIX)
                             var preferences = backup.preferences
+                            val restoredFptnSelection = FptnDesktopServerSelection.resolve(
+                                userPreferences.fptnServerId,
+                                restoredFptnToken?.servers.orEmpty(),
+                            )
+                            preferences = preferences.copy(fptnServerId = restoredFptnSelection.serverId)
                             if (preferences.lastEngineId == WARP_ENGINE_ID &&
                                 backup.warpProfiles.none { it.id == selectedId }
                             ) {
@@ -1683,8 +1696,12 @@ internal fun OzeroDesktopApp(
                                 masqueError = null
                                 fptnRawToken = backup.fptnToken
                                 fptnToken = restoredFptnToken
-                                selectedFptnServer = restoredFptnToken?.servers?.firstOrNull()
+                                selectedFptnServer = FptnDesktopServerSelection.resolve(
+                                    preferences.fptnServerId,
+                                    restoredFptnToken?.servers.orEmpty(),
+                                ).server
                                 fptnImportError = null
+                                fptnServerPreferenceError = null
                                 masterDnsConfig = restoredMasterDnsConfig
                                 masterDnsError = null
                                 byeDpiSettings = backup.byeDpiSettings
@@ -2099,8 +2116,12 @@ internal fun OzeroDesktopApp(
                         val storedToken = fptnTokenStore.save(raw.trim())
                         fptnRawToken = storedToken.rawToken
                         fptnToken = storedToken.token
-                        selectedFptnServer = storedToken.token.servers.firstOrNull()
+                        selectedFptnServer = FptnDesktopServerSelection.resolve(
+                            userPreferences.fptnServerId,
+                            storedToken.token.servers,
+                        ).server
                         fptnImportError = null
+                        fptnServerPreferenceError = null
                     }
                     FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
                     FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
@@ -2108,6 +2129,18 @@ internal fun OzeroDesktopApp(
             } catch (failure: Exception) {
                 fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
             }
+        }
+    }
+    val selectFptnServer: (FptnDesktopServer) -> Unit = { server ->
+        if (fptnToken?.servers?.contains(server) == true) {
+            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    selectedFptnServer = server
+                    fptnServerPreferenceError = null
+                }
+                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
         }
     }
     val updateFptnSni: (String) -> Unit = { candidate ->
@@ -4002,10 +4035,10 @@ internal fun OzeroDesktopApp(
                                 ),
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
-                                failure = fptnSnapshot.errorMessage,
+                                failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
-                                onSelectServer = { selectedFptnServer = it },
+                                onSelectServer = selectFptnServer,
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
