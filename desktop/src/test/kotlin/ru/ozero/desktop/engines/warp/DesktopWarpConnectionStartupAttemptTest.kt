@@ -598,6 +598,40 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `first connect cancellation still cancels an active WARP transport`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val session = RecordingSession()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                DesktopWarpConnection.StartupOutcome.Started(session, peerHandshakeConfirmed = false)
+            }
+        }
+
+        try {
+            val attempt = connection.connect(profile(), "First connect")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            val cancelled = cancelWarpConnectAttempt(
+                cancelFirstConnect = { true },
+                cancelRegistration = { false },
+                cancelConnection = connection::cancelConnect,
+                cancelPolicyRuntime = { false },
+            )
+            release.countDown()
+
+            assertTrue(cancelled)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            assertEquals(1, session.closeCount.get())
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `cancel racing session publication agrees with the committed startup result`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
