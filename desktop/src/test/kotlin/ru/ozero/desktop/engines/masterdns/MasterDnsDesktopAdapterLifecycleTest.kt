@@ -7,12 +7,15 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -77,6 +80,218 @@ class MasterDnsDesktopAdapterLifecycleTest {
         assertTrue(state is MasterDnsDesktopState.Failed)
         assertFalse(Files.exists(workRoot) && Files.list(workRoot).use { it.findAny().isPresent })
         assertTrue(captured.any { it.contains("masterdns") && it.contains("resolver refused connection") })
+    }
+
+    @Test
+    fun `startup retries a confirmed address conflict with a new SOCKS port`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val readyChild = FakeProcess(cooperativeStop = true)
+        val launchedPorts = mutableListOf<Int>()
+        val allocatedPorts = ArrayDeque(listOf(18_001))
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, configFile, _, _ ->
+                val port = Regex("LISTEN_PORT = (\\d+)").find(Files.readString(configFile))!!.groupValues[1].toInt()
+                launchedPorts += port
+                if (launchedPorts.size == 1) conflictedChild else readyChild
+            },
+            readinessProbe = { _, port, _, _, _ -> port == 18_001 },
+            allocateRetryPort = { allocatedPorts.removeFirst() },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals(listOf(18_000, 18_001), launchedPorts)
+        assertEquals(MasterDnsDesktopState.Running(18_001, (state as MasterDnsDesktopState.Running).logFile), state)
+        adapter.stop()
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `startup does not retry failures without an address conflict marker`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val failedChild = FakeProcess(cooperativeStop = true, output = "resolver initialization failed\n")
+            .also { it.exitUnexpectedly() }
+        var launches = 0
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ ->
+                launches++
+                failedChild
+            },
+            allocateRetryPort = { error("A non-port failure must not allocate a retry port") },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals(1, launches)
+        assertEquals("MasterDNS exited during startup (exit=0)", (state as MasterDnsDesktopState.Failed).reason)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `startup does not retry a conflict for a different listener port`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val failedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18001: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> failedChild },
+            allocateRetryPort = { error("A conflict on another port must not trigger a retry") },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals("MasterDNS exited during startup (exit=0)", (state as MasterDnsDesktopState.Failed).reason)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `stop during retry port allocation prevents startup from being resurrected`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        var launches = 0
+        lateinit var adapter: MasterDnsDesktopAdapter
+        adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ ->
+                launches++
+                conflictedChild
+            },
+            allocateRetryPort = {
+                adapter.stop()
+                18_001
+            },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals(MasterDnsDesktopState.Idle, state)
+        assertEquals(1, launches)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `superseded retry does not publish a newer start as its session`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val enteredPortAllocation = CountDownLatch(1)
+        val releasePortAllocation = CountDownLatch(1)
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val replacementChild = FakeProcess(cooperativeStop = true)
+        val launches = AtomicReference(0)
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ ->
+                if (launches.getAndSet(1) == 0) conflictedChild else replacementChild
+            },
+            readinessProbe = { _, port, _, _, _ -> port == 18_000 },
+            allocateRetryPort = {
+                enteredPortAllocation.countDown()
+                releasePortAllocation.await()
+                18_001
+            },
+        )
+        val staleSession = AtomicReference<ru.ozero.desktop.vpn.core.ProxyEngineSession?>()
+        val staleFailure = AtomicReference<Throwable?>()
+        val staleStart = Thread {
+            try {
+                staleSession.set(adapter.start(configJson()))
+            } catch (failure: Throwable) {
+                staleFailure.set(failure)
+            }
+        }
+        staleStart.start()
+
+        assertTrue(enteredPortAllocation.await(2, TimeUnit.SECONDS))
+        val currentSession = adapter.start(configJson())
+        try {
+            releasePortAllocation.countDown()
+            staleStart.join(2_000)
+
+            assertFalse(staleStart.isAlive)
+            assertNull(staleSession.get())
+            assertTrue(staleFailure.get() is IllegalStateException)
+            assertTrue(replacementChild.isAlive)
+            assertTrue(adapter.state() is MasterDnsDesktopState.Running)
+        } finally {
+            releasePortAllocation.countDown()
+            currentSession.close()
+        }
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `closing an old session does not stop a newer child`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val children = mutableListOf<FakeProcess>()
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> FakeProcess(cooperativeStop = true).also(children::add) },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+
+        val oldSession = adapter.start(configJson())
+        val currentSession = adapter.start(configJson())
+        try {
+            oldSession.close()
+
+            assertEquals(2, children.size)
+            assertTrue(children[1].isAlive)
+            assertTrue(adapter.state() is MasterDnsDesktopState.Running)
+        } finally {
+            currentSession.close()
+        }
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `retry port allocation failure preserves the port conflict result`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> conflictedChild },
+            allocateRetryPort = { throw java.net.BindException("Address unavailable") },
+        )
+
+        val state = adapter.start(config())
+
+        assertEquals("MasterDNS SOCKS port is already in use", (state as MasterDnsDesktopState.Failed).reason)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `retry port allocation cancellation propagates`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val conflictedChild = FakeProcess(
+            cooperativeStop = true,
+            output = "listen tcp 127.0.0.1:18000: bind: address already in use\n",
+        ).also { it.exitUnexpectedly() }
+        val adapter = createAdapter(
+            workRoot = workRoot,
+            processLauncher = { _, _, _, _ -> conflictedChild },
+            allocateRetryPort = { throw CancellationException("retry canceled") },
+        )
+
+        assertThrows(CancellationException::class.java) { adapter.start(config()) }
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
 
     @Test
@@ -288,6 +503,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         nanoTime: () -> Long = System::nanoTime,
         waitForStartup: (Long) -> Unit = {},
         engineLog: (ru.ozero.desktop.settings.DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
+        allocateRetryPort: () -> Int = { 18_001 },
     ): MasterDnsDesktopAdapter {
         val executable = directory.resolve("masterdnsvpn-client")
         Files.write(executable, byteArrayOf())
@@ -312,6 +528,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
             nanoTime = nanoTime,
             waitForStartup = waitForStartup,
             engineLog = engineLog,
+            allocateRetryPort = allocateRetryPort,
         )
     }
 
@@ -321,12 +538,20 @@ class MasterDnsDesktopAdapterLifecycleTest {
         socksPort = 18_000,
     )
 
+    private fun configJson(): String = org.json.JSONObject()
+        .put("configToml", config().configToml)
+        .put("resolvers", org.json.JSONArray(config().resolvers))
+        .put("socksPort", config().socksPort)
+        .put("executable", adapterExecutable().toAbsolutePath().toString())
+        .toString()
+
     private fun jsonEscaped(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
     private fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
 
     private class FakeProcess(
         private val cooperativeStop: Boolean,
+        private val output: String = "",
     ) : Process() {
         private var alive = true
         private val exitFuture = CompletableFuture<Process>()
@@ -337,7 +562,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
-        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getInputStream(): InputStream = ByteArrayInputStream(output.toByteArray())
 
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
 

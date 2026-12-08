@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -150,6 +153,9 @@ class OzeroDesktopAppNavigationTest {
                     clickText(destination)
                     onAllNodesWithText(destination).fetchSemanticsNodes().let {
                         assertTrue(it.isNotEmpty(), "$destination page must render its title")
+                    }
+                    if (destination == "gfVPN") {
+                        onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE).assertIsDisplayed()
                     }
                     back()
                     if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()

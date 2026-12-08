@@ -92,6 +92,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 import javax.swing.JPasswordField
 import javax.swing.JLabel
@@ -100,16 +103,21 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
+import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -137,11 +145,18 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
+import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
+import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
+import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
+import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
@@ -173,6 +188,7 @@ import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
+import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
 import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -232,9 +248,6 @@ internal fun desktopNavigationTarget(
         }
     }
 
-private fun linuxByeDpiNeedsSingbox(profile: SingboxDesktopProfile?): Boolean =
-    profile == null && System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
 
@@ -250,7 +263,9 @@ internal enum class DesktopTab(
     Settings("Настройки", "Настройки", OzeroDesktopNavigationIcon.Settings, "Настройки"),
 }
 
-private typealias DesktopEngineStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
+private typealias DesktopEngineStarter =
+    (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
+private typealias DesktopEngineAttemptStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
 
 internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
@@ -331,6 +346,8 @@ private fun startByeDpiSingboxChainWithOutcome(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -681,17 +698,16 @@ internal fun OzeroDesktopApp(
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
     var colorModeSaveError by remember { mutableStateOf<String?>(null) }
-    var returnToByeDpi by remember { mutableStateOf(false) }
     var settingsSource by remember { mutableStateOf(DesktopTab.Settings) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
-    var handoverPrompt by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var handoverPrompt by remember { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
     var handoverRetryInProgress by remember { mutableStateOf(false) }
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
     val loadedSubscriptionGroups = remember(subscriptionStore) {
-        runCatching { subscriptionStore.loadWithPresets() }.onFailure { failure ->
+        runCatching { subscriptionStore.load() }.onFailure { failure ->
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
         }
     }
@@ -746,22 +762,28 @@ internal fun OzeroDesktopApp(
     var preferredWarpProfileId by remember(warpProfileStore) { mutableStateOf(savedWarpProfileId) }
     val selectedWarpProfile = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
     val selectedWarpProfileId = selectedWarpProfile?.id
+    val warpRuntimeSupport = remember { DesktopWarpSupport.current() }
     var warpProfileError by remember {
         mutableStateOf(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
         )
     }
     val warpAutoConfig = remember { DesktopWarpAutoConfig() }
+    val warpFirstConnect = remember(warpAutoConfig) { DesktopWarpFirstConnect(warpAutoConfig) }
     var warpRegistrationInProgress by remember { mutableStateOf(false) }
     var warpRegistrationProgress by remember { mutableStateOf<String?>(null) }
     var warpRegistrationCurrent by remember { mutableStateOf(0) }
     var warpRegistrationTotal by remember { mutableStateOf(0) }
     var warpCooldownRemainingMs by remember { mutableStateOf(warpAutoConfig.remainingCooldownMs()) }
     var warpRegistrationJob by remember { mutableStateOf<Job?>(null) }
+    val warpFirstConnectCancellation = remember { AtomicReference<AtomicBoolean?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
-    var desktopVerifiedConnection by remember { mutableStateOf<DesktopVerifiedConnection?>(null) }
+    var desktopConnectionIpMetadata by remember { mutableStateOf<DesktopConnectionIpMetadata?>(null) }
+    val desktopIpMetadataRequestGeneration = remember { AtomicLong() }
+    val desktopIpMetadataLookupJob = remember { AtomicReference<Job?>(null) }
+    val desktopIpMetadataLookupEngineId = remember { AtomicReference<String?>(null) }
     val warpSessionBusy = warpConnectionSnapshot.operationPending || warpConnectionSnapshot.sessionPresent
     var proxyConnectionSnapshot by remember { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by remember { mutableStateOf(byeDpiRuntime.state) }
@@ -814,6 +836,27 @@ internal fun OzeroDesktopApp(
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
     val coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    val cancelDesktopIpMetadataLookup = {
+        desktopIpMetadataRequestGeneration.incrementAndGet()
+        desktopIpMetadataLookupJob.getAndSet(null)?.cancel()
+        desktopIpMetadataLookupEngineId.set(null)
+        SwingUtilities.invokeLater { desktopConnectionIpMetadata = null }
+    }
+    val cancelWarpConnect: () -> Boolean = {
+        cancelWarpConnectAttempt(
+            cancelFirstConnect = {
+                warpFirstConnectCancellation.get()?.compareAndSet(false, true) ?: false
+            },
+            cancelRegistration = {
+                warpRegistrationJob?.takeIf(Job::isActive)?.let { job ->
+                    job.cancel()
+                    true
+                } ?: false
+            },
+            cancelConnection = warpConnection::cancelConnect,
+            cancelPolicyRuntime = policyRuntime::cancelConnect,
+        )
+    }
     var desktopLogEntries by remember(desktopLogStore) {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
@@ -991,6 +1034,32 @@ internal fun OzeroDesktopApp(
             warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
         }
     }
+    suspend fun persistRegisteredWarpProfile(generatedProfile: DesktopWarpProfile): DesktopWarpProfileSlot {
+        val currentProfiles = warpProfiles
+        val existing = currentProfiles.firstOrNull {
+            it.profile.runtimeConfig() == generatedProfile.runtimeConfig()
+        }
+        val slot = existing ?: run {
+            if (currentProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+                throw IllegalStateException("Достигнут лимит сохранённых WARP-профилей.")
+            }
+            DesktopWarpProfileSlot(
+                name = nextDesktopWarpProfileSlotName(currentProfiles),
+                profile = generatedProfile,
+            ).also { created ->
+                val nextProfiles = currentProfiles + created
+                withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
+                warpProfiles = nextProfiles
+            }
+        }
+        saveWarpProfileSelection(slot.id)
+        check(userPreferences.selectedServerId == "$WARP_PROFILE_ID_PREFIX${slot.id}") {
+            "Не удалось сохранить выбранный WARP-профиль на устройстве."
+        }
+        return slot
+    }
+    suspend fun registerAndSaveWarpProfile(onProgress: ((String) -> Unit)? = null): DesktopWarpProfileSlot =
+        warpFirstConnect.register(::persistRegisteredWarpProfile, onProgress)
     val generateWarpProfile: () -> Unit = {
         if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
             warpRegistrationInProgress = true
@@ -1000,53 +1069,19 @@ internal fun OzeroDesktopApp(
             warpProfileError = null
             warpRegistrationJob = coroutineScope.launch {
                 try {
-                    val result = warpAutoConfig.register { progress ->
+                    registerAndSaveWarpProfile { progress ->
                         warpRegistrationProgress = progress
                         val parts = progress.split('/')
                         warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
                         warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
                     }
-                    result.fold(
-                        onSuccess = { generated ->
-                            val existing = warpProfiles.firstOrNull {
-                                it.profile.runtimeConfig() == generated.profile.runtimeConfig()
-                            }
-                            if (existing != null) {
-                                saveWarpProfileSelection(existing.id)
-                            } else if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
-                                warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
-                            } else {
-                                val slot = DesktopWarpProfileSlot(
-                                    name = nextDesktopWarpProfileSlotName(warpProfiles),
-                                    profile = generated.profile,
-                                )
-                                val nextProfiles = warpProfiles + slot
-                                try {
-                                    withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
-                                    warpProfiles = nextProfiles
-                                    saveWarpProfileSelection(slot.id)
-                                } catch (failure: Exception) {
-                                    DesktopApplicationExceptionLogging.recordCaught(
-                                        "Desktop",
-                                        "Save generated WARP profile",
-                                        failure,
-                                    )
-                                    warpProfileError = "Не удалось безопасно сохранить WARP-профиль на устройстве."
-                                }
-                            }
-                        },
-                        onFailure = { failure ->
-                            if (failure is CancellationException) throw failure
-                            recordDesktopFailure("WARP", "Profile registration failed", failure)
-                            warpProfileError =
-                                "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
-                        },
-                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
+                    recordDesktopFailure("WARP", "Profile registration failed", failure)
                     DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate WARP profile", failure)
-                    warpProfileError = "Не удалось получить WARP-конфигурацию."
+                    warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
+                        ?: "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
                 } finally {
                     warpRegistrationInProgress = false
                     warpRegistrationProgress = null
@@ -2059,6 +2094,7 @@ internal fun OzeroDesktopApp(
         }
     }
     val disconnectFptn: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
         if (proxyConnectionSnapshot.engineId == "fptn") {
             policyRuntime.disconnect().whenComplete { _, _ ->
                 SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
@@ -2070,6 +2106,7 @@ internal fun OzeroDesktopApp(
     }
 
     val disconnectByeDpi: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
         if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
             policyRuntime.disconnect().whenComplete { _, _ ->
                 SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
@@ -2191,10 +2228,13 @@ internal fun OzeroDesktopApp(
         DesktopVpnController.State.STOPPED
     }
     val masterDnsOperationPending = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
-    val disconnectMasterDns: () -> Unit = { policyRuntime.disconnect() }
+    val disconnectMasterDns: () -> Unit = {
+        cancelDesktopIpMetadataLookup()
+        policyRuntime.disconnect()
+    }
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
-            DesktopEngineOption.WARP.name -> selectedWarpProfile != null
+            DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
             DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
             DesktopEngineOption.SINGBOX.name -> profile != null
             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
@@ -2204,6 +2244,34 @@ internal fun OzeroDesktopApp(
             DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
             DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
             else -> false
+        }
+    }
+    val desktopEngineSupported: (String) -> Boolean = { engineId ->
+        when (engineId) {
+            DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
+            DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
+            else -> DesktopEngineOption.entries.any { it.name == engineId }
+        }
+    }
+    val manualEngineSetupMessage: (String) -> String? = { engineId ->
+        if (!desktopEngineSupported(engineId) || desktopEngineAvailable(engineId)) {
+            null
+        } else {
+            when (engineId) {
+                DesktopEngineOption.SINGBOX.name ->
+                    "Импортируйте или выберите профиль " + "Sing-box в его настройках."
+                DesktopEngineOption.OPERA.name ->
+                    "Добавьте адрес сервера Opera Proxy в настройках " + "движка."
+                DesktopEngineOption.MASQUE.name ->
+                    "Добавьте профиль WARP 2 (MASQUE) в настройках " + "движка."
+                DesktopEngineOption.MASTERDNS.name ->
+                    "Настройте конфигурацию и резолверы " + "MasterDNS."
+                DesktopEngineOption.FPTN.name ->
+                    "Импортируйте токен FPTN и выберите сервер в настройках " + "движка."
+                else -> null
+            }
         }
     }
     fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
@@ -2411,6 +2479,8 @@ internal fun OzeroDesktopApp(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -2511,6 +2581,8 @@ internal fun OzeroDesktopApp(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -2587,7 +2659,7 @@ internal fun OzeroDesktopApp(
             ),
         )
     }
-    val startIdleDesktopEngine: DesktopEngineStarter = { engineId, consentHandover ->
+    val startIdleDesktopEngine: DesktopEngineStarter = { engineId, consentHandover, warpProfileForAttempt ->
         if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
         } else {
@@ -2639,7 +2711,7 @@ internal fun OzeroDesktopApp(
                     }.thenCompose { it }
                 }
                 DesktopEngineOption.WARP.name -> {
-                    val slot = selectedWarpProfile
+                    val slot = warpProfileForAttempt
                     if (slot == null) {
                         failedBeforeStart("Импортируйте профиль WARP перед подключением.")
                     } else {
@@ -2705,11 +2777,20 @@ internal fun OzeroDesktopApp(
                 DesktopEngineOption.BYEDPI.name -> {
                     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                         val selected = profile
-                        if (selected == null) {
-                            val message = "Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN."
-                            recordDesktopEvent(DesktopLogStore.Level.WARN, "ByeDPI", message)
-                            failedBeforeStart(message)
+                        if (!shouldUseByeDpiSingboxChain(selected != null, userPreferences.desktopProxyChainEnabled)) {
+                            startStandaloneByeDpi(
+                                capabilities = byeDpiCapabilities,
+                                settings = byeDpiSettings,
+                                bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                                    byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
+                                },
+                                startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
+                                failure = { byeDpiRuntime.failure },
+                                ipv6Enabled = userPreferences.ipv6Enabled,
+                            )
                         } else {
+                            val chainProfile = checkNotNull(selected)
                             runCatching { byeDpiSettings.runtimeConfig() }.fold(
                                 onSuccess = { byeDpiConfig ->
                                     runCatching {
@@ -2721,7 +2802,7 @@ internal fun OzeroDesktopApp(
                                     }.fold(
                                         onSuccess = { additionalTargets ->
                                             startByeDpiSingboxChainWithOutcome(
-                                                selected,
+                                                chainProfile,
                                                 policyRuntime,
                                                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                                                 byeDpiConfig,
@@ -2747,11 +2828,12 @@ internal fun OzeroDesktopApp(
                             capabilities = byeDpiCapabilities,
                             settings = byeDpiSettings,
                             bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                            connectRuntime = { id, config, bypassLan ->
-                                byeDpiRuntime.connect(id, config, bypassLan)
+                            connectRuntime = { id, config, bypassLan, ipv6Enabled ->
+                                byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
                             },
                             startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
                             failure = { byeDpiRuntime.failure },
+                            ipv6Enabled = userPreferences.ipv6Enabled,
                         )
                     }
                 }
@@ -2980,73 +3062,187 @@ internal fun OzeroDesktopApp(
         urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> DesktopEngineOption.URNETWORK.name
         else -> null
     }
+    var previousActiveEngineId by remember { mutableStateOf(activeEngineId) }
     LaunchedEffect(activeEngineId) {
-        if (activeEngineId == null) desktopVerifiedConnection = null
-    }
-    val startDesktopEngineAttempt: DesktopEngineStarter = { engineId, consentHandover ->
-        SwingUtilities.invokeLater { desktopVerifiedConnection = null }
-        coroutineScope.future {
-            if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
-                return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+        if (activeEngineId == null) {
+            if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
+        } else {
+            val metadataEngineId = desktopIpMetadataLookupEngineId.get()
+            if (metadataEngineId != null && !metadataEngineId.equals(activeEngineId, ignoreCase = true)) {
+                cancelDesktopIpMetadataLookup()
             }
-            engineSwitch.connect(engineId, switchSessions) {
-                val started = startIdleDesktopEngine(engineId, consentHandover).await()
-                if (started != DesktopEngineStartOutcome.Started) return@connect started
-
-                val verification = desktopIpInfoProvider.fetch()
-                val info = verification.getOrNull()
-                val verified = info != null &&
-                    listOf(
-                        policyRuntime.markVerified(),
-                        connection.markVerified(),
-                        warpConnection.markVerified(),
-                        fptnConnection.markVerified(),
-                        byeDpiRuntime.markVerified(),
-                        urNetworkConnection.markVerified(),
-                    ).any { it }
-                if (!verified) {
-                    val failure = verification.exceptionOrNull()
-                        ?: IllegalStateException("The active VPN session changed during external traffic verification")
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            desktopLogStore.appendFailure(
-                                "Connection",
-                                "External VPN traffic verification failed",
-                                failure,
+        }
+        previousActiveEngineId = activeEngineId
+    }
+    val startDesktopEngineAttempt: DesktopEngineAttemptStarter = { engineId, consentHandover ->
+        cancelDesktopIpMetadataLookup()
+        val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
+        val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
+        warpCancellation?.let(warpFirstConnectCancellation::set)
+        coroutineScope.future {
+            try {
+                if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
+                    return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+                }
+                engineSwitch.connect(engineId, switchSessions) {
+                    if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                    val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
+                        if (!warpRuntimeSupport.canConnect) {
+                            return@connect DesktopEngineStartOutcome.Failed(
+                                true,
+                                warpRuntimeSupport.connectionUnavailableReason,
                             )
                         }
+                        val selected = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
+                        if (selected != null) {
+                            selected
+                        } else {
+                            if (warpRegistrationJob?.isActive == true) {
+                                return@connect DesktopEngineStartOutcome.Failed(
+                                    true,
+                                    "Регистрация WARP уже выполняется.",
+                                )
+                            }
+                            withContext(Dispatchers.Main) {
+                                warpRegistrationInProgress = true
+                                warpRegistrationProgress = null
+                                warpRegistrationCurrent = 0
+                                warpRegistrationTotal = 0
+                                warpProfileError = null
+                            }
+                            try {
+                                supervisorScope {
+                                    val registration = async {
+                                        warpFirstConnect.resolve(
+                                            selectedProfile = {
+                                                resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
+                                            },
+                                            saveProfile = ::persistRegisteredWarpProfile,
+                                        ) { progress ->
+                                            warpRegistrationProgress = progress
+                                            val parts = progress.split('/')
+                                            warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                                            warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                        }
+                                    }
+                                    warpRegistrationJob = registration
+                                    registration.await()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                if (warpRegistrationJob?.isCancelled == true) {
+                                    return@connect DesktopEngineStartOutcome.Cancelled
+                                }
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                recordDesktopFailure("WARP", "Profile registration failed", failure)
+                                return@connect DesktopEngineStartOutcome.Failed(
+                                    true,
+                                    "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.",
+                                )
+                            } finally {
+                                withContext(NonCancellable + Dispatchers.Main) {
+                                    warpRegistrationInProgress = false
+                                    warpRegistrationProgress = null
+                                    warpRegistrationJob = null
+                                    warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+                                }
+                            }
+                        }
+                    } else {
+                        null
                     }
-                    val cleanupComplete = engineSwitch.disconnectSessions(switchSessions)
-                    withContext(Dispatchers.Main) { desktopVerifiedConnection = null }
-                    return@connect DesktopEngineStartOutcome.Failed(
-                        cleanupComplete = cleanupComplete,
-                        message = "Не удалось подтвердить внешний трафик через VPN. " +
-                            "Проверьте журнал и повторите подключение.",
-                        errorCode = "NETWORK_UNVERIFIED",
-                    )
-                }
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        desktopLogStore.append(
-                            DesktopLogStore.Level.INFO,
-                            "Connection",
-                            "External VPN traffic verification succeeded",
+                    val currentWarpProfile = if (engineId == DesktopEngineOption.WARP.name) {
+                        val latest = resolveDesktopWarpProfile(
+                            warpProfiles,
+                            preferredWarpProfileId,
                         )
+                        if (latest?.id != warpProfileForAttempt?.id) return@connect DesktopEngineStartOutcome.Cancelled
+                        latest
+                    } else {
+                        null
                     }
+                    if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                    val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
+                    if (started != DesktopEngineStartOutcome.Started) return@connect started
+
+                    val finalized = finalizeDesktopEngineStart(
+                        startedOutcome = started,
+                        advanceActiveSession = {
+                            listOf(
+                                policyRuntime.markVerified(),
+                                connection.markVerified(),
+                                warpConnection.markVerified(),
+                                fptnConnection.markVerified(),
+                                byeDpiRuntime.markVerified(),
+                                urNetworkConnection.markVerified(),
+                            ).any { it }
+                        },
+                        disconnectSessions = { engineSwitch.disconnectSessions(switchSessions) },
+                        onSessionActive = {
+                            lateinit var lookupJob: Job
+                            lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
+                                try {
+                                    val metadata = desktopIpInfoProvider.fetch().getOrNull()
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            desktopLogStore.append(
+                                                if (metadata == null) {
+                                                    DesktopLogStore.Level.WARN
+                                                } else {
+                                                    DesktopLogStore.Level.INFO
+                                                },
+                                                "Connection",
+                                                if (metadata == null) {
+                                                    "Connection IP metadata unavailable"
+                                                } else {
+                                                    "Connection IP metadata retrieved"
+                                                },
+                                            )
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
+                                            desktopConnectionIpMetadata =
+                                                DesktopConnectionIpMetadata(engineId, metadata)
+                                        }
+                                    }
+                                } finally {
+                                    desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)
+                                    desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                }
+                            }
+                            desktopIpMetadataLookupEngineId.set(engineId)
+                            desktopIpMetadataLookupJob.set(lookupJob)
+                            lookupJob.start()
+                        },
+                    )
+                    if (finalized !is DesktopEngineStartOutcome.Started) {
+                        val failure =
+                            IllegalStateException("The active VPN session changed before startup was finalized")
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                desktopLogStore.appendFailure(
+                                    "Connection",
+                                    "Active VPN session verification failed",
+                                    failure,
+                                )
+                            }
+                        }
+                        withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
+                        return@connect finalized
+                    }
+                    finalized
                 }
-                withContext(Dispatchers.Main) {
-                    desktopVerifiedConnection = DesktopVerifiedConnection(engineId, info!!)
-                }
-                DesktopEngineStartOutcome.Started
+            } finally {
+                if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
             }
         }.whenComplete { result, _ ->
             val failedOutcome = result as? DesktopEngineStartOutcome.Failed
             if (!consentHandover && failedOutcome != null) {
-                val activeConflict =
-                    failedOutcome.errorCode == "ROUTE_CONFLICT" && failedOutcome.conflictInterface != null
-                if (failedOutcome.cleanupComplete && activeConflict) {
+                val activeConflict = desktopRouteConflictPrompt(engineId, failedOutcome)
+                if (failedOutcome.cleanupComplete && activeConflict != null) {
                     SwingUtilities.invokeLater {
-                        handoverPrompt = engineId to failedOutcome.conflictInterface
+                        handoverPrompt = activeConflict
                         handoverRetryError = null
                         handoverRetryInProgress = false
                     }
@@ -3112,6 +3308,16 @@ internal fun OzeroDesktopApp(
     val connectDesktopEngine: () -> Unit = connectDesktopEngine@{
         if (!autoConnectPending) {
             val manualEngineId = userPreferences.manualEngineId
+            val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+            if (setupMessage != null) {
+                profileError = setupMessage
+                recordDesktopEvent(
+                    DesktopLogStore.Level.WARN,
+                    desktopEngineLogLabel(manualEngineId),
+                    "connect_blocked reason=engine_not_configured engine=$manualEngineId",
+                )
+                return@connectDesktopEngine
+            }
             if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
                 val accepted = JOptionPane.showConfirmDialog(
                     null,
@@ -3140,20 +3346,20 @@ internal fun OzeroDesktopApp(
                 allowFallback = manualEngineId == null,
                 start = startDesktopEngine,
                 cancelEngine = { engineId ->
-                    engineSwitch.cancelDuringCleanup() ||
-                        when (engineId) {
-                            DesktopEngineOption.WARP.name ->
-                                warpConnection.cancelConnect() || policyRuntime.cancelConnect()
-                            DesktopEngineOption.FPTN.name ->
-                                fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
-                            DesktopEngineOption.BYEDPI.name ->
-                                policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
-                            DesktopEngineOption.URNETWORK.name ->
-                                policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
-                            DesktopEngineOption.SINGBOX.name ->
-                                policyRuntime.cancelConnect() || connection.cancelConnect()
-                            else -> policyRuntime.cancelConnect()
-                        }
+                    val cleanupCancelled = engineSwitch.cancelDuringCleanup()
+                    val engineCancelled = when (engineId) {
+                        DesktopEngineOption.WARP.name -> cancelWarpConnect()
+                        DesktopEngineOption.FPTN.name ->
+                            fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+                        DesktopEngineOption.BYEDPI.name ->
+                            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+                        DesktopEngineOption.URNETWORK.name ->
+                            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                        DesktopEngineOption.SINGBOX.name ->
+                            policyRuntime.cancelConnect() || connection.cancelConnect()
+                        else -> policyRuntime.cancelConnect()
+                    }
+                    cleanupCancelled || engineCancelled
                 },
             ).whenComplete { result, failure ->
                 SwingUtilities.invokeLater {
@@ -3227,10 +3433,7 @@ internal fun OzeroDesktopApp(
                                 selectedTab.screenTitle
                             },
                             onBack = {
-                                if (returnToByeDpi && settingsDestination == SettingsDestination.Singbox) {
-                                    returnToByeDpi = false
-                                    settingsDestination = SettingsDestination.ByeDpi
-                                } else if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
+                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
                                     settingsDestination = null
                                     selectedTab = settingsSource
                                 } else {
@@ -3248,9 +3451,8 @@ internal fun OzeroDesktopApp(
                                     connection = DesktopHomePageConnection(
                                         snapshot = connectionSnapshot,
                                         activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
-                                        verifiedIpInfo = desktopVerifiedConnection
-                                            ?.takeIf { it.engineId.equals(activeEngineId, ignoreCase = true) }
-                                            ?.info,
+                                        ipMetadata = desktopConnectionIpMetadata
+                                            ?.takeIf { it.engineId.equals(activeEngineId, ignoreCase = true) },
                                     ),
                                     warpSnapshot = warpConnectionSnapshot,
                                     otherSession = DesktopHomeOtherSession(
@@ -3343,6 +3545,10 @@ internal fun OzeroDesktopApp(
                                     selectedEngineAvailable =
                                     userPreferences.manualEngineId?.let(desktopEngineAvailable)
                                         ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
+                                    selectedEngineSupported = userPreferences.manualEngineId
+                                        ?.let(desktopEngineSupported) == true,
+                                    selectedEngineNeedsConfiguration = userPreferences.manualEngineId
+                                        ?.let(manualEngineSetupMessage) != null,
                                     operaConfigured = userPreferences.operaServerAddress != null,
                                     masqueConfigured = masqueSettings.profile != null,
                                     masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
@@ -3355,6 +3561,7 @@ internal fun OzeroDesktopApp(
                                 ),
                                 autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
                                 showCancelConnect = autoConnectPending ||
+                                    warpRegistrationInProgress ||
                                     (
                                         proxyConnectionSnapshot.operationPending &&
                                             !proxyConnectionSnapshot.disconnecting
@@ -3392,14 +3599,14 @@ internal fun OzeroDesktopApp(
                                         }
                                 },
                                 onCancelConnect = {
+                                    cancelDesktopIpMetadataLookup()
                                     val cancelled = when {
                                         autoConnectPending -> autoConnectCoordinator.cancel()
                                         engineSwitch.cancelDuringCleanup() -> true
                                         proxyConnectionSnapshot.operationPending &&
                                             !proxyConnectionSnapshot.disconnecting ->
                                             when (proxyConnectionSnapshot.engineId) {
-                                                "warp" -> warpConnection.cancelConnect() ||
-                                                    policyRuntime.cancelConnect()
+                                                "warp" -> cancelWarpConnect()
                                                 "fptn" -> fptnConnection.cancelConnect() ||
                                                     policyRuntime.cancelConnect()
                                                 "byedpi-singbox" -> policyRuntime.cancelConnect()
@@ -3407,6 +3614,7 @@ internal fun OzeroDesktopApp(
                                                     policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
                                                 else -> policyRuntime.cancelConnect() || connection.cancelConnect()
                                             }
+                                        warpRegistrationInProgress -> cancelWarpConnect()
                                         warpConnectionSnapshot.operationPending -> warpConnection.cancelConnect()
                                         fptnSnapshot.operationPending -> fptnConnection.cancelConnect()
                                         byeDpiOperationPending ->
@@ -3422,8 +3630,12 @@ internal fun OzeroDesktopApp(
                                     }
                                 },
                                 onConnect = connectDesktopEngine,
-                                onDisconnect = { policyRuntime.disconnect() },
+                                onDisconnect = {
+                                    cancelDesktopIpMetadataLookup()
+                                    policyRuntime.disconnect()
+                                },
                                 onDisconnectOther = {
+                                    cancelDesktopIpMetadataLookup()
                                     if (proxyConnectionSnapshot.engineId in setOf("urnetwork", "warp")) {
                                         policyRuntime.disconnect()
                                     } else if (proxyConnectionSnapshot.engineId == "fptn") {
@@ -3451,6 +3663,21 @@ internal fun OzeroDesktopApp(
                                         policyRuntime.disconnect()
                                     } else {
                                         warpConnection.disconnect()
+                                    }
+                                },
+                                onOpenManualEngineSettings = {
+                                    val destination = when (userPreferences.manualEngineId) {
+                                        DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
+                                        DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
+                                        DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
+                                        DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
+                                        DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
+                                        else -> null
+                                    }
+                                    if (destination != null) {
+                                        settingsSource = DesktopTab.Home
+                                        settingsDestination = destination
+                                        selectedTab = DesktopTab.Settings
                                     }
                                 },
                             ),
@@ -3725,14 +3952,6 @@ internal fun OzeroDesktopApp(
                                 if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
                                 operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
                                 settings = byeDpiSettings,
-                                onOpenRequiredProfile = if (linuxByeDpiNeedsSingbox(profile)) {
-                                    {
-                                        returnToByeDpi = true
-                                        settingsDestination = SettingsDestination.Singbox
-                                    }
-                                } else {
-                                    null
-                                },
                                 settingsError = byeDpiSettingsError,
                                 settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
                                     !byeDpiOperationPending &&
@@ -3784,6 +4003,7 @@ internal fun OzeroDesktopApp(
                                     }
                                 },
                                 onDisconnect = {
+                                    cancelDesktopIpMetadataLookup()
                                     if (proxyConnectionSnapshot.engineId == "warp") {
                                         policyRuntime.disconnect()
                                     } else {
@@ -4019,24 +4239,17 @@ internal fun OzeroDesktopApp(
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
                 }
-                handoverPrompt?.let { (engineId, interfaceName) ->
+                handoverPrompt?.let { prompt ->
                     AlertDialog(
                         onDismissRequest = {
                             if (!handoverRetryInProgress) handoverPrompt = null
                         },
                         title = {
-                            Text(
-                                interfaceName?.let { "Обнаружен активный VPN ($it)" }
-                                    ?: "Обнаружен активный VPN",
-                            )
+                            Text(desktopRouteConflictTitle(prompt))
                         },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "Отключите VPN в его приложении и повторите подключение. " +
-                                        "Ozero может временно переключить только распознанный VPN " +
-                                        "под управлением NetworkManager или systemd.",
-                                )
+                                Text(desktopRouteConflictInstructions(prompt))
                                 handoverRetryError?.let {
                                     Text(it, color = MaterialTheme.colorScheme.error)
                                 }
@@ -4048,7 +4261,7 @@ internal fun OzeroDesktopApp(
                                 onClick = {
                                     handoverRetryInProgress = true
                                     handoverRetryError = null
-                                    startDesktopEngineAttempt(engineId, true).whenComplete { result, failure ->
+                                    startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
                                         SwingUtilities.invokeLater {
                                             handoverRetryInProgress = false
                                             when {
@@ -4099,7 +4312,6 @@ internal fun ByeDpiDesktopSettingsScreen(
     onSaveSettings: (DesktopByeDpiSettings) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    onOpenRequiredProfile: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -4122,12 +4334,11 @@ internal fun ByeDpiDesktopSettingsScreen(
             style = MaterialTheme.typography.titleMedium,
         )
         if (!available) InfoCard(unavailableReason)
-        if (onOpenRequiredProfile != null) {
-            InfoCard("Для запуска ByeDPI на Linux сначала выберите или импортируйте профиль Sing-box.")
-            TextButton(onClick = onOpenRequiredProfile) { Text("Открыть настройки Sing-box") }
-        }
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard("ByeDPI запускается через системный туннель и маршрутизирует весь трафик устройства.")
+        InfoCard(
+            "ByeDPI запускается через системный туннель. " +
+                "Цепочку с Sing-box можно включить в настройках Auto-режима.",
+        )
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,
@@ -4137,7 +4348,7 @@ internal fun ByeDpiDesktopSettingsScreen(
         if (state == DesktopVpnController.State.STOPPED) {
             Button(
                 onClick = onConnect,
-                enabled = available && !operationPending && onOpenRequiredProfile == null,
+                enabled = available && !operationPending,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
             ) {
@@ -4307,6 +4518,24 @@ private const val CONNECTION_STATE_POLL_MS = 250L
 private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
+internal suspend fun finalizeDesktopEngineStart(
+    startedOutcome: DesktopEngineStartOutcome,
+    advanceActiveSession: () -> Boolean,
+    disconnectSessions: suspend () -> Boolean,
+    onSessionActive: suspend () -> Unit,
+): DesktopEngineStartOutcome {
+    if (startedOutcome != DesktopEngineStartOutcome.Started) return startedOutcome
+    if (advanceActiveSession()) {
+        onSessionActive()
+        return startedOutcome
+    }
+    return DesktopEngineStartOutcome.Failed(
+        cleanupComplete = disconnectSessions(),
+        message = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
+        errorCode = "SESSION_NOT_ACTIVE",
+    )
+}
+
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
@@ -4411,7 +4640,7 @@ private fun SettingsPage(
         SettingsNavRow(
             "ByeDPI args",
             if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                "Для запуска на Linux выберите профиль Sing-box"
+                "Самостоятельный запуск или цепочка с Sing-box"
             } else {
                 "Настройки обхода ТСПУ"
             },
@@ -4672,10 +4901,7 @@ private fun SettingsDestinationPage(
     modifier: Modifier = Modifier,
 ) {
     val message = when (destination) {
-        SettingsDestination.GfVpn ->
-            "gfVPN пока недоступен для подключения в desktop: поставляемый runtime поддерживает только Android, " +
-                "а Windows/Linux host API для туннеля отсутствует. Каталог серверов можно просмотреть, " +
-                "но выбор не запускает VPN."
+        SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
         SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
         SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
             "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +

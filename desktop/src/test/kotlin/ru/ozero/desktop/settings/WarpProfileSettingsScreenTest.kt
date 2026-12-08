@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
@@ -38,6 +39,22 @@ import ru.ozero.enginewarp.WarpEditDraft
 
 @OptIn(ExperimentalTestApi::class)
 class WarpProfileSettingsScreenTest {
+    @Test
+    fun `profile storage description matches the runtime platform`() {
+        val linux = desktopWarpProfileStorageDescription(DesktopWarpPlatform.LINUX_X64)
+        val windows = desktopWarpProfileStorageDescription(DesktopWarpPlatform.WINDOWS_X64)
+        val unsupported = desktopWarpProfileStorageDescription(DesktopWarpPlatform.UNSUPPORTED)
+
+        assertTrue("На Linux" in linux)
+        assertTrue("системному помощнику" in linux)
+        assertTrue("DPAPI" !in linux)
+        assertTrue("На Windows" in windows)
+        assertTrue("системным шифрованием DPAPI на уровне компьютера" in windows)
+        assertTrue("удаляется после отключения" in windows)
+        assertTrue("DPAPI" !in unsupported)
+        assertTrue("Способ обработки конфигурации зависит от платформы" in unsupported)
+    }
+
     private val stopped = DesktopWarpConnection.Snapshot(
         state = DesktopWarpConnection.State.STOPPED,
         operationPending = false,

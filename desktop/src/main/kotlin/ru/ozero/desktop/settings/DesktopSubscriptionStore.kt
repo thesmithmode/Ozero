@@ -55,21 +55,6 @@ class DesktopSubscriptionStore(
         validateGroups(groups)
     }
 
-    internal fun loadWithPresets(): List<DesktopSubscriptionGroup> {
-        val existing = load()
-        return runCatching {
-            val presetJson = DesktopSubscriptionStore::class.java.getResourceAsStream("/singbox/preset_groups.json")
-                ?.bufferedReader()?.use { it.readText() }
-                ?: throw IOException("Built-in sing-box subscription list is unavailable")
-            val merged = mergeDesktopSubscriptionPresets(existing, presetJson)
-            if (merged != existing) save(merged)
-            merged
-        }.getOrElse { failure ->
-            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Seed built-in subscriptions", failure)
-            existing
-        }
-    }
-
     @Throws(IOException::class)
     fun load(): List<DesktopSubscriptionGroup> {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
@@ -330,28 +315,4 @@ private fun isSupportedSubscriptionUrl(value: String): Boolean = try {
     url.host.isNotBlank() && url.scheme in setOf("http", "https")
 } catch (_: IllegalArgumentException) {
     false
-}
-
-internal fun mergeDesktopSubscriptionPresets(
-    existing: List<DesktopSubscriptionGroup>,
-    json: String,
-): List<DesktopSubscriptionGroup> = buildList {
-    addAll(existing)
-    val presets = JSONObject(json).getJSONArray("groups")
-    val knownUrls = existing.mapTo(mutableSetOf()) { it.url }
-    for (index in 0 until presets.length()) {
-        if (size >= DesktopSubscriptionStore.MAX_GROUPS) break
-        val preset = presets.getJSONObject(index)
-        val url = preset.getString("url")
-        if (knownUrls.add(url)) {
-            add(
-                DesktopSubscriptionGroup(
-                    id = DesktopSubscriptionStore.newGroupId(),
-                    name = preset.getString("name"),
-                    url = url,
-                    userOrder = (maxOfOrNull { it.userOrder } ?: -1) + 1,
-                ),
-            )
-        }
-    }
 }

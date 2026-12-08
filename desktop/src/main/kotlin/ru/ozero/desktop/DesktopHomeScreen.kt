@@ -71,13 +71,15 @@ internal fun HomePage(
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
     val activeProxyEndpoint = connection.activeProxyEndpoint
-    val verifiedIpInfo = connection.verifiedIpInfo
+    val connectionIpMetadata = connection.ipMetadata
     val warpSnapshot = model.session.warpSnapshot
     val appMode = model.controls.appMode
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val platformSupportedEngineIds = model.controls.platformSupportedEngineIds
     val selectedEngineAvailable = model.controls.selectedEngineAvailable
+    val selectedEngineSupported = model.controls.selectedEngineSupported
+    val selectedEngineNeedsConfiguration = model.controls.selectedEngineNeedsConfiguration
     val autoConnectAtLaunch = model.autoConnectAtLaunch
     val onAutoConnectHandled = actions.onAutoConnectHandled
     val onAutoConnectUnavailable = actions.onAutoConnectUnavailable
@@ -114,7 +116,7 @@ internal fun HomePage(
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val operationPending = connectionSnapshot.operationPending
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val hasPowerAction = otherSessionActive || (selectedEngineAvailable && idle) || !idle
+    val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
         val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
@@ -139,7 +141,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
-                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
+                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
                 DesktopPowerDisc(
                     state = powerDiscState,
                     enabled = powerDiscEnabled,
@@ -173,7 +175,9 @@ internal fun HomePage(
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
+                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
+                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -192,7 +196,7 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                 )
-                if (verifiedIpInfo != null) DesktopIpInfoCard(verifiedIpInfo)
+                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
@@ -234,7 +238,9 @@ internal fun HomePage(
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
+                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
+                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -245,7 +251,7 @@ internal fun HomePage(
 internal class DesktopHomePageConnection(
     val snapshot: SingboxDesktopConnection.Snapshot,
     val activeProxyEndpoint: SocksEndpoint?,
-    val verifiedIpInfo: DesktopIpInfo?,
+    val ipMetadata: DesktopConnectionIpMetadata?,
 )
 
 internal class DesktopHomePageModel(
@@ -276,6 +282,8 @@ internal class DesktopHomePageControls(
     val engineAutoPriority: List<String>,
     val platformSupportedEngineIds: Set<String>,
     val selectedEngineAvailable: Boolean,
+    val selectedEngineSupported: Boolean,
+    val selectedEngineNeedsConfiguration: Boolean,
     val operaConfigured: Boolean,
     val masqueConfigured: Boolean,
     val masterDnsConfigured: Boolean,
@@ -290,10 +298,11 @@ internal class DesktopHomePageActions(
     val onConnect: () -> Unit,
     val onDisconnect: () -> Unit,
     val onDisconnectOther: () -> Unit,
+    val onOpenManualEngineSettings: () -> Unit,
 )
 
 @Composable
-private fun DesktopIpInfoCard(info: DesktopIpInfo) {
+private fun DesktopIpInfoCard(info: DesktopIpInfo?) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
@@ -304,21 +313,32 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text("Внешний адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                info.countryCode?.let { code ->
-                    Text(
-                        text = desktopCountryFlag(code),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
+            Text("IP-адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+            if (info == null) {
                 Text(
-                    text = info.ip,
+                    "IP не определён",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = OzeroDesktopPalette.Text,
                 )
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    info.countryCode?.let { code ->
+                        Text(
+                            text = desktopCountryFlag(code),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    Text(
+                        text = info.ip,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = OzeroDesktopPalette.Text,
+                    )
+                }
             }
-            listOfNotNull(info.city, info.country).takeIf { it.isNotEmpty() }?.let { location ->
+            info?.let { listOfNotNull(it.city, it.country) }?.takeIf { it.isNotEmpty() }?.let { location ->
                 Text(
                     location.joinToString(", "),
                     style = MaterialTheme.typography.bodySmall,
@@ -573,7 +593,9 @@ private fun HomeConnectionControls(
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
     masterDnsConfigured: Boolean,
+    selectedEngineNeedsConfiguration: Boolean,
     onManualEngineSelect: (String?) -> Unit,
+    onOpenManualEngineSettings: () -> Unit,
     onSwitchEngine: (() -> Unit)?,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
@@ -621,5 +643,10 @@ private fun HomeConnectionControls(
             }
         }
         visibleErrors.forEach { InfoCard(it) }
+        if (selectedEngineNeedsConfiguration) {
+            TextButton(onClick = onOpenManualEngineSettings) {
+                Text("Открыть настройки движка")
+            }
+        }
     }
 }

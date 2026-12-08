@@ -31,13 +31,29 @@ class LinuxHelperSessionBrokerTest {
     @Test
     fun `structured helper errors map to safe Russian advice`() {
         assertEquals(
-            "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение.",
+            "Обнаружен конфликт маршрутизации. Отключите этот VPN в его приложении или NetworkManager " +
+                "и повторите подключение. Ozero оставил его маршруты без изменений.",
             linuxHelperFailureText("ROUTE_CONFLICT", JSONObject()),
         )
+        val identified = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "tailscale0").put("owner", "tailscaled"),
+        )
+        assertTrue(identified.contains("tailscale0"))
+        assertTrue(identified.contains("tailscaled"))
         assertTrue(linuxHelperFailureText("HELPER_FAILED", JSONObject()).startsWith("Сетевой помощник не смог"))
         assertEquals(
             LinuxHelperDependency.NETWORK_MANAGER.installHint,
             linuxHelperFailureText("DEPENDENCY_MISSING", JSONObject().put("dependency", "network-manager")),
+        )
+        assertTrue(
+            linuxHelperFailureText("TUN_UNAVAILABLE", JSONObject()).contains("Устройство Linux TUN недоступно"),
+        )
+        assertTrue(
+            linuxHelperFailureText("TOOL_UNSUPPORTED", JSONObject().put("tool", "iproute2")).contains("iproute2"),
+        )
+        assertTrue(
+            linuxHelperFailureText("WORKER_START_FAILED", JSONObject()).contains("запустить операцию"),
         )
     }
 
@@ -45,10 +61,20 @@ class LinuxHelperSessionBrokerTest {
     fun `missing Linux dependencies have Russian package installation hints`() {
         val nmcli = requireNotNull(LinuxHelperDependency.fromResponse("nmcli is unavailable"))
         val resolvectl = requireNotNull(LinuxHelperDependency.fromResponse("resolvectl is unavailable"))
+        val iproute2 = requireNotNull(
+            LinuxHelperDependency.fromCode("DEPENDENCY_MISSING", JSONObject().put("dependency", "iproute2")),
+        )
         val cause = LinuxHelperBrokerException(resolvectl.response, missingDependency = resolvectl)
         val wrapped = IllegalStateException("Wrapped helper failure", cause)
         assertTrue(nmcli.installHint.contains("sudo apt install network-manager"))
-        assertTrue(requireNotNull(linuxHelperInstallHint(wrapped)).contains("sudo apt install systemd-resolved"))
+        assertTrue(iproute2.installHint.contains("sudo apt install iproute2"))
+        val dnsHint = requireNotNull(linuxHelperInstallHint(wrapped))
+        assertTrue(dnsHint.contains("sudo apt install systemd-resolved"))
+        assertTrue(dnsHint.contains("sudo systemctl enable --now systemd-resolved"))
+        assertTrue(dnsHint.contains("dnsmasq"))
+        assertTrue(dnsHint.contains("Ozero не переключает системный резолвер"))
+        assertEquals(dnsHint, LinuxHelperDependency.DNS_RESOLVER.installHint)
+        assertTrue(linuxHelperFailureText("RESOLVER_UNAVAILABLE", JSONObject()).contains("systemctl enable --now"))
         assertEquals(null, LinuxHelperDependency.fromResponse("An unrecognized helper error"))
     }
 
@@ -357,7 +383,10 @@ class LinuxHelperSessionBrokerTest {
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
                 "Ozero left existing routes unchanged.",
             startErrorCode = "ROUTE_CONFLICT",
-            startErrorParams = JSONObject().put("interface", "karing0"),
+            startErrorParams = JSONObject()
+                .put("interface", "karing0")
+                .put("owner", "karing")
+                .put("handoverManager", "network-manager"),
         )
         val client = newClient(process)
 
@@ -366,10 +395,10 @@ class LinuxHelperSessionBrokerTest {
                 client.start(uuid(), JSONObject().put("mode", "routes"))
             }
 
-            assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутов"))
+            assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутизации"))
             assertFalse(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
             assertEquals(
-                LinuxHelperFailureDetails("ROUTE_CONFLICT", "karing0"),
+                LinuxHelperFailureDetails("ROUTE_CONFLICT", "karing0", "karing", "network-manager"),
                 linuxHelperFailureDetails(failure),
             )
         } finally {

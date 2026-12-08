@@ -4,15 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,8 +21,8 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsScreenUiTest {
     @Test
-    fun `clean Linux setup links to the required Sing-box profile without starting ByeDPI`() = runComposeUiTest {
-        val actions = mutableListOf<String>()
+    fun `clean Linux setup can start standalone ByeDPI`() = runComposeUiTest {
+        val actions = AtomicInteger()
         setContent {
             OzeroDesktopTheme {
                 ByeDpiDesktopSettingsScreen(
@@ -38,16 +35,14 @@ class DesktopByeDpiSettingsScreenUiTest {
                     settingsError = null,
                     settingsEditable = true,
                     onSaveSettings = {},
-                    onConnect = { actions += "connect" },
+                    onConnect = { actions.incrementAndGet() },
                     onDisconnect = {},
-                    onOpenRequiredProfile = { actions += "profiles" },
                 )
             }
         }
 
-        onNodeWithText("Подключить ByeDPI").assertIsNotEnabled()
-        onNodeWithText("Открыть настройки Sing-box").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf("profiles"), actions)
+        onNodeWithText("Подключить ByeDPI").assertIsDisplayed().performClick()
+        assertEquals(1, actions.get())
     }
 
     @Test
