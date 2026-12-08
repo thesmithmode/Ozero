@@ -27,6 +27,7 @@ internal object WindowsEgressGuard {
     private const val FWP_E_SUBLAYER_NOT_FOUND = 0x80320007L
     private const val FWP_EMPTY = 0
     private const val FWP_UINT8 = 1
+    private const val FWP_UINT16 = 2
     private const val FWP_UINT32 = 3
     private const val FWP_UINT64 = 4
     private const val FWP_UINT16 = 2
@@ -51,6 +52,8 @@ internal object WindowsEgressGuard {
 
     private const val PROCESS_GUARD_MUTEX_NAME = "Global\\Ozero.FullTunnel.WfpGuard.v1"
     internal const val RECOVERY_PREFIX = "OZERO-WFP-GUARD-V1:"
+    internal const val SUBLAYER_KEY = "78f469e2-e566-42ee-9f1a-6bc72d5d09bb"
+    internal const val SUBLAYER_WEIGHT = 0xFFFF
     private const val MAX_RECOVERY_BYTES = 1_000_000
     private const val MAX_FILTERS = 1024
     private const val MAX_ROUTES = 1024
@@ -161,6 +164,17 @@ internal object WindowsEgressGuard {
         val routeMetric: Int,
     )
 
+    data class WarpTelegramEndpoint(val address: String, val interfaceIndex: Int)
+
+    data class WarpTelegramFlow(
+        val interfaceIndex: Int,
+        val localAddress: String,
+        val localPort: Int,
+        val remoteAddress: String,
+        val remotePort: Int = 443,
+        val protocol: Int = IPPROTO_TCP,
+    )
+
     /**
      * Installs WFP filters before the caller changes the route table. [recoverRoute] is called
      * only for exact route tuples recorded by a previous, crashed Ozero guard lease.
@@ -224,6 +238,14 @@ internal object WindowsEgressGuard {
             ipv4Underlay,
             warpTelegramEndpoints.associate { it.address to it.interfaceIndex },
         ).also { activeGuardLease = it }
+    }
+
+    fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable =
+        (activeGuardLease ?: throw WindowsEgressGuardException("A Windows WARP Telegram route lease is not active"))
+            .permitWarpTelegramFlow(flow)
+
+    fun assertNoActiveWarpTelegramFlows() {
+        activeGuardLease?.assertNoActiveWarpTelegramFlows()
     }
 
     /** Recover an orphaned persistent lease only while no live app instance owns it. */
@@ -335,6 +357,17 @@ internal object WindowsEgressGuard {
         require(normalizedBypasses.size == normalizedBypasses.distinct().size) {
             "Duplicate Windows WFP endpoint/interface bypass"
         }
+        val normalizedWarpEndpoints = warpTelegramEndpoints.map { endpoint ->
+            val address = RouteInputs.ip(endpoint.address)
+            require(address.literal == endpoint.address && address.family == 4 &&
+                endpoint.interfaceIndex > 0 && endpoint.interfaceIndex != tunnelInterfaceIndex &&
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address.literal, 443) != null
+            ) { "WFP WARP Telegram endpoint is invalid" }
+            "${address.literal}:${endpoint.interfaceIndex}"
+        }
+        require(normalizedWarpEndpoints.size == normalizedWarpEndpoints.distinct().size) {
+            "Duplicate WFP WARP Telegram endpoint/interface route"
+        }
 
         validateWarpTelegramEndpoints(tunnelInterfaceIndex, warpTelegramEndpoints)
 
@@ -419,7 +452,7 @@ internal object WindowsEgressGuard {
                 sublayer.flags = FWPM_SUBLAYER_FLAG_PERSISTENT
                 sublayer.providerKey = providerKey.pointer
                 sublayer.providerData = ByteBlob()
-                sublayer.weight = 0xFFFF.toShort()
+                sublayer.weight = SUBLAYER_WEIGHT.toShort()
                 sublayer.write()
                 engine.check(
                     "FwpmSubLayerAdd0",
@@ -519,6 +552,28 @@ internal object WindowsEgressGuard {
 
         warpTelegramEndpoints.forEach { endpoint ->
             val address = RouteInputs.ip(endpoint.address)
+            filters += FilterSpec(
+                UUID.randomUUID(),
+                layerTransportOutboundV4,
+                "block unleased Telegram TCP on WARP interface ${endpoint.interfaceIndex}",
+                FWP_ACTION_BLOCK,
+                FWP_UINT8,
+                1,
+                FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+                listOf(
+                    interfaceCondition(luidFor(endpoint.interfaceIndex), FWP_MATCH_EQUAL),
+                    remoteAddressCondition(address.literal),
+                    protocolCondition(IPPROTO_TCP, FWP_MATCH_EQUAL),
+                ),
+            )
+        }
+
+        warpTelegramEndpoints.forEach { endpoint ->
+            val address = RouteInputs.ip(endpoint.address)
+            require(address.literal == endpoint.address && address.family == 4 &&
+                endpoint.interfaceIndex > 0 && endpoint.interfaceIndex != tunnelInterfaceIndex &&
+                ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address.literal, 443) != null
+            ) { "WARP TGWSS block must use an allowlisted Telegram IPv4 endpoint" }
             filters += FilterSpec(
                 UUID.randomUUID(),
                 layerTransportOutboundV4,
@@ -669,6 +724,17 @@ internal object WindowsEgressGuard {
         emptyList(),
         descriptionOverride = RECOVERY_PREFIX + recovery,
     )
+
+    internal interface TestWfpLease : AutoCloseable {
+        val filterKeys: List<String>
+    }
+
+    private class TestWfpLeaseImpl(
+        override val filterKeys: List<String>,
+        private val engine: WfpEngine,
+    ) : TestWfpLease {
+        override fun close() = engine.close()
+    }
 
     private fun interfaceLuid(interfaceIndex: Int): Long {
         require(interfaceIndex > 0) { "Invalid network interface index" }
@@ -1142,6 +1208,22 @@ internal object WindowsEgressGuard {
         }
     }
 
+    private class WarpFlowLease(
+        val flow: WarpTelegramFlow,
+        private val engine: WfpEngine,
+        private val onClose: (WarpFlowLease) -> Unit,
+    ) : AutoCloseable {
+        private var closed = false
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            engine.close()
+            closed = true
+            onClose(this)
+        }
+    }
+
     private class SemaphoreLease(
         private val kernel32: NativeLibrary,
         private val handle: Pointer,
@@ -1274,6 +1356,36 @@ internal object WindowsEgressGuard {
                     Reference.reachabilityFence(filter)
                 }
             }
+        }
+
+        fun addDynamicSubLayer(key: Guid, weight: Int) {
+            require(weight in 0..0xFFFF) { "WFP sublayer weight is outside the valid range" }
+            transaction {
+                val sublayer = WfpSublayer()
+                sublayer.subLayerKey = key
+                val display = displayData("Ozero WARP Telegram test lease", "Temporary tuple arbitration test sublayer")
+                sublayer.displayData = display.value
+                sublayer.flags = 0
+                sublayer.providerKey = null
+                sublayer.providerData = ByteBlob()
+                sublayer.weight = weight.toShort()
+                sublayer.write()
+                check("FwpmSubLayerAdd0", api.fwpm("FwpmSubLayerAdd0", handle, sublayer.pointer, null))
+                Reference.reachabilityFence(display.memory)
+                Reference.reachabilityFence(sublayer)
+            }
+        }
+
+        fun filterExists(key: Guid): Boolean {
+            val output = Memory(Native.POINTER_SIZE.toLong())
+            output.clear()
+            val status = api.fwpm("FwpmFilterGetByKey0", handle, key.pointer, output)
+            if (Integer.toUnsignedLong(status) == FWP_E_FILTER_NOT_FOUND) return false
+            check("FwpmFilterGetByKey0", status)
+            val pointer = output.getPointer(0L)
+                ?: throw WindowsEgressGuardException("WFP returned an empty filter record")
+            free(pointer)
+            return true
         }
 
         fun deleteFilters(keys: List<Guid>) {
@@ -1475,6 +1587,7 @@ internal object WindowsEgressGuard {
         val flags: Int,
         val conditions: List<ConditionSpec>,
         val descriptionOverride: String? = null,
+        val subLayerKey: Guid = Guid.from(SUBLAYER_KEY),
     )
 
     internal data class ConditionSpec(
@@ -1648,6 +1761,14 @@ internal object WindowsEgressGuard {
         @JvmField var name: Pointer? = null
 
         @JvmField var description: Pointer? = null
+    }
+
+    @Structure.FieldOrder("sessionKey", "displayData", "flags", "txnWaitTimeoutInMSec")
+    private class WfpSession : Structure() {
+        @JvmField var sessionKey: Guid = Guid.NULL
+        @JvmField var displayData: DisplayData = DisplayData()
+        @JvmField var flags: Int = 0
+        @JvmField var txnWaitTimeoutInMSec: Int = 0
     }
 
     @Structure.FieldOrder("size", "data")
