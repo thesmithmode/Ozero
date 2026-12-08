@@ -53,6 +53,44 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
 
+    def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        protocol = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
+        serve_method = host[host.index("private fun serveOnePipe"):host.index("private fun awaitPipeClient")]
+        request_loop_start = host.index("while (true) {", host.index("private fun serveOnePipe"))
+        request_loop = host[request_loop_start:host.index("val response = try")]
+        self.assertIn("WindowsNetworkBrokerProtocol.readFrameLength(input)", request_loop)
+        self.assertIn("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)", request_loop)
+        self.assertIn("WindowsNetworkBrokerProtocol.readFrameBody(input, frameLength)", request_loop)
+        self.assertLess(
+            request_loop.index("readFrameLength(input)"),
+            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
+        )
+        self.assertLess(
+            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
+            request_loop.index("readFrameBody(input, frameLength)"),
+        )
+        self.assertLess(
+            request_loop.index("readFrameBody(input, frameLength)"),
+            request_loop.index("decodeRequest(requestBytes)"),
+        )
+        self.assertLess(serve_method.index("decodeRequest(requestBytes)"), serve_method.index("when (request)"))
+        self.assertIn("if (caller == null) caller = authenticatedCaller", request_loop)
+        self.assertIn("require(caller == authenticatedCaller)", request_loop)
+        self.assertIn("fun readFrameLength(input: DataInputStream): Int", protocol)
+        self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
+        self.assertIn("fun readFrameBody(input: DataInputStream, length: Int): ByteArray", protocol)
+        self.assertIn("private fun requireWin32Success(stage: String, result: Int)", host)
+        self.assertIn("Native.getLastError()", host)
+        self.assertIn("throw ImpersonationRevertFailure(Native.getLastError())", host)
+        self.assertIn("catch (failure: ImpersonationRevertFailure)", host)
+        self.assertIn("serviceStatus(SERVICE_STOPPED, 0, 0)\n                        return", host)
+        self.assertIn("if (!fatalImpersonationRevert)", serve_method)
+        self.assertLess(
+            serve_method.index("if (!fatalImpersonationRevert)"),
+            serve_method.index("leases.releaseAfterPipeDisconnect(owner)"),
+        )
+
     def test_installer_reports_timed_out_transition_and_actual_service_binary(self):
         module = PACKAGE_MODULE.read_text(encoding="utf-8")
         installer = INSTALLER.read_text(encoding="utf-8")
@@ -103,7 +141,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
         self.assertIn("is WindowsNetworkBrokerProtocol.Request.Health -> {", host)
-        self.assertIn("leases.hevExitCode(caller, request.leaseId)", host)
+        self.assertIn("leases.hevExitCode(authenticatedCaller, request.leaseId)", host)
         self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8"))
         self.assertNotIn("configurator.activate", host[host.index("Request.Health -> {"):host.index("\n                        }", host.index("Request.Health -> {"))])
         self.assertIn("fun healthCheck()", client)
