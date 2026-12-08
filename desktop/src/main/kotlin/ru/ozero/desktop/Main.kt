@@ -119,6 +119,7 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
+import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
@@ -195,7 +196,6 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
 import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
-import ru.ozero.desktop.settings.DesktopTrafficSessionRecorder
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -225,6 +225,7 @@ import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginewarp.WarpEditDraft
 
 internal fun desktopNavigationTarget(
@@ -558,6 +559,10 @@ private fun runDesktopApplication() = application {
                     urNetworkConnection::stopAndClose,
                 ),
                 finishTrafficHistory = { stopped ->
+                    trafficStatsStore.sessionRecorder().finishAllSessions(
+                        endedAt = System.currentTimeMillis(),
+                        failed = !stopped,
+                    )
                     trafficStatsStore.finishRunningSessions(failed = !stopped)
                 },
             ).stop()
@@ -667,6 +672,7 @@ internal fun OzeroDesktopApp(
     desktopLogStore: DesktopLogStore,
     settingsScrollState: ScrollState = rememberScrollState(),
 ) {
+    val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -877,7 +883,7 @@ internal fun OzeroDesktopApp(
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
     val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
-        DesktopTrafficSessionRecorder(desktopTrafficStatsStore)
+        desktopTrafficStatsStore.sessionRecorder()
     }
     val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
@@ -887,6 +893,9 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
+    var sampledLinuxTrafficSession by remember { mutableStateOf<String?>(null) }
+    var linuxTrafficSessionSequence by remember { mutableStateOf(0L) }
+    var activeLinuxTrafficSessionId by remember { mutableStateOf<Long?>(null) }
     val liveTrafficHistory = remember { DesktopSpeedHistory() }
     var liveTraffic by remember { mutableStateOf(DesktopLiveTraffic.EMPTY) }
     var trafficStatsStartAttempted by remember { mutableStateOf(false) }
@@ -1886,6 +1895,35 @@ internal fun OzeroDesktopApp(
                 DesktopWarpConnection.State.VERIFIED,
             )
             val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
+            val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
+                when {
+                    nextProxyConnectionSnapshot.state.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                        "policy:${nextProxyConnectionSnapshot.engineId}:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
+                    nextByeDpiState.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                        "byedpi:${byeDpiRuntime.selectedEngineId}:${byeDpiRuntime.tunnelInterfaceName}"
+                    else -> null
+                }
+            } else {
+                null
+            }
+            val activeLinuxInterface = activeLinuxSession?.substringAfterLast(':')
+            if (!warpSessionOpen && sampledLinuxTrafficSession != activeLinuxSession) {
+                sampledLinuxTrafficSession = activeLinuxSession
+                liveTraffic = liveTrafficHistory.reset()
+                linuxTrafficSampler.reset()
+                activeLinuxTrafficSessionId = if (activeLinuxInterface != null) {
+                    linuxTrafficSessionSequence = linuxTrafficSessionSequence + 1L
+                    linuxTrafficSessionSequence
+                } else {
+                    null
+                }
+            }
+            val activeLinuxTraffic = if (activeLinuxInterface != null) {
+                activeLinuxTrafficSessionId?.let { linuxTrafficSampler.sample(it, activeLinuxInterface) }
+            } else {
+                null
+            }
             if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
                 trafficStatsStartAttempted = true
                 runCatching {
@@ -1900,11 +1938,17 @@ internal fun OzeroDesktopApp(
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
             }
-            // WARP is the only desktop engine that exposes live byte counters; others keep the chart at zero.
+            // WARP exposes counters from its connection; Linux policy TUN counters are sampled separately.
             val liveReceived = nextWarpConnectionSnapshot.receivedBytes
             val liveSent = nextWarpConnectionSnapshot.sentBytes
             if (warpActive && liveReceived != null && liveSent != null) {
                 liveTraffic = liveTrafficHistory.record(nowMs, liveReceived, liveSent)
+            } else if (!warpSessionOpen && activeLinuxTraffic != null) {
+                liveTraffic = liveTrafficHistory.record(
+                    nowMs,
+                    activeLinuxTraffic.receivedBytes,
+                    activeLinuxTraffic.sentBytes,
+                )
             } else if (!warpSessionOpen && liveTraffic !== DesktopLiveTraffic.EMPTY) {
                 liveTraffic = liveTrafficHistory.reset()
             }
@@ -1973,11 +2017,25 @@ internal fun OzeroDesktopApp(
                                 } else {
                                     nextProxyConnectionSnapshot.state.trafficSessionPhase()
                                 },
+                                receivedBytes = activeLinuxTraffic?.receivedBytes
+                                    ?.takeIf {
+                                        activeLinuxInterface ==
+                                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                                    },
+                                sentBytes = activeLinuxTraffic?.sentBytes
+                                    ?.takeIf {
+                                        activeLinuxInterface ==
+                                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                                    },
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "byedpi",
                                 engineId = "BYEDPI",
                                 phase = nextByeDpiState.trafficSessionPhase(),
+                                receivedBytes = activeLinuxTraffic?.receivedBytes
+                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
+                                sentBytes = activeLinuxTraffic?.sentBytes
+                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "fptn",
