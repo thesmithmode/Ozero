@@ -8,11 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,7 @@ class DesktopSplitTunnelScreenTest {
         }
 
         onNodeWithText("Режимы разделения трафика").assertExists()
+        onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertExists()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(allDescription)
         onAllNodesWithText(allDescription).assertCountEquals(1)
@@ -59,6 +63,39 @@ class DesktopSplitTunnelScreenTest {
         onAllNodesWithText(allDescription).assertCountEquals(0)
         onAllNodesWithText(bypassLanDescription).assertCountEquals(1)
         onNodeWithText("Группы маршрутизации").assertExists()
+    }
+
+    @Test
+    fun `mouse wheel scrolls the complete split tunnel page`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = RoutingPolicyModel(),
+                        routingMatchModes = emptyMap(),
+                        availableEngineIds = listOf("warp"),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = {},
+                        onRoutingMatchModesChange = {},
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
+            .assertIsNotDisplayed()
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(1f) }
+        }
+
+        onNodeWithText("Режимы разделения трафика").assertIsNotDisplayed()
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
+            .assertIsDisplayed()
     }
 
     @Test
@@ -90,8 +127,14 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
             "Системный трафик направляется через VPN.",
         )
+        onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()
         onNodeWithText("Группы маршрутизации").assertExists()
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(1f) }
+        }
+        onNodeWithText("Группы маршрутизации").assertIsDisplayed()
     }
 }
