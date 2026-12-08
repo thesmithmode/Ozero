@@ -622,6 +622,7 @@ internal fun OzeroDesktopApp(
     settingsScrollState: ScrollState = rememberScrollState(),
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
+    val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -1736,6 +1737,15 @@ internal fun OzeroDesktopApp(
                 if (policyByeDpiActive) nextProxyConnectionSnapshot.diagnosticFailure else byeDpiRuntime.failure
             val nextFptnSnapshot = fptnConnection.snapshot()
             val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
+            val policyTrafficHistory = policyTrafficHistoryGate.observe(
+                engineId = nextProxyConnectionSnapshot.engineId,
+                state = nextProxyConnectionSnapshot.state,
+                routedEngineVerified = routedPolicyEngineIsVerified(
+                    engineId = nextProxyConnectionSnapshot.engineId,
+                    fptnVerified = nextFptnSnapshot.state == DesktopVpnController.State.VERIFIED,
+                    urNetworkVerified = urNetworkSnapshot.state == UrnetworkDesktopConnection.State.VERIFIED,
+                ),
+            )
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
                 nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage ||
                 nextConnectionSnapshot.diagnosticFailure !== connectionSnapshot.diagnosticFailure
@@ -1843,8 +1853,8 @@ internal fun OzeroDesktopApp(
             val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
             val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
                 when {
-                    nextProxyConnectionSnapshot.state.verifiedTrafficHistoryPhase() == DesktopTrafficSessionPhase.ACTIVE ->
-                        "policy:${policyTrafficHistoryEngineId(nextProxyConnectionSnapshot.engineId)}:" +
+                    policyTrafficHistory.phase == DesktopTrafficSessionPhase.ACTIVE ->
+                        "policy:${policyTrafficHistoryEngineId(policyTrafficHistory.engineId)}:" +
                             RoutePlan.SINGBOX_LINUX_INTERFACE
                     standaloneByeDpiTrafficHistoryPhase(
                         activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
@@ -1887,7 +1897,7 @@ internal fun OzeroDesktopApp(
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
             }
-            // WARP exposes native counters; verified Linux policy TUN traffic is attributed to its routed engine.
+            // WARP exposes native counters; Linux policy TUN counters cover the whole routing session.
             val liveReceived = nextWarpConnectionSnapshot.receivedBytes
             val liveSent = nextWarpConnectionSnapshot.sentBytes
             if (warpActive && liveReceived != null && liveSent != null) {
@@ -1960,11 +1970,11 @@ internal fun OzeroDesktopApp(
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "proxy",
-                                engineId = policyTrafficHistoryEngineId(nextProxyConnectionSnapshot.engineId),
+                                engineId = policyTrafficHistoryEngineId(policyTrafficHistory.engineId),
                                 phase = if (nextProxyConnectionSnapshot.disconnecting) {
                                     DesktopTrafficSessionPhase.STOPPING
                                 } else {
-                                    nextProxyConnectionSnapshot.state.verifiedTrafficHistoryPhase()
+                                    policyTrafficHistory.phase
                                 },
                                 receivedBytes = activeLinuxTraffic?.receivedBytes
                                     ?.takeIf {
