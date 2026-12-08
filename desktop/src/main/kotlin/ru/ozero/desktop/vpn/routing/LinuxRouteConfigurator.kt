@@ -157,6 +157,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
             runStart(leaseId, request)
         }
 
+        fun startSingboxTun(leaseId: String, request: String) {
+            run(listOf("start-singbox-tun", leaseId), request)
+        }
+
         fun stop(leaseId: String) {
             try {
                 LinuxHelperSessionBroker.stop(leaseId, COMMAND_TIMEOUT.toMillis())

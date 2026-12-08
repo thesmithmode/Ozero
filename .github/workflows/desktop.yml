@@ -765,6 +765,8 @@ jobs:
           done
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
+      - name: Test shared routing editor model and events
+        run: ./gradlew -p desktop :shared-routing-ui:jvmTest
       - name: Run desktop unit tests and build Debian package
         run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop test packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
@@ -1113,6 +1115,12 @@ jobs:
           pattern: native-windows-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+      - name: Verify real sing-box process, domain, IP, and priority routing
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_routing_traffic.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe
+      - name: Verify Windows Bridge traffic reaches and returns from isolated Wintun peer
+        timeout-minutes: 5
+        run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
       - name: Verify native ByeDPI and sing-box chain traffic
         timeout-minutes: 5
         run: python desktop/tests/smoke_byedpi_traffic.py --byedpi desktop/src/main/resources/native/byedpi/windows-x86_64/ciadpi.exe --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe

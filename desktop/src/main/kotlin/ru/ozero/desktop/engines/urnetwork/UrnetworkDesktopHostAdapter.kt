@@ -119,6 +119,50 @@ internal class UrnetworkDesktopHostAdapter(
         }
     }
 
+    fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
+        require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
+        val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+        var tunLease: AutoCloseable? = null
+        var tunnel: ManagedUrnetworkTunnel? = null
+        try {
+            if (linux) {
+                val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
+                    ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
+                tunLease = linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
+            }
+            val activeTunnel = tunnelFactory.open()
+            tunnel = activeTunnel
+            val metadata = createEgressMetadata(
+                activeTunnel.name,
+                resolveControlPlaneEndpoints(endpointResolver),
+                (tunLease as? LinuxHelperLease)?.leaseId,
+            )
+            val preparedTunLease = tunLease
+            return UrnetworkDesktopEgressTarget(
+                metadata = metadata,
+                tunnel = activeTunnel,
+                tunLease = preparedTunLease,
+            ) { activeTunnel, activeTunLease ->
+                UrnetworkDesktopSdkSession.start(
+                    tunnel = activeTunnel,
+                    routeLease = CompositeRouteLease(null, activeTunLease),
+                    storageDirectory = storageDirectory,
+                    appVersion = appVersion,
+                    termsAccepted = termsAccepted,
+                )
+            }
+        } catch (failure: Throwable) {
+            val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, tunLease))
+            try {
+                cleanup.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw UrnetworkStartupCleanupException(failure, cleanup)
+            }
+            throw failure
+        }
+    }
+
     companion object {
         private const val MTU = 1500
         private val REQUIRED_CONTROL_PLANE_HOSTS = listOf(

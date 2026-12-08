@@ -2161,7 +2161,7 @@ internal fun OzeroDesktopApp(
     val desktopEngineAvailable: (String) -> Boolean = { engineId ->
         when (engineId) {
             DesktopEngineOption.WARP.name -> warpProfiles.any { it.id == selectedWarpProfileId }
-            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel && profile != null
             DesktopEngineOption.SINGBOX.name -> profile != null
             DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
             DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
@@ -3061,6 +3061,42 @@ internal fun OzeroDesktopApp(
                     result == DesktopEngineStartOutcome.Cancelled -> null
                     result is DesktopEngineStartOutcome.Failed -> result.message
                     result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
+                    else -> "Не удалось подключить FPTN."
+                }
+            }
+        }
+    }
+    val connectByeDpi: () -> Unit = {
+        byeDpiFailure = null
+        val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
+        // startDesktopEngine checks desktopSessionIsIdle synchronously, so set
+        // this UI-only flag only after it has accepted/rejected the operation.
+        byeDpiOperationPending = true
+        start.whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                byeDpiOperationPending = false
+                byeDpiState = if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+                    proxyConnectionSnapshot.state
+                } else byeDpiRuntime.state
+                byeDpiFailure = when {
+                    failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI → Sing-box."
+                    result is DesktopEngineStartOutcome.Started -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
+                    else -> "Не удалось запустить ByeDPI → Sing-box."
+                }
+            }
+        }
+    }
+    val connectFptn: () -> Unit = {
+        startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                fptnSnapshot = fptnConnection.snapshot()
+                fptnImportError = when {
+                    failure != null -> failure.message ?: "Не удалось безопасно подключить FPTN."
+                    result is DesktopEngineStartOutcome.Started -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    result == DesktopEngineStartOutcome.Rejected -> "Сначала отключите другой VPN-сеанс."
                     else -> "Не удалось подключить FPTN."
                 }
             }

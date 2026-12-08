@@ -1586,6 +1586,7 @@ internal object WindowsEgressGuard {
         constructor() : super()
         constructor(pointer: Pointer) : super(pointer)
 
+
         fun asUuid(): UUID {
             val most = ((data1.toLong() and 0xFFFFFFFFL) shl 32) or
                 ((data2.toLong() and 0xFFFFL) shl 16) or (data3.toLong() and 0xFFFFL)
