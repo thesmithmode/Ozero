@@ -125,7 +125,7 @@ internal class SingboxPolicyTunRunner(
                 if (processState !is PolicyTunProcess.State.Running) {
                     val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
                         ?: "sing-box did not start."
-                    return failStartup(reason)
+                    return failStartup(reason, (processState as? PolicyTunProcess.State.Failed)?.cause)
                 }
                 if (!awaitInterface(config.interfaceName)) {
                     return failStartup("The owned sing-box TUN interface did not become ready.")
@@ -148,7 +148,7 @@ internal class SingboxPolicyTunRunner(
                 if (processState !is PolicyTunProcess.State.Running) {
                     val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
                         ?: "sing-box did not start."
-                    return failStartup(reason)
+                    return failStartup(reason, (processState as? PolicyTunProcess.State.Failed)?.cause)
                 }
                 if (!awaitInterface(config.interfaceName)) {
                     return failStartup("The owned sing-box TUN interface did not become ready.")
@@ -253,8 +253,8 @@ internal class SingboxPolicyTunRunner(
         if (!closed && currentState == State.Active) currentState = State.Failed(reason)
     }
 
-    private fun failStartup(reason: String): State {
-        val failure = IllegalStateException(reason)
+    private fun failStartup(reason: String, cause: Throwable? = null): State {
+        val failure = IllegalStateException(reason, cause)
         val stopped = try {
             process.stop()
         } catch (cleanupFailure: Exception) {
@@ -513,7 +513,7 @@ internal interface PolicyTunProcess {
     sealed interface State {
         data object Stopped : State
         data class Running(val pid: Long) : State
-        data class Failed(val failure: String) : State
+        data class Failed(val failure: String, val cause: Throwable? = null) : State
     }
 }
 

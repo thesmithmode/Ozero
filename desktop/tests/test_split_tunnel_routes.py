@@ -1043,6 +1043,38 @@ Link 7 (vpn0)
         write_state.assert_not_called()
         validate_routes.assert_not_called()
 
+    def test_cancel_during_route_preflight_does_not_disconnect_foreign_vpn(self):
+        import threading
+
+        request = helper.validate_routes_request(dict(self.bridge_route_plan(), consentHandover=True))
+        lease_id = "12345678-1234-4234-8234-123456789abc"
+        tunnel_state = {"uuid": "87654321-4321-4321-8321-cba987654321"}
+        cancelled = threading.Event()
+
+        def find_vpn(_device):
+            cancelled.set()
+            return ("vpn-uuid", "wireguard", "wg0")
+
+        with (
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "ensure_no_route_lease"),
+            mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
+            mock.patch.object(helper, "ensure_singbox_tun_interface"),
+            mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_bridge_route_tables_available"),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [{"priority": 1000, "table": 52}]]),
+            mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")),
+            mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=find_vpn),
+            mock.patch.object(helper, "disconnect_network_manager_vpn") as disconnect,
+            mock.patch.object(helper, "write_state") as write_state,
+        ):
+            with self.assertRaises(helper.HelperError):
+                helper.start_routes(lease_id, 1000, request, cancelled)
+
+        disconnect.assert_not_called()
+        write_state.assert_not_called()
+
     def test_route_conflict_after_bridge_preflight_does_not_journal_a_lease(self):
         request = helper.validate_routes_request(self.bridge_route_plan())
         lease_id = "12345678-1234-4234-8234-123456789abc"
