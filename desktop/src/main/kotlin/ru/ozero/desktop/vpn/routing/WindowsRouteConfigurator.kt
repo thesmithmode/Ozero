@@ -6,6 +6,7 @@ import com.sun.jna.NativeLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
+import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
