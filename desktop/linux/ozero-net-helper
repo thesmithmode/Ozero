@@ -29,8 +29,6 @@ HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
 IP_PATH = "/usr/sbin/ip"
 NMCLI_PATH = "/usr/bin/nmcli"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
-BUSCTL_PATH = "/usr/bin/busctl"
-RESOLVER_UNIT = "systemd-resolved.service"
 WG_PATH = "/usr/bin/wg"
 OPENVPN_UNIT = re.compile(r"(openvpn(?:-client)?)@[A-Za-z0-9][A-Za-z0-9_.-]{0,47}\.service")
 WGQUICK_UNIT = re.compile(r"wg-quick@([A-Za-z0-9_.-]{1,15})\.service")
@@ -3041,60 +3039,6 @@ def run_systemctl(arguments):
         return result.stdout.decode("ascii", "strict")
     except UnicodeDecodeError:
         raise HelperError("The systemd VPN unit information is invalid") from None
-
-
-def resolver_bus_has_owner():
-    validate_installed_executable(BUSCTL_PATH)
-    try:
-        result = subprocess.run(
-            [
-                BUSCTL_PATH, "--system", "--auto-start=no", "--timeout=5s", "call",
-                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                "NameHasOwner", "s", "org.freedesktop.resolve1",
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=6,
-            check=False,
-            close_fds=True,
-            env=SAFE_ENVIRONMENT,
-        )
-    except (OSError, subprocess.SubprocessError):
-        raise ResolverInspectionError("Could not check the resolve1 D-Bus name owner") from None
-    if result.returncode != 0 or result.stdout not in (b"b true\n", b"b false\n"):
-        raise ResolverInspectionError("Could not verify the resolve1 D-Bus name owner")
-    return result.stdout == b"b true\n"
-
-
-def repair_resolver():
-    with lease_lock():
-        if package_shutdown_in_progress() or lease_files():
-            raise HelperError("Disconnect Ozero sessions before repairing the resolver")
-        validate_installed_executable(RESOLVECTL_PATH)
-        if not resolver_bus_has_owner():
-            info = run_systemctl(["show", "--property=Id,LoadState,ActiveState", "--", RESOLVER_UNIT])
-            fields = {}
-            for line in info.splitlines():
-                key, separator, value = line.partition("=")
-                if not separator or key in fields:
-                    raise ResolverInspectionError("Invalid systemd-resolved unit information")
-                fields[key] = value
-            state = fields.get("ActiveState")
-            if (
-                fields.get("Id") != RESOLVER_UNIT or fields.get("LoadState") != "loaded"
-                or state not in ("active", "inactive", "failed")
-            ):
-                raise ResolverInspectionError("systemd-resolved is not available for controlled repair")
-            if not resolver_bus_has_owner():
-                action = "restart" if state == "active" else "start"
-                try:
-                    run_systemctl([action, "--", RESOLVER_UNIT])
-                except HelperError:
-                    raise ResolverInspectionError(f"systemctl {action} systemd-resolved.service failed") from None
-        if not resolver_bus_has_owner():
-            raise ResolverInspectionError("systemd-resolved still does not own resolve1 after repair")
-        if conflicting_resolved_dns_tunnel("") is not None:
-            raise ResolverInspectionError("A foreign VPN still owns the default DNS route after resolver repair")
 
 
 def vpn_unit_properties(unit):
@@ -6727,18 +6671,9 @@ class SessionBroker:
             if set(value) != {"requestId", "operation", "leaseId", "payload"}:
                 raise HelperError("Request schema is invalid")
             operation = value["operation"]
-            if operation not in {"start", "stop", "repair-resolver"}:
+            if operation not in {"start", "stop"}:
                 raise HelperError("Request operation is unsupported")
             lease_id = validate_uuid(value["leaseId"])
-            if operation == "repair-resolver":
-                if value["payload"] is not None:
-                    raise HelperError("Resolver repair does not accept a payload")
-                with self._lock:
-                    if self._closing or self._leases or self._pending or self._stopping:
-                        raise HelperError("Disconnect Ozero sessions before repairing the resolver")
-                repair_resolver()
-                self._respond_success(request_id, {"repaired": True})
-                return True
             if operation == "stop":
                 validate_stop_request(value["payload"])
                 self._handle_stop(request_id, lease_id)
