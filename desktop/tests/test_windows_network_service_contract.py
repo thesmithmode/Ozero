@@ -386,41 +386,17 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         ]
         self.assertIn("Copy-Item", trace)
         self.assertIn("health-rpc.trace", trace)
+        self.assertIn("startup-stage.txt", trace)
+        self.assertIn("service-diagnostics.log", trace)
+        self.assertIn("win32Error=$waitError", client)
+        healthcheck = main[main.index('if (args.contentEquals(arrayOf("--windows-network-service-healthcheck")))'):]
+        failure_branch = healthcheck[healthcheck.index("catch (failure: Throwable)"):healthcheck.index("val isWindows")]
+        self.assertIn("DesktopApplicationExceptionLogging.recordCaught", failure_branch)
+        self.assertIn("kotlin.system.exitProcess(1)", failure_branch)
         self.assertIn("name: Upload Windows health RPC diagnostics", workflow)
         self.assertIn("if: always()", workflow)
         self.assertIn("-TimeoutSeconds 30", workflow)
 
-
-
-    def test_health_rpc_diagnostics_correlate_client_and_service_and_survive_timeout(self):
-        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
-        main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
-        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
-
-        self.assertIn("request=$requestId clientPid=$clientProcessId client:$stage", main)
-        self.assertIn('"wait-pipe-entered"', client)
-        self.assertIn('"request-write-complete"', client)
-        self.assertIn('"response-read-entered"', client)
-        self.assertIn('"health-request-decoded"', host)
-        self.assertIn('"pipe-create-entered"', host)
-        self.assertIn('"blocking-mode-reset-entered"', host)
-        self.assertIn('namedPipeClientProcessId(pipe)', host)
-        self.assertIn('"client-process-identified"', host)
-        self.assertIn('"request-handler-entered"', host)
-        self.assertIn('"response-flush-complete"', host)
-        self.assertIn('requestId=${requestId ?: "-"}', journal)
-        self.assertIn("require(stage in HEALTH_RPC_STAGES)", journal)
-        trace = workflow[
-            workflow.index("if ($healthcheckStagePath -and (Test-Path"):
-            workflow.index("if ($thumbprint -and (Get-Service")
-        ]
-        self.assertIn("Copy-Item", trace)
-        self.assertIn("health-rpc.trace", trace)
-        self.assertIn("name: Upload Windows health RPC diagnostics", workflow)
-        self.assertIn("if: always()", workflow)
-        self.assertIn("-TimeoutSeconds 30", workflow)
 
 if __name__ == "__main__":
     unittest.main()

@@ -409,7 +409,8 @@ fun main(args: Array<String>) {
             recordWindowsHealthcheckStage(
                 "request=$requestId clientPid=$clientProcessId client:health-check-failed type=$failureType",
             )
-            throw failure
+            DesktopApplicationExceptionLogging.recordCaught("Windows network service", "Run health check", failure)
+            kotlin.system.exitProcess(1)
         }
         recordWindowsHealthcheckStage("health-rpc-returned")
         recordWindowsHealthcheckStage("health-rpc-returned request=$requestId clientPid=$clientProcessId")
