@@ -93,7 +93,6 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Не удалось сохранить историю").assertIsDisplayed()
         onNodeWithText("4 сессий").assertIsDisplayed()
         onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertIsDisplayed()
-        onNodeWithText("Сейчас измеряются WARP и Linux TUN (Sing-box, ByeDPI)", substring = true).assertIsDisplayed()
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         onNodeWithText("1 сессий").assertIsDisplayed()
@@ -180,5 +179,25 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Текущий WARP-сеанс").assertIsDisplayed()
         onNodeWithText("↓ 1.5 KiB").assertIsDisplayed()
         onNodeWithText("↑ 20 B").assertIsDisplayed()
+    }
+
+    @Test
+    fun `statistics screen states the exact measured traffic counter scope`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(900.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = emptyList(),
+                        liveWarpSnapshot = stopped,
+                    )
+                }
+            }
+        }
+
+        onNodeWithText(
+            "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+                "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+                "пока не измеряются.",
+        ).assertExists()
     }
 }

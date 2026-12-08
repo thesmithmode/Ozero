@@ -106,8 +106,9 @@ internal fun DesktopTrafficStatsScreen(
         }
         item {
             TrafficInfoCard(
-                "Объёмы учитывают только сохранённые счётчики runtime. Сейчас измеряются WARP и Linux TUN " +
-                    "(Sing-box, ByeDPI); Windows TUN, FPTN и URnetwork пока не измеряются.",
+                "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+                    "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+                    "пока не измеряются.",
             )
         }
         item {
