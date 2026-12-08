@@ -420,9 +420,12 @@ internal object WindowsNetworkServiceHost {
             )
             val authentication = runCatching {
                 val tokenOut = Memory(Native.POINTER_SIZE.toLong())
+                val currentThread = checkNotNull(k("GetCurrentThread").invokePointer(emptyArray())) {
+                    "Could not identify current Windows service thread"
+                }
                 requireWin32Success(
                     "open-thread-token",
-                    a("OpenThreadToken").invokeInt(arrayOf(Pointer.createConstant(-2), 0x0008, 1, tokenOut)),
+                    a("OpenThreadToken").invokeInt(arrayOf(currentThread, 0x0008, 1, tokenOut)),
                 )
                 val token = tokenOut.getPointer(0)
                 try {
