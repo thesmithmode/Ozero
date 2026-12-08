@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Function
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.WString
@@ -360,9 +361,10 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 val api = Api()
                 onStage("wait-pipe-entered")
                 val waitSucceeded = api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0
-                onStage("wait-pipe-returned succeeded=$waitSucceeded")
+                val waitError = if (waitSucceeded) 0 else Native.getLastError()
+                onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
                 check(waitSucceeded) {
-                    "Installed Ozero network service is unavailable"
+                    "Installed Ozero network service is unavailable (Win32 error $waitError)"
                 }
                 onStage("create-pipe-handle-entered")
                 val handle = api.createFile(

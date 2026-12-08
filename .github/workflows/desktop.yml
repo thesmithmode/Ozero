@@ -161,6 +161,12 @@ jobs:
         with:
           name: native-linux-singbox
           path: desktop/src/main/resources/native
+      - name: Download Linux HEV runtime for route ownership tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: native-linux-hev
+          path: desktop/src/main/resources/native
       - name: Run desktop tests and lint; enforce coverage on the final gate
         id: desktop-coverage
         shell: bash
@@ -1353,10 +1359,18 @@ jobs:
                 $clientTraceDestination = Join-Path $diagnosticArtifactRoot 'client.trace'
                 Copy-Item -LiteralPath $healthcheckStagePath -Destination $clientTraceDestination -Force
               }
-              $serviceTracePath = Join-Path $env:ProgramData 'Ozero/NetworkService/health-rpc.trace'
-              if (Test-Path -LiteralPath $serviceTracePath -PathType Leaf) {
-                $serviceTraceDestination = Join-Path $diagnosticArtifactRoot 'service.trace'
-                Copy-Item -LiteralPath $serviceTracePath -Destination $serviceTraceDestination -Force
+              $serviceDirectory = Join-Path $env:ProgramData 'Ozero/NetworkService'
+              $serviceDiagnosticFiles = @{
+                'health-rpc.trace' = 'service.trace'
+                'startup-stage.txt' = 'startup-stage.txt'
+                'service-diagnostics.log' = 'service-diagnostics.log'
+              }
+              foreach ($file in $serviceDiagnosticFiles.Keys) {
+                $sourcePath = Join-Path $serviceDirectory $file
+                if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
+                  $destinationPath = Join-Path $diagnosticArtifactRoot $serviceDiagnosticFiles[$file]
+                  Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Force
+                }
               }
             } catch {
               Write-Warning "Could not preserve Windows health RPC diagnostics: $($_.Exception.GetType().Name)"

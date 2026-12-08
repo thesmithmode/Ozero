@@ -395,12 +395,18 @@ class SingboxPolicyTunRunnerTest {
         val runner = runner(process, events)
         val outbound = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4"))
         fun bridge() = PolicyTunTargetBridge(outbound, AutoCloseable { events += "target.stop" }, { false }, null)
-        val config = SingboxPolicyTunConfig.build(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), outbound)
+        val config = SingboxPolicyTunConfig.build(
+            DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            outbound,
+        )
 
         val failed = runner.start(config, listOf(bridge())) as SingboxPolicyTunRunner.State.Failed
         assertEquals(originalFailure, failed.failure?.cause)
         assertEquals(
-            listOf("device.start", "routes.start", "helper.start", "helper.stop", "routes.stop", "device.stop", "target.stop"),
+            listOf(
+                "device.start", "routes.start", "helper.start", "helper.stop",
+                "routes.stop", "device.stop", "target.stop",
+            ),
             events,
         )
         assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(bridge())))

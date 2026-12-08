@@ -53,7 +53,11 @@ internal class LinuxHelperPolicyTunProcess(
         val pending = pendingLeaseId
         if (active == null && pending == null) return@synchronized PolicyTunProcess.State.Stopped
         return@synchronized try {
-            if (active != null) active.stop(STOP_TIMEOUT_MILLIS) else stopLease(requireNotNull(pending), STOP_TIMEOUT_MILLIS)
+            if (active != null) {
+                active.stop(STOP_TIMEOUT_MILLIS)
+            } else {
+                stopLease(requireNotNull(pending), STOP_TIMEOUT_MILLIS)
+            }
             lease = null
             pendingLeaseId = null
             failure = null
