@@ -49,6 +49,50 @@ class DesktopSingboxProcessTest {
         assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
     }
 
+    @Test
+    fun `process becomes active only after the configured readiness probe succeeds`(@TempDir temporaryDirectory: Path) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        val runningProcess = ControlledProcess()
+        val probeCalls = AtomicInteger()
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            processStarter = { builder ->
+                if (builder.command().contains("check")) ExitedProcess(0) else runningProcess
+            },
+        )
+
+        val state = runtime.start("{}", privateDirectory, readinessProbe = { probeCalls.incrementAndGet() >= 3 })
+
+        assertTrue(state is DesktopSingboxProcess.State.ProcessRunning)
+        assertEquals(3, probeCalls.get())
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertFalse(runningProcess.isAlive)
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+    }
+
+    @Test
+    fun `readiness timeout terminates the owned process and deletes its config`(@TempDir temporaryDirectory: Path) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        val runningProcess = ControlledProcess()
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            shutdownTimeoutSeconds = 1,
+            processStarter = { builder ->
+                if (builder.command().contains("check")) ExitedProcess(0) else runningProcess
+            },
+        )
+
+        val state = runtime.start("{}", privateDirectory, readinessProbe = { false }, readinessTimeoutMillis = 20)
+
+        assertTrue(state is DesktopSingboxProcess.State.Failed)
+        assertFalse(runningProcess.isAlive)
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+    }
+
     private class BlockingValidationProcess(private val started: CountDownLatch) : Process() {
         private val finished = CountDownLatch(1)
 
@@ -84,6 +128,33 @@ class DesktopSingboxProcessTest {
             return this
         }
 
+        override fun isAlive(): Boolean = alive
+    }
+
+    private class ExitedProcess(private val result: Int) : Process() {
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = result
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun exitValue(): Int = result
+        override fun destroy() = Unit
+        override fun destroyForcibly(): Process = this
+        override fun isAlive(): Boolean = false
+    }
+
+    private class ControlledProcess : Process() {
+        @Volatile
+        private var alive = true
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = if (alive) error("process is still running") else 0
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+        override fun exitValue(): Int = if (alive) error("process is still running") else 0
+        override fun destroy() { alive = false }
+        override fun destroyForcibly(): Process { alive = false; return this }
         override fun isAlive(): Boolean = alive
     }
 }
