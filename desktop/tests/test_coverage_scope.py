@@ -18,6 +18,7 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             "desktop/build.gradle.kts",
             "detekt.yml",
             "desktop/detekt-desktop.yml",
+            "desktop/detekt-baseline.xml",
             "shared-routing-ui/build.gradle.kts",
             "buildSrc/build.gradle.kts",
             "buildSrc/settings.gradle.kts",
