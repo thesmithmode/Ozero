@@ -3361,6 +3361,7 @@ def validate_route_network_state(
         if not isinstance(rules, list):
             raise HelperError("Network rules could not be inspected")
         reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
+        unresolved_priority = None
         for rule in rules:
             if not isinstance(rule, dict):
                 raise HelperError("Network rules could not be inspected")
@@ -3377,10 +3378,14 @@ def validate_route_network_state(
                         return validate_route_network_state(interface_name)
                 if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
                     continue
-                raise ResidualRoutingPolicyError(
-                    "An earlier routing policy rule can bypass the Ozero tunnel. "
-                    f"No active tunnel was identified for IPv{family} priority {priority}; existing rules were not changed."
-                )
+                if unresolved_priority is None:
+                    unresolved_priority = priority
+        if unresolved_priority is not None:
+            raise ResidualRoutingPolicyError(
+                "An earlier routing policy rule can bypass the Ozero tunnel. "
+                f"No active tunnel was identified for IPv{family} priority {unresolved_priority}; "
+                "existing rules were not changed."
+            )
 
         main_routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", "main"]

@@ -90,6 +90,21 @@ class HelperRouteConflictTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.RouteConflictError, "active VPN route"):
             helper.validate_route_network_state(INTERFACE)
 
+    def test_earlier_residue_does_not_hide_a_later_active_vpn_rule(self):
+        residue = {"priority": 9002, "table": "main", "dport": 53, "not": None, "suppress_prefixlen": 0}
+        active_rule = {"priority": 9003, "table": "2022"}
+        active = ("2022", "tun0", None)
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [residue, active_rule]]), \
+                mock.patch.object(helper, "inactive_early_lookup", return_value=False), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", side_effect=[None, active]), \
+                mock.patch.object(helper, "run_ip") as mutation, \
+                self.assertRaises(helper.RouteConflictError) as raised:
+            helper.validate_route_network_state(INTERFACE)
+
+        self.assertEqual("tun0", raised.exception.interface_name)
+        mutation.assert_not_called()
+
     def test_inactive_lookups_and_bounded_control_flow_do_not_change_foreign_rules(self):
         rules = [
             {"priority": 9000, "table": "2022", "dst": "198.18.0.0/15"},
