@@ -124,8 +124,14 @@ class FptnDesktopConnection(
     }
 
     fun activeEgressTarget(): DesktopFptnEgressTarget? = synchronized(lock) {
-        if (state != DesktopVpnController.State.ACTIVE_UNVERIFIED || operation != null) return@synchronized null
+        if (!state.isActive() || operation != null) return@synchronized null
         runner?.egressTarget?.takeIf(DesktopFptnEgressTarget::isReady)
+    }
+
+    fun markVerified(): Boolean = synchronized(lock) {
+        if (state != DesktopVpnController.State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
+        state = DesktopVpnController.State.VERIFIED
+        true
     }
 
     private fun scheduleConnect(
@@ -137,7 +143,7 @@ class FptnDesktopConnection(
         completion: FptnStartAttemptCompletion?,
     ) {
         if (sni.length > MAX_SNI_LENGTH || !sni.matches(SNI_PATTERN)) {
-            if (completion == null) throw IllegalArgumentException("Invalid FPTN SNI domain")
+            require(completion != null) { "Invalid FPTN SNI domain" }
             completion.failed(cleanupLeaseRetained = false)
             return
         }
@@ -443,7 +449,7 @@ class FptnDesktopConnection(
                 if (isFptnTunLost(
                         isLinux = true,
                         currentSession = runner === active,
-                        sessionActive = state == DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                        sessionActive = state.isActive(),
                         interfaceExists = runCatching(tunInterfaceExists).getOrDefault(true),
                     )
                 ) {
@@ -461,7 +467,7 @@ class FptnDesktopConnection(
             executor.execute {
                 val shouldClean = synchronized(lock) {
                     if (runner !== active ||
-                        state != DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                        !state.isActive() ||
                         operation != null
                     ) {
                         false
@@ -485,6 +491,9 @@ class FptnDesktopConnection(
             }
         }
     }
+
+    private fun DesktopVpnController.State.isActive(): Boolean =
+        this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
     private fun readEvent(reader: BufferedReader, process: Process): JSONObject {
         if (!process.isAlive) throw IllegalStateException("FPTN host runner exited before readiness")

@@ -1,0 +1,322 @@
+import importlib.machinery
+import importlib.util
+import io
+from pathlib import Path
+import signal
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_remaining_paths", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+LEASE_ID = "01234567-89ab-cdef-0123-456789abcdef"
+
+
+def route_plan(**overrides):
+    value = {
+        "version": helper.PLAN_VERSION,
+        "mode": "routes",
+        "interfaceName": "ozero0",
+        "addresses": [],
+        "mtu": 1500,
+        "fwmark": helper.FWMARK,
+        "tunnelRoutes": ["0.0.0.0/0"],
+        "bypassRoutes": [],
+    }
+    value.update(overrides)
+    return value
+
+
+class HelperRemainingValidationTest(unittest.TestCase):
+    def test_route_request_accepts_external_dns_and_owned_bridge_tables(self):
+        normalized = helper.validate_routes_request(route_plan(
+            interfaceName=helper.POLICY_TUN_INTERFACE,
+            externalTunnel=True,
+            dnsServers=["2001:4860:4860::8888", "9.9.9.9"],
+            bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE],
+            consentHandover=True,
+        ))
+        self.assertEqual(["2001:4860:4860::8888", "9.9.9.9"], normalized["dnsServers"])
+        self.assertEqual([helper.BRIDGE_TABLE_INDEX_BASE], normalized["bridgeRouteTables"])
+        self.assertTrue(normalized["consentHandover"])
+
+    def test_route_request_rejects_schema_flags_and_bridge_table_errors(self):
+        invalid = (
+            ({"mode": "routes"}, "schema is invalid"),
+            (route_plan(version=True), "version or mode is unsupported"),
+            (route_plan(mode="other"), "version or mode is unsupported"),
+            (route_plan(mtu=True), "MTU is invalid"),
+            (route_plan(fwmark=True), "fwmark is unsupported"),
+            (route_plan(externalTunnel="yes"), "external tunnel is invalid"),
+            (route_plan(interfaceName="ozero0", externalTunnel=True), "external tunnel is invalid"),
+            (route_plan(bridgeRouteTables=[True]), "Bridge tables are invalid"),
+            (route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE] * 2), "Bridge tables are invalid"),
+            (route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE]), "Bridge route tables require"),
+        )
+        for value, message in invalid:
+            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
+                helper.validate_routes_request(value)
+
+    def test_route_request_rejects_invalid_dns_and_repeated_addresses_or_routes(self):
+        invalid = (
+            (route_plan(dnsServers=["1.1.1.1"]), "DNS servers are invalid"),
+            (route_plan(externalTunnel=True, interfaceName="ozero-fptn", dnsServers=["1.1.1.1 "]), "DNS servers are invalid"),
+            (route_plan(externalTunnel=True, interfaceName="ozero-fptn", dnsServers=["1.1.1.1%eth0"]), "DNS servers are invalid"),
+            (route_plan(externalTunnel=True, interfaceName="ozero-fptn", dnsServers=["not-an-ip"]), "DNS servers are invalid"),
+            (route_plan(externalTunnel=True, interfaceName="ozero-fptn", dnsServers=["1.1.1.1", "1.1.1.1"]), "contain duplicates"),
+            (route_plan(bypassLan=1), "LAN bypass setting is invalid"),
+            (route_plan(egressOnly="true"), "egress-only setting is invalid"),
+            (route_plan(consentHandover=1), "handover consent is invalid"),
+            (route_plan(addresses=["10.0.0.1/32", "10.0.0.1/32"]), "duplicate addresses"),
+            (route_plan(tunnelRoutes=["10.0.0.0/24", "10.0.0.0/24"]), "duplicate tunnel routes"),
+            (route_plan(bypassRoutes=["192.0.2.1/32", "192.0.2.1/32"]), "duplicate bypass routes"),
+        )
+        for value, message in invalid:
+            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
+                helper.validate_routes_request(value)
+
+    def test_route_request_enforces_egress_only_and_lan_bypass_route_sets(self):
+        valid_egress = route_plan(egressOnly=True, tunnelRoutes=[])
+        self.assertTrue(helper.validate_routes_request(valid_egress, allow_egress_only=True)["egressOnly"])
+        with self.assertRaisesRegex(helper.HelperError, "not allowed"):
+            helper.validate_routes_request(valid_egress)
+        for value in (
+            route_plan(egressOnly=True, tunnelRoutes=["0.0.0.0/0"]),
+            route_plan(
+                egressOnly=True, tunnelRoutes=[], externalTunnel=True,
+                interfaceName="ozero-fptn", dnsServers=["1.1.1.1"],
+            ),
+            route_plan(
+                egressOnly=True, tunnelRoutes=[], externalTunnel=True,
+                interfaceName=helper.POLICY_TUN_INTERFACE,
+                bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE],
+            ),
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "Egress-only route plans"):
+                helper.validate_routes_request(value, allow_egress_only=True)
+
+        lan_routes = sorted(helper.LAN_PUBLIC_IPV4)
+        self.assertTrue(helper.validate_routes_request(route_plan(tunnelRoutes=lan_routes, bypassLan=True))["bypassLan"])
+        self.assertTrue(helper.validate_routes_request(
+            route_plan(tunnelRoutes=lan_routes + ["2000::/3"], bypassLan=True),
+        )["bypassLan"])
+        with self.assertRaisesRegex(helper.HelperError, "validated public-unicast"):
+            helper.validate_routes_request(route_plan(tunnelRoutes=["0.0.0.0/0"], bypassLan=True))
+
+    def test_state_validators_accept_supported_tun_lease_shapes_and_reject_corruption(self):
+        fptn = {
+            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "mode": "fptn-tun", "phase": "active", "interfaceName": "ozero-fptn",
+        }
+        self.assertEqual("active", helper.validate_fptn_tun_state(fptn, LEASE_ID)["phase"])
+        for key, value in (("version", True), ("uuid", "wrong"), ("uid", 0), ("phase", "unknown")):
+            broken = dict(fptn, **{key: value})
+            with self.subTest(key=key), self.assertRaisesRegex(helper.HelperError, "FPTN TUN lease state"):
+                helper.validate_fptn_tun_state(broken, LEASE_ID)
+
+        urnet = {
+            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "mode": "urnetwork-tun", "phase": "stopping", "interfaceName": "ozero-urnet",
+            "addresses": ["100.64.0.1/32"], "mtu": 1400,
+        }
+        self.assertEqual(["100.64.0.1/32"], helper.validate_urnetwork_tun_state(urnet, LEASE_ID)["addresses"])
+        with self.assertRaisesRegex(helper.HelperError, "URnetwork TUN lease state"):
+            helper.validate_urnetwork_tun_state(dict(urnet, uid=0), LEASE_ID)
+
+        singbox = {
+            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "mode": "singbox-tun", "phase": "starting", "interfaceName": helper.POLICY_TUN_INTERFACE,
+            "addresses": helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": helper.POLICY_TUN_MTU,
+            "parentUuid": None,
+        }
+        self.assertIsNone(helper.validate_singbox_tun_state(singbox, LEASE_ID)["parentUuid"])
+        parent_id = "11111111-1111-4111-8111-111111111111"
+        self.assertEqual(parent_id, helper.validate_singbox_tun_state(
+            dict(singbox, parentUuid=parent_id), LEASE_ID,
+        )["parentUuid"])
+        for broken in (dict(singbox, phase="unknown"), dict(singbox, uid=0), dict(singbox, parentUuid="bad")):
+            with self.assertRaises(helper.HelperError):
+                helper.validate_singbox_tun_state(broken, LEASE_ID)
+
+
+class HelperRemainingStartupTest(unittest.TestCase):
+    def test_create_warp_tun_attaches_the_requested_name_and_closes_on_failure(self):
+        with mock.patch.object(helper, "validate_tun_device_access") as access, \
+                mock.patch.object(helper.os, "open", return_value=17), \
+                mock.patch.object(helper.fcntl, "ioctl") as ioctl:
+            self.assertEqual(17, helper.create_warp_tun("ozero0"))
+        access.assert_called_once_with(0, 0)
+        self.assertEqual(helper.TUNSETIFF, ioctl.call_args.args[1])
+        self.assertEqual((helper.IFF_TUN | helper.IFF_NO_PI), int.from_bytes(ioctl.call_args.args[2][16:18], "little"))
+
+        with mock.patch.object(helper, "validate_tun_device_access"), \
+                mock.patch.object(helper.os, "open", side_effect=OSError("missing")), \
+                self.assertRaisesRegex(helper.HelperError, "TUN device could not be opened"):
+            helper.create_warp_tun("ozero0")
+
+        with mock.patch.object(helper, "validate_tun_device_access"), \
+                mock.patch.object(helper.os, "open", return_value=18), \
+                mock.patch.object(helper.fcntl, "ioctl", side_effect=OSError("denied")), \
+                mock.patch.object(helper.os, "close") as close, \
+                self.assertRaisesRegex(helper.HelperError, "TUN interface could not be created"):
+            helper.create_warp_tun("ozero0")
+        close.assert_called_once_with(18)
+
+        def attach_wrong_name(_fd, _operation, request, _mutate):
+            request[:16] = b"ozero-other\0\0\0\0\0"
+
+        with mock.patch.object(helper, "validate_tun_device_access"), \
+                mock.patch.object(helper.os, "open", return_value=19), \
+                mock.patch.object(helper.fcntl, "ioctl", side_effect=attach_wrong_name), \
+                mock.patch.object(helper.os, "close") as close, \
+                self.assertRaisesRegex(helper.HelperError, "unexpected tunnel interface"):
+            helper.create_warp_tun("ozero0")
+        close.assert_called_once_with(19)
+
+    def test_start_warp_process_sets_only_required_fds_and_tracks_child(self):
+        listener = mock.Mock()
+        listener.fileno.return_value = 8
+        process = mock.Mock(pid=42)
+        with mock.patch.object(helper, "launch_parent_bound_process", return_value=process) as launch, \
+                mock.patch.object(helper, "proc_start_ticks", return_value=101):
+            result = helper.start_warp_process(1000, 1000, "ozero0", 7, listener)
+        self.assertEqual((process, 101), result)
+        call = launch.call_args.kwargs
+        self.assertEqual("7", call["env"]["WG_TUN_FD"])
+        self.assertEqual("8", call["env"]["WG_UAPI_FD"])
+        self.assertEqual(helper.SAFE_ENVIRONMENT, {
+            key: value for key, value in call["env"].items() if key not in {"WG_TUN_FD", "WG_UAPI_FD"}
+        })
+        self.assertEqual((7, 8), call["pass_fds"])
+        self.assertEqual(helper.AWG_GO_PATH, launch.call_args.args[0][-3])
+
+        with mock.patch.object(helper, "launch_parent_bound_process", side_effect=OSError("failed")), \
+                self.assertRaisesRegex(helper.HelperError, "runtime could not be started"):
+            helper.start_warp_process(1000, 1000, "ozero0", 7, listener)
+
+        with mock.patch.object(helper, "launch_parent_bound_process", return_value=process), \
+                mock.patch.object(helper, "proc_start_ticks", return_value=None), \
+                mock.patch.object(helper, "terminate_started_process") as terminate, \
+                self.assertRaisesRegex(helper.HelperError, "process could not be tracked"):
+            helper.start_warp_process(1000, 1000, "ozero0", 7, listener)
+        terminate.assert_called_once_with(process)
+
+    def test_cleanup_warp_reverts_dns_only_when_the_link_is_present(self):
+        for link_exists in (True, False):
+            state = {"uuid": LEASE_ID, "interfaceName": "ozero0", "dnsApplied": True, "applied": []}
+            with self.subTest(link_exists=link_exists), \
+                    mock.patch.object(helper, "write_state") as write, \
+                    mock.patch.object(helper, "terminate_owned_process") as terminate, \
+                    mock.patch.object(helper, "rollback_warp_routes") as rollback, \
+                    mock.patch.object(helper.os.path, "exists", return_value=link_exists), \
+                    mock.patch.object(helper, "revert_warp_dns") as revert, \
+                    mock.patch.object(helper, "remove_awg_socket") as remove_socket, \
+                    mock.patch.object(helper, "restore_managed_vpns") as restore, \
+                    mock.patch.object(helper, "remove_state") as remove:
+                helper.cleanup_warp_state(state)
+            self.assertEqual("stopping", state["phase"])
+            self.assertFalse(state["dnsApplied"])
+            terminate.assert_called_once_with(state)
+            rollback.assert_called_once_with(state)
+            self.assertEqual(link_exists, revert.called)
+            remove_socket.assert_called_once_with("ozero0")
+            restore.assert_called_once_with(state)
+            remove.assert_called_once_with(LEASE_ID)
+            self.assertGreaterEqual(write.call_count, 2)
+
+    def test_fptn_and_urnetwork_tun_start_success_and_cleanup_failure(self):
+        fptn_request = {"interfaceName": "ozero-fptn"}
+        urnet_request = {
+            "interfaceName": "ozero-urnet", "addresses": ["100.64.0.1/32"], "mtu": 1400,
+        }
+        for start, request, expected_commands in (
+            (helper.start_fptn_tun, fptn_request, 1),
+            (helper.start_urnetwork_tun, urnet_request, 4),
+        ):
+            with self.subTest(start=start.__name__), \
+                    mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                    mock.patch.object(helper, "lease_files", return_value=[]), \
+                    mock.patch.object(helper, "write_state") as write, \
+                    mock.patch.object(helper, "run_ip") as run_ip:
+                start(LEASE_ID, 1000, 1000, request)
+            self.assertEqual(expected_commands, run_ip.call_count)
+            self.assertEqual("active", write.call_args.args[0]["phase"])
+
+        for start, request in ((helper.start_fptn_tun, fptn_request), (helper.start_urnetwork_tun, urnet_request)):
+            with self.subTest(start=start.__name__), \
+                    mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                    mock.patch.object(helper, "lease_files", return_value=[]), \
+                    mock.patch.object(helper, "write_state") as write, \
+                    mock.patch.object(helper, "run_ip", side_effect=helper.HelperError("ip failed")), \
+                    mock.patch.object(helper, "remove_persistent_tun", side_effect=helper.HelperError("busy")), \
+                    self.assertRaisesRegex(helper.HelperError, "cleanup must be retried"):
+                start(LEASE_ID, 1000, 1000, request)
+            self.assertEqual("stopping", write.call_args.args[0]["phase"])
+
+
+class HelperMainLifecycleTest(unittest.TestCase):
+    def call_main(self, arguments):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch.object(helper.sys, "stdout", stdout), mock.patch.object(helper.sys, "stderr", stderr):
+            result = helper.main(arguments)
+        return result, stdout.getvalue(), stderr.getvalue()
+
+    def test_main_rejects_bad_arguments_and_non_root_package_actions(self):
+        result, _, error = self.call_main(["helper"])
+        self.assertEqual(1, result)
+        self.assertIn("could not be started", error)
+
+        with mock.patch.object(helper.os, "geteuid", return_value=1000):
+            result, _, _ = self.call_main(["helper", "shutdown"])
+        self.assertEqual(1, result)
+
+        result, _, _ = self.call_main(["helper", "unsupported"])
+        self.assertEqual(1, result)
+
+    def test_main_runs_shutdown_resume_and_session_broker_paths(self):
+        for operation, action in (("shutdown", "shutdown_package_sessions"), ("resume", "resume_package_sessions")):
+            with self.subTest(operation=operation), \
+                    mock.patch.object(helper.os, "geteuid", return_value=0), \
+                    mock.patch.object(helper, "validate_installation") as installation, \
+                    mock.patch.object(helper, action) as callback:
+                result, _, error = self.call_main(["helper", operation])
+            self.assertEqual(0, result)
+            self.assertEqual("", error)
+            installation.assert_called_once_with()
+            callback.assert_called_once_with()
+
+        stdin = mock.Mock()
+        stdin.fileno.return_value = 3
+        stdout = io.StringIO()
+        broker = mock.Mock()
+        broker.run.return_value = 7
+        with mock.patch.object(helper.sys, "stdin", stdin), \
+                mock.patch.object(helper.sys, "stdout", stdout), \
+                mock.patch.object(helper, "validate_caller_identity", return_value=(1000, 1000)), \
+                mock.patch.object(helper, "validate_installation"), \
+                mock.patch.object(helper.signal, "signal"), \
+                mock.patch.object(helper, "SessionBroker", return_value=broker) as create:
+            result = helper.main(["helper", "session"])
+        self.assertEqual(7, result)
+        self.assertIn('"event":"authorized"', stdout.getvalue())
+        create.assert_called_once_with(1000, 1000, 3, stdout)
+        broker.run.assert_called_once_with()
+
+    def test_main_sanitizes_expected_and_unexpected_errors(self):
+        for failure in (helper.HelperError("private"), ValueError("private"), RuntimeError("private")):
+            with self.subTest(failure=type(failure).__name__), \
+                    mock.patch.object(helper, "validate_caller_identity", side_effect=failure):
+                result, _, error = self.call_main(["helper", "session"])
+            self.assertEqual(1, result)
+            self.assertIn("could not be started", error)
+            self.assertNotIn("private", error)
+
+
+if __name__ == "__main__":
+    unittest.main()

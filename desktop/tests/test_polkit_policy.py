@@ -39,7 +39,7 @@ class PolkitPolicyTest(unittest.TestCase):
         }
         self.assertEqual("no", defaults.findtext("allow_any"))
         self.assertEqual("no", defaults.findtext("allow_inactive"))
-        self.assertEqual("auth_self_keep", defaults.findtext("allow_active"))
+        self.assertEqual("auth_admin_keep", defaults.findtext("allow_active"))
         self.assertEqual(HELPER_PATH, annotations["org.freedesktop.policykit.exec.path"])
         self.assertEqual("session", annotations["org.freedesktop.policykit.exec.argv1"])
 

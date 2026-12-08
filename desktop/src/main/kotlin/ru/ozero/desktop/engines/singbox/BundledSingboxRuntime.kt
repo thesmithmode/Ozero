@@ -275,6 +275,8 @@ class SingboxDesktopConnection internal constructor(
         )
     }
 
+    fun markVerified(): Boolean = controller.markVerified()
+
     fun connect(
         profile: SingboxDesktopProfile,
         wrapperProfiles: List<SingboxDesktopProfile> = emptyList(),
@@ -532,6 +534,8 @@ class SingboxDesktopConnection internal constructor(
         private val controller: DesktopVpnController,
     ) : DesktopProxyRuntimeController {
         override val currentState: DesktopVpnController.State get() = controller.state
+
+        override fun markVerified(): Boolean = controller.markVerified()
 
         override fun connect(
             engine: DesktopProxyEngine,

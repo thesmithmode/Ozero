@@ -49,49 +49,36 @@ internal class SingboxPolicyTunRunner(
         targets.isNotEmpty() ||
         process.state() !is PolicyTunProcess.State.Stopped
 
-    /** Call on a worker thread: it waits for the tunnel interface and protected routes. */
-    /** Transfers ownership of the already-started SOCKS target session to this runner. */
+    /** Takes ownership of the started proxy target and starts it through policy TUN. */
     fun start(
         configJson: String,
         target: PolicyTunTargetProxy,
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
-    ): State = synchronized(lock) {
-        check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting ||
-            currentState is State.Active ||
-            (currentState is State.Failed && (deviceLease != null || routeLease != null || targets.isNotEmpty()))
-        ) {
-            return@synchronized currentState
-        }
-        return@synchronized startLocked(configJson, listOf(target), bypassLan, consentHandover)
-    }
+        ipv6Enabled: Boolean = true,
+    ): State = start(configJson, listOf(target), bypassLan, consentHandover, ipv6Enabled)
 
+    /** Builds the routing config for the supplied targets, then delegates to the lifecycle entrypoint. */
     fun start(
         policy: DesktopRoutingPolicy,
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
-    ): State = synchronized(lock) {
-        check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting ||
-            currentState is State.Active ||
-            (currentState is State.Failed && (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))
-        ) {
-            return@synchronized currentState
-        }
+        ipv6Enabled: Boolean = true,
+    ): State {
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         val active = targets.first()
-        val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets)
-        startLocked(sourceJson, targets, bypassLan, consentHandover)
+        val sourceJson = SingboxPolicyTunConfig.build(policy, active, targets, ipv6Enabled)
+        return start(sourceJson, targets, bypassLan, consentHandover, ipv6Enabled)
     }
 
-    /** Takes target ownership before parsing; every return path closes or retains the targets with leases. */
+    /** Takes target ownership before parsing; it closes or retains them on every return path. */
     fun start(
         configJson: String,
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean = false,
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
     ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
         if (currentState is State.Starting ||
@@ -101,7 +88,7 @@ internal class SingboxPolicyTunRunner(
             return@synchronized currentState
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
-        startLocked(configJson, targets, bypassLan, consentHandover)
+        startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled)
     }
 
     private fun startLocked(
@@ -109,11 +96,12 @@ internal class SingboxPolicyTunRunner(
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean,
         consentHandover: Boolean,
+        ipv6Enabled: Boolean,
     ): State {
         this.targets = targets.toList()
         val config = try {
             val active = targets.first()
-            SingboxPolicyTunConfig.parse(configJson, active, targets, bypassLan)
+            SingboxPolicyTunConfig.parse(configJson, active, targets, bypassLan, ipv6Enabled)
         } catch (failure: IllegalArgumentException) {
             currentState = State.Failed(
                 failure.message ?: "Invalid sing-box policy TUN configuration.",
@@ -420,9 +408,18 @@ internal class SingboxPolicyTunRunner(
                         mtu = config.mtu,
                         fwmark = if (linux) RoutePlan.MARKED_PROXY_FWMARK else null,
                         tunnelRoutes = if (config.bypassLan) {
-                            ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = true)
+                            ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(
+                                includeIpv6 = config.ipv6Enabled,
+                            )
                         } else {
-                            listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
+                            buildList {
+                                add("0.0.0.0/1")
+                                add("128.0.0.0/1")
+                                if (config.ipv6Enabled) {
+                                    add("::/1")
+                                    add("8000::/1")
+                                }
+                            }
                         },
                         bypassRoutes = hosts,
                         bypassLan = config.bypassLan,
@@ -615,6 +612,7 @@ internal class PolicyTunTargetProxy private constructor(
     private var closed = false
 
     override val isBridge: Boolean = false
+    override val supportsIpv6: Boolean = engineId.lowercase() in IPV6_PROXY_ENGINES
     override val interfaceName: String? = null
     override val parentHelperLeaseId: String? = null
     override val startsAfterProtectedRoutes: Boolean = false
@@ -649,6 +647,8 @@ internal class PolicyTunTargetProxy private constructor(
     }
 
     companion object {
+        private val IPV6_PROXY_ENGINES = setOf("singbox", "masque", "byedpi-singbox")
+
         fun start(
             engine: DesktopProxyEngine,
             configJson: String,
@@ -708,6 +708,7 @@ internal class PolicyTunTargetBridge(
     override val engineId: String get() = outboundTarget.engineId
     override val upstreamHosts: List<String> get() = outboundTarget.upstreamHosts
     override val isBridge: Boolean = true
+    override val supportsIpv6: Boolean get() = outboundTarget.supportsIpv6
     override val interfaceName: String get() = outboundTarget.interfaceName
     override val host: String? = null
     override val port: Int? = null
@@ -732,6 +733,7 @@ internal class PolicyTunTargetBridge(
                 target.interfaceName,
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
+                supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
             ),
             owner,
             exited = { target.exit.isDone || !target.isReady() },
@@ -750,6 +752,7 @@ internal class PolicyTunTargetBridge(
                 target.interfaceName,
                 target.upstreamHosts,
                 target.parentHelperLeaseId,
+                supportsIpv6 = target.addresses.any { it.substringBefore('/').contains(':') },
             ),
             owner,
             exited = { !target.ready || !isAlive() },
@@ -766,6 +769,7 @@ internal class PolicyTunTargetBridge(
                 target.metadata.interfaceName,
                 target.metadata.controlPlaneEndpoints.map { it.address }.distinct(),
                 target.metadata.parentHelperLeaseId,
+                supportsIpv6 = target.metadata.addresses.any { it.substringBefore('/').contains(':') },
             ),
             owner,
             exited = {

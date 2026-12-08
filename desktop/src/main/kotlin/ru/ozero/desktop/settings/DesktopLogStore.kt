@@ -10,6 +10,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.net.URI
 import java.time.Clock
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -220,11 +222,24 @@ class DesktopLogStore(
             val safe = sanitizeForDisplay(
                 message
                     .replace(PROXY_URI, "<redacted-uri>")
-                    .replace(EXCEPTION_URI, "<redacted-uri>")
-                    .replace(ABSOLUTE_PATH, "<redacted-path>")
-                    .replace(SERVER_ADDRESS, "<redacted-address>"),
+                    .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
+                    .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
+                    .replace(SERVER_ADDRESS) { stableIdentifier("srv", it.value) },
             )
             return ": $safe"
+        }
+
+        private fun stableIdentifier(kind: String, value: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+            val fingerprint = digest.take(4).joinToString("") { byte -> "%02x".format(byte) }
+            return "$kind#$fingerprint"
+        }
+
+        private fun uriServerIdentifier(value: String): String {
+            val parsed = runCatching { URI(value) }.getOrNull() ?: return "<redacted-uri>"
+            val host = parsed.host?.takeIf(String::isNotBlank) ?: return "<redacted-uri>"
+            val scheme = parsed.scheme?.lowercase() ?: "url"
+            return "$scheme ${stableIdentifier("srv", host)}"
         }
 
         private fun supportsPosixPermissions(): Boolean =

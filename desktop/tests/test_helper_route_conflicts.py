@@ -1,0 +1,182 @@
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_conflicts", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+INTERFACE = "ozero123456789"
+VPN_RULE = {"priority": 1000, "table": 52, "iif": "wg0"}
+
+
+class HelperRouteConflictTest(unittest.TestCase):
+    def run_clean_validation(self):
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            helper.validate_route_network_state(INTERFACE)
+
+    def test_route_network_preflight_rejects_preexisting_ozero_state_and_uninspectable_routes(self):
+        with mock.patch.object(helper.os.path, "exists", return_value=False), \
+                self.assertRaisesRegex(helper.HelperError, "interface is unavailable"):
+            helper.validate_route_network_state(INTERFACE)
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", return_value=[{"dst": "default"}]), \
+                self.assertRaisesRegex(helper.HelperError, "route table is already in use"):
+            helper.validate_route_network_state(INTERFACE)
+
+        queries = iter(([], None))
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=lambda _args, **_kwargs: next(queries)), \
+                self.assertRaisesRegex(helper.HelperError, "Network rules could not be inspected"):
+            helper.validate_route_network_state(INTERFACE)
+
+        for rules in ([None], [{"priority": "malformed"}], [{"priority": helper.BYPASS_PRIORITY}]):
+            with self.subTest(rules=rules), \
+                    mock.patch.object(helper.os.path, "exists", return_value=True), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=[[], rules]), \
+                    self.assertRaises(helper.HelperError):
+                helper.validate_route_network_state(INTERFACE)
+
+    def test_route_network_preflight_reports_main_fakeip_and_dns_conflicts(self):
+        self.run_clean_validation()
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [], [], [{"dst": "default"}]]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=("main", "tun0", "wireguard")), \
+                self.assertRaises(helper.RouteConflictError):
+            helper.validate_route_network_state(INTERFACE)
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=("main", "tun0", None)), \
+                self.assertRaises(helper.RouteConflictError):
+            helper.validate_route_network_state(INTERFACE)
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", return_value=[]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=("DNS", "tun0", None)), \
+                self.assertRaises(helper.RouteConflictError):
+            helper.validate_route_network_state(INTERFACE)
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [], None]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                self.assertRaisesRegex(helper.HelperError, "main route table could not be inspected"):
+            helper.validate_route_network_state(INTERFACE)
+
+    def test_earlier_policy_rule_conflict_is_safe_without_user_handover(self):
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [VPN_RULE]]), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")), \
+                self.assertRaisesRegex(helper.RouteConflictError, "active VPN route"):
+            helper.validate_route_network_state(INTERFACE)
+
+    def test_network_manager_handover_journals_before_disconnect_then_rechecks_routes(self):
+        connected = False
+        journal = []
+
+        def query(arguments, **_kwargs):
+            if "rule" in arguments:
+                return [] if connected else [VPN_RULE]
+            return []
+
+        def disconnect(_uuid, _device):
+            nonlocal connected
+            connected = True
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")), \
+                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "wireguard", "wg0")), \
+                mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=disconnect), \
+                mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            helper.validate_route_network_state(INTERFACE, True, journal.append)
+
+        self.assertEqual([{"uuid": "vpn-uuid", "type": "wireguard", "device": "wg0"}], journal)
+        self.assertTrue(connected)
+
+    def test_handover_requires_journal_and_surfaces_manager_or_disconnect_failures(self):
+        common = (
+            mock.patch.object(helper.os.path, "exists", return_value=True),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [VPN_RULE]]),
+            mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")),
+        )
+        with common[0], common[1], common[2], \
+                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "vpn", "wg0")), \
+                self.assertRaisesRegex(helper.HelperError, "requires a recovery journal"):
+            helper.validate_route_network_state(INTERFACE, True)
+
+        with common[0], common[1], common[2], \
+                mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=helper.HelperError("dbus")), \
+                self.assertRaisesRegex(helper.RouteConflictError, "manager could not be safely inspected"):
+            helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
+
+        with common[0], common[1], common[2], \
+                mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=helper.MissingHelperDependency("nmcli")), \
+                self.assertRaises(helper.MissingHelperDependency):
+            helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
+
+        with common[0], common[1], common[2], \
+                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "vpn", "wg0")), \
+                mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=helper.HelperError("changed")), \
+                self.assertRaisesRegex(helper.RouteConflictError, "could not be handed over"):
+            helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
+
+    def test_systemd_openvpn_and_wgquick_conflicts_are_handed_over_only_when_owned(self):
+        for owner, lookup, disconnect in (
+            ("openvpn uid=0", "openvpn_unit_for_device", "disconnect_openvpn_unit"),
+            ("wireguard", "wgquick_unit_for_device", "disconnect_wgquick_unit"),
+        ):
+            connected = False
+            journal = []
+            connection = {"unit": "openvpn-client@office.service", "device": "tun0"}
+
+            def query(arguments, **_kwargs):
+                if "rule" in arguments:
+                    return [] if connected else [VPN_RULE]
+                return []
+
+            def stop(*_args):
+                nonlocal connected
+                connected = True
+
+            result = (connection, "root") if owner == "openvpn uid=0" else connection
+            with self.subTest(owner=owner), \
+                    mock.patch.object(helper.os.path, "exists", return_value=True), \
+                    mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                    mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "tun0", owner)), \
+                    mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
+                    mock.patch.object(helper, lookup, return_value=result), \
+                    mock.patch.object(helper, disconnect, side_effect=stop) as stop_vpn, \
+                    mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
+                    mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                    mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+                helper.validate_route_network_state(INTERFACE, True, journal.append)
+            self.assertEqual([connection], journal)
+            self.assertTrue(connected)
+            stop_vpn.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

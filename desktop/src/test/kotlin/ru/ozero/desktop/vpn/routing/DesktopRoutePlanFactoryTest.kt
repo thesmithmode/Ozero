@@ -32,4 +32,16 @@ class DesktopRoutePlanFactoryTest {
         assertFalse(plan.tunnelRoutes.any { it.contains(':') })
         assertFalse(plan.bypassRoutes.any { it.contains(':') })
     }
+
+    @Test
+    fun `disabling IPv6 omits IPv6 HEV address and system routes`() {
+        val plan = DesktopRoutePlanFactory.create(
+            tunnelConfig = HevSocksTunnelConfig(),
+            upstreamHosts = listOf("1.1.1.1"),
+            ipv6Enabled = false,
+        )
+
+        assertEquals(listOf("198.18.0.1/32"), plan.addresses)
+        assertFalse(plan.tunnelRoutes.any { it.contains(':') })
+    }
 }

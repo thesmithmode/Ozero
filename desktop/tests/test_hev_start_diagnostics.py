@@ -27,6 +27,16 @@ class HevStartDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(helper.HelperError, "Обновите приложение"):
                 helper.validate_hev_signal_stack_preflight()
 
+    def test_signal_stack_preflight_fails_closed_when_kernel_requirement_is_unavailable(self):
+        with mock.patch("builtins.open", side_effect=OSError("auxv unavailable")), \
+                self.assertRaisesRegex(helper.HelperError, "Не удалось проверить поддержку HEV"):
+            helper.validate_hev_signal_stack_preflight()
+
+        terminator = helper.struct.pack("=QQ", 0, 0)
+        with mock.patch("builtins.open", mock.mock_open(read_data=terminator)), \
+                self.assertRaisesRegex(helper.HelperError, "превышает возможности HEV"):
+            helper.validate_hev_signal_stack_preflight()
+
     def test_early_exit_reports_code_and_redacted_bounded_stderr(self):
         class Process:
             stderr = io.BytesIO(b"invalid config for private-user/private-pass")

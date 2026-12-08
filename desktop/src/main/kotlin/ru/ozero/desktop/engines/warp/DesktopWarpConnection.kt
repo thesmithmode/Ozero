@@ -46,6 +46,7 @@ class DesktopWarpConnection : AutoCloseable {
         STOPPED,
         STARTING,
         ACTIVE_UNVERIFIED,
+        VERIFIED,
         STOPPING,
         FAILED,
     }
@@ -143,6 +144,12 @@ class DesktopWarpConnection : AutoCloseable {
         )
     }
 
+    fun markVerified(): Boolean = synchronized(lock) {
+        if (state != State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
+        state = State.VERIFIED
+        true
+    }
+
     fun connect(
         profile: DesktopWarpProfile,
         profileName: String,
@@ -216,7 +223,7 @@ class DesktopWarpConnection : AutoCloseable {
     private fun isTelegramWssLeaseActive(): Boolean {
         val current = session
         val egressTarget = activeEgressTarget
-        return state == State.ACTIVE_UNVERIFIED &&
+        return state.isActive() &&
             operation == null &&
             current != null &&
             !closed &&
@@ -574,7 +581,7 @@ class DesktopWarpConnection : AutoCloseable {
 
     private fun onLinuxSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
         val server = synchronized(lock) {
-            if (generation != generationAtStart || state != State.ACTIVE_UNVERIFIED) return
+            if (generation != generationAtStart || !state.isActive()) return
             state = State.FAILED
             routedSocksAllowed = false
             routedSocksServer
@@ -599,6 +606,8 @@ class DesktopWarpConnection : AutoCloseable {
             }
         }
     }
+
+    private fun State.isActive(): Boolean = this == State.ACTIVE_UNVERIFIED || this == State.VERIFIED
 
     private fun currentPlatform(): HostPlatform {
         val osName = System.getProperty("os.name").orEmpty()

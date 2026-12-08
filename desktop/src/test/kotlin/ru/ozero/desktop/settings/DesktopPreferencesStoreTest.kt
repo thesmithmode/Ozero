@@ -42,6 +42,18 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun appModeDefaultsToSimpleAndPersistsInTheSettingsFile() {
+        val settingsFile = temporaryDirectory.resolve("app-mode.properties")
+        val store = DesktopPreferencesStore(settingsFile)
+
+        assertEquals(DesktopAppMode.SIMPLE, store.load().appMode)
+        store.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+
+        assertEquals(DesktopAppMode.EXPERT, store.load().appMode)
+        assertEquals("EXPERT", readProperties(settingsFile).getProperty("appMode"))
+    }
+
+    @Test
     fun savePersistsOnlyAllowlistedKeysAndLoadIgnoresUnknownKeys() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         val store = DesktopPreferencesStore(settingsFile)
@@ -51,6 +63,8 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "engine_singbox",
             selectedServerId = "server-42",
             autoConnect = true,
+            ipv6Enabled = true,
+            dnsPresetId = "yandex",
             singboxChainProfileIds = listOf("profile-wrapper-1", "profile-wrapper-2"),
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
@@ -68,9 +82,10 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
+                "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
+                "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
             ),
             properties.stringPropertyNames(),
         )
@@ -186,9 +201,10 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "languageTag", "lastTabId", "lastEngineId", "selectedServerId", "autoConnect",
-                "splitTunnelMode", "manualEngineId", "engineAutoPriority", "desktopProxyChainEnabled",
+                "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
+                "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )
@@ -228,10 +244,13 @@ class DesktopPreferencesStoreTest {
             lastEngineId = "engine_warp",
             selectedServerId = "server-7",
             autoConnect = true,
+            ipv6Enabled = true,
+            dnsPresetId = "adguard",
             singboxChainProfileIds = listOf("profile-one", "profile-two"),
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             urNetworkTermsAccepted = true,
             colorMode = DesktopColorMode.DARK,
+            appMode = DesktopAppMode.EXPERT,
         )
 
         store.exportBackup(backupFile, preferences)
@@ -239,11 +258,12 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
-                "autoConnect", "singboxChainProfileIds", "urNetworkTermsAccepted", "colorMode",
+                "autoConnect", "ipv6Enabled", "dnsPresetId", "singboxChainProfileIds", "urNetworkTermsAccepted",
+                "colorMode", "appMode",
             ),
             readProperties(backupFile).stringPropertyNames(),
         )
-        assertEquals("1", readProperties(backupFile).getProperty("schemaVersion"))
+        assertEquals("2", readProperties(backupFile).getProperty("schemaVersion"))
 
         val imported = store.importBackup(backupFile)
 
@@ -254,9 +274,12 @@ class DesktopPreferencesStoreTest {
                 lastEngineId = "engine_warp",
                 selectedServerId = "server-7",
                 autoConnect = true,
+                ipv6Enabled = true,
+                dnsPresetId = "adguard",
                 singboxChainProfileIds = listOf("profile-one", "profile-two"),
                 urNetworkTermsAccepted = true,
                 colorMode = DesktopColorMode.DARK,
+                appMode = DesktopAppMode.EXPERT,
             ),
             imported,
         )
@@ -289,7 +312,7 @@ class DesktopPreferencesStoreTest {
         assertThrows(IOException::class.java) { store.importBackup(unsupported) }
 
         val version = temporaryDirectory.resolve("version.properties")
-        Files.writeString(version, "schemaVersion=2\nautoConnect=false\n")
+        Files.writeString(version, "schemaVersion=99\nautoConnect=false\n")
         assertThrows(IOException::class.java) { store.importBackup(version) }
     }
 

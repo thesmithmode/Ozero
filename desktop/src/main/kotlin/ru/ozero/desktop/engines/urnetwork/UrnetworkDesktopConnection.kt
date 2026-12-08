@@ -6,22 +6,24 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
-    private val startSession: (Boolean) -> UrnetworkDesktopSdkSession = hostAdapter::start,
+    private val startSession: (Boolean) -> UrnetworkDesktopRuntimeSession = hostAdapter::start,
 ) {
-    enum class State { STOPPED, STARTING, CONNECTED, STOPPING, FAILED }
+    enum class State { STOPPED, STARTING, CONNECTED, VERIFIED, STOPPING, FAILED }
     enum class ConnectResult { CONNECTED, CANCELLED }
 
     data class Snapshot(val state: State, val failure: String?, val diagnosticFailure: Throwable? = null)
 
     private val state = AtomicReference(State.STOPPED)
 
-    @Volatile private var session: UrnetworkDesktopSdkSession? = null
+    @Volatile private var session: UrnetworkDesktopRuntimeSession? = null
 
     @Volatile private var egressTarget: UrnetworkDesktopEgressTarget? = null
 
     @Volatile private var failureMessage: String? = null
 
     @Volatile private var diagnosticFailure: Throwable? = null
+
+    @Volatile private var verified = false
 
     @Volatile private var cancelConnectRequested = false
 
@@ -39,6 +41,7 @@ internal class UrnetworkDesktopConnection(
         }
         failureMessage = null
         diagnosticFailure = null
+        verified = false
         cancelConnectRequested = false
         startupThread = Thread.currentThread()
         if (cancelConnectRequested) startupThread?.interrupt()
@@ -90,6 +93,7 @@ internal class UrnetworkDesktopConnection(
         val active = session
         val egress = egressTarget
         if (active == null && egress == null && pendingStartupCleanup == null) {
+            verified = false
             state.set(State.STOPPED)
             return
         }
@@ -101,6 +105,7 @@ internal class UrnetworkDesktopConnection(
             egressTarget = null
             pendingStartupCleanup?.close()
             pendingStartupCleanup = null
+            verified = false
             state.set(State.STOPPED)
         } catch (failure: Throwable) {
             diagnosticFailure = failure
@@ -120,7 +125,15 @@ internal class UrnetworkDesktopConnection(
             UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
             UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
         }
-        return Snapshot(targetState, failureMessage, diagnosticFailure)
+        val visibleState = if (verified && targetState == State.CONNECTED) State.VERIFIED else targetState
+        return Snapshot(visibleState, failureMessage, diagnosticFailure)
+    }
+
+    @Synchronized
+    fun markVerified(): Boolean {
+        if (snapshot().state != State.CONNECTED) return false
+        verified = true
+        return true
     }
 
     @Synchronized
@@ -128,6 +141,7 @@ internal class UrnetworkDesktopConnection(
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork full-tunnel session must stop before preparing an egress target"
         }
+        verified = false
         return hostAdapter.prepareEgressTarget(termsAccepted).also { egressTarget = it }
     }
 

@@ -62,6 +62,16 @@ class HelperCreateHevLeaseTest(unittest.TestCase):
         patches.remove_config.assert_called_once_with(self.lease_id, 1000)
         patches.remove_state.assert_called_once_with(self.lease_id)
 
+    def test_successful_start_tracks_and_returns_child_process(self):
+        process = mock.Mock(pid=4242, stderr=mock.Mock())
+        with self.patches(process) as patches:
+            started, start_ticks = helper.create_hev_lease(self.lease_id, 1000, 1000, self.request)
+        self.assertIs(process, started)
+        self.assertEqual(25, start_ticks)
+        patches.launch.assert_called_once()
+        patches.remove_config.assert_not_called()
+        patches.remove_state.assert_not_called()
+
         with self.patches() as patches:
             patches.launch.side_effect = OSError("private executable path")
             with self.assertRaisesRegex(helper.HelperError, "pinned HEV runtime could not be started") as raised:

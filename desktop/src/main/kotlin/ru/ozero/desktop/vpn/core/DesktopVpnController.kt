@@ -11,6 +11,8 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 internal interface DesktopProxyRuntimeController {
     val currentState: DesktopVpnController.State
 
+    fun markVerified(): Boolean
+
     fun connect(
         engine: DesktopProxyEngine,
         configJson: String,
@@ -29,6 +31,7 @@ class DesktopVpnController(
         STOPPED,
         STARTING,
         ACTIVE_UNVERIFIED,
+        VERIFIED,
         STOPPING,
         FAILED,
     }
@@ -130,6 +133,12 @@ class DesktopVpnController(
         state
     }
 
+    fun markVerified(): Boolean = synchronized(lock) {
+        if (state != State.ACTIVE_UNVERIFIED || activeSession == null) return@synchronized false
+        state = State.VERIFIED
+        true
+    }
+
     override fun close() {
         stop()
     }
@@ -142,7 +151,7 @@ class DesktopVpnController(
     ) {
         synchronized(lock) {
             val session = activeSession
-            if (session == null || session.generation != sessionGeneration || state != State.ACTIVE_UNVERIFIED) {
+            if (session == null || session.generation != sessionGeneration || !state.isActive()) {
                 return
             }
             state = State.STOPPING
@@ -211,6 +220,8 @@ class DesktopVpnController(
         }
         return stopFailure
     }
+
+    private fun State.isActive(): Boolean = this == State.ACTIVE_UNVERIFIED || this == State.VERIFIED
 
     private fun closeAfterFailure(
         routeLease: AutoCloseable?,

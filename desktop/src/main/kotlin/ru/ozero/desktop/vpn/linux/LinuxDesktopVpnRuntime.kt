@@ -99,11 +99,18 @@ class LinuxDesktopVpnRuntime(
     val startupCleanupComplete: Boolean
         get() = activeEngine == null && controller.state == DesktopVpnController.State.STOPPED
 
+    fun markVerified(): Boolean = controller.markVerified()
+
     fun availableEngines(): List<LinuxDesktopEngineAvailability> = LinuxDesktopEngineRegistry.availableEngines()
 
     /** Call on a worker thread; returns after the helper and loopback SOCKS handshake are ready. */
     @Synchronized
-    fun connect(engineId: String, configJson: String, bypassLan: Boolean = false): DesktopVpnController.State {
+    fun connect(
+        engineId: String,
+        configJson: String,
+        bypassLan: Boolean = false,
+        ipv6Enabled: Boolean = true,
+    ): DesktopVpnController.State {
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux desktop VPN runtime can only run on Linux"
         }
@@ -131,15 +138,17 @@ class LinuxDesktopVpnRuntime(
         selectedEngine = engineId
 
         return try {
+            val activeTunnelConfig = if (ipv6Enabled) tunnelConfig else tunnelConfig.copy(ipv6Address = null)
             val routePlan = DesktopRoutePlanFactory.create(
-                tunnelConfig,
+                activeTunnelConfig,
                 upstreamHosts = emptyList(),
                 bypassLan = bypassLan,
+                ipv6Enabled = ipv6Enabled,
             )
             controller.connect(
                 engine = engine,
                 configJson = configJson,
-                tunnelConfig = tunnelConfig,
+                tunnelConfig = activeTunnelConfig,
                 routePlan = routePlan,
                 privilegedProvider = privilegedProvider,
             )

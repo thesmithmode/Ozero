@@ -23,7 +23,7 @@ class HelperStopLeaseTest(unittest.TestCase):
             helper.stop_lease(self.lease_id, 1000, process, "hev", 25)
 
         terminate.assert_called_once_with(process, 25)
-        remove_config.assert_called_once_with(self.lease_id)
+        remove_config.assert_called_once_with(self.lease_id, 1000)
 
         with mock.patch.object(helper, "read_state", return_value={"uid": 1001}), \
                 mock.patch.object(helper, "terminate_started_child") as terminate:

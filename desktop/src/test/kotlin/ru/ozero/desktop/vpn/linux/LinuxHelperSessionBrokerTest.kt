@@ -454,6 +454,25 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `shutdown cleanup failure is recorded through the diagnostic logger once`() {
+        val store = DesktopLogStore(tempDir.resolve("shutdown.log"))
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { throw IOException("not launched") },
+            diagnosticLogger = { message, failure ->
+                DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
+            },
+        )
+        val failure = IOException("helper cleanup failed")
+
+        client.recordShutdownFailure(failure)
+        client.recordShutdownFailure(failure)
+
+        val entries = store.readRecent()
+        assertEquals(1, entries.count { it.contains("Linux helper lease cleanup failed during shutdown") })
+        assertTrue(entries.any { it.contains("java.io.IOException: helper cleanup failed") })
+    }
+
+    @Test
     fun `remote diagnostics retain sanitized message and bounded remote stack`() {
         val store = DesktopLogStore(tempDir.resolve("remote-diagnostic.log"))
         val frame = JSONObject()

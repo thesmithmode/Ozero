@@ -172,6 +172,8 @@ class DesktopLogStoreTest {
 
         val recorded = Files.readString(file)
         assertTrue(recorded.contains("Load profile: java.io.IOException: Read failed"))
+        assertTrue(recorded.contains("https srv#"), recorded)
+        assertTrue(recorded.contains("path#"))
         secrets.forEach { assertFalse(recorded.contains(it)) }
     }
 

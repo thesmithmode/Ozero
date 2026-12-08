@@ -1,0 +1,212 @@
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_broker_tunnel", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+class HelperBrokerReaderTest(unittest.TestCase):
+    def broker(self):
+        return helper.SessionBroker(1000, 1000, 23, io.StringIO(), error_output=io.StringIO())
+
+    def dispatch(self, select_results, read_results, max_bytes=None, handle=True):
+        broker = self.broker()
+        if max_bytes is None:
+            max_bytes = helper.MAX_PLAN_BYTES
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper, "MAX_PLAN_BYTES", max_bytes), \
+                mock.patch.object(helper.select, "select", side_effect=select_results), \
+                mock.patch.object(helper.os, "read", side_effect=read_results), \
+                mock.patch.object(broker, "_handle_request", return_value=handle) as handle_request, \
+                mock.patch.object(broker, "_emit_diagnostic") as diagnostic, \
+                mock.patch.object(broker, "_log_cleanup_failure") as cleanup:
+            broker._read_and_dispatch()
+        return handle_request, diagnostic, cleanup
+
+    def test_reader_retries_interrupted_wait_and_reads_then_dispatches_frames(self):
+        frame = b'{"requestId":"a"}\n'
+        handle, diagnostic, cleanup = self.dispatch(
+            [InterruptedError(), ([], [], []), ([23], [], []), ([23], [], []), ([23], [], [])],
+            [InterruptedError(), frame, b""],
+        )
+        handle.assert_called_once_with({"requestId": "a"})
+        diagnostic.assert_not_called()
+        cleanup.assert_not_called()
+
+    def test_reader_cleans_partial_eof_oversized_data_bad_json_and_rejected_requests(self):
+        cases = (
+            ([( [23], [], []), ([23], [], [])], [b"partial", b""], helper.MAX_PLAN_BYTES, True, False, 1),
+            ([( [23], [], [])], [b"123"], 2, True, False, 1),
+            ([( [23], [], [])], [b"123\n"], 2, True, False, 1),
+            ([( [23], [], [])], [b"not-json\n"], helper.MAX_PLAN_BYTES, True, True, 1),
+            ([( [23], [], [])], [b'{"ok":true}\n'], helper.MAX_PLAN_BYTES, False, False, 1),
+            ([( [23], [], [])], [OSError("closed")], helper.MAX_PLAN_BYTES, True, False, 0),
+        )
+        for select_values, read_values, limit, handle_result, has_diagnostic, cleanup_count in cases:
+            with self.subTest(read=read_values, handle=handle_result):
+                handle, diagnostic, cleanup = self.dispatch(
+                    select_values, read_values, limit, handle_result,
+                )
+                self.assertEqual(has_diagnostic, diagnostic.called)
+                self.assertEqual(cleanup_count, cleanup.call_count)
+                if read_values == [b'{"ok":true}\n']:
+                    handle.assert_called_once_with({"ok": True})
+
+    def test_reader_stops_after_select_or_read_interruptions_and_invalid_frames(self):
+        broker = self.broker()
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.select, "select", side_effect=OSError("select failed")), \
+                mock.patch.object(broker, "_log_cleanup_failure") as cleanup:
+            with self.assertRaisesRegex(OSError, "select failed"):
+                broker._read_and_dispatch()
+        cleanup.assert_not_called()
+
+        broker = self.broker()
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.select, "select", side_effect=[([23], [], []), ([23], [], [])]), \
+                mock.patch.object(helper.os, "read", side_effect=[InterruptedError(), b""]), \
+                mock.patch.object(broker, "_log_cleanup_failure") as cleanup:
+            broker._read_and_dispatch()
+        cleanup.assert_not_called()
+
+
+class HelperTunnelFdOwnerTest(unittest.TestCase):
+    def write_proc_file(self, root, pid, relative, text):
+        path = Path(root) / str(pid) / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="ascii")
+
+    def test_tunnel_fd_scan_filters_invalid_interfaces_races_and_malformed_processes(self):
+        self.assertEqual([], list(helper.tunnel_fd_owners("bad/name", "/missing")))
+        with mock.patch.object(helper.os, "listdir", side_effect=OSError("proc unavailable")):
+            self.assertEqual([], list(helper.tunnel_fd_owners("tun0", "/missing")))
+        with mock.patch.object(helper.os, "listdir", return_value=[str(i) for i in range(4097)]), \
+                mock.patch.object(helper, "proc_start_ticks") as ticks:
+            self.assertEqual([], list(helper.tunnel_fd_owners("tun0", "/proc")))
+        ticks.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as root:
+            self.write_proc_file(root, 10, "fdinfo/3", "pos:\t0\niff:\tother0\n")
+            self.write_proc_file(root, 10, "comm", "ozero-client\n")
+            self.write_proc_file(root, 10, "status", "Name:\tozero-client\nUid:\t1000\t1000\t1000\t1000\n")
+            self.write_proc_file(root, 11, "fdinfo/3", "pos:\t0\niff:\ttun0\n")
+            self.write_proc_file(root, 11, "comm", "another\n")
+            self.write_proc_file(root, 11, "status", "Uid:\t1000\n")
+            self.write_proc_file(root, 12, "fdinfo/3", "iff:\ttun0\n")
+            self.write_proc_file(root, 12, "comm", "bad/name\n")
+            self.write_proc_file(root, 12, "status", "Uid:\t1000\n")
+            with mock.patch.object(helper, "proc_start_ticks", side_effect=[None, 10, 10, 10, 10, 10]):
+                owners = list(helper.tunnel_fd_owners("tun0", root))
+        self.assertEqual([(11, 1000, "another", 10)], owners)
+
+    def test_tunnel_fd_scan_skips_unreadable_descriptors_and_rechecks_process_identity(self):
+        with tempfile.TemporaryDirectory() as root:
+            for pid in (10, 11):
+                (Path(root) / str(pid) / "fdinfo").mkdir(parents=True)
+            (Path(root) / "11" / "fdinfo" / "0").write_text("iff:\ttun0\n", encoding="ascii")
+            (Path(root) / "11" / "comm").write_text("safe-name\n", encoding="ascii")
+            (Path(root) / "11" / "status").write_text("Uid:\t1000\n", encoding="ascii")
+            original_open = open
+
+            def selective_open(path, *args, **kwargs):
+                if str(path).endswith("/10/fdinfo/0"):
+                    raise PermissionError("denied")
+                return original_open(path, *args, **kwargs)
+
+            with mock.patch.object(helper.os, "listdir", side_effect=lambda path: ["10", "11"] if path == root else ["0"]), \
+                    mock.patch.object(helper, "proc_start_ticks", side_effect=[1, 2, 3]):
+                # A start-time change while examining the FD makes the entry stale.
+                with mock.patch("builtins.open", side_effect=selective_open):
+                    self.assertEqual([], list(helper.tunnel_fd_owners("tun0", root)))
+
+
+class HelperTgwssUnderlayTest(unittest.TestCase):
+    def listener(self):
+        listener = mock.Mock()
+        listener.getsockname.return_value = ("127.0.0.1", 12345)
+        return listener
+
+    def test_underlay_handles_output_failure_eof_and_unexpected_control_data(self):
+        listener = self.listener()
+        output = mock.Mock()
+        output.write.side_effect = OSError("pipe closed")
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.socket, "socket", return_value=listener), \
+                mock.patch.object(helper.sys, "stdout", output):
+            self.assertEqual(1, helper.supervise_tgwss_underlay(7, control_fd=23))
+        listener.close.assert_called_once_with()
+
+        for chunk, expected in ((b"", 0), (b"unexpected", "error")):
+            listener = self.listener()
+            output = io.StringIO()
+            with self.subTest(chunk=chunk), \
+                    mock.patch.object(helper, "STOP_REQUESTED", False), \
+                    mock.patch.object(helper.socket, "socket", return_value=listener), \
+                    mock.patch.object(helper.sys, "stdout", output), \
+                    mock.patch.object(helper.select, "select", return_value=([23], [], [])), \
+                    mock.patch.object(helper.os, "read", return_value=chunk):
+                if expected == "error":
+                    with self.assertRaisesRegex(helper.HelperError, "unexpected data"):
+                        helper.supervise_tgwss_underlay(7, control_fd=23)
+                else:
+                    self.assertEqual(expected, helper.supervise_tgwss_underlay(7, control_fd=23))
+            listener.close.assert_called_once_with()
+
+    def test_underlay_retries_socket_timeout_and_caps_active_workers(self):
+        listener = self.listener()
+        listener.accept.side_effect = [socket.timeout(), (mock.Mock(), None)]
+        output = io.StringIO()
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.socket, "socket", return_value=listener), \
+                mock.patch.object(helper.sys, "stdout", output), \
+                mock.patch.object(helper.select, "select", side_effect=[([], [], []), ([23], [], [])]), \
+                mock.patch.object(helper.os, "read", return_value=b""):
+            self.assertEqual(0, helper.supervise_tgwss_underlay(7, control_fd=23))
+        listener.accept.assert_called_once_with()
+
+        listener = self.listener()
+        clients = [mock.Mock() for _ in range(33)]
+        fake_threads = [mock.Mock() for _ in range(32)]
+        select_calls = 0
+        accept_results = iter((client, None) for client in clients)
+
+        def select_until_full(*_args):
+            nonlocal select_calls
+            select_calls += 1
+            return ([], [], [])
+
+        def accept_and_stop_after_limit():
+            accepted = next(accept_results)
+            if accepted[0] is clients[-1]:
+                helper.STOP_REQUESTED = True
+            return accepted
+
+        listener.accept.side_effect = accept_and_stop_after_limit
+        output = io.StringIO()
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper.socket, "socket", return_value=listener), \
+                mock.patch.object(helper.sys, "stdout", output), \
+                mock.patch.object(helper.select, "select", side_effect=select_until_full), \
+                mock.patch.object(helper.threading, "Thread", side_effect=fake_threads):
+            self.assertEqual(0, helper.supervise_tgwss_underlay(7, control_fd=23))
+        self.assertEqual(33, select_calls)
+        clients[-1].close.assert_called_once_with()
+        for worker in fake_threads:
+            worker.start.assert_called_once_with()
+            worker.join.assert_called_once_with(timeout=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

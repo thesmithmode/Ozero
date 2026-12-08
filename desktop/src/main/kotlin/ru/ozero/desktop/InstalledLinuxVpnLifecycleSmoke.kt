@@ -218,8 +218,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             }
             val safeDetail = DesktopLogStore.sanitizeForDisplay(detail).take(MAX_DIAGNOSTIC_CHARS)
             if (firstDetail.compareAndSet(null, safeDetail)) {
-                System.err.println("OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC=$safeDetail")
-                System.err.flush()
+                System.out.println("OZERO_INSTALLED_LINUX_HELPER_DIAGNOSTIC=$safeDetail")
+                System.out.flush()
             }
             received.countDown()
         }

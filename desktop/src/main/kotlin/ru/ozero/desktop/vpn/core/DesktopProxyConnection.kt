@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
@@ -98,22 +99,26 @@ class DesktopProxyConnection internal constructor(
         )
     }
 
+    fun markVerified(): Boolean = controller.markVerified()
+
     /** Callbacks are asynchronous; [engine] ownership transfers only when this returns `true`. */
     fun connect(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
         bypassLan: Boolean = false,
-    ): Boolean = start(engine, configJson, upstreamHosts, bypassLan, null)
+        ipv6Enabled: Boolean = true,
+    ): Boolean = start(engine, configJson, upstreamHosts, bypassLan, ipv6Enabled, null)
 
     fun connectWithOutcome(
         engine: DesktopProxyEngine,
         configJson: String,
         upstreamHosts: List<String>,
         bypassLan: Boolean = false,
+        ipv6Enabled: Boolean = true,
     ): CompletableFuture<StartOutcome> {
         val outcome = CompletableFuture<StartOutcome>()
-        start(engine, configJson, upstreamHosts, bypassLan, outcome)
+        start(engine, configJson, upstreamHosts, bypassLan, ipv6Enabled, outcome)
         return outcome
     }
 
@@ -122,6 +127,7 @@ class DesktopProxyConnection internal constructor(
         configJson: String,
         upstreamHosts: List<String>,
         bypassLan: Boolean,
+        ipv6Enabled: Boolean,
         outcome: CompletableFuture<StartOutcome>?,
     ): Boolean =
         synchronized(lock) {
@@ -140,11 +146,21 @@ class DesktopProxyConnection internal constructor(
                 if (cancelConnectRequested) currentThread.interrupt()
                 var startOutcome: StartOutcome? = null
                 try {
-                    val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, upstreamHosts, bypassLan)
+                    val activeTunnelConfig = if (ipv6Enabled) {
+                        tunnelConfig
+                    } else {
+                        tunnelConfig.copy(ipv6Address = null)
+                    }
+                    val routePlan = DesktopRoutePlanFactory.create(
+                        activeTunnelConfig,
+                        upstreamHosts,
+                        bypassLan,
+                        ipv6Enabled,
+                    )
                     val state = controller.connect(
                         engine = engine,
                         configJson = configJson,
-                        tunnelConfig = tunnelConfig,
+                        tunnelConfig = activeTunnelConfig,
                         routePlan = routePlan,
                         privilegedProvider = privilegedProvider,
                     )
@@ -317,16 +333,17 @@ class DesktopProxyConnection internal constructor(
         }
     }
 
-    private fun safeError(failure: Throwable): String = when (failure) {
-        is UnsupportedOperationException -> failure.message ?: "Подключение на этой платформе недоступно."
-        is IllegalArgumentException -> failure.message ?: "Параметры VPN-движка недопустимы."
-        else -> when {
+    private fun safeError(failure: Throwable): String {
+        val fallback = when {
+            failure is UnsupportedOperationException -> "Подключение на этой платформе недоступно."
+            failure is IllegalArgumentException -> "Параметры VPN-движка недопустимы."
             System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
                 "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа."
             System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
                 "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа к TUN."
             else -> "Подключение на этой платформе недоступно."
         }
+        return DesktopConnectionDiagnostics.sanitizeMessage(failure.message, fallback)
     }
 
     companion object {
@@ -346,6 +363,8 @@ class DesktopProxyConnection internal constructor(
         private val controller: DesktopVpnController,
     ) : DesktopProxyRuntimeController {
         override val currentState: DesktopVpnController.State get() = controller.state
+
+        override fun markVerified(): Boolean = controller.markVerified()
 
         override fun connect(
             engine: DesktopProxyEngine,

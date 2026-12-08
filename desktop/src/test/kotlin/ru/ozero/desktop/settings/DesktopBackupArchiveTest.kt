@@ -62,6 +62,8 @@ class DesktopBackupArchiveTest {
                 selectedServerId = "sb-${selectedSubscriptionProfile.id}",
                 autoConnect = true,
                 splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN,
+                ipv6Enabled = true,
+                dnsPresetId = "yandex",
                 desktopProxyChainEnabled = true,
                 singboxChainProfileIds = listOf("wrapper-profile-1", "wrapper-profile-2"),
                 manualEngineId = DesktopEngineOption.OPERA.name,
@@ -70,9 +72,9 @@ class DesktopBackupArchiveTest {
                 operaSelection = "RANDOM",
                 operaServerAddress = "vpn.example,198.51.100.8:443",
                 colorMode = DesktopColorMode.LIGHT,
+                appMode = DesktopAppMode.EXPERT,
             ),
             warpProfiles = listOf(warpSlot()),
-            appMode = "EXPERT",
             singboxProfileJson = selectedSubscriptionProfile.profileJson,
             masqueProfileJson = MASQUE_PROFILE_JSON,
             masqueTransport = "H3",
@@ -109,7 +111,7 @@ class DesktopBackupArchiveTest {
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
-        assertEquals(data.appMode, restored.appMode)
+        assertEquals(data.preferences.appMode, restored.preferences.appMode)
         assertEquals(data.singboxProfileJson, restored.singboxProfileJson)
         assertEquals(data.masqueProfileJson, restored.masqueProfileJson)
         assertEquals(data.masqueTransport, restored.masqueTransport)

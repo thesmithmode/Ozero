@@ -34,6 +34,11 @@ class SingboxTunLeaseTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
                 helper.validate_singbox_tun_request(invalid)
 
+    def test_ipv4_only_request_is_valid_when_ipv6_is_disabled(self):
+        request = self.request()
+        request["addresses"] = [helper.POLICY_TUN_IPV4_ADDRESSES[0]]
+        self.assertEqual(helper.validate_singbox_tun_request(request), request)
+
     def test_routes_require_same_uid_active_singbox_device_lease(self):
         state = {
             "version": helper.STATE_VERSION,

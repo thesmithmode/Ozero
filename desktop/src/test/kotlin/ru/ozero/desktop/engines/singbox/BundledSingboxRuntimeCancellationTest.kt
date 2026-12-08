@@ -117,6 +117,12 @@ class BundledSingboxRuntimeCancellationTest {
 
         private var session: ProxyEngineSession? = null
 
+        override fun markVerified(): Boolean {
+            if (currentState != DesktopVpnController.State.ACTIVE_UNVERIFIED) return false
+            currentState = DesktopVpnController.State.VERIFIED
+            return true
+        }
+
         override fun connect(
             engine: DesktopProxyEngine,
             configJson: String,

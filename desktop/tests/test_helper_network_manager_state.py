@@ -1,0 +1,220 @@
+import importlib.machinery
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_nm_state", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+def completed(stdout=b"", stderr=b"", code=0):
+    return type("Completed", (), {"stdout": stdout, "stderr": stderr, "returncode": code})()
+
+
+class NetworkManagerStateTest(unittest.TestCase):
+    def test_network_manager_service_state_handles_active_inactive_missing_and_errors(self):
+        for value in (b"active\n",):
+            with mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper.subprocess, "run", return_value=completed(stdout=value)):
+                self.assertTrue(helper.network_manager_service_active())
+
+        for value in (b"inactive", b"failed", b"deactivating"):
+            with self.subTest(value=value), \
+                    mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper.subprocess, "run", return_value=completed(stdout=value)):
+                self.assertFalse(helper.network_manager_service_active())
+
+        for message in (b"Unit NetworkManager.service could not be found", b"not found"):
+            with self.subTest(message=message), \
+                    mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper.subprocess, "run", return_value=completed(stderr=message, code=1)):
+                self.assertFalse(helper.network_manager_service_active())
+
+        with mock.patch.object(helper, "validate_installed_executable", side_effect=helper.HelperError("missing")), \
+                self.assertRaises(helper.MissingHelperDependency):
+            helper.network_manager_service_active()
+
+        with mock.patch.object(helper, "validate_installed_executable"), \
+                mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()), \
+                self.assertRaisesRegex(helper.MissingHelperDependency, "nmcli is unavailable"):
+            helper.network_manager_service_active()
+
+        for failure in (OSError("failed"), subprocess.TimeoutExpired("systemctl", 1)):
+            with self.subTest(failure=failure), \
+                    mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper.subprocess, "run", side_effect=failure), \
+                    self.assertRaisesRegex(helper.HelperError, "state could not be verified"):
+                helper.network_manager_service_active()
+
+        for result in (
+            completed(stdout=b"x" * 129),
+            completed(stderr=b"x" * 8193),
+            completed(stderr=b"\xff", code=1),
+            completed(stdout=b"\xff"),
+            completed(stdout=b"activating"),
+            completed(code=1, stderr=b"permission denied"),
+        ):
+            with self.subTest(result=result.stdout[:10], code=result.returncode), \
+                    mock.patch.object(helper, "validate_installed_executable"), \
+                    mock.patch.object(helper.subprocess, "run", return_value=result), \
+                    self.assertRaisesRegex(helper.HelperError, "state could not be verified"):
+                helper.network_manager_service_active()
+
+    def test_active_network_manager_vpns_validates_cli_state_and_rows(self):
+        uuid = "12345678-1234-4234-8234-123456789abc"
+        row = f"{uuid}:WireGuard:wg0\n{uuid}:VPN:tap0\n{uuid}:ethernet:eth0\n"
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(row.encode())):
+            self.assertEqual([(uuid, "wireguard", "wg0"), (uuid, "vpn", "tap0")],
+                             helper.active_network_manager_vpns())
+
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()), \
+                mock.patch.object(helper, "network_manager_service_active", return_value=False):
+            self.assertEqual([], helper.active_network_manager_vpns())
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()), \
+                mock.patch.object(helper, "network_manager_service_active", return_value=True), \
+                self.assertRaises(helper.MissingHelperDependency):
+            helper.active_network_manager_vpns()
+
+        for failure in (OSError("failed"), subprocess.TimeoutExpired("nmcli", 1)):
+            with mock.patch.object(helper.subprocess, "run", side_effect=failure), \
+                    self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
+                helper.active_network_manager_vpns()
+
+        bad_rows = (
+            completed(b"x" * (helper.MAX_IP_OUTPUT_BYTES + 1)),
+            completed(code=1),
+            completed(b"\xff"),
+            completed(b"bad-row\n"),
+            completed(b"not-a-uuid:vpn:tun0\n"),
+            completed(f"{uuid}:bad type!:tun0\n".encode()),
+            completed(f"{uuid}:vpn:device-name-is-too-long\n".encode()),
+        )
+        for result in bad_rows:
+            with self.subTest(code=result.returncode, output=result.stdout[:12]), \
+                    mock.patch.object(helper.subprocess, "run", return_value=result), \
+                    self.assertRaises(helper.HelperError):
+                helper.active_network_manager_vpns()
+
+    def test_dns_tunnel_conflict_supports_json_text_fallback_and_fails_closed_on_bad_output(self):
+        payload = {"Interfaces": [
+            None,
+            {"Name": "malformed", "Domains": "~."},
+            {"Name": "physical", "Domains": ["example.org"]},
+            {"Name": "foreign", "Domains": ["~."]},
+            {"Name": "foreign2", "Domains": [{"Name": ".", "RouteOnly": True}]},
+            {"Name": "ozero0", "Domains": [{"Name": "~."}]},
+        ]}
+        conflict = {"name": "resolved-dns", "device": "foreign"}
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(json.dumps(payload).encode())), \
+                mock.patch.object(helper, "describe_tunnel_device", side_effect=[conflict]):
+            self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+        text_status = completed(
+            b"Link 1 (physical):\n  DNS Domain: example.org\n"
+            b"Link 2 (foreign):\n  DNS Domains: ~. corp.example\n",
+        )
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), text_status]), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
+            self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()):
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        with mock.patch.object(helper.subprocess, "run", side_effect=OSError("failed")), \
+                self.assertRaisesRegex(helper.HelperError, "DNS route state could not be inspected"):
+            helper.conflicting_resolved_dns_tunnel("ozero0")
+
+        malformed = (
+            completed(b"not-json"),
+            completed(b"[]"),
+            completed(b"x" * (helper.MAX_PROC_OUTPUT_BYTES + 1)),
+        )
+        for result in malformed:
+            with self.subTest(output=result.stdout[:10]), \
+                    mock.patch.object(helper.subprocess, "run", return_value=result), \
+                    self.assertRaises(helper.HelperError):
+                helper.conflicting_resolved_dns_tunnel("ozero0")
+
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]):
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+    def test_systemd_unit_metadata_and_control_group_are_validated(self):
+        unit = "openvpn-client@office.service"
+        properties = {
+            "Id": unit,
+            "FragmentPath": "/usr/lib/systemd/system/openvpn-client@.service",
+            "DropInPaths": "",
+            "ActiveState": "active",
+            "SubState": "running",
+            "MainPID": "42",
+            "ControlGroup": "/system.slice/openvpn-client@office.service",
+        }
+        output = "\n".join(f"{name}={value}" for name, value in properties.items())
+        with mock.patch.object(helper, "run_systemctl", return_value=output), \
+                mock.patch.object(helper, "validate_installed_file") as validate:
+            self.assertEqual(properties, helper.vpn_unit_properties(unit))
+        validate.assert_called_once_with(properties["FragmentPath"])
+
+        for invalid_unit in ("unknown.service", "wg-quick@bad name.service"):
+            with self.subTest(unit=invalid_unit), \
+                    self.assertRaisesRegex(helper.HelperError, "unit name is invalid"):
+                helper.vpn_unit_properties(invalid_unit)
+
+        invalid_outputs = (
+            output.replace("Id=openvpn-client@office.service", "Id=other.service"),
+            output + "\nId=duplicate",
+            output.replace("DropInPaths=", "DropInPaths=/etc/systemd/system/override.conf"),
+            output.replace("FragmentPath=/usr/lib/systemd/system/openvpn-client@.service",
+                           "FragmentPath=/tmp/openvpn-client@.service"),
+            "malformed-line\n" + output,
+        )
+        for invalid in invalid_outputs:
+            with self.subTest(output=invalid[:30]), \
+                    mock.patch.object(helper, "run_systemctl", return_value=invalid), \
+                    self.assertRaises(helper.HelperError):
+                helper.vpn_unit_properties(unit)
+
+    def test_systemd_control_group_requires_one_bounded_system_slice(self):
+        path = "42/cgroup"
+        valid = "0::/system.slice/openvpn-client@office.service\n"
+        with mock.patch("builtins.open", return_value=io.StringIO(valid)):
+            self.assertEqual("/system.slice/openvpn-client@office.service", helper.systemd_control_group(42))
+        with mock.patch("builtins.open", return_value=io.StringIO(valid + "1:name=systemd:/system.slice/other.service\n")):
+            self.assertIsNone(helper.systemd_control_group(42))
+        with mock.patch("builtins.open", return_value=io.StringIO("0::/user.slice/user-1000.slice\n")):
+            self.assertIsNone(helper.systemd_control_group(42))
+        with mock.patch("builtins.open", side_effect=OSError("missing")):
+            self.assertIsNone(helper.systemd_control_group(42))
+        with mock.patch("builtins.open", return_value=io.StringIO("x" * 4097)):
+            self.assertIsNone(helper.systemd_control_group(42))
+
+    def test_dns_text_fallback_bounds_output_and_ignores_the_ozero_interface(self):
+        with mock.patch.object(helper.subprocess, "run", side_effect=[
+            completed(code=1), subprocess.TimeoutExpired("resolvectl", 1),
+        ]), self.assertRaisesRegex(helper.HelperError, "DNS route state could not be inspected"):
+            helper.conflicting_resolved_dns_tunnel("ozero0")
+
+        oversized = completed(b"x" * (helper.MAX_PROC_OUTPUT_BYTES + 1))
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), oversized]), \
+                self.assertRaisesRegex(helper.HelperError, "excessive output"):
+            helper.conflicting_resolved_dns_tunnel("ozero0")
+
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]):
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+        own_link = completed(json.dumps({"Interfaces": [{"Name": "ozero0", "Domains": ["~."]}]}).encode())
+        with mock.patch.object(helper.subprocess, "run", return_value=own_link), \
+                mock.patch.object(helper, "describe_tunnel_device") as describe:
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        describe.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

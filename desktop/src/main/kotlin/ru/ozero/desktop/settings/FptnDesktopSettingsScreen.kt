@@ -40,7 +40,11 @@ fun FptnDesktopSettingsScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
-    val connected = state == DesktopVpnController.State.ACTIVE_UNVERIFIED
+    val active = state in setOf(
+        DesktopVpnController.State.ACTIVE_UNVERIFIED,
+        DesktopVpnController.State.VERIFIED,
+    )
+    val connected = state == DesktopVpnController.State.VERIFIED
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
@@ -87,9 +91,9 @@ fun FptnDesktopSettingsScreen(
         }
         failure?.let { StatusCard(it) }
         Button(
-            onClick = if (connected || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
+            onClick = if (active || state == DesktopVpnController.State.FAILED) onDisconnect else onConnect,
             modifier = Modifier.fillMaxWidth(),
-            enabled = if (connected || state == DesktopVpnController.State.FAILED) {
+            enabled = if (active || state == DesktopVpnController.State.FAILED) {
                 !operationPending
             } else {
                 canConnect
@@ -98,6 +102,7 @@ fun FptnDesktopSettingsScreen(
             Text(
                 when {
                     operationPending -> "Подождите…"
+                    state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
                     connected || state == DesktopVpnController.State.FAILED -> "Отключить FPTN"
                     else -> "Подключить FPTN"
                 },

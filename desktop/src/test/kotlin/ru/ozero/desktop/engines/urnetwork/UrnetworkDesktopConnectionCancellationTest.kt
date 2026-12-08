@@ -5,10 +5,35 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class UrnetworkDesktopConnectionCancellationTest {
+    @Test
+    fun `verification is available only after a session connects and resets on disconnect`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-verified-test-")
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) {
+            FakeRuntimeSession()
+        }
+
+        try {
+            assertFalse(connection.markVerified())
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(termsAccepted = true))
+            assertEquals(UrnetworkDesktopConnection.State.CONNECTED, connection.snapshot().state)
+            assertTrue(connection.markVerified())
+            assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
+
+            connection.disconnect()
+
+            assertFalse(connection.markVerified())
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+        } finally {
+            assertTrue(connection.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `cancel during startup returns stopped without surfacing startup failure`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-cancel-test-")
@@ -42,5 +67,15 @@ class UrnetworkDesktopConnectionCancellationTest {
             assertTrue(connection.stopAndClose())
             directory.toFile().deleteRecursively()
         }
+    }
+
+    private class FakeRuntimeSession : UrnetworkDesktopRuntimeSession {
+        private val exit = CompletableFuture<Throwable>()
+
+        override fun isReady() = true
+
+        override fun exitSignal() = exit
+
+        override fun close() = Unit
     }
 }

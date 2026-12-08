@@ -8,7 +8,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -120,6 +122,46 @@ class MasterDnsDesktopAdapterLifecycleTest {
         assertEquals(1, child.destroyForciblyCalls)
         assertFalse(Files.exists(runDirectory))
         assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `stop can cancel startup while readiness wait is in progress`() {
+        val enteredReadinessWait = CountDownLatch(1)
+        val releaseReadinessWait = CountDownLatch(1)
+        val stopReturned = CountDownLatch(1)
+        val result = AtomicReference<MasterDnsDesktopState?>()
+        val child = FakeProcess(cooperativeStop = true)
+        val adapter = createAdapter(
+            workRoot = directory.resolve("masterdns-work"),
+            processLauncher = { _, _, _, _ -> child },
+            readinessProbe = { _, _, _, _, _ -> false },
+            waitForStartup = {
+                enteredReadinessWait.countDown()
+                releaseReadinessWait.await()
+            },
+        )
+        val startup = Thread { result.set(adapter.start(config())) }
+        startup.start()
+
+        assertTrue(enteredReadinessWait.await(2, TimeUnit.SECONDS))
+        val stopper = Thread {
+            adapter.stop()
+            stopReturned.countDown()
+        }
+        stopper.start()
+        val stoppedWhileWaiting = try {
+            stopReturned.await(2, TimeUnit.SECONDS)
+        } finally {
+            releaseReadinessWait.countDown()
+        }
+        startup.join(2_000)
+        stopper.join(2_000)
+
+        assertTrue(stoppedWhileWaiting)
+        assertFalse(startup.isAlive)
+        assertFalse(stopper.isAlive)
+        assertEquals(MasterDnsDesktopState.Idle, result.get())
+        assertEquals(0L, Files.list(directory.resolve("masterdns-work")).use { it.count() })
     }
 
     @Test

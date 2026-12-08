@@ -50,6 +50,53 @@ class HevSocksAuthTest(unittest.TestCase):
         self.assertIn("  username: 'sdk''user'", socks_config)
         self.assertIn("  password: 'sdk-pass'", socks_config)
 
+    def test_hev_request_validates_identity_interface_addresses_and_proxy_fields(self):
+        request = self.request() | {"ipv6Address": "2001:0db8::2"}
+        parsed = helper.parse_hev_request(request)
+        self.assertEqual("2001:db8::2", parsed["ipv6Address"])
+
+        invalid_requests = (
+            self.request() | {"extra": True},
+            {key: value for key, value in self.request().items() if key != "fwmark"},
+            self.request() | {"version": True},
+            self.request() | {"mode": "routes"},
+            self.request() | {"runtimeVersion": "other"},
+            self.request() | {"runtimePlatform": "linux-arm64"},
+            self.request() | {"runtimeSha256": "g" * 64},
+            self.request() | {"interfaceName": "tun0"},
+            self.request() | {"mtu": True},
+            self.request() | {"mtu": 575},
+            self.request() | {"ipv4Address": None},
+            self.request() | {"ipv4Address": " 198.18.0.1"},
+            self.request() | {"ipv4Address": "0.0.0.0"},
+            self.request() | {"ipv4Address": "127.0.0.1"},
+            self.request() | {"ipv4Address": "224.0.0.1"},
+            self.request() | {"ipv6Address": "127.0.0.1"},
+            self.request() | {"ipv6Address": "::"},
+            self.request() | {"ipv6Address": "ff02::1"},
+            self.request() | {"ipv6Address": "fe80::1%eth0"},
+            self.request() | {"socksHost": "proxy.example.org"},
+            self.request() | {"socksPort": True},
+            self.request() | {"socksPort": 80},
+            self.request() | {"udpMode": "auto"},
+            self.request() | {"fwmark": helper.FWMARK + 1},
+        )
+        for request in invalid_requests:
+            with self.subTest(request=request), self.assertRaises(helper.HelperError):
+                helper.parse_hev_request(request)
+
+    def test_hev_authentication_accepts_unicode_and_rejects_all_control_classes(self):
+        request = self.request() | {"socksUsername": "пользователь", "socksPassword": "секрет"}
+        self.assertEqual("секрет", helper.parse_hev_request(request)["socksPassword"])
+
+        for invalid in (
+            {"socksUsername": "user", "socksPassword": ""},
+            {"socksUsername": "user", "socksPassword": "bad\x01value"},
+            {"socksUsername": "user", "socksPassword": "bad\u2028value"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                helper.parse_hev_request(self.request() | invalid)
+
     def test_runtime_digest_must_use_sha256_hex(self):
         request = self.request() | {"runtimeSha256": "not-a-sha256"}
 

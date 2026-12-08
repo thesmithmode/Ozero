@@ -171,6 +171,12 @@ class DesktopProxyConnectionStartOutcomeTest {
         var connectBarrier: (() -> Unit)? = null
         var stopState = DesktopVpnController.State.STOPPED
 
+        override fun markVerified(): Boolean {
+            if (currentState != DesktopVpnController.State.ACTIVE_UNVERIFIED) return false
+            currentState = DesktopVpnController.State.VERIFIED
+            return true
+        }
+
         override fun connect(
             engine: DesktopProxyEngine,
             configJson: String,

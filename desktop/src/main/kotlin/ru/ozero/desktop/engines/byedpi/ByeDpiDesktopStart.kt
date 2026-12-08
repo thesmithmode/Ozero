@@ -27,7 +27,8 @@ internal fun startStandaloneByeDpi(
     return CompletableFuture.supplyAsync {
         try {
             when (connectRuntime("byedpi", config, bypassLan)) {
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopEngineStartOutcome.Started
+                DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                DesktopVpnController.State.VERIFIED -> DesktopEngineStartOutcome.Started
                 DesktopVpnController.State.STOPPED -> DesktopEngineStartOutcome.Cancelled
                 else -> DesktopEngineStartOutcome.Failed(
                     cleanupComplete = startupCleanupComplete(),

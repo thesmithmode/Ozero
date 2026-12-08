@@ -74,7 +74,6 @@ class MasterDnsDesktopAdapter(
      * Starts the configured desktop binary and returns its verified SOCKS endpoint.
      * This is an engine proxy session, not proof that OS traffic is tunneled.
      */
-    @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
         val payload = parseMasterDnsDesktopPayload(configJson)
         val requested = Path.of(payload.executable).toAbsolutePath().normalize()
@@ -84,12 +83,16 @@ class MasterDnsDesktopAdapter(
             val result = start(MasterDnsDesktopConfig(payload.configToml, payload.resolvers, payload.socksPort))
         ) {
             is MasterDnsDesktopState.Running -> {
-                val child = process ?: throw IllegalStateException("MasterDNS process was not available after startup")
-                ProxyEngineSession(
-                    "127.0.0.1",
-                    result.socksPort,
-                    onExit = child.onExit().thenApply { it.exitValue() },
-                ) { stop() }
+                synchronized(this) {
+                    val child = process
+                        ?: throw IllegalStateException("MasterDNS process was not available after startup")
+                    check(currentState == result) { "MasterDNS stopped before the proxy session was published" }
+                    ProxyEngineSession(
+                        "127.0.0.1",
+                        result.socksPort,
+                        onExit = child.onExit().thenApply { it.exitValue() },
+                    ) { stop() }
+                }
             }
             is MasterDnsDesktopState.Failed -> throw IllegalStateException(result.reason)
             else -> throw IllegalStateException("MasterDNS did not reach a ready state: $result")
@@ -107,12 +110,21 @@ class MasterDnsDesktopAdapter(
         return MasterDnsDesktopAvailability.Available(executable)
     }
 
-    @Synchronized
     fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
-        stopLocked()
-        val validationFailure = validateStartup(config)
-        if (validationFailure != null) return fail(validationFailure)
-        return startValidated(config)
+        val preparation = synchronized(this) {
+            stopLocked()
+            val validationFailure = validateStartup(config)
+            if (validationFailure != null) {
+                MasterDnsStartPreparation.Complete(fail(validationFailure))
+            } else {
+                prepareStart(config)
+            }
+        }
+        return when (preparation) {
+            is MasterDnsStartPreparation.Complete -> preparation.state
+            is MasterDnsStartPreparation.Ready ->
+                awaitReadiness(config, preparation.child, preparation.logFile)
+        }
     }
 
     private fun validateStartup(config: MasterDnsDesktopConfig): String? {
@@ -128,13 +140,15 @@ class MasterDnsDesktopAdapter(
         return null
     }
 
-    private fun startValidated(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
+    private fun prepareStart(config: MasterDnsDesktopConfig): MasterDnsStartPreparation {
         currentState = MasterDnsDesktopState.Starting
         val dir = try {
             Files.createDirectories(privateWorkRoot)
             Files.createTempDirectory(privateWorkRoot, "masterdns-").also(::ownerOnlyDirectory)
         } catch (e: Exception) {
-            return fail("Cannot create private MasterDNS work directory: ${e.message}")
+            return MasterDnsStartPreparation.Complete(
+                fail("Cannot create private MasterDNS work directory: ${e.message}"),
+            )
         }
         runDirectory = dir
         val configFile = dir.resolve("client_config.toml")
@@ -159,11 +173,12 @@ class MasterDnsDesktopAdapter(
             }
         } catch (e: Exception) {
             cleanupFiles()
-            return fail("Cannot start MasterDNS subprocess: ${e.message}")
+            return MasterDnsStartPreparation.Complete(fail("Cannot start MasterDNS subprocess: ${e.message}"))
         }
 
-        val child = process ?: return fail("MasterDNS process was not created")
-        return awaitReadiness(config, child, logFile)
+        val child = process
+            ?: return MasterDnsStartPreparation.Complete(fail("MasterDNS process was not created"))
+        return MasterDnsStartPreparation.Ready(child, logFile)
     }
 
     private fun awaitReadiness(
@@ -173,32 +188,50 @@ class MasterDnsDesktopAdapter(
     ): MasterDnsDesktopState {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (nanoTime() < deadline) {
+            val startupState = synchronized(this) {
+                if (process === child && currentState == MasterDnsDesktopState.Starting) null else currentState
+            }
+            if (startupState != null) return startupState
             if (!child.isAlive) {
-                val exitCode = runCatching { child.exitValue() }.getOrNull()
-                recordLogFile(logFile)
-                recordProcessTail()
-                process = null
-                cleanupFiles()
-                return fail("MasterDNS exited during startup (exit=$exitCode)")
+                return synchronized(this) {
+                    if (process !== child) return@synchronized currentState
+                    val exitCode = runCatching { child.exitValue() }.getOrNull()
+                    recordLogFile(logFile)
+                    recordProcessTail()
+                    process = null
+                    cleanupFiles()
+                    fail("MasterDNS exited during startup (exit=$exitCode)")
+                }
             }
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
-                currentState = MasterDnsDesktopState.Running(config.socksPort, logFile)
-                return currentState
+                return synchronized(this) {
+                    if (process !== child) {
+                        currentState
+                    } else {
+                        MasterDnsDesktopState.Running(config.socksPort, logFile).also { currentState = it }
+                    }
+                }
             }
             try {
                 waitForStartup(250)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                stopLocked()
-                recordProcessTail()
-                return fail("Interrupted waiting for MasterDNS readiness")
+                return synchronized(this) {
+                    if (process !== child) return@synchronized currentState
+                    recordLogFile(logFile)
+                    stopLocked()
+                    fail("Interrupted waiting for MasterDNS readiness")
+                }
             }
         }
-        recordLogFile(logFile)
-        stopProcess()
-        recordProcessTail()
-        cleanupFiles()
-        return fail("MasterDNS SOCKS readiness timed out")
+        return synchronized(this) {
+            if (process !== child) return@synchronized currentState
+            recordLogFile(logFile)
+            stopProcess()
+            recordProcessTail()
+            cleanupFiles()
+            fail("MasterDNS SOCKS readiness timed out")
+        }
     }
 
     @Synchronized
@@ -208,7 +241,11 @@ class MasterDnsDesktopAdapter(
     override fun close() = stopLocked()
 
     private fun stopLocked() {
+        val logFile = (currentState as? MasterDnsDesktopState.Running)?.logFile
+            ?: runDirectory?.resolve("masterdns.log")
+        logFile?.let(::recordLogFile)
         stopProcess()
+        recordProcessTail()
         cleanupFiles()
         currentState = MasterDnsDesktopState.Idle
     }
@@ -502,6 +539,11 @@ sealed interface MasterDnsDesktopState {
     data object Starting : MasterDnsDesktopState
     data class Running(val socksPort: Int, val logFile: Path) : MasterDnsDesktopState
     data class Failed(val reason: String) : MasterDnsDesktopState
+}
+
+private sealed interface MasterDnsStartPreparation {
+    data class Complete(val state: MasterDnsDesktopState) : MasterDnsStartPreparation
+    data class Ready(val child: Process, val logFile: Path) : MasterDnsStartPreparation
 }
 
 private fun socksConnectProbe(

@@ -69,6 +69,187 @@ class ResponseOutput(io.StringIO):
 
 
 class HelperSessionBrokerTest(unittest.TestCase):
+    def test_package_shutdown_stops_brokers_before_recovering_orphaned_leases(self):
+        manifests = [
+            {"pid": 4321, "uid": 1000, "startTicks": 77, "leaseIds": [LEASE_A]},
+            {"pid": 4322, "uid": 1001, "startTicks": 88, "leaseIds": [LEASE_B]},
+        ]
+        events = []
+
+        def send_signal(pid, start_ticks):
+            events.append(("signal", pid, start_ticks))
+            return pid
+
+        def wait_for_exit(pidfd, _timeout):
+            events.append(("wait", pidfd))
+            return True
+
+        with mock.patch.object(helper, "ensure_state_directory"), \
+             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+             mock.patch.object(helper, "write_package_shutdown_marker") as write_marker, \
+             mock.patch.object(helper, "read_broker_manifests", return_value=manifests), \
+             mock.patch.object(helper, "send_broker_sigterm", side_effect=send_signal), \
+             mock.patch.object(helper, "wait_for_broker_exit", side_effect=wait_for_exit), \
+             mock.patch.object(helper, "close_process_handle", side_effect=lambda pidfd: events.append(("close", pidfd))), \
+             mock.patch.object(helper, "recover_orphaned_broker_manifests", side_effect=lambda: events.append(("recover-brokers",))), \
+             mock.patch.object(helper, "recover_remaining_lease_state", side_effect=lambda: events.append(("recover-leases",))):
+            helper.shutdown_package_sessions()
+
+        write_marker.assert_called_once_with()
+        self.assertEqual(
+            [
+                ("signal", 4321, 77),
+                ("signal", 4322, 88),
+                ("wait", 4321),
+                ("wait", 4322),
+                ("recover-brokers",),
+                ("recover-leases",),
+                ("close", 4321),
+                ("close", 4322),
+            ],
+            events,
+        )
+
+    def test_package_shutdown_keeps_marker_and_aborts_when_broker_does_not_exit(self):
+        with mock.patch.object(helper, "ensure_state_directory"), \
+             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+             mock.patch.object(helper, "write_package_shutdown_marker") as write_marker, \
+             mock.patch.object(
+                 helper,
+                 "read_broker_manifests",
+                 return_value=[{"pid": 4321, "uid": 1000, "startTicks": 77, "leaseIds": [LEASE_A]}],
+             ), \
+             mock.patch.object(helper, "send_broker_sigterm", return_value=23), \
+             mock.patch.object(helper, "wait_for_broker_exit", return_value=False), \
+             mock.patch.object(helper, "close_process_handle") as close_handle, \
+             mock.patch.object(helper, "recover_orphaned_broker_manifests") as recover:
+            with self.assertRaises(helper.HelperError):
+                helper.shutdown_package_sessions()
+
+        write_marker.assert_called_once_with()
+        close_handle.assert_called_once_with(23)
+        recover.assert_not_called()
+
+    def test_session_broker_refuses_to_start_while_package_shutdown_is_active(self):
+        read_fd, write_fd = os.pipe()
+        os.close(write_fd)
+        broker = helper.SessionBroker(1000, 1000, read_fd, io.StringIO())
+        try:
+            with mock.patch.object(helper, "recover_orphaned_broker_manifests"), \
+                 mock.patch.object(helper, "package_shutdown_in_progress", return_value=True), \
+                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()):
+                with self.assertRaises(helper.HelperError):
+                    broker.run()
+        finally:
+            os.close(read_fd)
+
+    def test_resume_clears_shutdown_marker_only_after_recovery(self):
+        events = []
+        with mock.patch.object(helper, "package_shutdown_in_progress", return_value=True), \
+             mock.patch.object(helper, "recover_orphaned_broker_manifests", side_effect=lambda: events.append("brokers")), \
+             mock.patch.object(helper, "recover_remaining_lease_state", side_effect=lambda: events.append("leases")), \
+             mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+             mock.patch.object(helper, "read_broker_manifests", return_value=[]), \
+             mock.patch.object(helper, "remove_package_shutdown_marker", side_effect=lambda: events.append("resume")):
+            helper.resume_package_sessions()
+
+        self.assertEqual(["brokers", "leases", "resume"], events)
+
+    def test_resume_leaves_marker_when_a_broker_is_still_alive(self):
+        with mock.patch.object(helper, "package_shutdown_in_progress", return_value=True), \
+             mock.patch.object(
+                 helper,
+                 "read_broker_manifests",
+                 return_value=[{"pid": 4321, "uid": 1000, "startTicks": 77, "leaseIds": [LEASE_A]}],
+             ), \
+             mock.patch.object(helper, "proc_start_ticks", return_value=77), \
+             mock.patch.object(helper, "recover_orphaned_broker_manifests") as recover, \
+             mock.patch.object(helper, "remove_package_shutdown_marker") as remove_marker:
+            with self.assertRaises(helper.HelperError):
+                helper.resume_package_sessions()
+
+        recover.assert_not_called()
+        remove_marker.assert_not_called()
+
+    def test_package_shutdown_marker_uses_trusted_atomic_file(self):
+        directory = tempfile.mkdtemp(prefix="ozero-package-shutdown-")
+        old_directory = helper.STATE_DIRECTORY
+        old_marker = helper.PACKAGE_SHUTDOWN_MARKER_PATH
+        helper.STATE_DIRECTORY = directory
+        helper.PACKAGE_SHUTDOWN_MARKER_PATH = os.path.join(directory, "package-shutdown")
+        stat_result = types.SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o600,
+            st_uid=0,
+            st_nlink=1,
+            st_size=len(b"shutdown\n"),
+        )
+        try:
+            with mock.patch.object(helper, "ensure_state_directory"), \
+                 mock.patch.object(helper, "fsync_state_directory"), \
+                 mock.patch.object(helper.os, "fstat", return_value=stat_result):
+                helper.write_package_shutdown_marker()
+                self.assertTrue(helper.package_shutdown_in_progress())
+                helper.remove_package_shutdown_marker()
+                self.assertFalse(helper.package_shutdown_in_progress())
+            self.assertFalse(os.path.exists(helper.PACKAGE_SHUTDOWN_MARKER_PATH))
+        finally:
+            helper.STATE_DIRECTORY = old_directory
+            helper.PACKAGE_SHUTDOWN_MARKER_PATH = old_marker
+            shutil.rmtree(directory)
+
+    def test_package_shutdown_marker_rejects_unexpected_content(self):
+        directory = tempfile.mkdtemp(prefix="ozero-package-shutdown-invalid-")
+        old_marker = helper.PACKAGE_SHUTDOWN_MARKER_PATH
+        marker = os.path.join(directory, "package-shutdown")
+        helper.PACKAGE_SHUTDOWN_MARKER_PATH = marker
+        Path(marker).write_bytes(b"not-safe\n")
+        stat_result = types.SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o600,
+            st_uid=0,
+            st_nlink=1,
+            st_size=len(b"not-safe\n"),
+        )
+        try:
+            with mock.patch.object(helper.os, "fstat", return_value=stat_result):
+                with self.assertRaises(helper.HelperError):
+                    helper.package_shutdown_in_progress()
+        finally:
+            helper.PACKAGE_SHUTDOWN_MARKER_PATH = old_marker
+            shutil.rmtree(directory)
+
+    def test_pidfd_shutdown_targets_only_the_manifested_process(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        descriptor = None
+        try:
+            start_ticks = helper.proc_start_ticks(process.pid)
+            self.assertIsNotNone(start_ticks)
+            descriptor = helper.send_broker_sigterm(process.pid, start_ticks)
+            self.assertIsNotNone(descriptor)
+            self.assertTrue(helper.wait_for_broker_exit(descriptor, 5))
+            process.wait(timeout=5)
+        finally:
+            if descriptor is not None:
+                helper.close_process_handle(descriptor)
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+    def test_pidfd_shutdown_ignores_a_pid_with_changed_start_ticks(self):
+        with mock.patch.object(helper, "proc_start_ticks", return_value=78), \
+             mock.patch.object(helper.os, "pidfd_open") as open_pidfd:
+            self.assertIsNone(helper.send_broker_sigterm(4321, 77))
+
+        open_pidfd.assert_not_called()
+
+    def test_main_rejects_package_maintenance_commands_for_unprivileged_callers(self):
+        errors = io.StringIO()
+        with mock.patch.object(helper.os, "geteuid", return_value=1000), \
+             mock.patch.object(helper.sys, "stderr", errors):
+            result = helper.main(["ozero-net-helper", "shutdown"])
+
+        self.assertEqual(1, result)
+        self.assertIn("could not be started", errors.getvalue().lower())
+
     def test_structured_failure_codes_only_include_whitelisted_parameters(self):
         self.assertEqual(
             ("ROUTE_CONFLICT", {}),
@@ -127,7 +308,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
         try:
             broker = helper.SessionBroker(1000, 1000, read_fd, io.StringIO())
             with mock.patch.object(helper, "recover_orphaned_broker_manifests"), \
-                 mock.patch.object(helper, "proc_start_ticks", return_value=77):
+                 mock.patch.object(helper, "proc_start_ticks", return_value=77), \
+                 mock.patch.object(helper, "package_shutdown_in_progress", return_value=False), \
+                 mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()):
                 self.assertEqual(0, broker.run())
             self.assertFalse(os.path.exists(helper.broker_manifest_path(os.getpid())))
         finally:
@@ -228,7 +411,7 @@ class HelperSessionBrokerTest(unittest.TestCase):
                 helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
 
             self.assertEqual(1, failed_child.terminate_calls)
-            remove_config.assert_called_once_with(LEASE_A)
+            remove_config.assert_called_once_with(LEASE_A, 1000)
 
             retry = helper.start_session_lease(LEASE_A, 1000, 1000, request, threading.Event(), lambda _code: None)
 
