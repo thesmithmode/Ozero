@@ -42,8 +42,8 @@ class DesktopLogsScreenTest {
                 }
             }
 
-            onNodeWithText("Информация").assertExists()
-            onNodeWithText("Предупреждение").assertExists()
+            onNode(hasClickAction() and hasText("Информация")).assertExists()
+            onNode(hasClickAction() and hasText("Предупреждение")).assertExists()
             onNode(hasClickAction() and hasText("Ошибка")).performClick()
             onNodeWithText("Экспорт .log").performClick()
 
