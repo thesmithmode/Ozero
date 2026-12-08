@@ -3,8 +3,8 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -19,15 +19,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.shared.routingui.RoutingEngineOption
 import ru.ozero.shared.routingui.RoutingModeOption
 import ru.ozero.shared.routingui.RoutingModePresentation
-import ru.ozero.shared.routingui.SplitTunnelContent
-import ru.ozero.shared.routingui.SplitTunnelContentTags
-import ru.ozero.shared.routingui.SplitTunnelContentLabels
-import ru.ozero.shared.routingui.RoutingEngineOption
 import ru.ozero.shared.routingui.RoutingPolicyEditorContent
 import ru.ozero.shared.routingui.RoutingPolicyEditorLabels
 import ru.ozero.shared.routingui.RoutingPolicyModel
+import ru.ozero.shared.routingui.SplitTunnelContent
+import ru.ozero.shared.routingui.SplitTunnelContentLabels
+import ru.ozero.shared.routingui.SplitTunnelContentTags
+
+internal const val DESKTOP_SPLIT_TUNNEL_SCROLL_TAG = "desktop_split_tunnel_scroll"
 
 internal enum class DesktopSplitTunnelOption(
     val preference: DesktopSplitTunnelMode?,
@@ -73,6 +75,7 @@ internal fun DesktopSplitTunnelScreen(
     Column(
         modifier = modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
