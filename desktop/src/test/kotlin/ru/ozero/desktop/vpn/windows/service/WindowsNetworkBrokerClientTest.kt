@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Memory
-import com.sun.jna.Native
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -18,9 +17,7 @@ class WindowsNetworkBrokerClientTest {
         assertEquals(36, status.size())
         val configMemory = Memory(128)
         val config = WindowsBrokerServiceConfig(configMemory)
-        val commandMemory = Memory(
-            ("\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service\u0000".length * Native.WCHAR_SIZE).toLong(),
-        )
+        val commandMemory = Memory(512)
         val command = "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
         commandMemory.setWideString(0, command)
         configMemory.setPointer(config.binaryPathOffset().toLong(), commandMemory)
