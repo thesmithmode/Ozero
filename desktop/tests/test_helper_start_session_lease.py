@@ -23,6 +23,21 @@ def relay():
 
 
 class HelperStartSessionLeaseTest(unittest.TestCase):
+    def test_route_cancelled_while_waiting_for_lock_does_not_start_preflight(self):
+        cancelled = threading.Event()
+
+        @contextlib.contextmanager
+        def delayed_lock():
+            cancelled.set()
+            yield
+
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper, "lease_lock", side_effect=delayed_lock), \
+                mock.patch.object(helper, "ensure_no_route_lease") as preflight, \
+                self.assertRaisesRegex(helper.HelperError, "interrupted"):
+            helper.start_session_lease(LEASE_ID, 1000, 1000, {"mode": "routes"}, cancelled, None)
+        preflight.assert_not_called()
+
     def start(self, mode, request=None):
         return helper.start_session_lease(
             LEASE_ID, 1000, 1000, request or {"mode": mode}, threading.Event(), mock.Mock(),

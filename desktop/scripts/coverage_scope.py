@@ -15,6 +15,8 @@ SOURCE_PREFIXES = (
 )
 SOURCE_SUFFIXES = {".kt", ".java"}
 BUILD_CONFIGURATIONS = {
+    "detekt.yml",
+    "desktop/detekt-desktop.yml",
     "build.gradle.kts",
     "settings.gradle.kts",
     "buildSrc/build.gradle.kts",

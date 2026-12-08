@@ -37,6 +37,36 @@ def plan(**overrides):
 
 
 class HelperStartRoutesCoverageTest(unittest.TestCase):
+    def test_session_cancel_during_route_install_rolls_back_without_next_operation(self):
+        cancelled = threading.Event()
+        operations = [{"kind": "first"}, {"kind": "second"}]
+        installed = []
+        rolled_back = []
+
+        def install(operation, _plan):
+            installed.append(operation)
+            cancelled.set()
+
+        def rollback(state):
+            rolled_back.extend(state["applied"])
+
+        with mock.patch.object(helper, "STOP_REQUESTED", False), \
+                mock.patch.object(helper, "lease_lock", return_value=contextlib.nullcontext()), \
+                mock.patch.object(helper.os.path, "lexists", return_value=False), \
+                mock.patch.object(helper, "ensure_no_route_lease"), \
+                mock.patch.object(helper, "find_active_hev_lease", return_value={"uuid": "tunnel"}), \
+                mock.patch.object(helper, "ensure_tun_interface"), \
+                mock.patch.object(helper, "validate_bridge_route_tables_available"), \
+                mock.patch.object(helper, "validate_route_network_state"), \
+                mock.patch.object(helper, "write_state"), \
+                mock.patch.object(helper, "planned_route_operations", return_value=operations), \
+                mock.patch.object(helper, "add_route_operation", side_effect=install), \
+                mock.patch.object(helper, "rollback_routes", side_effect=rollback), \
+                self.assertRaisesRegex(helper.HelperError, "interrupted"):
+            helper.start_session_lease(LEASE_ID, 1000, 1000, dict(plan(), mode="routes"), cancelled, None)
+        self.assertEqual(operations[:1], installed)
+        self.assertEqual(operations[:1], rolled_back)
+
     def start(self, route_plan, network=None, bridge=None, operations=None, interrupted=False,
               rollback=None, restore_failure=None):
         network = network or mock.Mock()
