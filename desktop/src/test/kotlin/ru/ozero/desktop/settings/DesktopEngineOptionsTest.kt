@@ -1,9 +1,28 @@
 package ru.ozero.desktop.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 class DesktopEngineOptionsTest {
+    @Test
+    fun `desktop default priority follows Android order for desktop engines`() {
+        assertEquals(
+            listOf(
+                DesktopEngineOption.WARP.name,
+                DesktopEngineOption.URNETWORK.name,
+                DesktopEngineOption.BYEDPI.name,
+                DesktopEngineOption.MASTERDNS.name,
+                DesktopEngineOption.SINGBOX.name,
+                DesktopEngineOption.FPTN.name,
+                DesktopEngineOption.MASQUE.name,
+            ),
+            DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
+        )
+        assertFalse(DesktopEngineOption.GFVPN.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+        assertFalse(DesktopEngineOption.TGWSS.name in DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY)
+    }
+
     @Test
     fun `platform specific engines require an available runtime before enabling a chip`() {
         val enabledEngineIds = desktopEnabledManualEngineChipIds(
