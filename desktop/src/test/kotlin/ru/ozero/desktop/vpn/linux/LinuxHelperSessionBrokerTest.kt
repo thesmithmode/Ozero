@@ -357,6 +357,7 @@ class LinuxHelperSessionBrokerTest {
             startError = "A conflicting VPN route policy is active; disconnect the other VPN and retry. " +
                 "Ozero left existing routes unchanged.",
             startErrorCode = "ROUTE_CONFLICT",
+            startErrorParams = JSONObject().put("interface", "karing0"),
         )
         val client = newClient(process)
 
@@ -367,6 +368,10 @@ class LinuxHelperSessionBrokerTest {
 
             assertTrue(failure.message.orEmpty().contains("Обнаружен конфликт маршрутов"))
             assertFalse(failure.message.orEmpty().contains("A conflicting VPN route policy is active"))
+            assertEquals(
+                LinuxHelperFailureDetails("ROUTE_CONFLICT", "karing0"),
+                linuxHelperFailureDetails(failure),
+            )
         } finally {
             client.close()
         }
@@ -814,6 +819,7 @@ class LinuxHelperSessionBrokerTest {
         private val stayAliveOnClose: Boolean = false,
         private val startError: String? = null,
         private val startErrorCode: String? = null,
+        private val startErrorParams: JSONObject = JSONObject(),
         private val authorizationDelayMillis: Long = 0,
         private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
@@ -886,7 +892,7 @@ class LinuxHelperSessionBrokerTest {
                     .put("ok", false)
                     .put("error", startError)
                 startErrorCode?.let { code ->
-                    response.put("error_code", code).put("error_params", JSONObject())
+                    response.put("error_code", code).put("error_params", startErrorParams)
                 }
                 send(response)
                 return

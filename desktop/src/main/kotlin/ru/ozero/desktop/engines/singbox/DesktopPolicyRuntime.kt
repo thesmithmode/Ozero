@@ -73,6 +73,7 @@ internal class DesktopPolicyRuntime(
         bypassLan: Boolean,
         routingEngineId: String = engine.id,
         additionalTargetFactories: List<PolicyTunTargetFactory> = emptyList(),
+        consentHandover: Boolean = false,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
@@ -111,7 +112,7 @@ internal class DesktopPolicyRuntime(
                 val policy = policyStore.load()
                 val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
                 targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan)
+                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 synchronized(lock) {
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
@@ -176,6 +177,7 @@ internal class DesktopPolicyRuntime(
         bypassLan: Boolean,
         targetFactories: List<PolicyTunTargetFactory> = emptyList(),
         activeEngineId: String? = null,
+        consentHandover: Boolean = false,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
         val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
         synchronized(lock) {
@@ -219,7 +221,7 @@ internal class DesktopPolicyRuntime(
                 val policy = policyStore.load()
                 val config = SingboxPolicyTunConfig.build(policy, liveTargets.first(), liveTargets)
                 targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan)
+                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover)
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 synchronized(lock) {
                     if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {

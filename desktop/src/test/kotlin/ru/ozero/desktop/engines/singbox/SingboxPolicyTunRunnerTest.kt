@@ -16,6 +16,29 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class SingboxPolicyTunRunnerTest {
     @Test
+    fun `explicit handover consent reaches the route configurator`() {
+        val events = mutableListOf<String>()
+        val consents = mutableListOf<Boolean>()
+        val runner = SingboxPolicyTunRunner(
+            process = FakeProcess(events),
+            deviceFactory = PolicyTunDeviceLeaseFactory { AutoCloseable { events += "device.stop" } },
+            routeFactory = PolicyTunRouteLeaseFactory { _, consentHandover ->
+                consents += consentHandover
+                AutoCloseable { events += "routes.stop" }
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = PolicyTunInterfaceProbe { true },
+        )
+
+        assertEquals(
+            SingboxPolicyTunRunner.State.Active,
+            runner.start(validConfig(24000), target(events), consentHandover = true),
+        )
+        assertEquals(listOf(true), consents)
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+    }
+
+    @Test
     fun `config is bound to the selected loopback proxy and fixed interface`() {
         val target = target()
         val config = SingboxPolicyTunConfig.parse(validConfig(24000), target)
@@ -375,7 +398,7 @@ class SingboxPolicyTunRunnerTest {
                         "device.stop"
                 }
             },
-            routeFactory = PolicyTunRouteLeaseFactory { error("route lease must not start") },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ -> error("route lease must not start") },
             privateDataDirectory = Path.of("/private"),
             interfaceProbe = PolicyTunInterfaceProbe { false },
             startupTimeoutMillis = 1,
@@ -401,7 +424,7 @@ class SingboxPolicyTunRunnerTest {
                 events += "device.start"
                 AutoCloseable { events += "device.stop" }
             },
-            routeFactory = PolicyTunRouteLeaseFactory {
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                 events += "routes.start"
                 AutoCloseable { events += "routes.stop" }
             },
@@ -480,7 +503,7 @@ class SingboxPolicyTunRunnerTest {
                         "device.stop"
                 }
             },
-            routeFactory = PolicyTunRouteLeaseFactory {
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                 events += "routes.start"
                 AutoCloseable {
                     events += "routes.stop"
@@ -539,7 +562,7 @@ class SingboxPolicyTunRunnerTest {
             events += "device.start"
             AutoCloseable { events += "device.stop" }
         },
-        routeFactory = PolicyTunRouteLeaseFactory {
+        routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
             events += "routes.start"
             AutoCloseable { events += "routes.stop" }
         },

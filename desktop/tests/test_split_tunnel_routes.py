@@ -137,6 +137,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "find_active_singbox_tun_lease", return_value=tunnel_state),
             mock.patch.object(helper, "ensure_singbox_tun_interface"),
             mock.patch.object(helper, "ensure_tun_interface"),
+            mock.patch.object(helper, "validate_bridge_route_tables_available"),
             mock.patch.object(helper, "validate_route_network_state", side_effect=preflight),
             mock.patch.object(helper, "write_state", side_effect=lambda state, create=False: events.append("journalled")),
             mock.patch.object(helper, "restore_network_manager_vpns", side_effect=lambda state: events.append("restored")),

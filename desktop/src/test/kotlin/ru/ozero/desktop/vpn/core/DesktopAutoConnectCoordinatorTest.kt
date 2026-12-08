@@ -63,6 +63,34 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
+    fun `auto stops at a route conflict so the user can confirm handover`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val attempted = mutableListOf<String>()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP", "SINGBOX"),
+                eligible = { true },
+                allowFallback = true,
+                start = { engine ->
+                    attempted += engine
+                    CompletableFuture.completedFuture(
+                        DesktopEngineStartOutcome.Failed(
+                            cleanupComplete = true,
+                            message = "route conflict",
+                            errorCode = "ROUTE_CONFLICT",
+                        ),
+                    )
+                },
+            ).join()
+
+            assertEquals(listOf("WARP"), attempted)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Blocked("WARP", "route conflict"), result)
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun `no eligible engine reports what to configure without starting anything`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val attempted = mutableListOf<String>()

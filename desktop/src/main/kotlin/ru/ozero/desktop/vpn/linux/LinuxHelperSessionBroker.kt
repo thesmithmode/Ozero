@@ -58,7 +58,27 @@ internal class LinuxHelperBrokerException(
     val helperDidNotRun: Boolean = false,
     val discardBroker: Boolean = helperDidNotRun,
     val missingDependency: LinuxHelperDependency? = null,
+    val errorCode: String? = null,
+    val conflictInterface: String? = null,
 ) : IOException(message, cause)
+
+internal data class LinuxHelperFailureDetails(
+    val errorCode: String,
+    val conflictInterface: String?,
+)
+
+internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureDetails? {
+    val visited = mutableSetOf<Throwable>()
+    var current = failure
+    while (current != null && visited.add(current)) {
+        val helperFailure = current as? LinuxHelperBrokerException
+        if (helperFailure?.errorCode != null) {
+            return LinuxHelperFailureDetails(helperFailure.errorCode, helperFailure.conflictInterface)
+        }
+        current = current.cause
+    }
+    return null
+}
 
 internal enum class LinuxHelperDependency(val response: String, val installHint: String) {
     NETWORK_MANAGER(
@@ -257,6 +277,11 @@ private val HELPER_ERROR_CODES = setOf(
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
+    "ROUTE_CONFLICT" -> params.length() == 0 ||
+        (
+            params.keys().asSequence().toSet() == setOf("interface") &&
+                params.optString("interface").matches(Regex("[A-Za-z0-9_.-]{1,15}"))
+            )
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
@@ -855,6 +880,11 @@ internal class LinuxHelperSessionBrokerClient(
                 LinuxHelperBrokerException(
                     dependency?.installHint ?: linuxHelperFailureText(code, params),
                     missingDependency = dependency,
+                    errorCode = code,
+                    conflictInterface = params.optString("interface").takeIf {
+                        "interface" in
+                            params.keys().asSequence().toSet()
+                    },
                 ),
             )
             return

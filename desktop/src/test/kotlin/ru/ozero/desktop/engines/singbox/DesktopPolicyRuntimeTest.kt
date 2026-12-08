@@ -125,7 +125,7 @@ class DesktopPolicyRuntimeTest {
                             if (cleanupAttempts.incrementAndGet() == 1) throw cleanupFailure
                         }
                     },
-                    routeFactory = PolicyTunRouteLeaseFactory { throw routeFailure },
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ -> throw routeFailure },
                     privateDataDirectory = directory,
                     interfaceProbe = PolicyTunInterfaceProbe { true },
                     pollIntervalMillis = 1,
@@ -178,7 +178,7 @@ class DesktopPolicyRuntimeTest {
                     deviceFactory = PolicyTunDeviceLeaseFactory {
                         AutoCloseable { events += "device:close" }
                     },
-                    routeFactory = PolicyTunRouteLeaseFactory {
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                         AutoCloseable {
                             events += "routes:close"
                             if (cleanupAttempts.incrementAndGet() == 1) throw stopFailure
@@ -259,7 +259,7 @@ class DesktopPolicyRuntimeTest {
                         events += "device:create"
                         AutoCloseable { events += "device:close" }
                     },
-                    routeFactory = PolicyTunRouteLeaseFactory {
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
                         events += "routes:activate"
                         AutoCloseable { events += "routes:close" }
                     },
@@ -383,7 +383,7 @@ class DesktopPolicyRuntimeTest {
             events += "device:create"
             AutoCloseable { events += "device:close" }
         },
-        routeFactory = PolicyTunRouteLeaseFactory {
+        routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
             events += "routes:activate"
             AutoCloseable { events += "routes:close" }
         },

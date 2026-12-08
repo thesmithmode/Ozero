@@ -193,9 +193,12 @@ class WireGuardObservationError(HelperError):
 
 
 class RouteConflictError(HelperError):
-    def __init__(self, message, safe_message=None):
+    def __init__(self, message, safe_message=None, interface_name=None):
         super().__init__(message)
         self.safe_message = safe_message
+        self.interface_name = interface_name if isinstance(interface_name, str) and re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,15}", interface_name
+        ) else None
 
 
 class SessionCapacityError(HelperError):
@@ -2854,6 +2857,7 @@ def validate_route_network_state(
                                 "The recognized NetworkManager VPN could not be handed over",
                                 f"Active VPN route: table {table} device {device}{owner_text}. "
                                 "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
+                                interface_name=device,
                             ) from None
                         return validate_route_network_state(interface_name)
                     if (
@@ -2874,6 +2878,7 @@ def validate_route_network_state(
                                     "The systemd VPN could not be handed over",
                                     f"Active VPN route: table {table} device {device}{owner_text}. "
                                     "OpenVPN could not be disconnected safely.",
+                                    interface_name=device,
                                 ) from None
                             return validate_route_network_state(interface_name)
                     if (
@@ -2893,6 +2898,7 @@ def validate_route_network_state(
                                     "The systemd WireGuard VPN could not be handed over",
                                     f"Active VPN route: table {table} device {device}{owner_text}. "
                                     "WireGuard could not be disconnected safely.",
+                                    interface_name=device,
                                 ) from None
                             return validate_route_network_state(interface_name)
                     if allow_managed_vpn_handover:
@@ -2904,6 +2910,7 @@ def validate_route_network_state(
                     raise RouteConflictError(
                         "An earlier routing policy rule can bypass the Ozero tunnel",
                         safe_message,
+                        interface_name=device,
                     )
                 raise RouteConflictError(
                     "An earlier routing policy rule can bypass the Ozero tunnel. "
@@ -5879,10 +5886,10 @@ class SessionBroker:
     def _respond_success(self, request_id, result):
         self._write_frame({"requestId": request_id, "ok": True, "result": result})
 
-    def _respond_failure(self, request_id, message=None):
+    def _respond_failure(self, request_id, message=None, failure=None):
         safe_message = message or self.ERROR_MESSAGE
         safe_message = re.sub(r"[\x00-\x1f\x7f]", " ", str(safe_message))[:self.MAX_ERROR_CHARS]
-        error_code, error_params = self._safe_error_payload(safe_message)
+        error_code, error_params = self._safe_error_payload(safe_message, failure)
         self._write_frame({
             "requestId": request_id,
             "ok": False,
@@ -5892,11 +5899,18 @@ class SessionBroker:
         })
 
     @classmethod
-    def _safe_error_payload(cls, message):
+    def _safe_error_payload(cls, message, failure=None):
         if message == cls.START_CANCELLED_MESSAGE:
             return "START_CANCELLED", {}
-        if message == cls.ROUTE_CONFLICT_MESSAGE or message.startswith("A conflicting VPN route policy"):
-            return "ROUTE_CONFLICT", {}
+        root_cause = cls._root_cause(failure) if failure is not None else None
+        if (
+            isinstance(root_cause, RouteConflictError)
+            or message == cls.ROUTE_CONFLICT_MESSAGE
+            or message.startswith("A conflicting VPN route policy")
+        ):
+            interface_name = getattr(root_cause, "interface_name", None)
+            params = {"interface": interface_name} if interface_name else {}
+            return "ROUTE_CONFLICT", params
         if message == "The ByeDPI SOCKS port is already in use":
             return "PORT_IN_USE", {"engine": "byedpi"}
         if message == "nmcli is unavailable":
@@ -6111,6 +6125,7 @@ class SessionBroker:
                         self._respond_failure(
                             request_id,
                             self._safe_failure_message(start_failure) if not cleanup_failed else None,
+                            failure=start_failure if not cleanup_failed else None,
                         )
                     for stop_request_id in stop_request_ids:
                         if cleanup_failed:
@@ -6171,7 +6186,7 @@ class SessionBroker:
             payload = value.get("payload")
             mode = payload.get("mode") if isinstance(payload, dict) else None
             self._emit_diagnostic("request", failure, request_id, mode)
-            self._respond_failure(request_id, self._safe_failure_message(failure))
+            self._respond_failure(request_id, self._safe_failure_message(failure), failure)
             return True
 
     def _handle_start(self, request_id, lease_id, payload):
