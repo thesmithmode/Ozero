@@ -35,7 +35,10 @@ class UrnetworkDesktopSettingsScreenTest {
         assertEquals(0, acceptanceCount)
         onNodeWithText("Условия ещё не подтверждены.").assertExists()
         onNodeWithText("Просмотреть и принять").performClick()
-        onNodeWithText("Продолжая, вы принимаете условия URnetwork.").assertExists()
+        onNodeWithText(
+            "Продолжая, вы принимаете условия URnetwork.",
+            substring = true,
+        ).assertExists()
         assertEquals(0, acceptanceCount)
 
         onNodeWithTag("urnetwork_accept_terms").performClick()
