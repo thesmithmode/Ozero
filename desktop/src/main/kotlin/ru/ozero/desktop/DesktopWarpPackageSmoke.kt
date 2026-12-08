@@ -8,7 +8,10 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 internal object DesktopWarpPackageSmoke {
-    suspend fun verifyGeneratedIpv4OnlyProfile(linux: Boolean) {
+    suspend fun verifyGeneratedIpv4OnlyProfile(
+        linux: Boolean,
+        reportStage: (String) -> Unit = {},
+    ) {
         val registration = DesktopWarpAutoConfig(
             transport = GeneratedProfileTransport,
             mirrors = listOf("https://package-smoke.example/api/warp"),
@@ -19,8 +22,10 @@ internal object DesktopWarpPackageSmoke {
         val registered = registration.getOrElse { failure ->
             throw IllegalStateException("Packaged IPv4-only WARP registration failed", failure)
         }
+        reportStage("package:warp-registration-verified")
         val config = registered.profile.config
         check(config.interfaceAddressV6.isBlank()) { "The generated WARP smoke profile must be IPv4-only" }
+        reportStage("package:warp-profile-verified")
         val runtimeProfile = registered.profile.withConfig(
             config.copy(peerEndpoint = "198.51.100.1:2408"),
         )
@@ -35,14 +40,18 @@ internal object DesktopWarpPackageSmoke {
         check(plan.tunnelRoutes.isEmpty())
         check(plan.bypassRoutes == listOf("198.51.100.1/32"))
         check(plan.fwmark == (if (linux) 438 else null))
+        reportStage("package:warp-egress-plan-verified")
 
         if (!linux) {
-            verifyWindowsConnectionRoutePlan(runtimeProfile)
-            verifyInstalledWindowsRuntime(runtimeProfile)
+            verifyWindowsConnectionRoutePlan(runtimeProfile, reportStage)
+            verifyInstalledWindowsRuntime(runtimeProfile, reportStage)
         }
     }
 
-    private fun verifyWindowsConnectionRoutePlan(profile: DesktopWarpProfile) {
+    private fun verifyWindowsConnectionRoutePlan(
+        profile: DesktopWarpProfile,
+        reportStage: (String) -> Unit,
+    ) {
         var tunnelRoutes: List<String>? = null
         val connection = DesktopWarpConnection().apply {
             startupOutcomeProvider = { runtimeProfile, bypassLan ->
@@ -60,6 +69,7 @@ internal object DesktopWarpPackageSmoke {
             }
         }
         try {
+            reportStage("package:warp-synthetic-connect-started")
             val result = connection.connect(profile, "Installed IPv4-only WARP route plan")
                 .get(WINDOWS_RUNTIME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             check(result == DesktopWarpConnection.StartupAttemptResult.Active) {
@@ -68,22 +78,30 @@ internal object DesktopWarpPackageSmoke {
             check(tunnelRoutes == listOf("0.0.0.0/1", "128.0.0.0/1")) {
                 "Windows WARP connection path did not schedule the complete IPv4 route family: $tunnelRoutes"
             }
+            reportStage("package:warp-synthetic-session-verified")
         } finally {
             stopAndCloseOrRetry(connection, "Windows WARP connection path could not release its test session")
+            reportStage("package:warp-synthetic-cleanup-verified")
         }
     }
 
-    private fun verifyInstalledWindowsRuntime(profile: DesktopWarpProfile) {
+    private fun verifyInstalledWindowsRuntime(
+        profile: DesktopWarpProfile,
+        reportStage: (String) -> Unit,
+    ) {
         val connection = DesktopWarpConnection()
         try {
+            reportStage("package:warp-installed-connect-started")
             val result = connection.connectEgressOnly(profile, "Installed IPv4-only WARP smoke")
                 .get(WINDOWS_RUNTIME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             check(result == DesktopWarpConnection.StartupAttemptResult.Active) {
                 "Installed Windows WARP runtime rejected the generated IPv4-only profile: $result"
             }
+            reportStage("package:warp-installed-connect-verified")
             check(connection.snapshot().state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED) {
                 "Installed Windows WARP runtime did not retain the active IPv4-only session"
             }
+            reportStage("package:warp-installed-snapshot-verified")
             val target = connection.egressTarget()
                 ?: error("Installed Windows WARP runtime did not expose its IPv4 egress target")
             check(target.addresses == listOf("10.64.0.2/32")) {
@@ -92,11 +110,13 @@ internal object DesktopWarpPackageSmoke {
             check(target.interfaceName.startsWith("ozero")) {
                 "Installed Windows WARP runtime returned an invalid tunnel interface identity"
             }
+            reportStage("package:warp-installed-egress-verified")
         } finally {
             stopAndCloseOrRetry(
                 connection,
                 "Installed Windows WARP runtime could not clean up the package smoke tunnel",
             )
+            reportStage("package:warp-installed-cleanup-verified")
         }
     }
 
