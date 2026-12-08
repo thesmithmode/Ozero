@@ -253,7 +253,9 @@ internal object WindowsNetworkServiceHost {
                     }
                     trace("authentication-complete")
                     if (caller == null) caller = authenticatedCaller
-                    require(caller == authenticatedCaller) { "Named-pipe caller identity changed during the connection" }
+                    require(caller == authenticatedCaller) {
+                        "Named-pipe caller identity changed during the connection"
+                    }
                     trace("frame-read-entered")
                     val requestBytes = WindowsNetworkBrokerProtocol.readFrameBody(input, frameLength)
                     val request = WindowsNetworkBrokerProtocol.decodeRequest(requestBytes)
@@ -276,7 +278,10 @@ internal object WindowsNetworkServiceHost {
                                 request.bypassLan,
                                 request.egressOnly,
                             ).also { tunnelInterfaceName = it }
-                            is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(authenticatedCaller, request)
+                            is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
+                                authenticatedCaller,
+                                request,
+                            )
                             is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
                                 authenticatedCaller, request.leaseId, request.attachmentId, request.plan,
                             )
