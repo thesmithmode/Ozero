@@ -105,6 +105,12 @@ internal fun DesktopTrafficStatsScreen(
             }
         }
         item {
+            TrafficInfoCard(
+                "Объёмы учитывают только сохранённые счётчики runtime. Сейчас измеряются WARP и Linux TUN " +
+                    "(Sing-box, ByeDPI); Windows TUN, FPTN и URnetwork пока не измеряются.",
+            )
+        }
+        item {
             TimeframeRow(timeframe) { selected ->
                 timeframe = selected
                 engineFilter = emptySet()

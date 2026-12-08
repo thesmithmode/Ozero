@@ -93,6 +93,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Не удалось сохранить историю").assertIsDisplayed()
         onNodeWithText("4 сессий").assertIsDisplayed()
         onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertIsDisplayed()
+        onNodeWithText("Сейчас измеряются WARP и Linux TUN (Sing-box, ByeDPI)", substring = true).assertIsDisplayed()
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         onNodeWithText("1 сессий").assertIsDisplayed()
