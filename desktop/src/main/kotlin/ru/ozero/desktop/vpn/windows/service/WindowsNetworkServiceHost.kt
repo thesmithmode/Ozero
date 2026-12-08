@@ -13,6 +13,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 /** LocalSystem SCM process and named-pipe endpoint for privileged route/DNS/WFP changes. */
 internal object WindowsNetworkServiceHost {
@@ -42,8 +43,8 @@ internal object WindowsNetworkServiceHost {
     }
 
     private class WinApi {
-        private val kernel = NativeLibrary.getInstance("kernel32")
-        private val advapi = NativeLibrary.getInstance("advapi32")
+        private val kernel = WindowsSystemLibraries.kernel32
+        private val advapi = WindowsSystemLibraries.advapi32
         private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
         private fun a(name: String): Function = advapi.getFunction(name, Function.ALT_CONVENTION)
         private val stopRequested = AtomicBoolean(false)

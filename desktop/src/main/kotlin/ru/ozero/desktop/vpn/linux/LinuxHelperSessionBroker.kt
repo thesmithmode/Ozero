@@ -594,6 +594,13 @@ internal class LinuxHelperSessionBrokerClient(
         cancellation.leasesToStop.forEach { leaseId -> runCatching { stop(leaseId, timeoutMillis) } }
     }
 
+    fun repairResolver(timeoutMillis: Long = 90_000) {
+        val result = request("repair-resolver", UUID.randomUUID().toString(), null, timeoutMillis)
+        if (!hasExactFields(result, setOf("repaired")) || result.opt("repaired") != true) {
+            throw LinuxHelperBrokerException("Linux helper did not verify resolver repair")
+        }
+    }
+
     private fun request(
         operation: String,
         leaseId: String,
@@ -601,7 +608,7 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation == "start" || operation == "stop")
+        require(operation in setOf("start", "stop", "repair-resolver"))
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -1153,6 +1160,13 @@ internal object LinuxHelperSessionBroker {
 
     @Volatile
     private var client: LinuxHelperSessionBrokerClient? = null
+
+    fun repairResolver() {
+        synchronized(recoveryLock) {
+            recoverOrphanedLeases(90_000)
+            getClient().repairResolver()
+        }
+    }
 
     fun isAvailable(): Boolean = runCatching {
         requireTrustedExecutable(Path.of(PKEXEC))

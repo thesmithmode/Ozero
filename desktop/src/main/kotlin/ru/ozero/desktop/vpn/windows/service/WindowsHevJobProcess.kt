@@ -8,6 +8,7 @@ import com.sun.jna.Pointer
 import com.sun.jna.WString
 import java.io.IOException
 import java.nio.file.Path
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal class WindowsHevJobProcess private constructor(
     private val kernel: NativeLibrary,
@@ -119,7 +120,7 @@ internal class WindowsHevJobProcess private constructor(
         private const val MAX_DIAGNOSTIC_CHARS = 4_096
 
         fun start(executable: Path, config: Path, workingDirectory: Path): WindowsHevJobProcess {
-            val kernel = NativeLibrary.getInstance("kernel32")
+            val kernel = WindowsSystemLibraries.kernel32
             val k: (String) -> Function = { kernel.getFunction(it, Function.ALT_CONVENTION) }
             var job: Pointer? = null
             var process: Pointer? = null
@@ -216,7 +217,7 @@ internal class WindowsHevJobProcess private constructor(
                 listOfNotNull(outputRead, outputWrite, inputNull).filter(::validHandle).forEach {
                     runCatching { k("CloseHandle").invokeInt(arrayOf(it)) }
                 }
-                kernel.close()
+
                 if (failure is IllegalArgumentException || failure is IOException) {
                     throw failure
                 }

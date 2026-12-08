@@ -137,6 +137,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -680,6 +681,9 @@ internal fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    var resolverRepairEngine by remember { mutableStateOf<String?>(null) }
+    var resolverRepairInProgress by remember { mutableStateOf(false) }
+    var resolverRepairError by remember { mutableStateOf<String?>(null) }
     var handoverPrompt by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var handoverRetryInProgress by remember { mutableStateOf(false) }
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
@@ -3035,6 +3039,14 @@ internal fun OzeroDesktopApp(
             }
         }.whenComplete { result, _ ->
             val failedOutcome = result as? DesktopEngineStartOutcome.Failed
+            if (failedOutcome?.cleanupComplete == true && failedOutcome.errorCode == "RESOLVER_UNAVAILABLE") {
+                SwingUtilities.invokeLater {
+                    if (!resolverRepairInProgress) {
+                        resolverRepairError = null
+                        resolverRepairEngine = engineId
+                    }
+                }
+            }
             if (!consentHandover && failedOutcome != null) {
                 val activeConflict =
                     failedOutcome.errorCode == "ROUTE_CONFLICT" && failedOutcome.conflictInterface != null
@@ -4012,6 +4024,39 @@ internal fun OzeroDesktopApp(
                         )
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
+                }
+                resolverRepairEngine?.let { engineId ->
+                    DesktopResolverRepairDialog(
+                        busy = resolverRepairInProgress,
+                        error = resolverRepairError,
+                        onDismiss = { if (!resolverRepairInProgress) resolverRepairEngine = null },
+                        onRepair = {
+                            resolverRepairInProgress = true
+                            resolverRepairError = null
+                            coroutineScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { LinuxHelperSessionBroker.repairResolver() }
+                                    val result = startDesktopEngineAttempt(engineId, false).await()
+                                    if (result == DesktopEngineStartOutcome.Started) {
+                                        profileError = null
+                                        warpProfileError = null
+                                        resolverRepairEngine = null
+                                    } else {
+                                        resolverRepairError = (result as? DesktopEngineStartOutcome.Failed)?.message
+                                            ?: "Не удалось повторить подключение. Проверьте журнал."
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    recordDesktopFailure("DNS", "Repair systemd-resolved", failure)
+                                    resolverRepairError =
+                                        "Не удалось восстановить systemd-resolved. Проверьте системный журнал."
+                                } finally {
+                                    resolverRepairInProgress = false
+                                }
+                            }
+                        },
+                    )
                 }
                 handoverPrompt?.let { (engineId, interfaceName) ->
                     AlertDialog(

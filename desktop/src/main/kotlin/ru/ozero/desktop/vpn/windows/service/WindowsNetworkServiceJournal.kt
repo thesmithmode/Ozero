@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Function
-import com.sun.jna.NativeLibrary
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
@@ -20,6 +19,7 @@ import java.nio.file.attribute.AclFileAttributeView
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 /** Fixed ProgramData journals. Directory ACLs are installed by the elevated package scripts. */
 internal class WindowsNetworkServiceJournal private constructor(
@@ -351,7 +351,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         ).toAbsolutePath().normalize()
         val normalized = target.toAbsolutePath().normalize()
         require(normalized.startsWith(programData)) { "Windows service recovery state escaped ProgramData" }
-        val attributes = NativeLibrary.getInstance("kernel32")
+        val attributes = WindowsSystemLibraries.kernel32
             .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
         val protectedBoundary = programData.resolve("Ozero")
         var current: Path? = if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) normalized else normalized.parent

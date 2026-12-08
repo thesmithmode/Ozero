@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Function
-import com.sun.jna.NativeLibrary
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
@@ -14,6 +13,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal class WindowsHevTunnelServiceBackend(
     private val onNativeFailure: (Throwable) -> Unit = {},
@@ -212,15 +212,11 @@ internal class WindowsHevTunnelServiceBackend(
         require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
             "HEV service runtime path is not a plain directory"
         }
-        val kernel = NativeLibrary.getInstance("kernel32")
-        try {
-            val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
-            require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
-                "HEV service runtime path is a reparse point or unavailable"
-            }
-        } finally {
-            kernel.close()
+        val kernel = WindowsSystemLibraries.kernel32
+        val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+        require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+            "HEV service runtime path is a reparse point or unavailable"
         }
     }
 

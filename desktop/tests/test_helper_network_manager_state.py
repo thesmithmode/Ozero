@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
@@ -172,6 +173,85 @@ class NetworkManagerStateTest(unittest.TestCase):
         with mock.patch.object(helper.subprocess, "run", side_effect=[activation_timeout, recovered]), \
                 mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
             self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+    def resolver_repair_without_leases(self):
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext))
+        stack.enter_context(mock.patch.object(helper, "package_shutdown_in_progress", return_value=False))
+        stack.enter_context(mock.patch.object(helper, "lease_files", return_value=[]))
+        stack.enter_context(mock.patch.object(helper, "validate_installed_executable"))
+        return stack
+
+    def test_repair_restarts_only_the_running_unit_without_a_bus_owner_and_rechecks_dns(self):
+        info = "Id=systemd-resolved.service\nLoadState=loaded\nActiveState=active\n"
+        with self.resolver_repair_without_leases(), \
+                mock.patch.object(helper, "resolver_bus_has_owner", side_effect=[False, False, True]), \
+                mock.patch.object(helper, "run_systemctl", side_effect=[info, ""]) as ctl, \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None) as dns:
+            helper.repair_resolver()
+
+        self.assertEqual(["restart", "--", "systemd-resolved.service"], ctl.call_args.args[0])
+        dns.assert_called_once_with("")
+
+    def test_repair_starts_an_inactive_resolver_without_restarting_it(self):
+        info = "Id=systemd-resolved.service\nLoadState=loaded\nActiveState=inactive\n"
+        with self.resolver_repair_without_leases(), \
+                mock.patch.object(helper, "resolver_bus_has_owner", side_effect=[False, False, True]), \
+                mock.patch.object(helper, "run_systemctl", side_effect=[info, ""]) as ctl, \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+            helper.repair_resolver()
+        self.assertEqual(["start", "--", "systemd-resolved.service"], ctl.call_args.args[0])
+
+    def test_repair_never_restarts_a_resolver_with_a_bus_owner(self):
+        with self.resolver_repair_without_leases(), \
+                mock.patch.object(helper, "resolver_bus_has_owner", return_value=True), \
+                mock.patch.object(helper, "run_systemctl") as ctl, \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=("DNS", "tun0", None)), \
+                self.assertRaisesRegex(helper.ResolverInspectionError, "foreign VPN"):
+            helper.repair_resolver()
+        ctl.assert_not_called()
+
+    def test_repair_refuses_active_leases_masked_units_and_missing_name_after_restart(self):
+        with self.resolver_repair_without_leases(), \
+                mock.patch.object(helper, "lease_files", return_value=["other-lease"]), \
+                mock.patch.object(helper, "resolver_bus_has_owner") as owner, \
+                self.assertRaisesRegex(helper.HelperError, "Disconnect Ozero"):
+            helper.repair_resolver()
+        owner.assert_not_called()
+
+        for loaded, expected_calls, error in (
+            ("masked", 1, "not available for controlled repair"),
+            ("loaded", 2, "still does not own resolve1"),
+        ):
+            info = f"Id=systemd-resolved.service\nLoadState={loaded}\nActiveState=active\n"
+            with self.subTest(loaded=loaded), self.resolver_repair_without_leases(), \
+                    mock.patch.object(helper, "resolver_bus_has_owner", return_value=False), \
+                    mock.patch.object(helper, "run_systemctl", return_value=info) as ctl, \
+                    mock.patch.object(helper, "conflicting_resolved_dns_tunnel") as dns, \
+                    self.assertRaisesRegex(helper.ResolverInspectionError, error):
+                helper.repair_resolver()
+            self.assertEqual(expected_calls, ctl.call_count)
+            dns.assert_not_called()
+
+    def test_resolver_repair_command_accepts_only_empty_payload_and_inactive_broker(self):
+        request = {
+            "requestId": "12345678-1234-1234-8123-123456789abc",
+            "leaseId": "87654321-4321-4321-8432-cba987654321",
+            "operation": "repair-resolver",
+            "payload": None,
+        }
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, -1, output, error_output=io.StringIO(), persistent_recovery=False)
+        with mock.patch.object(helper, "repair_resolver") as repair:
+            broker._handle_request(dict(request, payload={"unit": "other.service"}))
+            broker._pending["pending"] = object()
+            broker._handle_request(request)
+            broker._pending.clear()
+            broker._handle_request(request)
+        repair.assert_called_once_with()
+        frames = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([False, False, True], [frame["ok"] for frame in frames])
+        self.assertEqual({"repaired": True}, frames[-1]["result"])
 
     def test_systemd_unit_metadata_and_control_group_are_validated(self):
         unit = "openvpn-client@office.service"

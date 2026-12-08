@@ -195,28 +195,22 @@ private class WintunAdapterMutex private constructor(
     override fun close() {
         runCatching { kernel32.getFunction("ReleaseMutex", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
         runCatching { kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
-        kernel32.close()
     }
 
     companion object {
         fun acquire(): WintunAdapterMutex {
-            val kernel32 = NativeLibrary.getInstance("kernel32")
-            try {
-                val create = kernel32.getFunction("CreateMutexW", Function.ALT_CONVENTION)
-                val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
-                val handle =
-                    create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
-                        ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
-                when (wait.invokeInt(arrayOf(handle, 0))) {
-                    WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
-                    else -> {
-                        kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
-                        throw IllegalStateException("Another Ozero policy TUN session owns the Wintun adapter.")
-                    }
+            val kernel32 = WindowsSystemLibraries.kernel32
+            val create = kernel32.getFunction("CreateMutexW", Function.ALT_CONVENTION)
+            val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+            val handle =
+                create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
+                    ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
+            when (wait.invokeInt(arrayOf(handle, 0))) {
+                WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
+                else -> {
+                    kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
+                    throw IllegalStateException("Another Ozero policy TUN session owns the Wintun adapter.")
                 }
-            } catch (failure: Throwable) {
-                kernel32.close()
-                throw failure
             }
         }
 
@@ -375,9 +369,9 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
     private val startSessionFn = fn("WintunStartSession")
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
-    private val getLastErrorFn = NativeLibrary.getInstance("kernel32")
+    private val getLastErrorFn = WindowsSystemLibraries.kernel32
         .getFunction("GetLastError", Function.ALT_CONVENTION)
-    private val waitForSingleObjectFn = NativeLibrary.getInstance("kernel32")
+    private val waitForSingleObjectFn = WindowsSystemLibraries.kernel32
         .getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
 
     fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))

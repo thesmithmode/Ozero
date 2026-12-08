@@ -965,7 +965,7 @@ internal object WindowsEgressGuard {
 
     private fun acquireGlobalSemaphore(): SemaphoreLease {
         val kernel32 = try {
-            NativeLibrary.getInstance("kernel32")
+            WindowsSystemLibraries.kernel32
         } catch (failure: Throwable) {
             throw WindowsEgressGuardException("Could not load kernel32.dll for WFP lease coordination", failure)
         }

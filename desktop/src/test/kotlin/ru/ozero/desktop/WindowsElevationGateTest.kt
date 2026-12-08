@@ -1,11 +1,28 @@
 package ru.ozero.desktop
 
+import com.sun.jna.Function
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 class WindowsElevationGateTest {
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `checking Windows elevation leaves the shared kernel library callable`() {
+        val kernel = WindowsSystemLibraries.kernel32
+
+        WindowsElevationGate.currentStatus()
+
+        assertEquals(
+            ProcessHandle.current().pid(),
+            kernel.getFunction("GetCurrentProcessId", Function.ALT_CONVENTION).invokeInt(emptyArray()).toLong(),
+        )
+    }
+
     @Test
     fun `elevated Windows process is blocked before Compose startup`() {
         assertTrue(WindowsElevationGate.shouldBlock(true, WindowsElevationStatus.ELEVATED))
