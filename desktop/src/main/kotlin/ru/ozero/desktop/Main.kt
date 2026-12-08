@@ -137,6 +137,10 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
+import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
@@ -331,6 +335,8 @@ private fun startByeDpiSingboxChainWithOutcome(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -686,7 +692,7 @@ internal fun OzeroDesktopApp(
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
-    var handoverPrompt by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var handoverPrompt by remember { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
     var handoverRetryInProgress by remember { mutableStateOf(false) }
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
@@ -2411,6 +2417,8 @@ internal fun OzeroDesktopApp(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -2511,6 +2519,8 @@ internal fun OzeroDesktopApp(
                         result.message,
                         details?.errorCode,
                         details?.conflictInterface,
+                        details?.conflictOwner,
+                        details?.handoverManager,
                     )
                 }
             }
@@ -3042,11 +3052,10 @@ internal fun OzeroDesktopApp(
         }.whenComplete { result, _ ->
             val failedOutcome = result as? DesktopEngineStartOutcome.Failed
             if (!consentHandover && failedOutcome != null) {
-                val activeConflict =
-                    failedOutcome.errorCode == "ROUTE_CONFLICT" && failedOutcome.conflictInterface != null
-                if (failedOutcome.cleanupComplete && activeConflict) {
+                val activeConflict = desktopRouteConflictPrompt(engineId, failedOutcome)
+                if (failedOutcome.cleanupComplete && activeConflict != null) {
                     SwingUtilities.invokeLater {
-                        handoverPrompt = engineId to failedOutcome.conflictInterface
+                        handoverPrompt = activeConflict
                         handoverRetryError = null
                         handoverRetryInProgress = false
                     }
@@ -4019,24 +4028,17 @@ internal fun OzeroDesktopApp(
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
                 }
-                handoverPrompt?.let { (engineId, interfaceName) ->
+                handoverPrompt?.let { prompt ->
                     AlertDialog(
                         onDismissRequest = {
                             if (!handoverRetryInProgress) handoverPrompt = null
                         },
                         title = {
-                            Text(
-                                interfaceName?.let { "Обнаружен активный VPN ($it)" }
-                                    ?: "Обнаружен активный VPN",
-                            )
+                            Text(desktopRouteConflictTitle(prompt))
                         },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "Отключите VPN в его приложении и повторите подключение. " +
-                                        "Ozero может временно переключить только распознанный VPN " +
-                                        "под управлением NetworkManager или systemd.",
-                                )
+                                Text(desktopRouteConflictInstructions(prompt))
                                 handoverRetryError?.let {
                                     Text(it, color = MaterialTheme.colorScheme.error)
                                 }
@@ -4048,7 +4050,7 @@ internal fun OzeroDesktopApp(
                                 onClick = {
                                     handoverRetryInProgress = true
                                     handoverRetryError = null
-                                    startDesktopEngineAttempt(engineId, true).whenComplete { result, failure ->
+                                    startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
                                         SwingUtilities.invokeLater {
                                             handoverRetryInProgress = false
                                             when {

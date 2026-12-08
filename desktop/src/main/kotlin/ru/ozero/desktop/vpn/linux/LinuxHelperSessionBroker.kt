@@ -60,11 +60,15 @@ internal class LinuxHelperBrokerException(
     val missingDependency: LinuxHelperDependency? = null,
     val errorCode: String? = null,
     val conflictInterface: String? = null,
+    val conflictOwner: String? = null,
+    val handoverManager: String? = null,
 ) : IOException(message, cause)
 
 internal data class LinuxHelperFailureDetails(
     val errorCode: String,
     val conflictInterface: String?,
+    val conflictOwner: String? = null,
+    val handoverManager: String? = null,
 )
 
 internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureDetails? {
@@ -73,7 +77,12 @@ internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureD
     while (current != null && visited.add(current)) {
         val helperFailure = current as? LinuxHelperBrokerException
         if (helperFailure?.errorCode != null) {
-            return LinuxHelperFailureDetails(helperFailure.errorCode, helperFailure.conflictInterface)
+            return LinuxHelperFailureDetails(
+                helperFailure.errorCode,
+                helperFailure.conflictInterface,
+                helperFailure.conflictOwner,
+                helperFailure.handoverManager,
+            )
         }
         current = current.cause
     }
@@ -108,7 +117,7 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
 
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
     "START_CANCELLED" -> "Подключение отменено."
-    "ROUTE_CONFLICT" -> "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение."
+    "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
         "Не удалось проверить маршрутизацию DNS через systemd-resolved. Проверьте службу и журнал, затем повторите."
     "RESOLVER_ACCESS_DENIED" ->
@@ -120,6 +129,19 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
     else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
+}
+
+private fun routeConflictFailureText(params: JSONObject): String {
+    val interfaceName = params.optString("interface").takeIf { it.isNotBlank() }
+    val owner = params.optString("owner").takeIf { it.isNotBlank() }
+    val conflict = buildString {
+        append("Обнаружен конфликт маршрутизации")
+        if (interfaceName != null) append(" через интерфейс $interfaceName")
+        if (owner != null) append(" (владелец: $owner)")
+        append(".")
+    }
+    return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение. " +
+        "Ozero оставил его маршруты без изменений."
 }
 
 internal fun linuxHelperInstallHint(failure: Throwable): String? {
@@ -285,11 +307,19 @@ private val HELPER_ERROR_CODES = setOf(
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
-    "ROUTE_CONFLICT" -> params.length() == 0 ||
-        (
-            params.keys().asSequence().toSet() == setOf("interface") &&
-                params.optString("interface").matches(Regex("[A-Za-z0-9_.-]{1,15}"))
-            )
+    "ROUTE_CONFLICT" -> params.length() == 0 || run {
+        val keys = params.keys().asSequence().toSet()
+        val interfaceName = params.optString("interface")
+        val owner = params.optString("owner")
+        val manager = params.optString("handoverManager")
+        keys.contains("interface") && interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
+            ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
+            (
+                "handoverManager" !in keys ||
+                    manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
+                ) &&
+            keys.all { it in setOf("interface", "owner", "handoverManager") }
+    }
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
@@ -892,6 +922,12 @@ internal class LinuxHelperSessionBrokerClient(
                     conflictInterface = params.optString("interface").takeIf {
                         "interface" in
                             params.keys().asSequence().toSet()
+                    },
+                    conflictOwner = params.optString("owner").takeIf {
+                        "owner" in params.keys().asSequence().toSet()
+                    },
+                    handoverManager = params.optString("handoverManager").takeIf {
+                        "handoverManager" in params.keys().asSequence().toSet()
                     },
                 ),
             )
