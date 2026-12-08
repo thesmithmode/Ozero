@@ -97,6 +97,28 @@ class FetchNativesTest(unittest.TestCase):
             with self.assertRaises(fetch_natives.FetchError):
                 fetch_natives.fetch("321", self.sha, "linux")
 
+    def test_local_zip_fixtures_still_require_live_metadata_and_digest(self):
+        archives, artifacts = self.build_artifacts("linux")
+        archive_dir = self.root / "archive-downloads"
+        archive_dir.mkdir()
+        for artifact, contents in zip(artifacts, archives.values()):
+            (archive_dir / f"{artifact['name']}.zip").write_bytes(contents)
+        metadata_gh = self.gh_mock("linux", self.valid_run(conclusion="failure"), artifacts, archives)
+
+        def fake_gh(arguments, *, output=None):
+            if arguments[-1].endswith("/zip"):
+                raise AssertionError("local archive mode must not request archive redirects")
+            return metadata_gh(arguments, output=output)
+
+        with mock.patch.object(fetch_natives, "gh", side_effect=fake_gh):
+            fetch_natives.fetch("321", self.sha, "linux", archive_dir)
+
+        native = self.root / "desktop/src/main/resources/native"
+        self.assertEqual(
+            b"linux-x86_64/hev-socks5-tunnel",
+            (native / "linux-x86_64/hev-socks5-tunnel").read_bytes(),
+        )
+
     def test_failed_platform_native_job_is_rejected_even_when_artifacts_exist(self):
         archives, artifacts = self.build_artifacts("linux")
         run = self.valid_run(conclusion="failure")
