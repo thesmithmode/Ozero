@@ -4,6 +4,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -103,8 +105,100 @@ class LinuxDesktopVpnRuntimeCancellationTest {
     }
 
     @Test
-    fun `cancel after controller connects but before active publication stops the session`() {
+    fun `startup preserves an unrelated interrupt on the startup thread`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val process = RunningHevProcess()
+        val controller = DesktopVpnController(
+            object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {}
+            },
+        )
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+
+            override fun start(configJson: String): ProxyEngineSession = ProxyEngineSession("127.0.0.1", 1080) {}
+        }
+        val runtime = LinuxDesktopVpnRuntime(
+            controller = controller,
+            privilegedProvider = HevPrivilegedProvider { process },
+            engineFactory = { engine },
+        ).apply {
+            afterControllerConnect = { Thread.currentThread().interrupt() }
+        }
+        try {
+            var interruptAfterStartup = false
+            val startupThread = Thread {
+                runtime.connect("byedpi", "{}")
+                interruptAfterStartup = Thread.currentThread().isInterrupted
+            }
+            runtime.afterControllerConnect = { Thread.currentThread().interrupt() }
+            startupThread.start()
+            startupThread.join(TimeUnit.SECONDS.toMillis(5))
+
+            assertFalse(startupThread.isAlive)
+            assertTrue(interruptAfterStartup)
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
+    fun `cancel is rejected while startup failure cleanup is running`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val cleanupEntered = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val cleanupInterrupted = CountDownLatch(1)
+        val process = RunningHevProcess()
+        val controller = DesktopVpnController(
+            object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {
+                    cleanupEntered.countDown()
+                    while (releaseCleanup.count > 0) {
+                        try {
+                            releaseCleanup.await()
+                        } catch (_: InterruptedException) {
+                            cleanupInterrupted.countDown()
+                        }
+                    }
+                }
+            },
+        )
+        val engine = object : DesktopProxyEngine {
+            override val id = "byedpi"
+
+            override fun start(configJson: String): ProxyEngineSession = ProxyEngineSession("127.0.0.1", 1080) {}
+        }
+        val runtime = LinuxDesktopVpnRuntime(
+            controller = controller,
+            privilegedProvider = HevPrivilegedProvider { process },
+            engineFactory = { engine },
+        ).apply {
+            afterControllerConnect = { error("synthetic post-connect failure") }
+        }
+        val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
+
+        try {
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
+            assertFalse(runtime.cancelConnect())
+            assertEquals(1L, cleanupInterrupted.count)
+            releaseCleanup.countDown()
+            assertNotNull(runCatching { attempt.get(5, TimeUnit.SECONDS) }.exceptionOrNull())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.state)
+            assertTrue(runtime.startupCleanupComplete)
+        } finally {
+            releaseCleanup.countDown()
+            runtime.close()
+        }
+    }
+
+    @Test
+    fun `cancel clears its interrupt and preserves any preexisting interrupt`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assertFalse(cancelAfterPublication(preexistingInterrupt = false))
+        assertTrue(cancelAfterPublication(preexistingInterrupt = true))
+    }
+
+    private fun cancelAfterPublication(preexistingInterrupt: Boolean): Boolean {
         val connected = CountDownLatch(1)
         val releasePublication = CountDownLatch(1)
         val process = RunningHevProcess()
@@ -138,16 +232,23 @@ class LinuxDesktopVpnRuntimeCancellationTest {
         }
 
         try {
-            val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
+            val attempt = CompletableFuture.supplyAsync {
+                if (preexistingInterrupt) Thread.currentThread().interrupt()
+                val state = runtime.connect("byedpi", "{}")
+                state to Thread.currentThread().isInterrupted
+            }
             assertTrue(connected.await(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.STARTING, runtime.state)
             assertTrue(runtime.cancelConnect())
             releasePublication.countDown()
 
-            assertEquals(DesktopVpnController.State.STOPPED, attempt.get(5, TimeUnit.SECONDS))
+            val (state, interruptedAfterConnect) = attempt.get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopVpnController.State.STOPPED, state)
+            assertEquals(preexistingInterrupt, interruptedAfterConnect)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.state)
             assertTrue(runtime.startupCleanupComplete)
             assertTrue(process.closed)
+            return interruptedAfterConnect
         } finally {
             releasePublication.countDown()
             runtime.close()
