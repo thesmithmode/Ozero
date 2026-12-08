@@ -207,15 +207,11 @@ class WindowsAmneziaWarpSessionProvider {
         require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
             "The Windows WARP service path is not a plain directory."
         }
-        val kernel = NativeLibrary.getInstance("kernel32")
-        try {
-            val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
-            require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
-                "The Windows WARP service path is a reparse point or is unavailable."
-            }
-        } finally {
-            kernel.close()
+        val kernel = WindowsSystemLibraries.kernel32
+        val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+        require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+            "The Windows WARP service path is a reparse point or is unavailable."
         }
     }
 
@@ -228,7 +224,7 @@ class WindowsAmneziaWarpSessionProvider {
         ) {
             "Invalid AmneziaWG service identity."
         }
-        val advapi = NativeLibrary.getInstance("advapi32")
+        val advapi = WindowsSystemLibraries.advapi32
         var manager: Pointer? = null
         var service: Pointer? = null
         try {
@@ -265,7 +261,6 @@ class WindowsAmneziaWarpSessionProvider {
             manager?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
                 advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
             }
-            advapi.close()
         }
     }
 
@@ -291,11 +286,10 @@ class WindowsAmneziaWarpSessionProvider {
             write()
         }
         val output = DataBlob().apply { write() }
-        var crypt32: NativeLibrary? = null
         var kernel32: NativeLibrary? = null
         try {
-            val cryptLibrary = NativeLibrary.getInstance("Crypt32").also { crypt32 = it }
-            kernel32 = NativeLibrary.getInstance("Kernel32")
+            val cryptLibrary = WindowsSystemLibraries.crypt32
+            kernel32 = WindowsSystemLibraries.kernel32
             val description = WString(name)
             val result = cryptLibrary.getFunction("CryptProtectData", Function.ALT_CONVENTION).invokeInt(
                 arrayOf(
@@ -322,8 +316,6 @@ class WindowsAmneziaWarpSessionProvider {
             }
             inputMemory.clear(plaintext.size.toLong())
             plaintext.fill(0)
-            crypt32?.close()
-            kernel32?.close()
         }
     }
 

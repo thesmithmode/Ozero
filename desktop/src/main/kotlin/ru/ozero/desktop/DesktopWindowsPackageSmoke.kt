@@ -52,13 +52,13 @@ internal object DesktopWindowsPackageSmoke {
         check(!hev.awaitExit(500)) { "Installed HEV broker session exited during startup" }
         hev.close()
         check(hev.awaitExit(100)) { "Installed HEV broker session did not stop" }
-        val runnerTemp = System.getenv("RUNNER_TEMP")
-            ?.let { Path.of(it).toAbsolutePath().normalize() }
-            ?: error("The Windows package smoke runner directory is not configured")
+        val userTemp = System.getenv("LOCALAPPDATA")
+            ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
+            ?: error("The Windows package smoke user directory is not configured")
         val resultPath = System.getenv("OZERO_WINDOWS_PACKAGE_SMOKE_RESULT")
             ?.let { Path.of(it).toAbsolutePath().normalize() }
             ?: error("The Windows package smoke result path is not configured")
-        check(resultPath.parent == runnerTemp) { "The Windows package smoke result must stay in the runner directory" }
+        check(resultPath.parent == userTemp) { "The Windows package smoke result must stay in the user temp directory" }
         Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
     }
 

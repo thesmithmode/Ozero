@@ -173,7 +173,11 @@ internal class DesktopAutoConnectCoordinator(
                         }
                     }
                     if (!outcome.cleanupComplete) return Result.Blocked(engineId, outcome.message)
-                    if (outcome.errorCode == "ROUTE_CONFLICT") return Result.Blocked(engineId, outcome.message)
+                    when (outcome.errorCode) {
+                        "ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED",
+                        "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED",
+                        -> return Result.Blocked(engineId, outcome.message)
+                    }
                     lastFailure = outcome.message
                     if (!allowFallback || index == candidates.lastIndex) return Result.Exhausted(lastFailure)
                 }

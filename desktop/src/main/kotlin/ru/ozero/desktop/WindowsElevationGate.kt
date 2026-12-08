@@ -2,7 +2,7 @@ package ru.ozero.desktop
 
 import com.sun.jna.Function
 import com.sun.jna.Memory
-import com.sun.jna.NativeLibrary
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal enum class WindowsElevationStatus {
     ELEVATED,
@@ -22,12 +22,10 @@ internal object WindowsElevationGate {
     }
 
     private fun queryElevation(): WindowsElevationStatus {
-        val kernel32 = NativeLibrary.getInstance("kernel32")
-        var advapi32: NativeLibrary? = null
+        val kernel32 = WindowsSystemLibraries.kernel32
         var token: com.sun.jna.Pointer? = null
         try {
-            val advapi = NativeLibrary.getInstance("advapi32")
-            advapi32 = advapi
+            val advapi = WindowsSystemLibraries.advapi32
             val process = kernel32.getFunction("GetCurrentProcess", Function.ALT_CONVENTION)
                 .invokePointer(emptyArray())
             val tokenOutput = Memory(com.sun.jna.Native.POINTER_SIZE.toLong())
@@ -56,8 +54,6 @@ internal object WindowsElevationGate {
             token?.let {
                 kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
             }
-            advapi32?.close()
-            kernel32.close()
         }
     }
 

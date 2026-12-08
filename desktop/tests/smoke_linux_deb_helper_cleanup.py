@@ -22,10 +22,6 @@ STATE_DIRECTORY = Path("/run/ozero-vpn")
 ROUTE_TABLE = 20280
 FOREIGN_ROUTE_TABLE = 2022
 ROUTE_PREFIX = "198.18.0.0/15"
-ROUTE_CONFLICT_MESSAGE = (
-    "A conflicting VPN route policy is active; disconnect the other VPN and retry. "
-    "Ozero left existing routes unchanged."
-)
 BROKER_CLEANUP_TIMEOUT_SECONDS = 120
 BROKER_REQUEST_TIMEOUT_SECONDS = 60
 IPC_BARRIER_TIMEOUT_SECONDS = 15
@@ -156,46 +152,37 @@ def network_policy_state(namespace):
 
 def verify_route_conflict_is_non_destructive(namespace, broker):
     priorities = []
-    route_added = False
+    foreign_tun = "ozero-foreign"
+    run_ip(namespace, "tuntap", "add", "dev", foreign_tun, "mode", "tun")
     try:
+        run_ip(namespace, "link", "set", "dev", foreign_tun, "up")
         for priority in range(9000, 9011):
             run_ip(namespace, "-4", "rule", "add", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
             priorities.append(priority)
-        run_ip(
-            namespace,
-            "-4",
-            "route",
-            "add",
-            "198.51.100.0/24",
-            "dev",
-            "lo",
-            "table",
-            str(FOREIGN_ROUTE_TABLE),
-        )
-        route_added = True
-        before = network_policy_state(namespace)
-        conflict_id = str(uuid.uuid4())
-        result = start_lease(broker, conflict_id, route_plan())
-        if result.get("ok") is not False or result.get("error") != ROUTE_CONFLICT_MESSAGE:
-            raise RuntimeError("Installed helper did not report the Karing route conflict safely")
-        if network_policy_state(namespace) != before:
-            raise RuntimeError("Installed helper changed a Karing-like route or rule during conflict handling")
-        assert_state_absent(conflict_id)
+        for device, expected_code, expected_params in (
+            ("lo", "ROUTING_POLICY_UNVERIFIED", {}),
+            (foreign_tun, "ROUTE_CONFLICT", {"interface": foreign_tun}),
+        ):
+            route = ("198.51.100.0/24", "dev", device, "table", str(FOREIGN_ROUTE_TABLE))
+            run_ip(namespace, "-4", "route", "add", *route)
+            try:
+                before = network_policy_state(namespace)
+                conflict_id = str(uuid.uuid4())
+                result = start_lease(broker, conflict_id, route_plan())
+                if (
+                    result.get("ok") is not False or result.get("error_code") != expected_code
+                    or result.get("error_params") != expected_params
+                ):
+                    raise RuntimeError(f"Expected {expected_code}, got {result.get('error_code')}")
+                if network_policy_state(namespace) != before:
+                    raise RuntimeError("Installed helper changed a Karing-like route or rule during conflict handling")
+                assert_state_absent(conflict_id)
+            finally:
+                run_ip(namespace, "-4", "route", "del", *route)
     finally:
-        if route_added:
-            run_ip(
-                namespace,
-                "-4",
-                "route",
-                "del",
-                "198.51.100.0/24",
-                "dev",
-                "lo",
-                "table",
-                str(FOREIGN_ROUTE_TABLE),
-            )
         for priority in reversed(priorities):
             run_ip(namespace, "-4", "rule", "del", "priority", str(priority), "table", str(FOREIGN_ROUTE_TABLE))
+        run_ip(namespace, "link", "del", "dev", foreign_tun)
 
 
 def verify_installed_ipv4_only_warp_validation():
@@ -371,7 +358,49 @@ def write_resolvectl_shim(directory):
     return calls, block, entered, release, fail_domain, dns_state, shim
 
 
-def start_broker(namespace, uid, shim):
+def write_resolver_repair_shims(directory):
+    owner = directory / "resolve1-owner"
+    restarts = directory / "resolve1-restarts"
+    bus = directory / "busctl"
+    ctl = directory / "systemctl"
+    bus.write_text(
+        "#!/usr/bin/python3\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "if sys.argv[-3:] != ['NameHasOwner', 's', 'org.freedesktop.resolve1']: sys.exit(1)\n"
+        f"print('b true' if Path({str(owner)!r}).exists() else 'b false')\n",
+        encoding="utf-8",
+    )
+    ctl.write_text(
+        "#!/usr/bin/python3\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "if sys.argv[-1] != 'systemd-resolved.service': sys.exit(1)\n"
+        "if sys.argv[3] == 'show':\n"
+        "    print('Id=systemd-resolved.service\\nLoadState=loaded\\nActiveState=active')\n"
+        "elif sys.argv[3] == 'restart':\n"
+        f"    with Path({str(restarts)!r}).open('a') as log: log.write('restart\\n')\n"
+        f"    Path({str(owner)!r}).touch()\n"
+        "else: sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    for shim in (bus, ctl):
+        shim.chmod(0o755)
+    return bus, ctl, restarts
+
+
+def verify_resolver_recovery(broker, restarts, calls):
+    for _ in range(2):
+        result = broker.request("repair-resolver", str(uuid.uuid4()), None)
+        if result.get("ok") is not True or result.get("result") != {"repaired": True}:
+            raise RuntimeError(f"Installed helper did not verify resolver repair: {result.get('error_code')}")
+    if restarts.read_text(encoding="ascii").splitlines() != ["restart"]:
+        raise RuntimeError("Resolver repair did not restart exactly once while bus ownership was absent")
+    if read_dns_calls(calls) != [["--json=short", "status"]] * 2:
+        raise RuntimeError("Resolver repair did not recheck DNS after establishing ownership")
+
+
+def start_broker(namespace, uid, shim, bus, ctl):
     command = [
         IP,
         "netns",
@@ -385,9 +414,12 @@ def start_broker(namespace, uid, shim):
         "/bin/sh",
         "-eu",
         "-c",
-        'mount --bind "$1" /usr/bin/resolvectl; exec "$2" session',
+        'mount --bind "$1" /usr/bin/resolvectl; mount --bind "$2" /usr/bin/busctl; '
+        'mount --bind "$3" /usr/bin/systemctl; exec "$4" session',
         "ozero-helper-session",
         str(shim),
+        str(bus),
+        str(ctl),
         HELPER,
     ]
     process = subprocess.Popen(
@@ -459,8 +491,10 @@ def main():
             directory = Path(temporary)
             os.chmod(directory, 0o755)
             calls, block, entered, release, fail_domain, dns_state, shim = write_resolvectl_shim(directory)
-            broker = start_broker(namespace, arguments.owner_uid, shim)
+            bus, ctl, restarts = write_resolver_repair_shims(directory)
+            broker = start_broker(namespace, arguments.owner_uid, shim, bus, ctl)
             register_broker_cleanup(cleanup_stack, broker, release)
+            verify_resolver_recovery(broker, restarts, calls)
             tunnel_id = str(uuid.uuid4())
             tunnel = start_lease(
                 broker,

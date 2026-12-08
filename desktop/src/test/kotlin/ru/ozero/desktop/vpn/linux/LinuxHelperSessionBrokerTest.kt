@@ -29,6 +29,27 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `resolver repair sends no privileged parameters and requires a verified response`() {
+        val process = FakeBrokerProcess(resolverRepaired = false)
+        val client = newClient(process)
+        try {
+            assertThrows(LinuxHelperBrokerException::class.java) { client.repairResolver() }
+            val request = JSONObject(process.requestBytes.toByteArray().toString(Charsets.UTF_8).trim())
+            assertEquals("repair-resolver", request.getString("operation"))
+            assertTrue(request.isNull("payload"))
+        } finally {
+            client.close()
+        }
+
+        val healthy = newClient(FakeBrokerProcess())
+        try {
+            healthy.repairResolver()
+        } finally {
+            healthy.close()
+        }
+    }
+
+    @Test
     fun `structured helper errors map to safe Russian advice`() {
         assertEquals(
             "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение.",
@@ -835,6 +856,7 @@ class LinuxHelperSessionBrokerTest {
 
     private class FakeBrokerProcess(
         private val ignoreStarts: Boolean = false,
+        private val resolverRepaired: Boolean = true,
         private val stayAliveOnClose: Boolean = false,
         private val startError: String? = null,
         private val startErrorCode: String? = null,
@@ -934,7 +956,11 @@ class LinuxHelperSessionBrokerTest {
                 "hev", "warp" -> JSONObject().put("ready", "READY")
                 "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
                 "tgwss-underlay" -> JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
-                else -> JSONObject()
+                else -> if (request.optString("operation") == "repair-resolver") {
+                    JSONObject().put("repaired", resolverRepaired)
+                } else {
+                    JSONObject()
+                }
             }
             send(
                 JSONObject()

@@ -63,28 +63,33 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
-    fun `auto stops at a route conflict so the user can confirm handover`() {
+    fun `auto stops before trying another engine for a system-wide block`() {
         val coordinator = DesktopAutoConnectCoordinator()
-        val attempted = mutableListOf<String>()
         try {
-            val result = coordinator.connect(
-                priority = listOf("WARP", "SINGBOX"),
-                eligible = { true },
-                allowFallback = true,
-                start = { engine ->
-                    attempted += engine
-                    CompletableFuture.completedFuture(
-                        DesktopEngineStartOutcome.Failed(
-                            cleanupComplete = true,
-                            message = "route conflict",
-                            errorCode = "ROUTE_CONFLICT",
-                        ),
-                    )
-                },
-            ).join()
+            val codes = listOf(
+                "ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED",
+            )
+            for (code in codes) {
+                val attempted = mutableListOf<String>()
+                val result = coordinator.connect(
+                    priority = listOf("WARP", "SINGBOX"),
+                    eligible = { true },
+                    allowFallback = true,
+                    start = { engine ->
+                        attempted += engine
+                        CompletableFuture.completedFuture(
+                            DesktopEngineStartOutcome.Failed(
+                                cleanupComplete = true,
+                                message = "system-wide block",
+                                errorCode = code,
+                            ),
+                        )
+                    },
+                ).join()
 
-            assertEquals(listOf("WARP"), attempted)
-            assertEquals(DesktopAutoConnectCoordinator.Result.Blocked("WARP", "route conflict"), result)
+                assertEquals(listOf("WARP"), attempted)
+                assertEquals(DesktopAutoConnectCoordinator.Result.Blocked("WARP", "system-wide block"), result)
+            }
         } finally {
             coordinator.close()
         }

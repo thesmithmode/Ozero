@@ -2,7 +2,6 @@ package ru.ozero.desktop.vpn.routing
 
 import com.sun.jna.Function
 import com.sun.jna.Memory
-import com.sun.jna.NativeLibrary
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
@@ -14,6 +13,7 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal object WindowsBridgeAdapterResolver {
     fun interfaceIndexForEgress(interfaceName: String, output: String): Int {
@@ -647,7 +647,7 @@ class WindowsRouteConfigurator internal constructor(
 
         private fun resolveSystemDirectory(): Path {
             val kernel32 = try {
-                NativeLibrary.getInstance("kernel32")
+                WindowsSystemLibraries.kernel32
             } catch (failure: Throwable) {
                 throw RouteConfigurationException("Cannot load kernel32 to resolve Windows system directory", failure)
             }

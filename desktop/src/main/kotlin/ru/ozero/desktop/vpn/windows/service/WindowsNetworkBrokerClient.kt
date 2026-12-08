@@ -3,7 +3,6 @@ package ru.ozero.desktop.vpn.windows.service
 import com.sun.jna.Function
 import com.sun.jna.Memory
 import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
@@ -22,6 +21,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
 class WindowsNetworkBrokerClient : RouteConfigurator {
@@ -396,7 +396,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
     }
 
     private class Api {
-        private val kernel = NativeLibrary.getInstance("kernel32")
+        private val kernel = WindowsSystemLibraries.kernel32
         private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
 
         fun waitNamedPipe(name: WString, timeout: Int): Int = k("WaitNamedPipeW").invokeInt(arrayOf(name, timeout))
