@@ -6,6 +6,7 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -71,10 +72,67 @@ class DesktopLocalProxyRuntimeTest {
         assertTrue(engineClosed.get())
     }
 
+    @Test
+    fun `attempts both cleanup actions and preserves their failures`() {
+        val proxyCleanupFailure = IllegalStateException("proxy cleanup failed")
+        val engineCleanupFailure = IllegalArgumentException("engine cleanup failed")
+        val engine = FixtureProxyEngine(
+            session = ProxyEngineSession("0.0.0.0", 1080) { throw proxyCleanupFailure },
+            onClose = { throw engineCleanupFailure },
+        )
+
+        val startFailure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopLocalProxyRuntime.start(engine, "fixture-config")
+        }
+
+        assertEquals(2, startFailure.suppressed.size)
+        assertSame(proxyCleanupFailure, startFailure.suppressed[0])
+        assertSame(engineCleanupFailure, startFailure.suppressed[1])
+    }
+
+    @Test
+    fun `does not self suppress when startup and engine cleanup share a failure`() {
+        val sharedFailure = IllegalStateException("shared failure")
+        val engine = object : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+            override val id = "fixture"
+            override fun start(configJson: String): ProxyEngineSession = throw sharedFailure
+            override fun close() = throw sharedFailure
+        }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            DesktopLocalProxyRuntime.start(engine, "fixture-config")
+        }
+
+        assertSame(sharedFailure, failure)
+        assertEquals(0, failure.suppressed.size)
+    }
+
+    @Test
+    fun `attempts engine cleanup when closing an active proxy session fails`() {
+        val proxyCleanupFailure = IllegalStateException("proxy cleanup failed")
+        val engineCleanupFailure = IllegalArgumentException("engine cleanup failed")
+        val engineCleanupAttempted = AtomicBoolean()
+        val engine = FixtureProxyEngine(
+            session = ProxyEngineSession("127.0.0.1", 1080) { throw proxyCleanupFailure },
+            onClose = {
+                engineCleanupAttempted.set(true)
+                throw engineCleanupFailure
+            },
+        )
+        val session = DesktopLocalProxyRuntime.start(engine, "fixture-config")
+
+        val failure = assertThrows(IllegalStateException::class.java) { session.close() }
+
+        assertSame(proxyCleanupFailure, failure)
+        assertEquals(1, failure.suppressed.size)
+        assertSame(engineCleanupFailure, failure.suppressed.single())
+        assertTrue(engineCleanupAttempted.get())
+    }
+
     private class FixtureProxyEngine(
         private val session: ProxyEngineSession,
         private val onClose: () -> Unit,
-    ) : DesktopProxyEngine, AutoCloseable {
+    ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
         override val id = "fixture"
 
         override fun start(configJson: String): ProxyEngineSession = session
