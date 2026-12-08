@@ -649,11 +649,13 @@ internal fun desktopWarpProfileStorageDescription(platform: DesktopWarpPlatform)
         "зашифрованные резервные копии. " +
         when (platform) {
             DesktopWarpPlatform.LINUX_X64 ->
-                "На Linux конфигурация для запуска туннеля передаётся системному helper'у."
+                "На Linux конфигурация для запуска туннеля передаётся системному помощнику."
+
             DesktopWarpPlatform.WINDOWS_X64 ->
-                "На Windows временная конфигурация runtime защищена machine DPAPI и удаляется после отключения."
+                "На Windows временная конфигурация туннеля защищена системным шифрованием DPAPI на уровне компьютера и удаляется после отключения."
+
             DesktopWarpPlatform.UNSUPPORTED ->
-                "Способ обработки конфигурации runtime зависит от платформы."
+                "Способ обработки конфигурации зависит от платформы."
         }
 
 private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) {

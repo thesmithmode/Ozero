@@ -46,13 +46,13 @@ class WarpProfileSettingsScreenTest {
         val unsupported = desktopWarpProfileStorageDescription(DesktopWarpPlatform.UNSUPPORTED)
 
         assertTrue("На Linux" in linux)
-        assertTrue("helper'у" in linux)
+        assertTrue("системному помощнику" in linux)
         assertTrue("DPAPI" !in linux)
         assertTrue("На Windows" in windows)
-        assertTrue("machine DPAPI" in windows)
+        assertTrue("системным шифрованием DPAPI на уровне компьютера" in windows)
         assertTrue("удаляется после отключения" in windows)
         assertTrue("DPAPI" !in unsupported)
-        assertTrue("зависит от платформы" in unsupported)
+        assertTrue("Способ обработки конфигурации зависит от платформы" in unsupported)
     }
 
     private val stopped = DesktopWarpConnection.Snapshot(
