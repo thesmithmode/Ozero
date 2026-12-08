@@ -521,6 +521,9 @@ private fun runDesktopApplication() = application {
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(DesktopPaths.current.urNetwork(), "desktop-1"))
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
+    val desktopTrafficSessionRecorder = remember(trafficStatsStore) {
+        DesktopTrafficSessionRecorder(trafficStatsStore)
+    }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
     val shutdownExecutor = remember {
@@ -558,6 +561,10 @@ private fun runDesktopApplication() = application {
                     urNetworkConnection::stopAndClose,
                 ),
                 finishTrafficHistory = { stopped ->
+                    desktopTrafficSessionRecorder.finishAllSessions(
+                        endedAt = System.currentTimeMillis(),
+                        failed = !stopped,
+                    )
                     trafficStatsStore.finishRunningSessions(failed = !stopped)
                 },
             ).stop()
@@ -607,6 +614,7 @@ private fun runDesktopApplication() = application {
                     byeDpiRuntime,
                     fptnConnection,
                     trafficStatsStore,
+                    desktopTrafficSessionRecorder,
                     autoConnectCoordinator,
                     urNetworkConnection,
                     policyRuntime,
@@ -660,6 +668,7 @@ internal fun OzeroDesktopApp(
     byeDpiRuntime: LinuxDesktopVpnRuntime,
     fptnConnection: FptnDesktopConnection,
     desktopTrafficStatsStore: DesktopTrafficStatsStore,
+    desktopTrafficSessionRecorder: DesktopTrafficSessionRecorder,
     autoConnectCoordinator: DesktopAutoConnectCoordinator,
     urNetworkConnection: UrnetworkDesktopConnection,
     policyRuntime: DesktopPolicyRuntime,
@@ -865,9 +874,6 @@ internal fun OzeroDesktopApp(
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
-    val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
-        DesktopTrafficSessionRecorder(desktopTrafficStatsStore)
-    }
     val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
         mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
@@ -876,7 +882,9 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
-    var sampledLinuxTrafficInterface by remember { mutableStateOf<String?>(null) }
+    var sampledLinuxTrafficSession by remember { mutableStateOf<String?>(null) }
+    var linuxTrafficSessionSequence by remember { mutableStateOf(0L) }
+    var activeLinuxTrafficSessionId by remember { mutableStateOf<Long?>(null) }
     val liveTrafficHistory = remember { DesktopSpeedHistory() }
     var liveTraffic by remember { mutableStateOf(DesktopLiveTraffic.EMPTY) }
     var trafficStatsStartAttempted by remember { mutableStateOf(false) }
@@ -1877,21 +1885,33 @@ internal fun OzeroDesktopApp(
             )
             val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
             val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-            val activeLinuxInterface = if (isLinuxHost && !warpSessionOpen) {
+            val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
                 when {
                     nextProxyConnectionSnapshot.state.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
-                        RoutePlan.SINGBOX_LINUX_INTERFACE
+                        "policy:${nextProxyConnectionSnapshot.engineId}:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
                     nextByeDpiState.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
-                        byeDpiRuntime.tunnelInterfaceName
+                        "byedpi:${byeDpiRuntime.selectedEngineId}:${byeDpiRuntime.tunnelInterfaceName}"
                     else -> null
                 }
             } else {
                 null
             }
-            val activeLinuxTraffic = activeLinuxInterface?.let(linuxTrafficSampler::sample)
-            if (!warpSessionOpen && sampledLinuxTrafficInterface != activeLinuxInterface) {
-                sampledLinuxTrafficInterface = activeLinuxInterface
+            val activeLinuxInterface = activeLinuxSession?.substringAfterLast(':')
+            if (!warpSessionOpen && sampledLinuxTrafficSession != activeLinuxSession) {
+                sampledLinuxTrafficSession = activeLinuxSession
                 liveTraffic = liveTrafficHistory.reset()
+                linuxTrafficSampler.reset()
+                activeLinuxTrafficSessionId = if (activeLinuxInterface != null) {
+                    linuxTrafficSessionSequence = linuxTrafficSessionSequence + 1L
+                    linuxTrafficSessionSequence
+                } else {
+                    null
+                }
+            }
+            val activeLinuxTraffic = if (activeLinuxInterface != null) {
+                activeLinuxTrafficSessionId?.let { linuxTrafficSampler.sample(it, activeLinuxInterface) }
+            } else {
+                null
             }
             if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
                 trafficStatsStartAttempted = true

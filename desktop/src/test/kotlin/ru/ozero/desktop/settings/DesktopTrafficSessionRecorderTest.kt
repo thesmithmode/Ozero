@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -37,11 +38,16 @@ class DesktopTrafficSessionRecorderTest {
         val store = DesktopTrafficStatsStore(temporaryDirectory.resolve("traffic.json"))
         val recorder = DesktopTrafficSessionRecorder(store)
 
-        recorder.observe(listOf(observation(DesktopTrafficSessionPhase.ACTIVE)), now = 2_000L)
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 120L, sentBytes = 45L)),
+            now = 2_000L,
+        )
         assertTrue(recorder.observe(listOf(observation(DesktopTrafficSessionPhase.FAILED)), now = 5_000L))
 
         val session = store.load().single()
         assertEquals(3_000L, session.durationMs)
+        assertEquals(120L, session.rxBytes)
+        assertEquals(45L, session.txBytes)
         assertEquals(DesktopSessionStatus.FAILED, session.status)
     }
 
@@ -60,6 +66,91 @@ class DesktopTrafficSessionRecorderTest {
         val session = store.load().single()
         assertEquals(120L, session.rxBytes)
         assertEquals(45L, session.txBytes)
+    }
+
+    @Test
+    fun `caches traffic between observations and flushes totals at checkpoint cadence`() {
+        val file = temporaryDirectory.resolve("traffic-checkpoint.json")
+        val store = DesktopTrafficStatsStore(file)
+        val recorder = DesktopTrafficSessionRecorder(store)
+
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 10L, sentBytes = 20L)),
+            now = 1_000L,
+        )
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 30L, sentBytes = 50L)),
+            now = 5_000L,
+        )
+        assertTrue(Files.readString(file).contains("\"rxBytes\":null"))
+
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 60L, sentBytes = 80L)),
+            now = 16_000L,
+        )
+
+        val saved = store.load().single()
+        assertEquals(60L, saved.rxBytes)
+        assertEquals(80L, saved.txBytes)
+    }
+
+    @Test
+    fun `engine change ends the prior source session and starts fresh traffic totals`() {
+        val store = DesktopTrafficStatsStore(temporaryDirectory.resolve("traffic-engine-switch.json"))
+        val recorder = DesktopTrafficSessionRecorder(store)
+
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 20L, sentBytes = 10L)),
+            now = 1_000L,
+        )
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 55L, sentBytes = 35L)),
+            now = 2_000L,
+        )
+        recorder.observe(
+            listOf(
+                observation(DesktopTrafficSessionPhase.ACTIVE).copy(
+                    engineId = "PROXY",
+                    receivedBytes = 5L,
+                    sentBytes = 7L,
+                ),
+            ),
+            now = 3_000L,
+        )
+        recorder.observe(
+            listOf(
+                observation(DesktopTrafficSessionPhase.STOPPED).copy(
+                    engineId = "PROXY",
+                ),
+            ),
+            now = 4_000L,
+        )
+
+        val sessions = store.load()
+        assertEquals(listOf("SINGBOX", "PROXY"), sessions.map { it.engineId })
+        assertEquals(listOf(55L, 5L), sessions.map { it.rxBytes })
+        assertEquals(listOf(35L, 7L), sessions.map { it.txBytes })
+        assertEquals(
+            listOf(DesktopSessionStatus.DISCONNECTED, DesktopSessionStatus.DISCONNECTED),
+            sessions.map { it.status },
+        )
+    }
+
+    @Test
+    fun `shutdown flushes pending traffic before ending active sessions`() {
+        val store = DesktopTrafficStatsStore(temporaryDirectory.resolve("traffic-shutdown.json"))
+        val recorder = DesktopTrafficSessionRecorder(store)
+        recorder.observe(
+            listOf(observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 30L, sentBytes = 20L)),
+            now = 1_000L,
+        )
+
+        recorder.finishAllSessions(endedAt = 3_000L, failed = false)
+
+        val session = store.load().single()
+        assertEquals(30L, session.rxBytes)
+        assertEquals(20L, session.txBytes)
+        assertEquals(DesktopSessionStatus.DISCONNECTED, session.status)
     }
 
     private fun observation(phase: DesktopTrafficSessionPhase) =
