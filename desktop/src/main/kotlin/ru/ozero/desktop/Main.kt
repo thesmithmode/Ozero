@@ -272,6 +272,7 @@ internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
     Appearance("Внешний вид"),
     ByeDpi("ByeDPI args"),
+    Dns("DNS для TUN"),
     Fptn("FPTN"),
     GfVpn("gfVPN"),
     Masque("WARP 2 (MASQUE)"),
@@ -779,6 +780,18 @@ internal fun OzeroDesktopApp(
     var warpRegistrationJob by remember { mutableStateOf<Job?>(null) }
     val warpFirstConnectCancellation = remember { AtomicReference<AtomicBoolean?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
+    val desktopDnsSettings = DesktopDnsSettings(
+        selectedPresetId = userPreferences.dnsPresetId,
+        onPresetSelected = { presetId ->
+            val updated = userPreferences.copy(dnsPresetId = presetId)
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    profileSaveError = null
+                }
+                .onFailure { profileSaveError = "Не удалось сохранить DNS-сервер." }
+        },
+    )
     var connectionSnapshot by remember { mutableStateOf(connection.snapshot()) }
     var warpConnectionSnapshot by remember { mutableStateOf(warpConnection.snapshot()) }
     var desktopConnectionIpMetadata by remember { mutableStateOf<DesktopConnectionIpMetadata?>(null) }
@@ -3853,6 +3866,7 @@ internal fun OzeroDesktopApp(
                                     }
                                 },
                                 networkSettings = DesktopNetworkSettings(
+                                    dnsPresetId = userPreferences.dnsPresetId,
                                     ipv6 = DesktopIpv6Settings(
                                         enabled = userPreferences.ipv6Enabled,
                                         available = desktopIpv6Available(userPreferences.manualEngineId),
@@ -3864,18 +3878,6 @@ internal fun OzeroDesktopApp(
                                                     profileSaveError = null
                                                 }
                                                 .onFailure { profileSaveError = "Не удалось сохранить настройку IPv6." }
-                                        },
-                                    ),
-                                    dns = DesktopDnsSettings(
-                                        selectedPresetId = userPreferences.dnsPresetId,
-                                        onPresetSelected = { presetId ->
-                                            val updated = userPreferences.copy(dnsPresetId = presetId)
-                                            runCatching { preferencesStore.save(updated) }
-                                                .onSuccess {
-                                                    userPreferences = updated
-                                                    profileSaveError = null
-                                                }
-                                                .onFailure { profileSaveError = "Не удалось сохранить DNS-сервер." }
                                         },
                                     ),
                                 ),
@@ -3947,6 +3949,12 @@ internal fun OzeroDesktopApp(
                                 },
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Dns) {
+                            DesktopDnsSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                settings = desktopDnsSettings,
+                                preferencesError = profileSaveError,
                             )
                         } else if (settingsDestination == SettingsDestination.Fptn) {
                             FptnDesktopSettingsScreen(
@@ -4698,7 +4706,7 @@ private fun SettingsPage(
             enabled = networkSettings.ipv6.available,
             onCheckedChange = networkSettings.ipv6.onToggle,
         )
-        DesktopDnsSettingsRow(networkSettings.dns)
+        DesktopDnsSettingsEntry(networkSettings.dnsPresetId) { onNavigate(SettingsDestination.Dns) }
         SettingsNavRow(
             "Раздельное туннелирование",
             "Выбор приложений и режим Split-tunnel",
