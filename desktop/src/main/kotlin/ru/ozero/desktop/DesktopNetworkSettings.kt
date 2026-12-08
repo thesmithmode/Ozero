@@ -40,50 +40,67 @@ internal data class DesktopNetworkSettings(
 )
 
 @Composable
-internal fun DesktopDnsSettingsRow(settings: DesktopDnsSettings) {
-    var dialogOpen by remember { mutableStateOf(false) }
+internal fun DesktopDnsSettingsEntry(settings: DesktopDnsSettings, onOpen: () -> Unit) {
     val selected = DnsPresets.ALL.first { it.id == settings.selectedPresetId }
     SettingsNavRow(
-        "DNS-сервер",
+        "DNS для TUN",
         "${selected.name} · ${selected.servers.first { '.' in it }}",
-        onClick = { dialogOpen = true },
+        onClick = onOpen,
     )
-    if (dialogOpen) {
-        AlertDialog(
-            onDismissRequest = { dialogOpen = false },
-            title = { Text("DNS-сервер") },
-            text = {
-                Column(modifier = Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Для policy-TUN используется основной IPv4-адрес выбранного пресета.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    DnsPresets.ALL.forEach { preset ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    settings.onPresetSelected(preset.id)
-                                    dialogOpen = false
+}
+
+@Composable
+internal fun DesktopDnsSettingsScreen(modifier: Modifier = Modifier, settings: DesktopDnsSettings) {
+    var dialogOpen by remember { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            "Общий DNS для движков ПК-версии, подключённых через policy-TUN.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        SettingsNavRow(
+            "DNS-сервер",
+            DnsPresets.ALL.first { it.id == settings.selectedPresetId }.let { preset ->
+                "${preset.name} · ${preset.servers.first { '.' in it }}"
+            },
+            onClick = { dialogOpen = true },
+        )
+        if (dialogOpen) {
+            AlertDialog(
+                onDismissRequest = { dialogOpen = false },
+                title = { Text("DNS-сервер") },
+                text = {
+                    Column(modifier = Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
+                        Text(
+                            "Для policy-TUN используется основной IPv4-адрес выбранного пресета.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        DnsPresets.ALL.forEach { preset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        settings.onPresetSelected(preset.id)
+                                        dialogOpen = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = preset.id == settings.selectedPresetId, onClick = null)
+                                Column(modifier = Modifier.padding(start = 8.dp)) {
+                                    Text(preset.name)
+                                    Text(
+                                        preset.servers.first { '.' in it },
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
                                 }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = preset.id == settings.selectedPresetId, onClick = null)
-                            Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Text(preset.name)
-                                Text(
-                                    preset.servers.first { '.' in it },
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { dialogOpen = false }) { Text("Закрыть") }
-            },
-        )
+                },
+                confirmButton = {
+                    TextButton(onClick = { dialogOpen = false }) { Text("Закрыть") }
+                },
+            )
+        }
     }
 }

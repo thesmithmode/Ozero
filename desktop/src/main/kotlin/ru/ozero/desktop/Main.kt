@@ -271,6 +271,7 @@ internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
     Appearance("Внешний вид"),
     ByeDpi("ByeDPI args"),
+    Dns("DNS для TUN"),
     Fptn("FPTN"),
     GfVpn("gfVPN"),
     Masque("WARP 2 (MASQUE)"),
@@ -3923,6 +3924,22 @@ internal fun OzeroDesktopApp(
                                 onImport = importSingboxProfile,
                                 onSaveSelection = saveSingboxProfileSelection,
                             )
+                        } else if (settingsDestination == SettingsDestination.Dns) {
+                            DesktopDnsSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                settings = DesktopDnsSettings(
+                                    selectedPresetId = userPreferences.dnsPresetId,
+                                    onPresetSelected = { presetId ->
+                                        val updated = userPreferences.copy(dnsPresetId = presetId)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess {
+                                                userPreferences = updated
+                                                profileSaveError = null
+                                            }
+                                            .onFailure { profileSaveError = "Не удалось сохранить DNS-сервер." }
+                                    },
+                                ),
+                            )
                         } else if (settingsDestination == SettingsDestination.Fptn) {
                             FptnDesktopSettingsScreen(
                                 modifier = Modifier.weight(1f),
@@ -4698,7 +4715,7 @@ private fun SettingsPage(
             enabled = networkSettings.ipv6.available,
             onCheckedChange = networkSettings.ipv6.onToggle,
         )
-        DesktopDnsSettingsRow(networkSettings.dns)
+        DesktopDnsSettingsEntry(networkSettings.dns) { onNavigate(SettingsDestination.Dns) }
         SettingsNavRow(
             "Раздельное туннелирование",
             "Выбор приложений и режим Split-tunnel",
