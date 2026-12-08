@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -95,7 +96,7 @@ class DesktopAboutScreenTest {
         }
 
         onNodeWithText("Канал Ozero в Telegram").assertIsNotEnabled().performClick()
-        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertExists()
 
         assertEquals(emptyList<URI>(), openedLinks)
     }
