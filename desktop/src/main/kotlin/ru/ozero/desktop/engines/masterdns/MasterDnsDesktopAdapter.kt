@@ -5,7 +5,10 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,10 +41,14 @@ class MasterDnsDesktopAdapter(
     },
     private val nanoTime: () -> Long = System::nanoTime,
     private val waitForStartup: (Long) -> Unit = { Thread.sleep(it) },
+    private val allocateRetryPort: () -> Int = {
+        ServerSocket(0, 1, InetAddress.getByName(LOOPBACK_HOST)).use { it.localPort }
+    },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "masterdns"
 
     @Volatile private var currentState: MasterDnsDesktopState = MasterDnsDesktopState.Idle
+    private var lifecycleGeneration: Long = 0
     private var process: Process? = null
     private var runDirectory: Path? = null
     private val processOutputTail = AtomicReference<String?>(null)
@@ -84,14 +91,26 @@ class MasterDnsDesktopAdapter(
         ) {
             is MasterDnsDesktopState.Running -> {
                 synchronized(this) {
+                    if (currentState != result) {
+                        throw IllegalStateException(
+                            "MasterDNS startup was superseded before the proxy session was published",
+                        )
+                    }
                     val child = process
                         ?: throw IllegalStateException("MasterDNS process was not available after startup")
-                    check(currentState == result) { "MasterDNS stopped before the proxy session was published" }
+                    val generation = lifecycleGeneration
                     ProxyEngineSession(
                         "127.0.0.1",
                         result.socksPort,
                         onExit = child.onExit().thenApply { it.exitValue() },
-                    ) { stop() }
+                    ) {
+                        synchronized(this) {
+                            if (generation == lifecycleGeneration && process === child) {
+                                lifecycleGeneration++
+                                stopLocked()
+                            }
+                        }
+                    }
                 }
             }
             is MasterDnsDesktopState.Failed -> throw IllegalStateException(result.reason)
@@ -104,26 +123,56 @@ class MasterDnsDesktopAdapter(
         if (!Files.isRegularFile(executable)) {
             return MasterDnsDesktopAvailability.Unavailable("MasterDNS executable not found: $executable")
         }
-        if (!isWindows() && !Files.isExecutable(executable)) {
+        val isWindows = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
+        if (!isWindows && !Files.isExecutable(executable)) {
             return MasterDnsDesktopAvailability.Unavailable("MasterDNS executable is not executable: $executable")
         }
         return MasterDnsDesktopAvailability.Available(executable)
     }
 
     fun start(config: MasterDnsDesktopConfig): MasterDnsDesktopState {
-        val preparation = synchronized(this) {
+        val generation = synchronized(this) {
+            lifecycleGeneration++
             stopLocked()
-            val validationFailure = validateStartup(config)
-            if (validationFailure != null) {
-                MasterDnsStartPreparation.Complete(fail(validationFailure))
+            lifecycleGeneration
+        }
+        var attemptConfig = config
+        repeat(MAX_PORT_IN_USE_RETRIES + 1) { attempt ->
+            val result = startAttempt(attemptConfig, generation)
+            if (result !is MasterDnsDesktopState.Failed || result.reason != PORT_IN_USE_FAILURE) return result
+            if (attempt == MAX_PORT_IN_USE_RETRIES) return result
+            currentStateIfStale(generation)?.let { return it }
+            val retryPort = try {
+                allocateRetryPort()
+            } catch (_: IOException) {
+                return currentStateIfStale(generation) ?: result
+            } catch (_: SecurityException) {
+                return currentStateIfStale(generation) ?: result
+            }
+            currentStateIfStale(generation)?.let { return it }
+            if (retryPort !in PORT_RANGE || retryPort == attemptConfig.socksPort) return result
+            attemptConfig = config.copy(socksPort = retryPort)
+        }
+        error("MasterDNS retry loop completed without a result")
+    }
+
+    private fun startAttempt(config: MasterDnsDesktopConfig, generation: Long): MasterDnsDesktopState {
+        val preparation = synchronized(this) {
+            if (generation != lifecycleGeneration) {
+                MasterDnsStartPreparation.Complete(MasterDnsDesktopState.Idle)
             } else {
-                prepareStart(config)
+                val validationFailure = validateStartup(config)
+                if (validationFailure != null) {
+                    MasterDnsStartPreparation.Complete(fail(validationFailure))
+                } else {
+                    prepareStart(config)
+                }
             }
         }
         return when (preparation) {
             is MasterDnsStartPreparation.Complete -> preparation.state
             is MasterDnsStartPreparation.Ready ->
-                awaitReadiness(config, preparation.child, preparation.logFile)
+                awaitReadiness(config, preparation.child, preparation.logFile, generation)
         }
     }
 
@@ -144,7 +193,9 @@ class MasterDnsDesktopAdapter(
         currentState = MasterDnsDesktopState.Starting
         val dir = try {
             Files.createDirectories(privateWorkRoot)
-            Files.createTempDirectory(privateWorkRoot, "masterdns-").also(::ownerOnlyDirectory)
+            Files.createTempDirectory(privateWorkRoot, "masterdns-").also {
+                setOwnerOnlyPermissions(it, directory = true)
+            }
         } catch (e: Exception) {
             return MasterDnsStartPreparation.Complete(
                 fail("Cannot create private MasterDNS work directory: ${e.message}"),
@@ -158,9 +209,9 @@ class MasterDnsDesktopAdapter(
             Files.createFile(configFile)
             Files.createFile(resolversFile)
             Files.createFile(logFile)
-            ownerOnlyFile(configFile)
-            ownerOnlyFile(resolversFile)
-            ownerOnlyFile(logFile)
+            setOwnerOnlyPermissions(configFile, directory = false)
+            setOwnerOnlyPermissions(resolversFile, directory = false)
+            setOwnerOnlyPermissions(logFile, directory = false)
             Files.writeString(configFile, buildToml(config))
             Files.writeString(
                 resolversFile,
@@ -185,28 +236,23 @@ class MasterDnsDesktopAdapter(
         config: MasterDnsDesktopConfig,
         child: Process,
         logFile: Path,
+        generation: Long,
     ): MasterDnsDesktopState {
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
         while (nanoTime() < deadline) {
             val startupState = synchronized(this) {
-                if (process === child && currentState == MasterDnsDesktopState.Starting) null else currentState
-            }
-            if (startupState != null) return startupState
-            if (!child.isAlive) {
-                return synchronized(this) {
-                    if (process !== child) return@synchronized currentState
-                    val exitCode = runCatching { child.exitValue() }.getOrNull()
-                    recordLogFile(logFile)
-                    recordProcessTail()
-                    process = null
-                    cleanupFiles()
-                    fail("MasterDNS exited during startup (exit=$exitCode)")
+                when {
+                    generation != lifecycleGeneration || process !== child -> MasterDnsDesktopState.Idle
+                    currentState == MasterDnsDesktopState.Starting -> null
+                    else -> currentState
                 }
             }
+            if (startupState != null) return startupState
+            if (!child.isAlive) return handleExitedChild(config, child, logFile, generation)
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
                 return synchronized(this) {
-                    if (process !== child) {
-                        currentState
+                    if (generation != lifecycleGeneration || process !== child) {
+                        MasterDnsDesktopState.Idle
                     } else {
                         MasterDnsDesktopState.Running(config.socksPort, logFile).also { currentState = it }
                     }
@@ -217,7 +263,9 @@ class MasterDnsDesktopAdapter(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return synchronized(this) {
-                    if (process !== child) return@synchronized currentState
+                    if (generation != lifecycleGeneration || process !== child) {
+                        return@synchronized MasterDnsDesktopState.Idle
+                    }
                     recordLogFile(logFile)
                     stopLocked()
                     fail("Interrupted waiting for MasterDNS readiness")
@@ -225,7 +273,9 @@ class MasterDnsDesktopAdapter(
             }
         }
         return synchronized(this) {
-            if (process !== child) return@synchronized currentState
+            if (generation != lifecycleGeneration || process !== child) {
+                return@synchronized MasterDnsDesktopState.Idle
+            }
             recordLogFile(logFile)
             stopProcess()
             recordProcessTail()
@@ -235,10 +285,40 @@ class MasterDnsDesktopAdapter(
     }
 
     @Synchronized
-    fun stop() = stopLocked()
+    fun stop() {
+        lifecycleGeneration++
+        stopLocked()
+    }
 
     @Synchronized
-    override fun close() = stopLocked()
+    override fun close() {
+        lifecycleGeneration++
+        stopLocked()
+    }
+
+    private fun currentStateIfStale(generation: Long): MasterDnsDesktopState? = synchronized(this) {
+        if (generation == lifecycleGeneration) null else MasterDnsDesktopState.Idle
+    }
+
+    private fun handleExitedChild(
+        config: MasterDnsDesktopConfig,
+        child: Process,
+        logFile: Path,
+        generation: Long,
+    ): MasterDnsDesktopState = synchronized(this) {
+        if (generation != lifecycleGeneration || process !== child) return@synchronized MasterDnsDesktopState.Idle
+        val exitCode = runCatching { child.exitValue() }.getOrNull()
+        recordLogFile(logFile)
+        val outputTail = recordProcessTail()
+        process = null
+        cleanupFiles()
+        val failure = if (isAddressInUse(outputTail, config.socksPort)) {
+            PORT_IN_USE_FAILURE
+        } else {
+            "MasterDNS exited during startup (exit=$exitCode)"
+        }
+        fail(failure)
+    }
 
     private fun stopLocked() {
         val logFile = (currentState as? MasterDnsDesktopState.Running)?.logFile
@@ -289,12 +369,14 @@ class MasterDnsDesktopAdapter(
         }
     }
 
-    private fun recordProcessTail() {
+    private fun recordProcessTail(): String? {
         runCatching { processOutputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS) }
         processOutputReader = null
-        processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)?.let {
+        val outputTail = processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)
+        outputTail?.let {
             runCatching { engineLog(DesktopLogStore.Level.WARN, id, it) }
         }
+        return outputTail
     }
 
     private fun fail(message: String): MasterDnsDesktopState.Failed {
@@ -314,31 +396,13 @@ class MasterDnsDesktopAdapter(
         }
     }
 
-    private fun ownerOnlyDirectory(path: Path) {
-        runCatching {
-            Files.setPosixFilePermissions(
-                path,
-                setOf(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.OWNER_EXECUTE,
-                ),
-            )
-        }
-    }
-
-    private fun ownerOnlyFile(path: Path) {
-        runCatching {
-            Files.setPosixFilePermissions(path, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-        }
-    }
-
-    private fun isWindows(): Boolean = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
-
     private companion object {
         const val MAX_FAILURE_LOG_BYTES = 4096L
         const val MAX_FAILURE_LOG_CHARS = 2048
         const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 1_000L
+        const val MAX_PORT_IN_USE_RETRIES = 2
+        const val PORT_IN_USE_FAILURE = "MasterDNS SOCKS port is already in use"
+        const val LOOPBACK_HOST = "127.0.0.1"
         val PORT_RANGE = 1..65535
         val OVERRIDDEN_KEYS = setOf(
             "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
@@ -346,6 +410,22 @@ class MasterDnsDesktopAdapter(
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
     }
+}
+
+private fun setOwnerOnlyPermissions(path: Path, directory: Boolean) {
+    val permissions = buildSet {
+        add(PosixFilePermission.OWNER_READ)
+        add(PosixFilePermission.OWNER_WRITE)
+        if (directory) add(PosixFilePermission.OWNER_EXECUTE)
+    }
+    runCatching { Files.setPosixFilePermissions(path, permissions) }
+}
+
+private fun isAddressInUse(output: String?, port: Int): Boolean {
+    val normalized = output?.lowercase(Locale.ROOT) ?: return false
+    val listener = "listen tcp 127.0.0.1:$port: bind: "
+    return normalized.contains("${listener}address already in use") ||
+        normalized.contains("${listener}only one usage of each socket address")
 }
 
 private fun launchMasterDnsProcess(
