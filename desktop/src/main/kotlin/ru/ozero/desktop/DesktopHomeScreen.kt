@@ -62,7 +62,6 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 internal const val HOME_ERROR_SLOT_TEST_TAG = "desktop-home-error-slot"
-internal const val HOME_ERROR_MESSAGE_TEST_TAG = "desktop-home-error-message"
 
 @Composable
 internal fun HomePage(
@@ -630,21 +629,16 @@ private fun HomeConnectionControls(
                 Text("Переключить движок")
             }
         }
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(104.dp)
+                .verticalScroll(rememberScrollState())
                 .testTag(HOME_ERROR_SLOT_TEST_TAG),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                visibleErrors.forEach { error ->
-                    HomeErrorCard(error) { dismissedErrors = dismissedErrors + error }
-                }
+            visibleErrors.forEach { error ->
+                HomeErrorCard(error) { dismissedErrors = dismissedErrors + error }
             }
         }
         if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
@@ -661,13 +655,13 @@ private fun HomeConnectionControls(
 @Composable
 private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(104.dp),
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -678,19 +672,12 @@ private fun HomeErrorCard(message: String, onDismiss: () -> Unit) {
                     Text("Скрыть")
                 }
             }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .testTag(HOME_ERROR_MESSAGE_TEST_TAG),
-            ) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = OzeroDesktopPalette.Text2,
-                )
-            }
+            Text(
+                text = message,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
     }
 }

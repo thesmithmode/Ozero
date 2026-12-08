@@ -385,18 +385,19 @@ class DesktopHomeScreenTest {
 
         power.performScrollTo().assertIsDisplayed()
         assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
-        onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG).performScrollTo().assertIsDisplayed()
+        val errorSlot = onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG)
+        errorSlot.performScrollTo().assertIsDisplayed()
         onNodeWithText(longError).assertExists()
-        val errorMessageScroll = onNodeWithTag(HOME_ERROR_MESSAGE_TEST_TAG)
-        val scrollBefore = errorMessageScroll.fetchSemanticsNode()
+        val scrollBefore = errorSlot.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        val maxScroll = errorMessageScroll.fetchSemanticsNode()
+        val maxScroll = errorSlot.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
         assertTrue(maxScroll > 0f)
-        errorMessageScroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
-        val scrollAfter = errorMessageScroll.fetchSemanticsNode()
+        errorSlot.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
+        val scrollAfter = errorSlot.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(scrollAfter > scrollBefore)
+        errorSlot.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -maxScroll) }
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(longError).assertDoesNotExist()
     }
