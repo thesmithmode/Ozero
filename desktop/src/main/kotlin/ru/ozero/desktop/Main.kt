@@ -127,6 +127,7 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.masterdns.createMasterDnsPolicyTargetFactory
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopKillSwitchInfo
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
@@ -4658,14 +4659,7 @@ private fun SettingsPage(
             enabled = autoStartUnavailableReason == null,
             onCheckedChange = onAutoStartToggle,
         )
-        SettingsSwitchRow(
-            title = "Killswitch",
-            summary = "Только в TUN: блокировать весь трафик при падении тоннеля до восстановления. " +
-                unavailableOnDesktop,
-            checked = false,
-            enabled = false,
-            onCheckedChange = {},
-        )
+        DesktopKillSwitchInfo()
         SettingsDivider()
         SettingsNavRow(
             "История сессий",
