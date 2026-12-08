@@ -121,6 +121,7 @@ import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -788,22 +789,6 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
     var fptnServerPreferenceError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(fptnToken?.servers, selectedFptnServer, userPreferences.fptnServerId) {
-        val resolution = FptnDesktopServerSelection.resolve(
-            selectedFptnServer?.let(FptnDesktopServerSelection::serverId) ?: userPreferences.fptnServerId,
-            fptnToken?.servers.orEmpty(),
-        )
-        if (resolution.server != selectedFptnServer) selectedFptnServer = resolution.server
-        if (resolution.serverId != userPreferences.fptnServerId) {
-            val updated = userPreferences.copy(fptnServerId = resolution.serverId)
-            runCatching { preferencesStore.save(updated) }
-                .onSuccess {
-                    userPreferences = updated
-                    fptnServerPreferenceError = null
-                }
-                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
-        }
-    }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
@@ -2142,6 +2127,18 @@ internal fun OzeroDesktopApp(
             } catch (failure: Exception) {
                 fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
             }
+        }
+    }
+    val selectFptnServer: (FptnDesktopServer) -> Unit = { server ->
+        if (fptnToken?.servers?.contains(server) == true) {
+            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    selectedFptnServer = server
+                    fptnServerPreferenceError = null
+                }
+                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
         }
     }
     val updateFptnSni: (String) -> Unit = { candidate ->
@@ -4036,10 +4033,10 @@ internal fun OzeroDesktopApp(
                                 ),
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
-                                failure = fptnSnapshot.errorMessage ?: fptnServerPreferenceError,
+                                failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
-                                onSelectServer = { selectedFptnServer = it },
+                                onSelectServer = selectFptnServer,
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
