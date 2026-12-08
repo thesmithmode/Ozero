@@ -140,7 +140,10 @@ class LinuxDesktopVpnRuntime(
         }
     }
 
-    private fun createStartupEngine(engineId: String, threadWasInterruptedBeforeStartup: Boolean): DesktopProxyEngine? = try {
+    private fun createStartupEngine(
+        engineId: String,
+        threadWasInterruptedBeforeStartup: Boolean,
+    ): DesktopProxyEngine? = try {
         engineFactory(engineId)
     } catch (failure: InterruptedException) {
         completeStartupFactoryFailure(
