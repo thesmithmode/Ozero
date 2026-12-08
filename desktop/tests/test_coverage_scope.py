@@ -24,6 +24,7 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             "buildSrc/src/main/kotlin/CoveragePlugin.kt",
             ".github/workflows/desktop.yml",
             "desktop/scripts/coverage_scope.py",
+            "desktop/scripts/verify_coverage_baseline.py",
             "desktop/tests/test_coverage_scope.py",
             "gradle/wrapper/gradle-wrapper.properties",
         )
