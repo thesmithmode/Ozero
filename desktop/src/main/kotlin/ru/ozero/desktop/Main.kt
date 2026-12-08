@@ -4021,27 +4021,6 @@ internal fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 priority = userPreferences.engineAutoPriority,
                                 manualEngineId = userPreferences.manualEngineId,
-                                autoStartAtLogin = userPreferences.autoConnect,
-                                autoStartUnavailableReason = autoStartManager.availabilityError(),
-                                autoStartError = autoStartError,
-                                onAutoStartToggle = { enabled ->
-                                    val previous = userPreferences
-                                    runCatching {
-                                        if (enabled) autoStartManager.enable() else autoStartManager.disable()
-                                        val updated = previous.copy(autoConnect = enabled)
-                                        preferencesStore.save(updated)
-                                        updated
-                                    }.onSuccess { updated ->
-                                        userPreferences = updated
-                                        autoStartError = null
-                                    }.onFailure { failure ->
-                                        runCatching {
-                                            if (enabled) autoStartManager.disable() else autoStartManager.enable()
-                                        }
-                                        autoStartError =
-                                            failure.message ?: "Не удалось сохранить настройку запуска при входе."
-                                    }
-                                },
                                 proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
                                 onProxyChainEnabledChange = { enabled ->
                                     val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
