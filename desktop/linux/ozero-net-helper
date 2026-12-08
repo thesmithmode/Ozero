@@ -2398,6 +2398,199 @@ def is_standard_local_rule(rule, priority):
     )
 
 
+def route_matches_competing_tunnel_destination(route, family):
+    destination = route.get("dst")
+    if destination == "default":
+        return True
+    if not isinstance(destination, str):
+        return False
+    try:
+        network = ipaddress.ip_network(destination, strict=False)
+    except ValueError:
+        return False
+    if network.version != family:
+        return False
+    if network.prefixlen == 0:
+        return True
+    if family == 4:
+        if network in {
+            ipaddress.ip_network("0.0.0.0/1"),
+            ipaddress.ip_network("128.0.0.0/1"),
+        }:
+            return True
+        targets = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("100.64.0.0/10"))
+    else:
+        if network in {ipaddress.ip_network("::/1"), ipaddress.ip_network("8000::/1")}:
+            return True
+        targets = ()
+    return any(network.overlaps(target) for target in targets)
+
+
+def describe_tunnel_device(table, device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except Exception:
+        return None
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        return None
+    link_info = links[0].get("linkinfo")
+    kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
+    is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
+    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+        return None
+    owner_info = find_tunnel_fd_owner(device)
+    owner = "wireguard" if kind == "wireguard" else None
+    if owner_info is not None:
+        owner = f"{owner_info[1]} uid={owner_info[0]}"
+    return table, device, owner
+
+
+def describe_tunnel_route(table, route):
+    if not isinstance(route, dict):
+        return None
+    return describe_tunnel_device(table, route.get("dev"))
+
+
+def describe_main_route_conflict(routes, family, interface_name):
+    for route in routes:
+        if not isinstance(route, dict) or route.get("dev") == interface_name:
+            continue
+        if not route_matches_competing_tunnel_destination(route, family):
+            continue
+        conflict = describe_tunnel_route("main", route)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def describe_fakeip_address_conflict(interface_name):
+    addresses = query_ip_json(["-d", "address", "show"])
+    if not isinstance(addresses, list):
+        raise HelperError("Interface addresses could not be inspected")
+    fakeip_range = ipaddress.ip_network("198.18.0.0/15")
+    for link in addresses:
+        if not isinstance(link, dict):
+            continue
+        device = link.get("ifname")
+        if device == interface_name:
+            continue
+        address_info = link.get("addr_info")
+        if not isinstance(address_info, list):
+            continue
+        overlaps_fakeip = False
+        for address in address_info:
+            if not isinstance(address, dict) or address.get("family") != "inet":
+                continue
+            local = address.get("local")
+            try:
+                overlaps_fakeip = ipaddress.ip_address(local) in fakeip_range
+            except (TypeError, ValueError):
+                continue
+            if overlaps_fakeip:
+                break
+        if not overlaps_fakeip:
+            continue
+        conflict = describe_tunnel_device("FakeIP", device)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def resolved_dns_root_route_devices_from_text(output):
+    devices = []
+    current_device = None
+    for line in output.splitlines():
+        match = re.fullmatch(r"\s*Link\s+[0-9]+\s+\(([^)]+)\)\s*:?[ \t]*", line)
+        if match:
+            current_device = match.group(1)
+            continue
+        if current_device is None:
+            continue
+        domain_line = re.match(r"\s*DNS Domains?:\s*(.*)$", line)
+        if domain_line and "~." in domain_line.group(1).split():
+            devices.append(current_device)
+    return devices
+
+
+def conflicting_resolved_dns_tunnel(interface_name):
+    try:
+        result = subprocess.run(
+            [RESOLVECTL_PATH, "--json=short", "status"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        return None
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("DNS route state could not be inspected") from None
+    if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
+        raise HelperError("DNS route inspection returned excessive output")
+    if result.returncode == 0:
+        try:
+            status = json.loads(result.stdout.decode("utf-8", "strict"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            raise HelperError("DNS route state could not be inspected") from None
+        interfaces = status.get("Interfaces") if isinstance(status, dict) else None
+        if not isinstance(interfaces, list):
+            raise HelperError("DNS route state could not be inspected")
+        devices = []
+        for link in interfaces:
+            if not isinstance(link, dict):
+                continue
+            device = link.get("Name")
+            domains = link.get("Domains")
+            if not isinstance(device, str) or not isinstance(domains, list):
+                continue
+            if any(
+                domain == "~."
+                or (
+                    isinstance(domain, dict)
+                    and (
+                        domain.get("Name") == "~."
+                        or (domain.get("Name") == "." and domain.get("RouteOnly") is True)
+                    )
+                )
+                for domain in domains
+            ):
+                devices.append(device)
+    else:
+        try:
+            result = subprocess.run(
+                [RESOLVECTL_PATH, "status"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                env=SAFE_ENVIRONMENT,
+                shell=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise HelperError("DNS route state could not be inspected") from None
+        if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
+            raise HelperError("DNS route inspection returned excessive output")
+        if result.returncode != 0:
+            return None
+        output = result.stdout.decode("utf-8", "replace")
+        devices = resolved_dns_root_route_devices_from_text(output)
+    for device in devices:
+        if device == interface_name:
+            continue
+        conflict = describe_tunnel_device("DNS", device)
+        if conflict is not None:
+            return conflict
+    return None
+
+
 def active_network_manager_vpns():
     try:
         result = subprocess.run(
@@ -2800,6 +2993,99 @@ def validate_route_network_state(
 ):
     if not os.path.exists("/sys/class/net/" + interface_name):
         raise HelperError("The tunnel interface is unavailable")
+
+    def report_conflict(table, device, owner):
+        owner_text = " owner " + owner if owner else ""
+        safe_message = (
+            f"Active VPN route: table {table} device {device}{owner_text}. "
+            "Turn it off in its app or NetworkManager, then retry; "
+            "Ozero left routes unchanged."
+        )
+        managed_vpn = None
+        if allow_managed_vpn_handover:
+            try:
+                managed_vpn = network_manager_vpn_for_device(device)
+            except MissingHelperDependency:
+                raise
+            except HelperError:
+                raise RouteConflictError(
+                    "The active VPN manager could not be safely inspected",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "NetworkManager state could not be verified; Ozero left routes and processes unchanged.",
+                    interface_name=device,
+                ) from None
+        if managed_vpn is not None:
+            connection_uuid = managed_vpn[0]
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff({
+                    "uuid": connection_uuid,
+                    "type": managed_vpn[1],
+                    "device": device,
+                })
+                disconnect_network_manager_vpn(connection_uuid, device)
+            except HelperError:
+                raise RouteConflictError(
+                    "The recognized NetworkManager VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
+                    interface_name=device,
+                ) from None
+            return True
+        if (
+            allow_managed_vpn_handover
+            and owner == "openvpn uid=0"
+            and not any(row[2] == device for row in active_network_manager_vpns())
+        ):
+            systemd_vpn = openvpn_unit_for_device(device)
+            if systemd_vpn is not None:
+                if on_handoff is None:
+                    raise HelperError("A VPN handover requires a recovery journal")
+                connection, process_owner = systemd_vpn
+                try:
+                    on_handoff(connection)
+                    disconnect_openvpn_unit(connection, process_owner)
+                except HelperError:
+                    raise RouteConflictError(
+                        "The systemd VPN could not be handed over",
+                        f"Active VPN route: table {table} device {device}{owner_text}. "
+                        "OpenVPN could not be disconnected safely.",
+                        interface_name=device,
+                    ) from None
+                return True
+        if (
+            allow_managed_vpn_handover
+            and owner == "wireguard"
+            and not any(row[2] == device for row in active_network_manager_vpns())
+        ):
+            systemd_vpn = wgquick_unit_for_device(device)
+            if systemd_vpn is not None:
+                if on_handoff is None:
+                    raise HelperError("A VPN handover requires a recovery journal")
+                try:
+                    on_handoff(systemd_vpn)
+                    disconnect_wgquick_unit(systemd_vpn)
+                except HelperError:
+                    raise RouteConflictError(
+                        "The systemd WireGuard VPN could not be handed over",
+                        f"Active VPN route: table {table} device {device}{owner_text}. "
+                        "WireGuard could not be disconnected safely.",
+                        interface_name=device,
+                    ) from None
+                return True
+        if allow_managed_vpn_handover:
+            safe_message = (
+                f"Active VPN route: table {table} device {device}{owner_text}. "
+                "No unique active NetworkManager VPN or systemd VPN owns this tunnel; "
+                "Ozero left routes and processes unchanged."
+            )
+        raise RouteConflictError(
+            "An active VPN route or DNS policy conflicts with the Ozero tunnel",
+            safe_message,
+            interface_name=device,
+        )
+
     for family in FAMILIES:
         routes = query_ip_json(
             ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
@@ -2823,99 +3109,36 @@ def validate_route_network_state(
                 conflict = describe_conflicting_tunnel(rule, family)
                 if conflict is not None:
                     table, device, owner = conflict
-                    owner_text = " owner " + owner if owner else ""
-                    safe_message = (
-                        f"Active VPN route: table {table} device {device}{owner_text}. "
-                        "Turn it off in its app or NetworkManager, then retry; "
-                        "Ozero left routes unchanged."
-                    )
-                    managed_vpn = None
-                    if allow_managed_vpn_handover:
-                        try:
-                            managed_vpn = network_manager_vpn_for_device(device)
-                        except MissingHelperDependency:
-                            raise
-                        except HelperError:
-                            raise RouteConflictError(
-                                "The active VPN manager could not be safely inspected",
-                                f"Active VPN route: table {table} device {device}{owner_text}. "
-                                "NetworkManager state could not be verified; Ozero left routes and processes unchanged.",
-                            ) from None
-                    if managed_vpn is not None:
-                        connection_uuid = managed_vpn[0]
-                        if on_handoff is None:
-                            raise HelperError("A VPN handover requires a recovery journal")
-                        try:
-                            on_handoff({
-                                "uuid": connection_uuid,
-                                "type": managed_vpn[1],
-                                "device": device,
-                            })
-                            disconnect_network_manager_vpn(connection_uuid, device)
-                        except HelperError:
-                            raise RouteConflictError(
-                                "The recognized NetworkManager VPN could not be handed over",
-                                f"Active VPN route: table {table} device {device}{owner_text}. "
-                                "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
-                                interface_name=device,
-                            ) from None
+                    if report_conflict(table, device, owner):
                         return validate_route_network_state(interface_name)
-                    if (
-                        allow_managed_vpn_handover
-                        and owner == "openvpn uid=0"
-                        and not any(row[2] == device for row in active_network_manager_vpns())
-                    ):
-                        systemd_vpn = openvpn_unit_for_device(device)
-                        if systemd_vpn is not None:
-                            if on_handoff is None:
-                                raise HelperError("A VPN handover requires a recovery journal")
-                            connection, process_owner = systemd_vpn
-                            try:
-                                on_handoff(connection)
-                                disconnect_openvpn_unit(connection, process_owner)
-                            except HelperError:
-                                raise RouteConflictError(
-                                    "The systemd VPN could not be handed over",
-                                    f"Active VPN route: table {table} device {device}{owner_text}. "
-                                    "OpenVPN could not be disconnected safely.",
-                                    interface_name=device,
-                                ) from None
-                            return validate_route_network_state(interface_name)
-                    if (
-                        allow_managed_vpn_handover
-                        and owner == "wireguard"
-                        and not any(row[2] == device for row in active_network_manager_vpns())
-                    ):
-                        systemd_vpn = wgquick_unit_for_device(device)
-                        if systemd_vpn is not None:
-                            if on_handoff is None:
-                                raise HelperError("A VPN handover requires a recovery journal")
-                            try:
-                                on_handoff(systemd_vpn)
-                                disconnect_wgquick_unit(systemd_vpn)
-                            except HelperError:
-                                raise RouteConflictError(
-                                    "The systemd WireGuard VPN could not be handed over",
-                                    f"Active VPN route: table {table} device {device}{owner_text}. "
-                                    "WireGuard could not be disconnected safely.",
-                                    interface_name=device,
-                                ) from None
-                            return validate_route_network_state(interface_name)
-                    if allow_managed_vpn_handover:
-                        safe_message = (
-                            f"Active VPN route: table {table} device {device}{owner_text}. "
-                            "No unique active NetworkManager VPN or systemd VPN owns this tunnel; "
-                            "Ozero left routes and processes unchanged."
-                        )
-                    raise RouteConflictError(
-                        "An earlier routing policy rule can bypass the Ozero tunnel",
-                        safe_message,
-                        interface_name=device,
-                    )
                 raise RouteConflictError(
                     "An earlier routing policy rule can bypass the Ozero tunnel. "
                     "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
                 )
+
+        main_routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", "main"]
+        )
+        if not isinstance(main_routes, list):
+            raise HelperError("The main route table could not be inspected")
+        conflict = describe_main_route_conflict(main_routes, family, interface_name)
+        if conflict is not None:
+            table, device, owner = conflict
+            if report_conflict(table, device, owner):
+                return validate_route_network_state(interface_name)
+
+        if family == 4:
+            conflict = describe_fakeip_address_conflict(interface_name)
+            if conflict is not None:
+                table, device, owner = conflict
+                if report_conflict(table, device, owner):
+                    return validate_route_network_state(interface_name)
+
+    dns_device = conflicting_resolved_dns_tunnel(interface_name)
+    if dns_device is not None:
+        table, device, owner = dns_device
+        if report_conflict(table, device, owner):
+            return validate_route_network_state(interface_name)
 
 
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
@@ -2985,26 +3208,9 @@ def describe_conflicting_tunnel(rule, family):
     if not isinstance(routes, list):
         return None
     for route in routes:
-        if not isinstance(route, dict):
-            continue
-        device = route.get("dev")
-        if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
-            continue
-        try:
-            links = query_ip_json(["-d", "link", "show", "dev", device])
-        except Exception:
-            continue
-        if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-            continue
-        link_info = links[0].get("linkinfo")
-        kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
-        if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"}:
-            continue
-        owner_info = find_tunnel_fd_owner(device)
-        owner = "wireguard" if kind == "wireguard" else None
-        if owner_info is not None:
-            owner = f"{owner_info[1]} uid={owner_info[0]}"
-        return table, device, owner
+        conflict = describe_tunnel_route(table, route)
+        if conflict is not None:
+            return conflict
     return None
 
 

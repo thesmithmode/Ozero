@@ -93,7 +93,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
             mock.patch.object(
                 helper, "describe_conflicting_tunnel", return_value=("2022", "tun0", "openvpn uid=0"),
             ),
@@ -117,7 +117,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
             mock.patch.object(
                 helper, "describe_conflicting_tunnel", return_value=("2022", "tun0", "openvpn uid=0"),
             ),
@@ -143,7 +143,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
         events = []
         with (
             mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], []]),
+            mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], [], [], [], [], [], [], []]),
             mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("2022", "wg0", "wireguard")),
             mock.patch.object(helper, "active_network_manager_vpns", return_value=[]),
             mock.patch.object(helper, "wgquick_unit_for_device", return_value=WG_JOURNAL),
