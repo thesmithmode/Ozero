@@ -54,7 +54,7 @@ fun DesktopMasqueSettingsScreen(
         Text(if (registered) "Профиль зарегистрирован" else "Профиль не зарегистрирован")
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(onClick = { consent = true }, enabled = !busy && !registered && !active) {
-            Text(if (busy) "Регистрация…" else "Зарегистрировать профиль")
+            Text(if (busy) "Регистрация…" else "Зарегистрировать WARP")
         }
         OutlinedButton(
             onClick = { clearConfirmation = true },
@@ -95,7 +95,7 @@ fun DesktopMasqueSettingsScreen(
             title = { Text("Регистрация MASQUE") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Для регистрации потребуется принять условия Cloudflare.")
+                    Text("Для создания отдельного профиля WARP необходимо принять условия Cloudflare.")
                     TextButton(onClick = { openCloudflareTerms() }) { Text("Условия Cloudflare") }
                 }
             },
@@ -103,7 +103,7 @@ fun DesktopMasqueSettingsScreen(
                 TextButton(onClick = {
                     consent = false
                     onRegister()
-                }) { Text("Принимаю и продолжаю") }
+                }) { Text("Принять и зарегистрировать") }
             },
             dismissButton = { TextButton(onClick = { consent = false }) { Text("Отмена") } },
         )
