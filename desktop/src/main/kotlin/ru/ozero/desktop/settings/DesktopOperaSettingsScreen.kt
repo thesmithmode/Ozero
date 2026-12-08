@@ -59,7 +59,7 @@ fun DesktopOperaSettingsScreen(
                 FilterChip(
                     selected = selectedRegion == option.name,
                     onClick = { selectedRegion = option.name },
-                    label = { Text(option.name) },
+                    label = { Text(option.displayNameRu()) },
                 )
             }
         }
@@ -69,7 +69,7 @@ fun DesktopOperaSettingsScreen(
                 FilterChip(
                     selected = selectedMode == option.name,
                     onClick = { selectedMode = option.name },
-                    label = { Text(option.argument) },
+                    label = { Text(option.displayNameRu()) },
                 )
             }
         }
@@ -105,4 +105,16 @@ fun DesktopOperaSettingsScreen(
             Text("Сохранить")
         }
     }
+}
+
+private fun OperaDesktopRegion.displayNameRu(): String = when (this) {
+    OperaDesktopRegion.EU -> "Европа"
+    OperaDesktopRegion.AS -> "Азия"
+    OperaDesktopRegion.AM -> "Америка"
+}
+
+private fun OperaDesktopSelection.displayNameRu(): String = when (this) {
+    OperaDesktopSelection.FIRST -> "Первый доступный"
+    OperaDesktopSelection.RANDOM -> "Случайный"
+    OperaDesktopSelection.FASTEST -> "Самый быстрый"
 }
