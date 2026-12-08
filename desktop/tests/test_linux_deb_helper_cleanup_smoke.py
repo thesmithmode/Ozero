@@ -1,5 +1,6 @@
 import importlib.util
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import tempfile
 import subprocess
@@ -133,6 +134,19 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
 
             self.assertTrue(release.exists())
             self.assertTrue(process.stdin.closed)
+
+    def test_resolvectl_shim_answers_json_dns_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, _, _, _, _, shim = smoke.write_resolvectl_shim(Path(temporary))
+
+            result = subprocess.run(
+                [str(shim), "--json=short", "status"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual({"Interfaces": []}, json.loads(result.stdout))
 
     @mock.patch.object(smoke.subprocess, "run")
     def test_route_table_query_accepts_only_exact_missing_fib_table_response(self, run):
