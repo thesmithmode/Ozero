@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +20,36 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
+    @Test
+    fun `level filters show Russian labels while selection and exported lines stay unchanged`() =
+        runComposeUiTest {
+            val exported = mutableListOf<String>()
+            val source = "2026-12-08T10:01:00Z ERROR [Desktop] failed"
+            setContent {
+                Box(Modifier.size(700.dp, 700.dp)) {
+                    OzeroDesktopTheme {
+                        DesktopLogsScreen(
+                            entries = listOf("2026-12-08T10:00:00Z INFO [WARP] connected", source),
+                            error = null,
+                            actionMessage = null,
+                            logLocation = "logs/app.log",
+                            onRefresh = {},
+                            onClear = {},
+                            onCopy = {},
+                            onExport = { exported += it },
+                        )
+                    }
+                }
+            }
+
+            onNode(hasClickAction() and hasText("Информация")).assertExists()
+            onNode(hasClickAction() and hasText("Предупреждение")).assertExists()
+            onNode(hasClickAction() and hasText("Ошибка")).performClick()
+            onNodeWithText("Экспорт .log").performClick()
+
+            assertEquals("$source\n", exported.single())
+        }
+
     @Test
     fun `bottom export actions pass only visible filtered entries to callbacks`() = runComposeUiTest {
         val copied = mutableListOf<String>()

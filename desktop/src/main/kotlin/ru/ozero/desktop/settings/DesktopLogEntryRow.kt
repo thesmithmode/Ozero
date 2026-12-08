@@ -42,7 +42,7 @@ internal fun DesktopLogEntryRow(
                 color = OzeroDesktopPalette.Violet,
             )
             Text(
-                level.name,
+                DesktopLogFilter.levelLabel(level),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 color = when (level) {

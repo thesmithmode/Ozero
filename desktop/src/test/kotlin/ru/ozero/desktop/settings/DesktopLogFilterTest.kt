@@ -44,4 +44,15 @@ class DesktopLogFilterTest {
         assertEquals("2026-11-30T07:00:00Z ERROR [WARP] token=<redacted>", entry?.source)
         assertNull(DesktopLogFilter.parse("malformed"))
     }
+
+    @Test
+    fun `log levels have Russian display labels without changing source names`() {
+        assertEquals("Информация", DesktopLogFilter.levelFilterLabel("INFO"))
+        assertEquals("Предупреждение", DesktopLogFilter.levelFilterLabel("WARN"))
+        assertEquals("Ошибка", DesktopLogFilter.levelFilterLabel("ERROR"))
+        assertEquals("DEBUG", DesktopLogFilter.levelFilterLabel("DEBUG"))
+
+        val source = "2026-11-30T07:00:00Z ERROR [WARP] failed"
+        assertEquals(source, DesktopLogFilter.parse(source)?.source)
+    }
 }
