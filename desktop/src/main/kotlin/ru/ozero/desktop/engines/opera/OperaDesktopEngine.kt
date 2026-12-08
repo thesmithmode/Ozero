@@ -10,7 +10,8 @@ import java.util.Comparator
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
-import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.settings.startParentBoundProcess
+import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
 /**
@@ -22,7 +23,7 @@ class OperaDesktopEngine internal constructor(
     private val workingRoot: Path,
     private val startupTimeoutMs: Long,
     private val runtime: OperaDesktopRuntime,
-) : DesktopProxyEngine {
+) : DesktopLoopbackOnlyProxyEngine {
     constructor(binary: Path, workingRoot: Path, startupTimeoutMs: Long = 25_000) :
         this(binary, workingRoot, startupTimeoutMs, OperaDesktopRuntime.system())
 
@@ -165,7 +166,7 @@ internal class OperaDesktopRuntime(
                 ProcessBuilder(parentBoundCommand(command))
                     .directory(workDir.toFile())
                     .redirectErrorStream(true)
-                    .start()
+                    .let(::startParentBoundProcess)
             },
             reserveEphemeralPort = {
                 ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }

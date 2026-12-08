@@ -104,6 +104,8 @@ internal fun DesktopTrafficStatsScreen(
                 )
             }
         }
+        error?.let { message -> item { TrafficInfoCard(message) } }
+        item { TrafficCounterScopeNote() }
         item {
             TimeframeRow(timeframe) { selected ->
                 timeframe = selected
@@ -168,7 +170,6 @@ internal fun DesktopTrafficStatsScreen(
                 onClear = onClearSessions,
             )
         }
-        error?.let { message -> item { TrafficInfoCard(message) } }
         if (sessionsExpanded) {
             if (stats.sessions.isEmpty()) {
                 item { TrafficInfoCard("Нет сохранённых сессий за выбранный период.") }
@@ -180,6 +181,15 @@ internal fun DesktopTrafficStatsScreen(
         }
         item { Spacer(Modifier.height(16.dp)) }
     }
+}
+
+@Composable
+private fun TrafficCounterScopeNote() {
+    TrafficInfoCard(
+        "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+            "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+            "пока не измеряются.",
+    )
 }
 
 @Composable

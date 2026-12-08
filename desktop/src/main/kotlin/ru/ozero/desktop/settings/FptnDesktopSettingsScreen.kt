@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -24,19 +25,24 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal fun canSelectFptnServer(
+    state: DesktopVpnController.State,
+    operationPending: Boolean,
+): Boolean = state == DesktopVpnController.State.STOPPED && !operationPending
+
 @Composable
 fun FptnDesktopSettingsScreen(
     modifier: Modifier = Modifier,
     servers: List<FptnDesktopServer>,
     selectedServer: FptnDesktopServer?,
-    sni: String,
+    sniEditorState: FptnSniEditorUiState,
+    sniEditorActions: FptnSniEditorUiActions,
     state: DesktopVpnController.State,
     operationPending: Boolean,
     failure: String?,
     importError: String?,
     onImport: () -> Unit,
     onSelectServer: (FptnDesktopServer) -> Unit,
-    onSniChange: (String) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -45,6 +51,7 @@ fun FptnDesktopSettingsScreen(
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
+    val canSelectServer = canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
@@ -63,7 +70,7 @@ fun FptnDesktopSettingsScreen(
             Text("Сервер", style = MaterialTheme.typography.titleMedium)
             servers.forEach { server ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = !connected) {
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = canSelectServer) {
                         onSelectServer(server)
                     },
                     verticalAlignment = Alignment.CenterVertically,
@@ -71,7 +78,7 @@ fun FptnDesktopSettingsScreen(
                     RadioButton(
                         selected = server == selectedServer,
                         onClick = { onSelectServer(server) },
-                        enabled = !connected,
+                        enabled = canSelectServer,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(server.name)
@@ -80,13 +87,10 @@ fun FptnDesktopSettingsScreen(
                     server.countryCode?.let { Text(it, color = OzeroDesktopPalette.Aqua) }
                 }
             }
-            OutlinedTextField(
-                value = sni,
-                onValueChange = onSniChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("SNI-домен") },
-                singleLine = true,
-                enabled = !connected && !operationPending,
+            FptnSniEditor(
+                state = sniEditorState,
+                actions = sniEditorActions,
+                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
             )
         }
         failure?.let { StatusCard(it) }
@@ -111,6 +115,34 @@ fun FptnDesktopSettingsScreen(
         StatusCard(
             "FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.",
         )
+    }
+}
+
+@Composable
+private fun FptnSniEditor(
+    state: FptnSniEditorUiState,
+    actions: FptnSniEditorUiActions,
+    enabled: Boolean,
+) {
+    OutlinedTextField(
+        value = state.draft,
+        onValueChange = actions.onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("SNI-домен") },
+        supportingText = { Text(state.error ?: "Сохранённое значение: ${state.saved}") },
+        isError = state.error != null,
+        singleLine = true,
+        enabled = enabled,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = actions.onSave,
+            enabled = enabled && state.draft != state.saved,
+        ) { Text("Сохранить SNI") }
+        OutlinedButton(
+            onClick = actions.onReset,
+            enabled = enabled && state.saved != DEFAULT_FPTN_SNI_DOMAIN,
+        ) { Text("По умолчанию") }
     }
 }
 

@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
 
 /**
  * Process-level adapter for a separately installed or bundled sing-box CLI.
@@ -25,7 +26,7 @@ class DesktopSingboxProcess(
     executable: Path,
     private val startupTimeoutSeconds: Long = 8,
     private val shutdownTimeoutSeconds: Long = 3,
-    private val processStarter: (ProcessBuilder) -> Process = { builder -> builder.start() },
+    private val processStarter: (ProcessBuilder) -> Process = ::startParentBoundProcess,
 ) : AutoCloseable {
     private val executable: Path = executable.toAbsolutePath().normalize()
     private val lock = Any()

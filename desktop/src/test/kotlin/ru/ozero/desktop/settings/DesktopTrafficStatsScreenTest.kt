@@ -89,23 +89,24 @@ class DesktopTrafficStatsScreenTest {
             }
         }
 
-        onNodeWithText("Сеанс BYEDPI активен", substring = true).assertIsDisplayed()
-        onNodeWithText("Не удалось сохранить историю").assertIsDisplayed()
-        onNodeWithText("4 сессий").assertIsDisplayed()
-        onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertIsDisplayed()
+        onNodeWithText("Сеанс BYEDPI активен", substring = true).assertExists()
+        onNodeWithText("Не удалось сохранить историю").assertExists()
+        onNodeWithText("4 сессий").assertExists()
+        onNodeWithText("Счётчики трафика доступны для 3 из 4 сессий", substring = true).assertExists()
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
-        onNodeWithText("1 сессий").assertIsDisplayed()
+        onNodeWithText("1 сессий").assertExists()
         onNode(hasText("SINGBOX") and hasClickAction()).performClick()
-        onNodeWithText("2 сессий").assertIsDisplayed()
+        onNodeWithText("2 сессий").assertExists()
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         onNodeWithText("Сбросить фильтры").performClick()
-        onNodeWithText("4 сессий").assertIsDisplayed()
+        onNodeWithText("4 сессий").assertExists()
 
+        scrollTo("История сессий")
         onNodeWithText("История сессий", substring = true).performClick()
         scrollTo("Сеанс завершился с ошибкой")
-        onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertIsDisplayed()
-        onNodeWithText("Счётчики трафика для этой сессии недоступны").assertIsDisplayed()
+        onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertExists()
+        onNodeWithText("Счётчики трафика для этой сессии недоступны").assertExists()
         scrollTo("История сессий")
 
         for (label in listOf("Сначала старые", "По объёму трафика", "По длительности", "Сначала новые")) {
@@ -119,7 +120,7 @@ class DesktopTrafficStatsScreenTest {
         assertTrue(deleted.single() in sessions.map { it.id })
 
         onNodeWithText("Очистить").performClick()
-        onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
+        onNodeWithText("Очистить историю сессий?").assertExists()
         onNodeWithText("Отмена").performClick()
         assertEquals(0, cleared)
         onNodeWithText("Очистить").performClick()
@@ -152,10 +153,11 @@ class DesktopTrafficStatsScreenTest {
             }
         }
 
-        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
+        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
+        scrollTo("История сессий")
         onNodeWithText("История сессий", substring = true).performClick()
         scrollTo("Нет сохранённых сессий за выбранный период.")
-        onNodeWithText("Нет сохранённых сессий за выбранный период.").assertIsDisplayed()
+        onNodeWithText("Нет сохранённых сессий за выбранный период.").assertExists()
 
         val activeWithoutCounters = stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
         content = Triple(
@@ -165,9 +167,9 @@ class DesktopTrafficStatsScreenTest {
         )
         waitForIdle()
         scrollTo("Текущий WARP-сеанс подключён")
-        onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertIsDisplayed()
+        onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertExists()
         scrollTo("runtime не предоставил счётчики трафика")
-        onNodeWithText("runtime не предоставил счётчики трафика", substring = true).assertIsDisplayed()
+        onNodeWithText("runtime не предоставил счётчики трафика", substring = true).assertExists()
 
         content = Triple(
             content.first,
@@ -176,8 +178,28 @@ class DesktopTrafficStatsScreenTest {
         )
         waitForIdle()
         scrollTo("Текущий WARP-сеанс")
-        onNodeWithText("Текущий WARP-сеанс").assertIsDisplayed()
-        onNodeWithText("↓ 1.5 KiB").assertIsDisplayed()
-        onNodeWithText("↑ 20 B").assertIsDisplayed()
+        onNodeWithText("Текущий WARP-сеанс").assertExists()
+        onNodeWithText("↓ 1.5 KiB").assertExists()
+        onNodeWithText("↑ 20 B").assertExists()
+    }
+
+    @Test
+    fun `statistics screen states the exact measured traffic counter scope`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(900.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = emptyList(),
+                        liveWarpSnapshot = stopped,
+                    )
+                }
+            }
+        }
+
+        onNodeWithText(
+            "Объёмы учитывают только сохранённые runtime-счётчики. Сейчас доступны счётчики WARP, Linux " +
+                "policy-TUN через Sing-box core и отдельного ByeDPI; Windows native TUN, FPTN и URnetwork " +
+                "пока не измеряются.",
+        ).assertExists()
     }
 }

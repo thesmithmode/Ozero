@@ -108,6 +108,27 @@ internal fun DesktopAboutScreen(
         ) {
             Text("Канал Ozero в Telegram")
         }
+        Button(
+            onClick = {
+                runCatching {
+                    openLink(URI(RELEASES_URL))
+                }
+            },
+            enabled = canOpenLinks,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = linkButtonColors,
+            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
+        ) {
+            Text("Версии и обновления")
+        }
+        Text(
+            text = "Новые версии нужно проверять и устанавливать вручную. " +
+                "Приложение не проверяет и не устанавливает обновления автоматически; " +
+                "установщик для ПК может отсутствовать в последнем релизе.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
         if (!canOpenLinks) {
             Text(
                 text = "Система не позволяет открывать ссылки из Ozero.",
@@ -128,4 +149,5 @@ internal fun desktopAppVersionName(): String =
 private object DesktopAboutBuildInfo
 
 private const val PROJECT_URL = "https://github.com/thesmithmode/Ozero"
+private const val RELEASES_URL = "https://github.com/thesmithmode/Ozero/releases"
 private const val TELEGRAM_URL = "https://t.me/vpn_ozero"

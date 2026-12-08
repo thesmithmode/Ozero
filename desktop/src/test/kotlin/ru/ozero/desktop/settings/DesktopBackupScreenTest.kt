@@ -1,0 +1,56 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopBackupScreen
+import ru.ozero.desktop.OzeroDesktopTheme
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopBackupScreenTest {
+    @Test
+    fun `backup screen describes its complete desktop scope and explicit actions`() = runComposeUiTest {
+        var exports = 0
+        var imports = 0
+
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 700.dp)) {
+                    DesktopBackupScreen(
+                        message = null,
+                        busy = false,
+                        onExport = { exports++ },
+                        onImport = { imports++ },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Резервная копия настроек ПК").assertExists()
+        onNodeWithText(
+            "В копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
+                "настройки MasterDNS и ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
+                "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
+                "шифруется паролем. Восстановить пароль нельзя, " +
+                "поэтому храните его отдельно от файла. Импорт заменяет сохранённые настройки, профили " +
+                "и группы подписок данными из копии.",
+        ).assertExists()
+        onNodeWithText("Экспортировать настройки в зашифрованную копию")
+            .performScrollTo()
+            .performClick()
+        onNodeWithText("Импортировать настройки из зашифрованной копии")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(1, exports)
+        assertEquals(1, imports)
+    }
+}

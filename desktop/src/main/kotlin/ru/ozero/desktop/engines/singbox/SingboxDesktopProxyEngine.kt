@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Path
+import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
@@ -19,7 +20,7 @@ class SingboxDesktopProxyEngine(
     private val socksPort: Int,
     private val socksHost: String = "127.0.0.1",
     startupTimeoutMillis: Long = 10_000,
-    processStarter: (ProcessBuilder) -> Process = { builder -> builder.start() },
+    processStarter: (ProcessBuilder) -> Process = ::startParentBoundProcess,
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "singbox"
 

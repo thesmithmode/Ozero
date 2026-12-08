@@ -10,17 +10,16 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 internal class ControlledSocksUpstream(
     private val destination: String,
     private val destinationPort: Int,
     private val marker: String,
     private val cycles: Int,
+    private val ipv6Destination: String? = null,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
-    val observedDestination = AtomicReference<String?>(null)
     private val requests = CompletableFuture<Unit>()
     private val worker = Thread(::serveRequests, "ozero-installed-vpn-smoke-endpoint").apply {
         isDaemon = true
@@ -37,8 +36,9 @@ internal class ControlledSocksUpstream(
         try {
             server.soTimeout = 90_000
             repeat(cycles) {
-                serveOneRequest(destinationPort)
-                serveOneRequest(InstalledDnsProbe.PORT)
+                serveOneRequest(destination, destinationPort)
+                ipv6Destination?.let { serveOneRequest(it, destinationPort) }
+                serveOneRequest(destination, InstalledDnsProbe.PORT)
             }
             requests.complete(Unit)
         } catch (failure: Throwable) {
@@ -46,7 +46,8 @@ internal class ControlledSocksUpstream(
         }
     }
 
-    private fun serveOneRequest(expectedPort: Int) {
+    private fun serveOneRequest(expectedDestination: String, expectedPort: Int) {
+        val expectedAddress = numericAddressBytes(expectedDestination)
         server.accept().use { client ->
             client.soTimeout = 10_000
             val input = client.getInputStream()
@@ -64,16 +65,15 @@ internal class ControlledSocksUpstream(
             check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
                 "sing-box did not issue a SOCKS CONNECT request"
             }
-            val host = when (header[3].toInt()) {
-                1 -> InetAddress.getByAddress(readExact(input, 4)).hostAddress
-                3 -> String(readExact(input, readExact(input, 1)[0].toInt()), StandardCharsets.US_ASCII)
-                4 -> InetAddress.getByAddress(readExact(input, 16)).hostAddress
+            val hostBytes = when (header[3].toInt()) {
+                1 -> readExact(input, 4)
+                3 -> error("The numeric SOCKS fixture does not accept domain destinations")
+                4 -> readExact(input, 16)
                 else -> error("sing-box used an unsupported SOCKS address type")
             }
             val portBytes = readExact(input, 2)
             val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
-            observedDestination.set("$host:$port")
-            check(host == destination && port == expectedPort) {
+            check(hostBytes.contentEquals(expectedAddress) && port == expectedPort) {
                 "The installed VPN routed an unexpected destination through the controlled upstream"
             }
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
@@ -114,6 +114,17 @@ internal class ControlledSocksUpstream(
             val read = socket.read(bytes, offset, count - offset)
             if (read < 0) throw IOException("SOCKS connection closed during a protocol frame")
             offset += read
+        }
+        return bytes
+    }
+
+    private fun numericAddressBytes(address: String): ByteArray {
+        val ipv4 = address.matches(Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
+        val ipv6 = ':' in address && address.matches(Regex("[0-9a-fA-F:.]+"))
+        require(ipv4 || ipv6) { "The controlled SOCKS fixture requires a numeric destination address" }
+        val bytes = InetAddress.getByName(address).address
+        require(bytes.size == if (ipv4) 4 else 16) {
+            "The controlled SOCKS fixture received an invalid numeric destination address"
         }
         return bytes
     }
