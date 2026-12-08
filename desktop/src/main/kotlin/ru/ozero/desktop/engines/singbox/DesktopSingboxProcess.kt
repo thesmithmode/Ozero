@@ -70,11 +70,11 @@ class DesktopSingboxProcess(
         readinessProbe: (() -> Boolean)? = null,
         readinessTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(startupTimeoutSeconds),
     ): State = startupCoordinator.start(
-            configJson,
-            privateDataDirectory,
-            readinessProbe,
-            readinessTimeoutMillis,
-        )
+        configJson,
+        privateDataDirectory,
+        readinessProbe,
+        readinessTimeoutMillis,
+    )
 
     private val startupCoordinator = StartupCoordinator()
 
@@ -208,8 +208,11 @@ class DesktopSingboxProcess(
                 terminateProcess(process)
                 failStartup(
                     operation,
-                    if (exitCode != null) "sing-box exited during startup (exit $exitCode)."
-                    else "sing-box did not become ready before startup timed out.",
+                    if (exitCode != null) {
+                        "sing-box exited during startup (exit $exitCode)."
+                    } else {
+                        "sing-box did not become ready before startup timed out."
+                    },
                     config,
                 )
                 return currentStateSnapshot()
