@@ -220,7 +220,7 @@ internal class WindowsHevTunnelServiceBackend(
                 "HEV service runtime path is a reparse point or unavailable"
             }
         } finally {
-            kernel.dispose()
+            kernel.close()
         }
     }
 

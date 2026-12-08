@@ -366,7 +366,7 @@ internal object WindowsNetworkServiceHost {
                 )
             } finally {
                 k("CloseHandle").invokeInt(arrayOf(token))
-                wts.dispose()
+                wts.close()
             }
         }
 
