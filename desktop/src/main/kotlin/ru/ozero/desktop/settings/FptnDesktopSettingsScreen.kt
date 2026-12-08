@@ -46,6 +46,7 @@ fun FptnDesktopSettingsScreen(
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
+    val canSelectServer = state == DesktopVpnController.State.STOPPED && !operationPending
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
         state == DesktopVpnController.State.STOPPED &&
@@ -64,7 +65,7 @@ fun FptnDesktopSettingsScreen(
             Text("Сервер", style = MaterialTheme.typography.titleMedium)
             servers.forEach { server ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = !connected) {
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = canSelectServer) {
                         onSelectServer(server)
                     },
                     verticalAlignment = Alignment.CenterVertically,
@@ -72,7 +73,7 @@ fun FptnDesktopSettingsScreen(
                     RadioButton(
                         selected = server == selectedServer,
                         onClick = { onSelectServer(server) },
-                        enabled = !connected,
+                        enabled = canSelectServer,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(server.name)
