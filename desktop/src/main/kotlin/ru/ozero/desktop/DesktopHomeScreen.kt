@@ -56,8 +56,6 @@ import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
-import ru.ozero.desktop.settings.DesktopEngineOption
-import ru.ozero.desktop.settings.desktopEnabledManualEngineChipIds
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -76,16 +74,13 @@ internal fun HomePage(
     val appMode = model.controls.appMode
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
-    val platformSupportedEngineIds = model.controls.platformSupportedEngineIds
+    val supportedEngineIds = model.controls.supportedEngineIds
     val selectedEngineAvailable = model.controls.selectedEngineAvailable
     val selectedEngineSupported = model.controls.selectedEngineSupported
-    val selectedEngineNeedsConfiguration = model.controls.selectedEngineNeedsConfiguration
+    val engineIdsNeedingConfiguration = model.controls.engineIdsNeedingConfiguration
     val autoConnectAtLaunch = model.autoConnectAtLaunch
     val onAutoConnectHandled = actions.onAutoConnectHandled
     val onAutoConnectUnavailable = actions.onAutoConnectUnavailable
-    val operaConfigured = model.controls.operaConfigured
-    val masqueConfigured = model.controls.masqueConfigured
-    val masterDnsConfigured = model.controls.masterDnsConfigured
     val onManualEngineSelect = actions.onManualEngineSelect
     val otherSessionActive = model.session.otherSession.active
     val otherSessionLabel = model.session.otherSession.label
@@ -171,11 +166,8 @@ internal fun HomePage(
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
-                    platformSupportedEngineIds = platformSupportedEngineIds,
-                    operaConfigured = operaConfigured,
-                    masqueConfigured = masqueConfigured,
-                    masterDnsConfigured = masterDnsConfigured,
-                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
+                    supportedEngineIds = supportedEngineIds,
+                    engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
                     onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
@@ -234,11 +226,8 @@ internal fun HomePage(
                     appMode = appMode,
                     manualEngineId = manualEngineId,
                     engineAutoPriority = engineAutoPriority,
-                    platformSupportedEngineIds = platformSupportedEngineIds,
-                    operaConfigured = operaConfigured,
-                    masqueConfigured = masqueConfigured,
-                    masterDnsConfigured = masterDnsConfigured,
-                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
+                    supportedEngineIds = supportedEngineIds,
+                    engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
                     onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
@@ -280,25 +269,22 @@ internal class DesktopHomePageControls(
     val appMode: DesktopAppMode,
     val manualEngineId: String?,
     val engineAutoPriority: List<String>,
-    val platformSupportedEngineIds: Set<String>,
+    val supportedEngineIds: Set<String>,
     val selectedEngineAvailable: Boolean,
     val selectedEngineSupported: Boolean,
-    val selectedEngineNeedsConfiguration: Boolean,
-    val operaConfigured: Boolean,
-    val masqueConfigured: Boolean,
-    val masterDnsConfigured: Boolean,
+    val engineIdsNeedingConfiguration: Set<String>,
     val showSwitchEngine: Boolean,
 )
 
 internal class DesktopHomePageActions(
     val onAutoConnectHandled: () -> Unit,
     val onAutoConnectUnavailable: () -> Unit,
-    val onManualEngineSelect: (String?) -> Unit,
+    val onManualEngineSelect: (String?) -> Boolean,
     val onCancelConnect: () -> Unit,
     val onConnect: () -> Unit,
     val onDisconnect: () -> Unit,
     val onDisconnectOther: () -> Unit,
-    val onOpenManualEngineSettings: () -> Unit,
+    val onOpenManualEngineSettings: (String) -> Unit,
 )
 
 @Composable
@@ -589,13 +575,10 @@ private fun HomeConnectionControls(
     appMode: DesktopAppMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
-    platformSupportedEngineIds: Set<String>,
-    operaConfigured: Boolean,
-    masqueConfigured: Boolean,
-    masterDnsConfigured: Boolean,
-    selectedEngineNeedsConfiguration: Boolean,
-    onManualEngineSelect: (String?) -> Unit,
-    onOpenManualEngineSettings: () -> Unit,
+    supportedEngineIds: Set<String>,
+    engineIdsNeedingConfiguration: Set<String>,
+    onManualEngineSelect: (String?) -> Boolean,
+    onOpenManualEngineSettings: (String) -> Unit,
     onSwitchEngine: (() -> Unit)?,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
@@ -618,21 +601,16 @@ private fun HomeConnectionControls(
         if (appMode == DesktopAppMode.EXPERT) {
             DesktopEngineChipsRow(
                 selectedEngineId = manualEngineId,
-                engineOrder = engineAutoPriority + listOf("OPERA", "URNETWORK", "TGWSS"),
-                enabledEngineIds = desktopEnabledManualEngineChipIds(
-                    engineAutoPriority = engineAutoPriority,
-                    configuredEngineIds = setOfNotNull(
-                        DesktopEngineOption.OPERA.name.takeIf { operaConfigured },
-                        DesktopEngineOption.MASQUE.name.takeIf { masqueConfigured },
-                        DesktopEngineOption.MASTERDNS.name.takeIf { masterDnsConfigured },
-                    ).toSet(),
-                    platformSupportedEngineIds = platformSupportedEngineIds,
-                ),
+                engineOrder = engineAutoPriority,
+                enabledEngineIds = supportedEngineIds,
                 onSelect = { engineId ->
+                    if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
                     if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
                         suppressedEngineErrors = engineId to currentErrors
                     }
-                    onManualEngineSelect(engineId)
+                    if (engineId != null && engineId in engineIdsNeedingConfiguration) {
+                        onOpenManualEngineSettings(engineId)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -643,8 +621,8 @@ private fun HomeConnectionControls(
             }
         }
         visibleErrors.forEach { InfoCard(it) }
-        if (selectedEngineNeedsConfiguration) {
-            TextButton(onClick = onOpenManualEngineSettings) {
+        if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
+            TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
                 Text("Открыть настройки движка")
             }
         }
