@@ -90,6 +90,42 @@ class HelperRouteConflictTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.RouteConflictError, "active VPN route"):
             helper.validate_route_network_state(INTERFACE)
 
+    def test_inactive_lookups_and_bounded_control_flow_do_not_change_foreign_rules(self):
+        rules = [
+            {"priority": 9000, "table": "2022", "dst": "198.18.0.0/15"},
+            {"priority": 9001, "table": "2022", "suppress_prefixlen": 0},
+            {"priority": 9002, "iif": "tun0", "goto": 9010, "iif_detached": None},
+            {"priority": 9003, "table": "2022", "iif": "lo", "not": None},
+            {"priority": 9003, "table": "2022", "iif": "lo", "src": "0.0.0.0/32"},
+            {"priority": 9003, "table": "2022", "iif": "lo", "src": "198.18.0.0/15"},
+            {"priority": 9010, "nop": None},
+        ]
+
+        def query(arguments, **_kwargs):
+            return rules if arguments == ["-4", "rule", "show"] else []
+
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=query), \
+                mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
+                mock.patch.object(helper, "run_ip") as mutation:
+            helper.validate_route_network_state(INTERFACE)
+        mutation.assert_not_called()
+
+    def test_leftover_main_lookup_is_not_mistaken_for_an_empty_vpn_table(self):
+        rule = {"priority": 9002, "table": "main", "dport": 53, "not": None, "suppress_prefixlen": 0}
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule], []]), \
+                self.assertRaisesRegex(helper.ResidualRoutingPolicyError, "IPv4 priority 9002"):
+            helper.validate_route_network_state(INTERFACE)
+
+    def test_control_flow_that_can_skip_ozero_rule_remains_blocked(self):
+        rule = {"priority": 9002, "goto": helper.TUNNEL_PRIORITY + 1, "iif": "tun0"}
+        with mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "query_ip_json", side_effect=[[], [rule]]), \
+                self.assertRaisesRegex(helper.ResidualRoutingPolicyError, "No active tunnel was identified"):
+            helper.validate_route_network_state(INTERFACE)
+
     def test_network_manager_handover_journals_before_disconnect_then_rechecks_routes(self):
         connected = False
         journal = []

@@ -1,6 +1,9 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -120,8 +123,10 @@ class DesktopWarpConnection : AutoCloseable {
         { profile, bypassLan -> startPlatformSession(profile, bypassLan) }
 
     @Volatile
-    internal var egressStartupOutcomeProvider: (DesktopWarpProfile) -> StartupOutcome =
-        { profile -> startPlatformSession(profile, bypassLan = false, egressOnly = true) }
+    internal var egressStartupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome =
+        { profile, consent ->
+            startPlatformSession(profile, bypassLan = false, egressOnly = true, consentHandover = consent)
+        }
 
     @Volatile
     internal var linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
@@ -159,8 +164,9 @@ class DesktopWarpConnection : AutoCloseable {
     internal fun connectEgressOnly(
         profile: DesktopWarpProfile,
         profileName: String,
+        consentHandover: Boolean = false,
     ): CompletableFuture<StartupAttemptResult> =
-        connectInternal(profile, profileName, bypassLan = false, egressOnly = true)
+        connectInternal(profile, profileName, bypassLan = false, egressOnly = true, consentHandover = consentHandover)
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
@@ -236,6 +242,7 @@ class DesktopWarpConnection : AutoCloseable {
         profileName: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
+        consentHandover: Boolean = false,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             val cleanFailureCanRetry =
@@ -258,7 +265,7 @@ class DesktopWarpConnection : AutoCloseable {
                 var result: StartupAttemptResult = StartupAttemptResult.FailedCleanupComplete
                 try {
                     val startupOutcome = if (egressOnly) {
-                        egressStartupOutcomeProvider(profile)
+                        egressStartupOutcomeProvider(profile, consentHandover)
                     } else {
                         startupOutcomeProvider(profile, bypassLan)
                     }
@@ -423,6 +430,7 @@ class DesktopWarpConnection : AutoCloseable {
         profile: DesktopWarpProfile,
         bypassLan: Boolean,
         egressOnly: Boolean = false,
+        consentHandover: Boolean = false,
     ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionProvider? = null
         return try {
@@ -434,7 +442,7 @@ class DesktopWarpConnection : AutoCloseable {
                     linuxProvider = it
                 }.start(
                     configIni = runtimeProfile,
-                    routePlan = resolved.routePlan,
+                    routePlan = resolved.routePlan.copy(consentHandover = consentHandover),
                     dnsServers = resolved.config.dnsServers,
                 )
                 HostPlatform.WINDOWS -> WindowsNetworkBrokerClient.shared.startWarpSession(
@@ -474,11 +482,29 @@ class DesktopWarpConnection : AutoCloseable {
     fun disconnect() {
         synchronized(lock) {
             if (closed || operation != null || (session == null && state == State.STOPPED)) return
-            operation = Operation.DISCONNECT
-            state = State.STOPPING
-            errorMessage = null
+            beginDisconnect()
             executor.execute { stopSession() }
         }
+    }
+
+    internal fun closeEgressSession() {
+        synchronized(lock) {
+            if (session == null && activeEgressTarget == null) return
+            check(!closed && operation == null) { "A WARP session operation is already in progress." }
+            beginDisconnect()
+        }
+        stopSession()
+        synchronized(lock) {
+            if (session != null) {
+                throw IllegalStateException("Could not clean up the WARP egress lease.", diagnosticFailure)
+            }
+        }
+    }
+
+    private fun beginDisconnect() {
+        operation = Operation.DISCONNECT
+        state = State.STOPPING
+        errorMessage = null
     }
 
     fun stopAndClose(): Boolean {
@@ -628,15 +654,22 @@ class DesktopWarpConnection : AutoCloseable {
         HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
     }
 
-    private fun safeError(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when {
-        failure.causesContain("A conflicting VPN route policy is active") ||
-            failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->
-            "Обнаружено правило маршрутизации другого VPN. " +
-                "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
-        currentPlatform() == HostPlatform.LINUX &&
-            failure.causesContain("peer did not complete a handshake") ->
-            "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
-        else -> safeError()
+    private fun safeError(failure: Throwable): String {
+        linuxHelperInstallHint(failure)?.let { return it }
+        val errorCode = linuxHelperFailureDetails(failure)?.errorCode
+        if (errorCode in setOf("ROUTE_CONFLICT", "RESOLVER_UNAVAILABLE", "ROUTING_POLICY_UNVERIFIED")) {
+            return linuxHelperFailureText(requireNotNull(errorCode), JSONObject())
+        }
+        return when {
+            failure.causesContain("A conflicting VPN route policy is active") ||
+                failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->
+                "Обнаружено правило маршрутизации другого VPN. " +
+                    "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
+            currentPlatform() == HostPlatform.LINUX &&
+                failure.causesContain("peer did not complete a handshake") ->
+                "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
+            else -> safeError()
+        }
     }
 
     private fun Throwable.causesContain(message: String): Boolean {

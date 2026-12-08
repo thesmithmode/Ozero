@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -114,11 +113,11 @@ internal fun HomePage(
     }
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val operationPending = connectionSnapshot.operationPending
+    val idlePowerAvailable = !operationPending && !otherSessionOperationPending
+    val hasPowerAction = otherSessionActive || (selectedEngineAvailable && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
-        val powerDiscEnabled = !operationPending &&
-            !otherSessionOperationPending &&
-            (otherSessionActive || (selectedEngineAvailable && idle) || !idle)
+        val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
         val powerDiscState = if (!otherSessionActive) {
             connectionSnapshot.powerDiscState()
         } else {
@@ -145,8 +144,11 @@ internal fun HomePage(
                     state = powerDiscState,
                     enabled = powerDiscEnabled,
                     willDisconnect = !idle || otherSessionActive,
+                    willCancel = showCancelConnect,
                     onClick = {
-                        if (otherSessionActive && idle) {
+                        if (showCancelConnect) {
+                            onCancelConnect()
+                        } else if (otherSessionActive && idle) {
                             onDisconnectOther()
                         } else if (idle) {
                             onConnect()
@@ -172,8 +174,6 @@ internal fun HomePage(
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
-                    showCancelConnect = showCancelConnect,
-                    onCancelConnect = onCancelConnect,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -201,8 +201,11 @@ internal fun HomePage(
                         state = powerDiscState,
                         enabled = powerDiscEnabled,
                         willDisconnect = !idle || otherSessionActive,
+                        willCancel = showCancelConnect,
                         onClick = {
-                            if (otherSessionActive && idle) {
+                            if (showCancelConnect) {
+                                onCancelConnect()
+                            } else if (otherSessionActive && idle) {
                                 onDisconnectOther()
                             } else if (idle) {
                                 onConnect()
@@ -232,8 +235,6 @@ internal fun HomePage(
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
                     onManualEngineSelect = onManualEngineSelect,
-                    showCancelConnect = showCancelConnect,
-                    onCancelConnect = onCancelConnect,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -468,6 +469,7 @@ private fun DesktopPowerDisc(
     state: DesktopPowerDiscState,
     enabled: Boolean,
     willDisconnect: Boolean,
+    willCancel: Boolean,
     onClick: () -> Unit,
     diameter: androidx.compose.ui.unit.Dp,
 ) {
@@ -540,7 +542,11 @@ private fun DesktopPowerDisc(
                 .background(Brush.linearGradient(colors = listOf(edgeColor, Color.Transparent)))
                 .clickable(enabled = enabled, onClick = onClick)
                 .semantics {
-                    contentDescription = if (willDisconnect) "Отключить VPN" else "Подключить VPN"
+                    contentDescription = when {
+                        willCancel -> "Отменить подключение"
+                        willDisconnect -> "Отключить VPN"
+                        else -> "Подключить VPN"
+                    }
                     role = Role.Button
                 },
             contentAlignment = Alignment.Center,
@@ -568,8 +574,6 @@ private fun HomeConnectionControls(
     masqueConfigured: Boolean,
     masterDnsConfigured: Boolean,
     onManualEngineSelect: (String?) -> Unit,
-    showCancelConnect: Boolean,
-    onCancelConnect: () -> Unit,
     onSwitchEngine: (() -> Unit)?,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
@@ -617,16 +621,5 @@ private fun HomeConnectionControls(
             }
         }
         visibleErrors.forEach { InfoCard(it) }
-        if (showCancelConnect) {
-            OutlinedButton(
-                onClick = onCancelConnect,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-            ) {
-                Text("Отменить подключение")
-            }
-        }
     }
 }

@@ -289,7 +289,7 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=[[], early_rule]), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
-                self.assertRaises(helper.RouteConflictError):
+                self.assertRaises(helper.ResidualRoutingPolicyError):
             helper.validate_route_network_state("ozero0")
 
         handoff = []

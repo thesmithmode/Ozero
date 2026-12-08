@@ -10,6 +10,11 @@ internal data class DesktopWarpProfileSlot(
     val profile: DesktopWarpProfile,
 )
 
+internal fun resolveDesktopWarpProfile(
+    profiles: List<DesktopWarpProfileSlot>,
+    preferredId: String?,
+): DesktopWarpProfileSlot? = profiles.firstOrNull { it.id == preferredId } ?: profiles.firstOrNull()
+
 internal fun isSafeDesktopWarpProfileName(value: String): Boolean =
     value.isNotBlank() &&
         value.length <= 64 &&

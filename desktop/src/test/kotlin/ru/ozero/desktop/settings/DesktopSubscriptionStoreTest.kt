@@ -57,6 +57,20 @@ class DesktopSubscriptionStoreTest {
         assertTrue(permissions.none { it.name.startsWith("GROUP_") || it.name.startsWith("OTHERS_") })
     }
 
+    @Test
+    fun `the packaged preset is added once and preserves user subscriptions`() {
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
+        val custom = group()
+        store.save(listOf(custom))
+
+        val seeded = store.loadWithPresets()
+        val preset = seeded.single { it.id != custom.id }
+        val renamed = preset.copy(name = "My preset", autoUpdate = false)
+        store.save(listOf(custom, renamed))
+
+        assertEquals(listOf(custom, renamed), store.loadWithPresets())
+    }
+
     private fun group(): DesktopSubscriptionGroup {
         val json = """
             {"log":{"level":"warn"},"inbounds":[{"type":"socks","listen":"127.0.0.1",

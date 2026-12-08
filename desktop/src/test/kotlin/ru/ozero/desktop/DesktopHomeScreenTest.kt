@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -26,6 +27,8 @@ import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
@@ -62,12 +65,31 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("Подключение…").assertIsDisplayed()
-        onNodeWithContentDescription("Отключить VPN").assertIsNotEnabled()
-        onNodeWithText("Отменить подключение").assertIsDisplayed().performClick()
+        onNodeWithText("Отменить подключение").assertDoesNotExist()
+        onNodeWithContentDescription("Отменить подключение").assertIsEnabled().performClick()
 
         assertEquals(0, connectCount)
         assertEquals(1, cancelCount)
+        onNodeWithText("Подключение…").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the home power control cancels a pending manual engine instead of reconnecting`() = runComposeUiTest {
+        val actions = mutableListOf<String>()
+        setContent {
+            home(
+                showCancelConnect = true,
+                otherSessionLabel = "ByeDPI",
+                otherSessionState = DesktopVpnController.State.STARTING,
+                otherSessionOperationPending = true,
+                onConnect = { actions += "connect" },
+                onCancelConnect = { actions += "cancel" },
+            )
+        }
+
+        onNodeWithText("Отменить подключение").assertDoesNotExist()
+        onNodeWithContentDescription("Отменить подключение").assertIsEnabled().performClick()
+        assertEquals(listOf("cancel"), actions)
     }
 
     @Test
@@ -240,6 +262,39 @@ class DesktopHomeScreenTest {
         onNodeWithText("Авто").performClick()
 
         assertEquals(null, selectedEngine)
+    }
+
+    @Test
+    fun `ordinary wheel reaches the last engine in a 460 dp window`() = runComposeUiTest {
+        val engineIds = DesktopEngineOption.entries.map { it.name }
+        setContent {
+            home(appMode = DesktopAppMode.EXPERT, engineAutoPriority = engineIds)
+        }
+
+        onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed()
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(1f) }
+        }
+
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").assertIsDisplayed()
+    }
+
+    @Test
+    fun `dragging the horizontal thumb reaches the last engine`() = runComposeUiTest {
+        val engineIds = DesktopEngineOption.entries.map { it.name }
+        setContent {
+            home(appMode = DesktopAppMode.EXPERT, engineAutoPriority = engineIds)
+        }
+
+        onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
+            moveTo(centerLeft.copy(x = width / 8f))
+            press()
+            moveTo(centerRight)
+            release()
+        }
+
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").assertIsDisplayed()
     }
 
     @Test

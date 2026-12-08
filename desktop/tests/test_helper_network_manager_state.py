@@ -142,8 +142,17 @@ class NetworkManagerStateTest(unittest.TestCase):
                     self.assertRaises(helper.HelperError):
                 helper.conflicting_resolved_dns_tunnel("ozero0")
 
-        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]):
-            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]), \
+                self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
+            helper.conflicting_resolved_dns_tunnel("ozero0")
+
+    def test_dns_activation_failure_stops_before_fallback_and_hides_raw_stderr(self):
+        result = subprocess.CompletedProcess([], 1, b"", b"org.freedesktop.resolve1 activation timed out: private data")
+        with mock.patch.object(helper.subprocess, "run", return_value=result) as run, \
+                self.assertRaisesRegex(helper.ResolverInspectionError, "status 1.*D-Bus timed out") as failure:
+            helper.conflicting_resolved_dns_tunnel("ozero0")
+        run.assert_called_once()
+        self.assertNotIn("private data", str(failure.exception))
 
     def test_systemd_unit_metadata_and_control_group_are_validated(self):
         unit = "openvpn-client@office.service"
@@ -206,8 +215,9 @@ class NetworkManagerStateTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "excessive output"):
             helper.conflicting_resolved_dns_tunnel("ozero0")
 
-        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]):
-            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]), \
+                self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
+            helper.conflicting_resolved_dns_tunnel("ozero0")
 
         own_link = completed(json.dumps({"Interfaces": [{"Name": "ozero0", "Domains": ["~."]}]}).encode())
         with mock.patch.object(helper.subprocess, "run", return_value=own_link), \
