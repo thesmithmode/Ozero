@@ -41,7 +41,6 @@ internal enum class DesktopTab(
 
 internal enum class SettingsDestination(val title: String) {
     AutoMode("Auto-режим"),
-    Appearance("Внешний вид"),
     ByeDpi("ByeDPI args"),
     Dns("DNS для TUN"),
     Fptn("FPTN"),
