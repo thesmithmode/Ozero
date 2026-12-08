@@ -31,6 +31,72 @@ class DesktopRoutedTrafficHistoryTest {
             DesktopTrafficSessionPhase.ACTIVE,
             DesktopVpnController.State.VERIFIED.verifiedTrafficHistoryPhase(),
         )
+        assertEquals(
+            true,
+            routedPolicyEngineIsVerified(
+                engineId = "singbox",
+                fptnVerified = false,
+                urNetworkVerified = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `waits for FPTN and URnetwork verification then keeps session active across transient snapshots`() {
+        listOf("fptn", "urnetwork").forEach { engineId ->
+            val gate = PolicyTrafficHistoryGate()
+            val outerEngineVerified = routedPolicyEngineIsVerified(
+                engineId = engineId,
+                fptnVerified = false,
+                urNetworkVerified = false,
+            )
+            assertEquals(
+                DesktopTrafficSessionPhase.STARTING,
+                gate.observe(
+                    engineId = engineId,
+                    state = DesktopVpnController.State.VERIFIED,
+                    routedEngineVerified = outerEngineVerified,
+                ).phase,
+            )
+
+            val verified = routedPolicyEngineIsVerified(
+                engineId = engineId,
+                fptnVerified = engineId == "fptn",
+                urNetworkVerified = engineId == "urnetwork",
+            )
+            assertEquals(
+                DesktopTrafficSessionPhase.ACTIVE,
+                gate.observe(
+                    engineId = engineId,
+                    state = DesktopVpnController.State.VERIFIED,
+                    routedEngineVerified = verified,
+                ).phase,
+            )
+            assertEquals(
+                DesktopTrafficSessionPhase.ACTIVE,
+                gate.observe(
+                    engineId = engineId,
+                    state = DesktopVpnController.State.VERIFIED,
+                    routedEngineVerified = false,
+                ).phase,
+            )
+            assertEquals(
+                DesktopTrafficSessionPhase.STOPPING,
+                gate.observe(
+                    engineId = engineId,
+                    state = DesktopVpnController.State.STOPPING,
+                    routedEngineVerified = false,
+                ).phase,
+            )
+            assertEquals(
+                DesktopTrafficSessionPhase.STARTING,
+                gate.observe(
+                    engineId = engineId,
+                    state = DesktopVpnController.State.VERIFIED,
+                    routedEngineVerified = false,
+                ).phase,
+            )
+        }
     }
 
     @Test
