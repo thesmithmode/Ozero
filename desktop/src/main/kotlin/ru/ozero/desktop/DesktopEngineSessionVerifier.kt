@@ -1,51 +1,65 @@
 package ru.ozero.desktop
 
 internal object DesktopEngineSessionVerifier {
-    fun ownsCurrentSession(attemptedEngineId: String, activePolicyEngineId: String?): Boolean {
-        val activePolicy = activePolicyEngineId?.lowercase()
-        return when (attemptedEngineId.uppercase()) {
-            "BYEDPI" -> activePolicy == null || activePolicy == "byedpi-singbox"
-            "WARP" -> activePolicy == "warp"
-            "FPTN" -> activePolicy == "fptn"
-            "URNETWORK" -> activePolicy == "urnetwork"
-            "SINGBOX" -> activePolicy == "singbox"
-            "OPERA" -> activePolicy == "opera"
-            "MASTERDNS" -> activePolicy == "masterdns"
-            "MASQUE" -> activePolicy == "masque"
-            else -> false
-        }
+    fun policyEngineIdForAttempt(
+        attemptedEngineId: String,
+        singboxUsesByeDpiChain: Boolean = false,
+        byeDpiUsesSingboxChain: Boolean = false,
+    ): String? = when (attemptedEngineId.uppercase()) {
+        "BYEDPI" -> if (byeDpiUsesSingboxChain) "byedpi-singbox" else null
+        "WARP" -> "warp"
+        "FPTN" -> "fptn"
+        "URNETWORK" -> "urnetwork"
+        "SINGBOX" -> if (singboxUsesByeDpiChain) "byedpi-singbox" else "singbox"
+        "OPERA" -> "opera"
+        "MASTERDNS" -> "masterdns"
+        "MASQUE" -> "masque"
+        else -> null
+    }
+
+    fun ownsCurrentSession(
+        attemptedEngineId: String,
+        activePolicyEngineId: String?,
+        expectedPolicyEngineId: String?,
+    ): Boolean = when {
+        expectedPolicyEngineId != null -> activePolicyEngineId.equals(expectedPolicyEngineId, ignoreCase = true)
+        attemptedEngineId.equals("BYEDPI", ignoreCase = true) -> activePolicyEngineId == null
+        else -> false
     }
 
     suspend fun disconnectIfCurrentOwner(
         attemptedEngineId: String,
         activePolicyEngineId: String?,
+        expectedPolicyEngineId: String?,
         disconnect: suspend () -> Boolean,
-    ): Boolean = if (ownsCurrentSession(attemptedEngineId, activePolicyEngineId)) disconnect() else true
+    ): Boolean = if (ownsCurrentSession(attemptedEngineId, activePolicyEngineId, expectedPolicyEngineId)) {
+        disconnect()
+    } else {
+        true
+    }
 
     fun markVerified(
         attemptedEngineId: String,
         activePolicyEngineId: String?,
+        expectedPolicyEngineId: String?,
         markPolicyRuntime: () -> Boolean,
         markWarp: () -> Boolean,
         markFptn: () -> Boolean,
         markByeDpi: () -> Boolean,
         markUrNetwork: () -> Boolean,
     ): Boolean {
-        val activePolicy = activePolicyEngineId?.lowercase()
+        if (!ownsCurrentSession(attemptedEngineId, activePolicyEngineId, expectedPolicyEngineId)) return false
+        val policyVerified = if (expectedPolicyEngineId == null) {
+            attemptedEngineId.equals("BYEDPI", ignoreCase = true) && markByeDpi()
+        } else {
+            markPolicyRuntime()
+        }
+        if (!policyVerified) return false
         return when (attemptedEngineId.uppercase()) {
-            "WARP" -> activePolicy == "warp" && markPolicyRuntime() && markWarp()
-            "FPTN" -> activePolicy == "fptn" && markPolicyRuntime() && markFptn()
-            "URNETWORK" -> activePolicy == "urnetwork" && markPolicyRuntime() && markUrNetwork()
-            "BYEDPI" -> when (activePolicy) {
-                "byedpi-singbox" -> markPolicyRuntime()
-                null -> markByeDpi()
-                else -> false
-            }
-            "SINGBOX" -> activePolicy == "singbox" && markPolicyRuntime()
-            "OPERA" -> activePolicy == "opera" && markPolicyRuntime()
-            "MASTERDNS" -> activePolicy == "masterdns" && markPolicyRuntime()
-            "MASQUE" -> activePolicy == "masque" && markPolicyRuntime()
-            else -> false
+            "WARP" -> markWarp()
+            "FPTN" -> markFptn()
+            "URNETWORK" -> markUrNetwork()
+            else -> true
         }
     }
 }
