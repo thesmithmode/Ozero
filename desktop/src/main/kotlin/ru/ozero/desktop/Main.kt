@@ -4986,7 +4986,11 @@ internal fun DesktopLogsScreen(
             TextButton(
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    onExport(DesktopLogExport.sanitize(filteredEntries.joinToString("\n", postfix = "\n") { it.source }))
+                    val content = filteredEntries.joinToString(
+                        separator = "\n",
+                        postfix = "\n",
+                    ) { it.source }
+                    onExport(DesktopLogExport.sanitize(content))
                 },
                 enabled = filteredEntries.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 4.dp),
