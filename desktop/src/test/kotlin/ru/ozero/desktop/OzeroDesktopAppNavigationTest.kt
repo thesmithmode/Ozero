@@ -136,7 +136,7 @@ class OzeroDesktopAppNavigationTest {
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
-                    "Auto-режим", "Внешний вид", "ByeDPI args", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
+                    "Auto-режим", "Внешний вид", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
                     "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
                     "История сессий", "Экспорт / Импорт", "О приложении",
                 )
@@ -156,6 +156,11 @@ class OzeroDesktopAppNavigationTest {
                     }
                     if (destination == "gfVPN") {
                         onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE).assertIsDisplayed()
+                    }
+                    if (destination == "DNS для TUN") {
+                        onNodeWithText("Общий DNS для движков ПК-версии, подключённых через policy-TUN.")
+                            .assertIsDisplayed()
+                        onNodeWithText("DNS-сервер").assertIsDisplayed()
                     }
                     back()
                     if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
