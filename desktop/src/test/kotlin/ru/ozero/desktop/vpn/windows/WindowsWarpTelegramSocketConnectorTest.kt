@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
+import ru.ozero.desktop.vpn.routing.UpstreamRoute
 
 class WindowsWarpTelegramSocketConnectorTest {
     @Test
@@ -44,5 +45,35 @@ class WindowsWarpTelegramSocketConnectorTest {
             .bindExclusiveSocket(socket, InetSocketAddress("192.0.2.2", 0))
 
         assertEquals(listOf("reuse:false", "bind"), actions)
+    }
+
+    @Test
+    fun `WARP Telegram connection requires the exact endpoint route through the selected adapter`() {
+        val selected = UpstreamRoute(
+            tunnelIfIndex = 12,
+            interfaceIndex = 12,
+            nextHop = "0.0.0.0",
+            selectedPrefix = "149.154.175.50/32",
+            hardwareInterface = false,
+        )
+
+        requireWindowsWarpTelegramRouteSelection("ozero-warp", "149.154.175.50", selected)
+
+        listOf(
+            selected.copy(interfaceIndex = 13),
+            selected.copy(tunnelIfIndex = 13),
+            selected.copy(selectedPrefix = "0.0.0.0/0"),
+        ).forEach { route ->
+            assertThrows(IllegalArgumentException::class.java) {
+                requireWindowsWarpTelegramRouteSelection("ozero-warp", "149.154.175.50", route)
+            }
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            requireWindowsWarpTelegramRouteSelection("Ethernet", "149.154.175.50", selected)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireWindowsWarpTelegramRouteSelection("ozero-warp", "1.1.1.1", selected)
+        }
     }
 }
