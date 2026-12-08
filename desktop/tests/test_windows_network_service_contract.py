@@ -103,6 +103,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             serve_method.index("leases.releaseAfterPipeDisconnect(owner)"),
         )
 
+    def test_open_thread_token_uses_pointer_sized_current_thread_handle(self):
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        authentication = host[
+            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+        ]
+        self.assertIn("k(\"GetCurrentThread\").invokePointer(emptyArray())", authentication)
+        self.assertIn("arrayOf(currentThread, 0x0008, 1, tokenOut)", authentication)
+        self.assertNotIn("Pointer.createConstant(-2)", authentication)
+
     def test_installer_reports_timed_out_transition_and_actual_service_binary(self):
         module = PACKAGE_MODULE.read_text(encoding="utf-8")
         installer = INSTALLER.read_text(encoding="utf-8")
