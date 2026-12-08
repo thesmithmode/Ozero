@@ -9,7 +9,11 @@ pluginManagement {
         }
         maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
-        gradlePluginPortal()
+        gradlePluginPortal {
+            content {
+                excludeGroup("org.jetbrains.kotlin")
+            }
+        }
     }
 }
 
