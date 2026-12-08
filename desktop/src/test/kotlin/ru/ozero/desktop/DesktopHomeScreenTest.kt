@@ -3,8 +3,10 @@ package ru.ozero.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +20,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -316,6 +320,62 @@ class DesktopHomeScreenTest {
         onNodeWithText(errorMessage).assertIsDisplayed()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(errorMessage).assertDoesNotExist()
+    }
+
+    @Test
+    fun `resolved dismissed error is shown again while another error remains`() = runComposeUiTest {
+        val firstError = mutableStateOf<String?>("Profile error")
+        val secondError = mutableStateOf<String?>("Connection error")
+        setContent {
+            home(
+                profileError = firstError.value,
+                errorMessage = secondError.value,
+            )
+        }
+
+        onAllNodesWithText("Скрыть")[0].performClick()
+        onNodeWithText("Profile error").assertDoesNotExist()
+        onNodeWithText("Connection error").assertIsDisplayed()
+
+        firstError.value = null
+        waitForIdle()
+        firstError.value = "Profile error"
+        waitForIdle()
+
+        onNodeWithText("Profile error").assertIsDisplayed()
+    }
+
+    @Test
+    fun `compact home scrolls to the power control and long error at large text scale`() = runComposeUiTest {
+        val error = mutableStateOf<String?>(null)
+        val longError = (1..18).joinToString(" ") { "Нет настроенного протокола $it." }
+        setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
+                home(
+                    appMode = DesktopAppMode.EXPERT,
+                    manualEngineId = "WARP",
+                    engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
+                    platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
+                    profileError = error.value,
+                    width = 320.dp,
+                    height = 480.dp,
+                )
+            }
+        }
+
+        val power = onNodeWithContentDescription("Подключить VPN")
+        power.performScrollTo().assertIsDisplayed()
+        val powerTop = power.fetchSemanticsNode().boundsInRoot.top
+
+        error.value = longError
+        waitForIdle()
+
+        power.performScrollTo().assertIsDisplayed()
+        assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
+        onNodeWithText(longError).performScrollTo().assertIsDisplayed()
+        onNodeWithText("Скрыть").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithText(longError).assertDoesNotExist()
     }
 
     @Test
@@ -621,8 +681,10 @@ class DesktopHomeScreenTest {
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
+        width: Dp = 460.dp,
+        height: Dp = 800.dp,
     ) {
-        Box(Modifier.size(460.dp, 800.dp)) {
+        Box(Modifier.size(width, height)) {
             OzeroDesktopTheme {
                 HomePage(
                     model = DesktopHomePageModel(
@@ -685,4 +747,5 @@ class DesktopHomeScreenTest {
             }
         }
     }
+
 }
