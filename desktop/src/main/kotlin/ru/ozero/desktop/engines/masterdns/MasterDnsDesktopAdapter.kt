@@ -5,6 +5,7 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -443,7 +444,7 @@ private fun launchMasterDnsProcess(
         .directory(directory.toFile())
         .redirectErrorStream(true)
     clearProxyEnvironment(builder.environment())
-    return builder.start()
+    return startParentBoundProcess(builder)
 }
 
 internal fun clearProxyEnvironment(environment: MutableMap<String, String>) {

@@ -5,6 +5,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import java.io.IOException
@@ -415,7 +416,7 @@ internal class DesktopMasqueRuntime(
                 val environment = builder.environment()
                 environment.keys.removeAll { it.uppercase(Locale.ROOT) in PROXY_ENVIRONMENT }
                 environment["OZERO_MASQUE_READY_FILE"] = readyFile.toString()
-                builder.start()
+                startParentBoundProcess(builder)
             },
             allocateLoopbackPort = {
                 ServerSocket().use { socket ->
