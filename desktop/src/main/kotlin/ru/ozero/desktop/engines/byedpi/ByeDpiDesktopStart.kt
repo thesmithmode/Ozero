@@ -5,13 +5,17 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal fun shouldUseByeDpiSingboxChain(profileConfigured: Boolean, chainEnabled: Boolean): Boolean =
+    profileConfigured && chainEnabled
+
 internal fun startStandaloneByeDpi(
     capabilities: ByeDpiDesktopCapabilities,
     settings: DesktopByeDpiSettings,
     bypassLan: Boolean,
-    connectRuntime: (String, String, Boolean) -> DesktopVpnController.State,
+    connectRuntime: (String, String, Boolean, Boolean) -> DesktopVpnController.State,
     startupCleanupComplete: () -> Boolean,
     failure: () -> Throwable?,
+    ipv6Enabled: Boolean = true,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     if (!capabilities.availableForFullTunnel) {
         return CompletableFuture.completedFuture(
@@ -26,7 +30,7 @@ internal fun startStandaloneByeDpi(
     }
     return CompletableFuture.supplyAsync {
         try {
-            when (connectRuntime("byedpi", config, bypassLan)) {
+            when (connectRuntime("byedpi", config, bypassLan, ipv6Enabled)) {
                 DesktopVpnController.State.ACTIVE_UNVERIFIED,
                 DesktopVpnController.State.VERIFIED -> DesktopEngineStartOutcome.Started
                 DesktopVpnController.State.STOPPED -> DesktopEngineStartOutcome.Cancelled
