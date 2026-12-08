@@ -16,8 +16,6 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-internal fun shouldActivateWindowsWarpRouteLease(routePlan: RoutePlan): Boolean = !routePlan.egressOnly
-
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
 class WindowsAmneziaWarpSessionProvider {
     /** Installs a tunnel from the service-owned runtime. This API is called only inside the LocalSystem broker. */
