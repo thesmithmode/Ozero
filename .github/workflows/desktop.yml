@@ -1040,6 +1040,8 @@ jobs:
           path: |
             ${{ runner.temp }}/ozero-deb-install.log
             ${{ runner.temp }}/ozero-deb-package-smoke.log
+            ${{ runner.temp }}/installed-linux-vpn-smoke.log
+            ${{ runner.temp }}/installed-linux-policy-tun-smoke.log
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload Linux Debian package

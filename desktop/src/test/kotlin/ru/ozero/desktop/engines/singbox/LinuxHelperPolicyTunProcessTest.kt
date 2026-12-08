@@ -61,6 +61,7 @@ class LinuxHelperPolicyTunProcessTest {
 
         val failed = process.start("{}", directory)
         assertTrue(failed is PolicyTunProcess.State.Failed && failed.failure.contains("denied"), failed.toString())
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
         assertEquals(PolicyTunProcess.State.Running(0), process.start("{}", directory))
         exit.complete(1)
         val exited = process.state()
@@ -76,6 +77,31 @@ class LinuxHelperPolicyTunProcessTest {
         val anonymous = LinuxHelperPolicyTunProcess { _, _ -> throw IllegalStateException() }
         val anonymousState = anonymous.start("{}", directory)
         assertTrue(anonymousState is PolicyTunProcess.State.Failed && anonymousState.failure.contains("IllegalState"))
+    }
+
+    @Test
+    fun `failed start retries cleanup for the same lease before another start`() {
+        val starts = mutableListOf<String>()
+        val stops = mutableListOf<String>()
+        var cleanupFails = true
+        val process = LinuxHelperPolicyTunProcess(
+            stopLease = { leaseId, _ ->
+                stops += leaseId
+                if (cleanupFails) throw IllegalStateException("busy")
+            },
+            startLease = { leaseId, _ ->
+                starts += leaseId
+                throw IllegalStateException("start failed")
+            },
+        )
+
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertTrue(process.stop() is PolicyTunProcess.State.Failed)
+        assertTrue(process.start("{}", directory) is PolicyTunProcess.State.Failed)
+        assertEquals(1, starts.size)
+        cleanupFails = false
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertEquals(listOf(starts.single(), starts.single()), stops)
     }
 
     @Test

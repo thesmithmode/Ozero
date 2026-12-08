@@ -375,6 +375,39 @@ class SingboxPolicyTunRunnerTest {
     }
 
     @Test
+    fun `failed helper start releases installed bridge routes and permits reconnect`() {
+        val events = mutableListOf<String>()
+        var attempts = 0
+        val originalFailure = IllegalStateException("start failed")
+        val process = LinuxHelperPolicyTunProcess(
+            stopLease = { _, _ -> events += "helper.stop" },
+            startLease = { leaseId, _ ->
+                attempts++
+                events += "helper.start"
+                if (attempts == 1) throw originalFailure
+                ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease(
+                    leaseId,
+                    ru.ozero.desktop.vpn.linux.LinuxHelperReady("READY", pid = 1),
+                    CompletableFuture(),
+                ) { events += "helper.stop" }
+            },
+        )
+        val runner = runner(process, events)
+        val outbound = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4"))
+        fun bridge() = PolicyTunTargetBridge(outbound, AutoCloseable { events += "target.stop" }, { false }, null)
+        val config = SingboxPolicyTunConfig.build(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), outbound)
+
+        val failed = runner.start(config, listOf(bridge())) as SingboxPolicyTunRunner.State.Failed
+        assertEquals(originalFailure, failed.failure?.cause)
+        assertEquals(
+            listOf("device.start", "routes.start", "helper.start", "helper.stop", "routes.stop", "device.stop", "target.stop"),
+            events,
+        )
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(bridge())))
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+    }
+
+    @Test
     fun `process startup failures preserve their detail and clean up before returning`() {
         val cases = listOf(
             PolicyTunProcess.State.Failed("process creation failed") to "process creation failed",
@@ -587,7 +620,7 @@ class SingboxPolicyTunRunnerTest {
         assertTrue(events.lastIndexOf("OPERA.engine.close") > events.lastIndexOf("OPERA.session.close"))
     }
 
-    private fun runner(process: FakeProcess, events: MutableList<String>) = SingboxPolicyTunRunner(
+    private fun runner(process: PolicyTunProcess, events: MutableList<String>) = SingboxPolicyTunRunner(
         process = process,
         deviceFactory = PolicyTunDeviceLeaseFactory {
             events += "device.start"

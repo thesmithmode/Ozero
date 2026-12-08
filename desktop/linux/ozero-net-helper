@@ -3864,10 +3864,12 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
 
     def record_handoff(connection):
         nonlocal state_created
+        check_cancelled()
         state["handoffConnections"].append(connection)
         state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
         write_state(state, create=not state_created)
         state_created = True
+        check_cancelled()
 
     try:
         check_cancelled(include_global=False)
