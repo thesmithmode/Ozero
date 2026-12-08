@@ -26,6 +26,7 @@ BUILD_CONFIGURATIONS = {
     "shared-routing-ui/build.gradle.kts",
     ".github/workflows/desktop.yml",
     "desktop/scripts/coverage_scope.py",
+    "desktop/scripts/verify_coverage_baseline.py",
     "desktop/tests/test_coverage_scope.py",
     "desktop/gradle.properties",
     "gradle.properties",
