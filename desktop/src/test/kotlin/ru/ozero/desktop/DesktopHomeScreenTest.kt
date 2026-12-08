@@ -33,6 +33,14 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenTest {
+    private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
+
+    private data class UnconfiguredEngineFixture(
+        val supported: Boolean = false,
+        val needsConfiguration: Boolean = false,
+        val onOpenSettings: () -> Unit = {},
+    )
+
     @Test
     fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
         setContent {
@@ -59,6 +67,37 @@ class DesktopHomeScreenTest {
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, connectCount)
+    }
+
+    @Test
+    fun `supported unconfigured engine keeps power clickable and exposes its settings action`() = runComposeUiTest {
+        var connectCount = 0
+        var settingsCount = 0
+        val singboxSetupMessage = "Импортируйте или выберите профиль " + "Sing-box в его настройках."
+        val setupMessage = mutableStateOf<String?>(null)
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(
+            supported = true,
+            needsConfiguration = true,
+            onOpenSettings = { settingsCount++ },
+        )
+        setContent {
+            home(
+                profileError = setupMessage.value,
+                manualEngineId = DesktopEngineOption.SINGBOX.name,
+                selectedEngineAvailable = false,
+                onConnect = {
+                    connectCount++
+                    setupMessage.value = singboxSetupMessage
+                },
+            )
+        }
+
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+        onNodeWithText(singboxSetupMessage).assertExists()
+        onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+
+        assertEquals(1, connectCount)
+        assertEquals(1, settingsCount)
     }
 
     @Test
@@ -414,6 +453,8 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = listOf("WARP", "SINGBOX"),
                             platformSupportedEngineIds = emptySet(),
                             selectedEngineAvailable = true,
+                            selectedEngineSupported = false,
+                            selectedEngineNeedsConfiguration = false,
                             operaConfigured = false,
                             masqueConfigured = false,
                             masterDnsConfigured = false,
@@ -430,6 +471,7 @@ class DesktopHomeScreenTest {
                         onConnect = {},
                         onDisconnect = {},
                         onDisconnectOther = {},
+                        onOpenManualEngineSettings = {},
                     ),
                 )
             }
@@ -504,6 +546,8 @@ class DesktopHomeScreenTest {
                             engineAutoPriority = engineAutoPriority,
                             platformSupportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
+                            selectedEngineSupported = unconfiguredEngineFixture.supported,
+                            selectedEngineNeedsConfiguration = unconfiguredEngineFixture.needsConfiguration,
                             operaConfigured = false,
                             masqueConfigured = false,
                             masterDnsConfigured = false,
@@ -520,6 +564,7 @@ class DesktopHomeScreenTest {
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
                         onDisconnectOther = {},
+                        onOpenManualEngineSettings = unconfiguredEngineFixture.onOpenSettings,
                     ),
                 )
             }

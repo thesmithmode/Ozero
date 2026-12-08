@@ -78,6 +78,8 @@ internal fun HomePage(
     val engineAutoPriority = model.controls.engineAutoPriority
     val platformSupportedEngineIds = model.controls.platformSupportedEngineIds
     val selectedEngineAvailable = model.controls.selectedEngineAvailable
+    val selectedEngineSupported = model.controls.selectedEngineSupported
+    val selectedEngineNeedsConfiguration = model.controls.selectedEngineNeedsConfiguration
     val autoConnectAtLaunch = model.autoConnectAtLaunch
     val onAutoConnectHandled = actions.onAutoConnectHandled
     val onAutoConnectUnavailable = actions.onAutoConnectUnavailable
@@ -114,7 +116,7 @@ internal fun HomePage(
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val operationPending = connectionSnapshot.operationPending
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val hasPowerAction = otherSessionActive || (selectedEngineAvailable && idle) || !idle
+    val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
         val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
@@ -173,7 +175,9 @@ internal fun HomePage(
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
+                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
+                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -234,7 +238,9 @@ internal fun HomePage(
                     operaConfigured = operaConfigured,
                     masqueConfigured = masqueConfigured,
                     masterDnsConfigured = masterDnsConfigured,
+                    selectedEngineNeedsConfiguration = selectedEngineNeedsConfiguration,
                     onManualEngineSelect = onManualEngineSelect,
+                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
@@ -276,6 +282,8 @@ internal class DesktopHomePageControls(
     val engineAutoPriority: List<String>,
     val platformSupportedEngineIds: Set<String>,
     val selectedEngineAvailable: Boolean,
+    val selectedEngineSupported: Boolean,
+    val selectedEngineNeedsConfiguration: Boolean,
     val operaConfigured: Boolean,
     val masqueConfigured: Boolean,
     val masterDnsConfigured: Boolean,
@@ -290,6 +298,7 @@ internal class DesktopHomePageActions(
     val onConnect: () -> Unit,
     val onDisconnect: () -> Unit,
     val onDisconnectOther: () -> Unit,
+    val onOpenManualEngineSettings: () -> Unit,
 )
 
 @Composable
@@ -584,7 +593,9 @@ private fun HomeConnectionControls(
     operaConfigured: Boolean,
     masqueConfigured: Boolean,
     masterDnsConfigured: Boolean,
+    selectedEngineNeedsConfiguration: Boolean,
     onManualEngineSelect: (String?) -> Unit,
+    onOpenManualEngineSettings: () -> Unit,
     onSwitchEngine: (() -> Unit)?,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
@@ -632,5 +643,10 @@ private fun HomeConnectionControls(
             }
         }
         visibleErrors.forEach { InfoCard(it) }
+        if (selectedEngineNeedsConfiguration) {
+            TextButton(onClick = onOpenManualEngineSettings) {
+                Text("Открыть настройки движка")
+            }
+        }
     }
 }

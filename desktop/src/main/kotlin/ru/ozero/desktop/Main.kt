@@ -2246,6 +2246,34 @@ internal fun OzeroDesktopApp(
             else -> false
         }
     }
+    val desktopEngineSupported: (String) -> Boolean = { engineId ->
+        when (engineId) {
+            DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
+            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
+            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
+            DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
+            else -> DesktopEngineOption.entries.any { it.name == engineId }
+        }
+    }
+    val manualEngineSetupMessage: (String) -> String? = { engineId ->
+        if (!desktopEngineSupported(engineId) || desktopEngineAvailable(engineId)) {
+            null
+        } else {
+            when (engineId) {
+                DesktopEngineOption.SINGBOX.name ->
+                    "Импортируйте или выберите профиль " + "Sing-box в его настройках."
+                DesktopEngineOption.OPERA.name ->
+                    "Добавьте адрес сервера Opera Proxy в настройках " + "движка."
+                DesktopEngineOption.MASQUE.name ->
+                    "Добавьте профиль WARP 2 (MASQUE) в настройках " + "движка."
+                DesktopEngineOption.MASTERDNS.name ->
+                    "Настройте конфигурацию и резолверы " + "MasterDNS."
+                DesktopEngineOption.FPTN.name ->
+                    "Импортируйте токен FPTN и выберите сервер в настройках " + "движка."
+                else -> null
+            }
+        }
+    }
     fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
         return DesktopPolicyEnginePlan.requiredTargetIds(
             activeEngineId,
@@ -3280,6 +3308,16 @@ internal fun OzeroDesktopApp(
     val connectDesktopEngine: () -> Unit = connectDesktopEngine@{
         if (!autoConnectPending) {
             val manualEngineId = userPreferences.manualEngineId
+            val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+            if (setupMessage != null) {
+                profileError = setupMessage
+                recordDesktopEvent(
+                    DesktopLogStore.Level.WARN,
+                    desktopEngineLogLabel(manualEngineId),
+                    "connect_blocked reason=engine_not_configured engine=$manualEngineId",
+                )
+                return@connectDesktopEngine
+            }
             if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
                 val accepted = JOptionPane.showConfirmDialog(
                     null,
@@ -3507,6 +3545,10 @@ internal fun OzeroDesktopApp(
                                     selectedEngineAvailable =
                                     userPreferences.manualEngineId?.let(desktopEngineAvailable)
                                         ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
+                                    selectedEngineSupported = userPreferences.manualEngineId
+                                        ?.let(desktopEngineSupported) == true,
+                                    selectedEngineNeedsConfiguration = userPreferences.manualEngineId
+                                        ?.let(manualEngineSetupMessage) != null,
                                     operaConfigured = userPreferences.operaServerAddress != null,
                                     masqueConfigured = masqueSettings.profile != null,
                                     masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
@@ -3621,6 +3663,21 @@ internal fun OzeroDesktopApp(
                                         policyRuntime.disconnect()
                                     } else {
                                         warpConnection.disconnect()
+                                    }
+                                },
+                                onOpenManualEngineSettings = {
+                                    val destination = when (userPreferences.manualEngineId) {
+                                        DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
+                                        DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
+                                        DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
+                                        DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
+                                        DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
+                                        else -> null
+                                    }
+                                    if (destination != null) {
+                                        settingsSource = DesktopTab.Home
+                                        settingsDestination = destination
+                                        selectedTab = DesktopTab.Settings
                                     }
                                 },
                             ),
