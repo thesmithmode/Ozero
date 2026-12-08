@@ -6,16 +6,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.shared.routingui.RoutingPolicyModel
@@ -49,6 +56,7 @@ class DesktopSplitTunnelScreenTest {
         }
 
         onNodeWithText("Режимы разделения трафика").assertExists()
+        onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertExists()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(allDescription)
         onAllNodesWithText(allDescription).assertCountEquals(1)
@@ -59,6 +67,45 @@ class DesktopSplitTunnelScreenTest {
         onAllNodesWithText(allDescription).assertCountEquals(0)
         onAllNodesWithText(bypassLanDescription).assertCountEquals(1)
         onNodeWithText("Группы маршрутизации").assertExists()
+    }
+
+    @Test
+    fun `mouse wheel scrolls the complete split tunnel page`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = RoutingPolicyModel(),
+                        routingMatchModes = emptyMap(),
+                        availableEngineIds = listOf("warp"),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = {},
+                        onRoutingMatchModesChange = {},
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
+            .assertIsNotDisplayed()
+        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, initialScroll.value())
+        scrollTag.performMouseInput {
+            moveTo(center)
+            repeat(100) { scroll(1f) }
+        }
+
+        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(finalScroll.value() > 0f)
+        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
+            .assertExists()
     }
 
     @Test
@@ -90,8 +137,21 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
             "Системный трафик направляется через VPN.",
         )
+        onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()
         onNodeWithText("Группы маршрутизации").assertExists()
+        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, initialScroll.value())
+        scrollTag.performMouseInput {
+            moveTo(center)
+            repeat(100) { scroll(1f) }
+        }
+        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(finalScroll.value() > 0f)
+        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
+        onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
     }
 }
