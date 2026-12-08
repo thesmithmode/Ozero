@@ -119,6 +119,32 @@ class FetchNativesTest(unittest.TestCase):
             (native / "linux-x86_64/hev-socks5-tunnel").read_bytes(),
         )
 
+    def test_bad_local_zip_digest_does_not_publish_or_replace_existing_resources(self):
+        archives, artifacts = self.build_artifacts("linux")
+        archive_dir = self.root / "archive-downloads"
+        archive_dir.mkdir()
+        for artifact in artifacts:
+            contents = archives[artifact["id"]]
+            if artifact is artifacts[0]:
+                contents += b"changed after metadata digest was recorded"
+            (archive_dir / f"{artifact['name']}.zip").write_bytes(contents)
+        native = self.root / "desktop/src/main/resources/native"
+        existing = native / "linux-x86_64/hev-socks5-tunnel"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"existing runtime")
+        metadata_gh = self.gh_mock("linux", self.valid_run(), artifacts, archives)
+
+        def fake_gh(arguments, *, output=None):
+            if arguments[-1].endswith("/zip"):
+                raise AssertionError("local archive mode must not request archive redirects")
+            return metadata_gh(arguments, output=output)
+
+        with mock.patch.object(fetch_natives, "gh", side_effect=fake_gh):
+            with self.assertRaises(fetch_natives.FetchError):
+                fetch_natives.fetch("321", self.sha, "linux", archive_dir)
+
+        self.assertEqual(b"existing runtime", existing.read_bytes())
+
     def test_failed_platform_native_job_is_rejected_even_when_artifacts_exist(self):
         archives, artifacts = self.build_artifacts("linux")
         run = self.valid_run(conclusion="failure")
