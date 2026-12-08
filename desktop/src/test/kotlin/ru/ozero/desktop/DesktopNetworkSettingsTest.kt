@@ -27,8 +27,8 @@ class DesktopNetworkSettingsTest {
             DesktopEngineOption.OPERA,
             DesktopEngineOption.TGWSS,
             DesktopEngineOption.GFVPN,
-            "UNKNOWN",
         ).forEach { engine -> assertFalse(desktopIpv6Available(engine.name)) }
+        assertFalse(desktopIpv6Available("UNKNOWN"))
     }
 
     @Test
