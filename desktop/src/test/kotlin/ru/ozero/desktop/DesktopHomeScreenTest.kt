@@ -290,6 +290,35 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `home error stays dismissible without moving primary controls`() = runComposeUiTest {
+        val error = mutableStateOf<String?>(null)
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = "WARP",
+                engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
+                platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
+                profileError = error.value,
+            )
+        }
+
+        val power = onNodeWithContentDescription("Подключить VPN")
+        val chip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        val powerTop = power.fetchSemanticsNode().boundsInRoot.top
+        val chipTop = chip.fetchSemanticsNode().boundsInRoot.top
+        val errorMessage = "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол."
+
+        error.value = errorMessage
+        waitForIdle()
+
+        assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
+        assertEquals(chipTop, chip.fetchSemanticsNode().boundsInRoot.top, 0.1f)
+        onNodeWithText(errorMessage).assertIsDisplayed()
+        onNodeWithText("Скрыть").assertIsDisplayed().performClick()
+        onNodeWithText(errorMessage).assertDoesNotExist()
+    }
+
+    @Test
     fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
         setContent {
