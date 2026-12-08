@@ -115,53 +115,79 @@ class LinuxDesktopVpnRuntime(
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux desktop VPN runtime can only run on Linux"
         }
+        stopPreviousSessionIfNeeded()
+        beginStartup()
+        val engine = createStartupEngine(engineId, threadWasInterruptedBeforeStartup) ?: return localState
+        activeEngine = engine
+        selectedEngine = engineId
+        return startPreparedSession(engine, configJson, bypassLan, ipv6Enabled, threadWasInterruptedBeforeStartup)
+    }
+
+    private fun stopPreviousSessionIfNeeded() {
         if (activeEngine != null || controller.state != DesktopVpnController.State.STOPPED) {
             check(stopLocked() == DesktopVpnController.State.STOPPED) {
                 "Could not stop the previous Linux desktop VPN session"
             }
         }
+    }
 
+    private fun beginStartup() {
         localFailure = null
         synchronized(startupLock) {
             cancelConnectRequested = false
             startupThread = Thread.currentThread()
             localState = DesktopVpnController.State.STARTING
         }
-        val engine = try {
-            engineFactory(engineId)
-        } catch (failure: Throwable) {
-            val cancelled = synchronized(startupLock) {
-                startupThread = null
-                val requested = cancelConnectRequested
-                if (requested && failure is InterruptedException) {
-                    cancelConnectRequested = false
-                    localState = DesktopVpnController.State.STOPPED
-                    return@synchronized true
-                }
-                cancelConnectRequested = false
+    }
+
+    private fun createStartupEngine(engineId: String, threadWasInterruptedBeforeStartup: Boolean): DesktopProxyEngine? = try {
+        engineFactory(engineId)
+    } catch (failure: InterruptedException) {
+        completeStartupFactoryFailure(
+            failure,
+            interrupted = true,
+            threadWasInterruptedBeforeStartup = threadWasInterruptedBeforeStartup,
+        )
+    } catch (failure: Throwable) {
+        completeStartupFactoryFailure(
+            failure,
+            interrupted = false,
+            threadWasInterruptedBeforeStartup = threadWasInterruptedBeforeStartup,
+        )
+    }
+
+    private fun completeStartupFactoryFailure(
+        failure: Throwable,
+        interrupted: Boolean,
+        threadWasInterruptedBeforeStartup: Boolean,
+    ): DesktopProxyEngine? {
+        val cancelled = synchronized(startupLock) {
+            startupThread = null
+            val requested = cancelConnectRequested
+            cancelConnectRequested = false
+            if (requested && interrupted) {
+                localState = DesktopVpnController.State.STOPPED
+            } else {
                 localFailure = failure
                 localState = DesktopVpnController.State.FAILED
-                requested
             }
-            if (cancelled) Thread.interrupted()
-            if (threadWasInterruptedBeforeStartup) Thread.currentThread().interrupt()
-            if (cancelled && failure is InterruptedException) return localState
-            throw failure
+            requested
         }
-        activeEngine = engine
-        selectedEngine = engineId
+        if (cancelled) Thread.interrupted()
+        restorePreexistingInterrupt(threadWasInterruptedBeforeStartup)
+        if (cancelled && interrupted) return null
+        throw failure
+    }
 
+    private fun startPreparedSession(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        bypassLan: Boolean,
+        ipv6Enabled: Boolean,
+        threadWasInterruptedBeforeStartup: Boolean,
+    ): DesktopVpnController.State {
         return try {
-            val cancelledBeforeConnect = synchronized(startupLock) {
-                if (cancelConnectRequested) {
-                    localState = DesktopVpnController.State.STOPPING
-                    Thread.interrupted()
-                    true
-                } else {
-                    false
-                }
-            }
-            if (cancelledBeforeConnect) {
+            if (cancelStartupBeforeControllerConnect()) {
                 return stopLocked()
             }
             val activeTunnelConfig = if (ipv6Enabled) tunnelConfig else tunnelConfig.copy(ipv6Address = null)
@@ -179,55 +205,77 @@ class LinuxDesktopVpnRuntime(
                 privilegedProvider = privilegedProvider,
             )
             afterControllerConnect()
-            val cancelled = synchronized(startupLock) {
-                if (cancelConnectRequested) {
-                    localState = DesktopVpnController.State.STOPPING
-                    Thread.interrupted()
-                    true
-                } else {
-                    localState = controller.state
-                    false
-                }
-            }
-            if (cancelled) {
+            if (publishStartupStateOrCancel()) {
                 return stopLocked()
             }
             localState
         } catch (startFailure: Throwable) {
-            val cancelledBeforeCleanup = synchronized(startupLock) {
-                localState = DesktopVpnController.State.STOPPING
-                cancelConnectRequested
-            }
-            if (cancelledBeforeCleanup) Thread.interrupted()
-            localFailure = startFailure
-            val cleanupState = runCatching { controller.stop() }.getOrElse { cleanupFailure ->
-                if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
-                DesktopVpnController.State.FAILED
-            }
-            if (cleanupState == DesktopVpnController.State.STOPPED) {
-                try {
-                    (engine as? AutoCloseable)?.close()
-                    activeEngine = null
-                    selectedEngine = null
-                } catch (cleanupFailure: Throwable) {
-                    if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
-                }
-            }
-            if (cancelConnectRequested && cleanupState == DesktopVpnController.State.STOPPED && activeEngine == null) {
-                localFailure = null
-                localState = DesktopVpnController.State.STOPPED
-                return localState
-            }
-            localState = DesktopVpnController.State.FAILED
-            throw startFailure
+            recoverStartupFailure(startFailure, engine)
         } finally {
-            synchronized(startupLock) {
-                startupThread = null
-                if (cancelConnectRequested) Thread.interrupted()
-                cancelConnectRequested = false
-            }
-            if (threadWasInterruptedBeforeStartup) Thread.currentThread().interrupt()
+            finishStartup(threadWasInterruptedBeforeStartup)
         }
+    }
+
+    private fun cancelStartupBeforeControllerConnect(): Boolean = synchronized(startupLock) {
+        if (!cancelConnectRequested) return@synchronized false
+        localState = DesktopVpnController.State.STOPPING
+        Thread.interrupted()
+        true
+    }
+
+    private fun publishStartupStateOrCancel(): Boolean = synchronized(startupLock) {
+        if (cancelConnectRequested) {
+            localState = DesktopVpnController.State.STOPPING
+            Thread.interrupted()
+            true
+        } else {
+            localState = controller.state
+            false
+        }
+    }
+
+    private fun recoverStartupFailure(startFailure: Throwable, engine: DesktopProxyEngine): DesktopVpnController.State {
+        val cancelled = synchronized(startupLock) {
+            localState = DesktopVpnController.State.STOPPING
+            cancelConnectRequested
+        }
+        if (cancelled) Thread.interrupted()
+        localFailure = startFailure
+        val cleanupState = runCatching { controller.stop() }.getOrElse { cleanupFailure ->
+            if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
+            DesktopVpnController.State.FAILED
+        }
+        if (cleanupState == DesktopVpnController.State.STOPPED) closeFailedStartupEngine(engine, startFailure)
+        if (cancelled && cleanupState == DesktopVpnController.State.STOPPED && activeEngine == null) {
+            localFailure = null
+            localState = DesktopVpnController.State.STOPPED
+            return localState
+        }
+        localState = DesktopVpnController.State.FAILED
+        throw startFailure
+    }
+
+    private fun closeFailedStartupEngine(engine: DesktopProxyEngine, startFailure: Throwable) {
+        try {
+            (engine as? AutoCloseable)?.close()
+            activeEngine = null
+            selectedEngine = null
+        } catch (cleanupFailure: Throwable) {
+            if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
+        }
+    }
+
+    private fun finishStartup(threadWasInterruptedBeforeStartup: Boolean) {
+        synchronized(startupLock) {
+            startupThread = null
+            if (cancelConnectRequested) Thread.interrupted()
+            cancelConnectRequested = false
+        }
+        restorePreexistingInterrupt(threadWasInterruptedBeforeStartup)
+    }
+
+    private fun restorePreexistingInterrupt(threadWasInterruptedBeforeStartup: Boolean) {
+        if (threadWasInterruptedBeforeStartup) Thread.currentThread().interrupt()
     }
 
     fun cancelConnect(): Boolean {
