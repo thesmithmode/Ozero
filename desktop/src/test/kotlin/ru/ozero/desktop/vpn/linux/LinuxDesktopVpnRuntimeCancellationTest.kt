@@ -15,6 +15,8 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
+import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
@@ -112,6 +114,7 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {}
             },
+            ::fakeHevRuntimeIdentity,
         )
         val engine = object : DesktopProxyEngine {
             override val id = "byedpi"
@@ -162,6 +165,7 @@ class LinuxDesktopVpnRuntimeCancellationTest {
                     }
                 }
             },
+            ::fakeHevRuntimeIdentity,
         )
         val engine = object : DesktopProxyEngine {
             override val id = "byedpi"
@@ -206,6 +210,7 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable = AutoCloseable {}
             },
+            ::fakeHevRuntimeIdentity,
         )
         val engine = object : DesktopProxyEngine {
             override val id = "byedpi"
@@ -295,4 +300,11 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             exit.complete(0)
         }
     }
+
+    private fun fakeHevRuntimeIdentity(): HevRuntimeIdentity = HevRuntimeIdentity(
+        version = "2.20.0-ozero.1",
+        platform = HevRuntimePlatform.LINUX_X86_64,
+        executableSha256 = "0".repeat(64),
+        wintunDllSha256 = null,
+    )
 }
