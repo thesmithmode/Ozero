@@ -35,45 +35,20 @@ class DesktopEngineOptionsTest {
     }
 
     @Test
-    fun `platform specific engines require an available runtime before enabling a chip`() {
-        val enabledEngineIds = desktopEnabledManualEngineChipIds(
-            engineAutoPriority = listOf(
-                DesktopEngineOption.WARP.name,
-                DesktopEngineOption.BYEDPI.name,
-                DesktopEngineOption.URNETWORK.name,
-                DesktopEngineOption.TGWSS.name,
-                "UNKNOWN",
-                DesktopEngineOption.SINGBOX.name,
-            ),
-            configuredEngineIds = setOf(
-                DesktopEngineOption.OPERA.name,
-                DesktopEngineOption.MASQUE.name,
-                DesktopEngineOption.MASTERDNS.name,
-            ),
-            platformSupportedEngineIds = setOf(DesktopEngineOption.URNETWORK.name),
+    fun `manual chip order follows Auto priority then includes every remaining engine once`() {
+        val prioritized = listOf(DesktopEngineOption.WARP, DesktopEngineOption.FPTN)
+
+        val ordered = desktopManualEngineChipOrder(
+            listOf("WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        assertEquals(
-            setOf(
-                DesktopEngineOption.WARP.name,
-                DesktopEngineOption.URNETWORK.name,
-                DesktopEngineOption.SINGBOX.name,
-                DesktopEngineOption.OPERA.name,
-                DesktopEngineOption.MASQUE.name,
-                DesktopEngineOption.MASTERDNS.name,
-            ),
-            enabledEngineIds,
-        )
+        assertEquals(prioritized + DesktopEngineOption.entries.filterNot(prioritized::contains), ordered)
     }
 
     @Test
-    fun `available ByeDPI runtime enables the manual engine chip`() {
-        val enabledEngineIds = desktopEnabledManualEngineChipIds(
-            engineAutoPriority = listOf(DesktopEngineOption.BYEDPI.name),
-            configuredEngineIds = emptySet(),
-            platformSupportedEngineIds = setOf(DesktopEngineOption.BYEDPI.name),
-        )
+    fun `no Auto priority still shows the manual engine catalog`() {
+        val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(setOf(DesktopEngineOption.BYEDPI.name), enabledEngineIds)
+        assertEquals(DesktopEngineOption.entries, ordered)
     }
 }

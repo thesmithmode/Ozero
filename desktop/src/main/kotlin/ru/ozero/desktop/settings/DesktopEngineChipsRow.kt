@@ -36,9 +36,7 @@ fun DesktopEngineChipsRow(
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
-    val engines = (engineOrder + DesktopEngineOption.GFVPN.name)
-        .distinct()
-        .mapNotNull { id -> DesktopEngineOption.entries.firstOrNull { it.name == id } }
+    val engines = desktopManualEngineChipOrder(engineOrder)
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)

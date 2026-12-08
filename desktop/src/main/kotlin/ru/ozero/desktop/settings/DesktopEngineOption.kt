@@ -42,22 +42,10 @@ val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
     DesktopEngineOption.TGWSS.name,
 )
 
-private val PLATFORM_GATED_DESKTOP_ENGINE_IDS = setOf(
-    DesktopEngineOption.BYEDPI.name,
-    DesktopEngineOption.URNETWORK.name,
-)
-
-fun desktopEnabledManualEngineChipIds(
-    engineAutoPriority: List<String>,
-    configuredEngineIds: Set<String>,
-    platformSupportedEngineIds: Set<String>,
-): Set<String> = (engineAutoPriority + configuredEngineIds)
-    .asSequence()
-    .filter { engineId -> engineId in DESKTOP_SELECTABLE_ENGINE_IDS }
-    .filter { engineId ->
-        engineId !in PLATFORM_GATED_DESKTOP_ENGINE_IDS || engineId in platformSupportedEngineIds
-    }
-    .toCollection(LinkedHashSet())
+internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
+    val enginesById = DesktopEngineOption.entries.associateBy { it.name }
+    return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries).distinct()
+}
 
 const val DESKTOP_TGWSS_RELEASE_GATE =
     "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support."

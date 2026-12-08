@@ -781,12 +781,6 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
-    val platformSupportedEngineIds = remember(byeDpiCapabilities) {
-        setOfNotNull(
-            DesktopEngineOption.BYEDPI.name.takeIf { byeDpiCapabilities.availableForFullTunnel },
-            DesktopEngineOption.URNETWORK.name.takeIf { UrnetworkDesktopHostAdapter.isSupportedPlatform() },
-        ).toSet()
-    }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
             warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
@@ -2311,6 +2305,9 @@ internal fun OzeroDesktopApp(
             }
         }
     }
+    val supportedEngineIds = DesktopEngineOption.entries.map { it.name }.filter(desktopEngineSupported).toSet()
+    val engineIdsNeedingConfiguration = supportedEngineIds.filter { manualEngineSetupMessage(it) != null }.toSet()
+
     fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
         return DesktopPolicyEnginePlan.requiredTargetIds(
             activeEngineId,
@@ -3610,18 +3607,13 @@ internal fun OzeroDesktopApp(
                                     appMode = appMode,
                                     manualEngineId = userPreferences.manualEngineId,
                                     engineAutoPriority = userPreferences.engineAutoPriority,
-                                    platformSupportedEngineIds = platformSupportedEngineIds,
+                                    supportedEngineIds = supportedEngineIds,
                                     selectedEngineAvailable =
                                     userPreferences.manualEngineId?.let(desktopEngineAvailable)
                                         ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
                                     selectedEngineSupported = userPreferences.manualEngineId
                                         ?.let(desktopEngineSupported) == true,
-                                    selectedEngineNeedsConfiguration = userPreferences.manualEngineId
-                                        ?.let(manualEngineSetupMessage) != null,
-                                    operaConfigured = userPreferences.operaServerAddress != null,
-                                    masqueConfigured = masqueSettings.profile != null,
-                                    masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() &&
-                                        masterDnsConfig.resolvers.isNotEmpty(),
+                                    engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
                                     showSwitchEngine = activeEngineId != null &&
                                         !autoConnectPending &&
                                         userPreferences.manualEngineId?.let {
@@ -3665,7 +3657,7 @@ internal fun OzeroDesktopApp(
                                         .onFailure {
                                             profileSaveError =
                                                 "Не удалось сохранить выбранный движок в настройках ПК."
-                                        }
+                                        }.isSuccess
                                 },
                                 onCancelConnect = {
                                     cancelDesktopIpMetadataLookup()
@@ -3734,8 +3726,8 @@ internal fun OzeroDesktopApp(
                                         warpConnection.disconnect()
                                     }
                                 },
-                                onOpenManualEngineSettings = {
-                                    val destination = when (userPreferences.manualEngineId) {
+                                onOpenManualEngineSettings = { engineId ->
+                                    val destination = when (engineId) {
                                         DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
                                         DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
                                         DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
