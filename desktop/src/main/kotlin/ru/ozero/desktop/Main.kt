@@ -3163,6 +3163,14 @@ internal fun OzeroDesktopApp(
                         null
                     }
                     if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                    val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+                        attemptedEngineId = engineId,
+                        singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
+                            userPreferences.desktopProxyChainEnabled,
+                        byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
+                            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+                            shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
+                    )
                     val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                     if (started != DesktopEngineStartOutcome.Started) return@connect started
 
@@ -3172,6 +3180,7 @@ internal fun OzeroDesktopApp(
                             DesktopEngineSessionVerifier.markVerified(
                                 attemptedEngineId = engineId,
                                 activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                expectedPolicyEngineId = expectedPolicyEngineId,
                                 markPolicyRuntime = policyRuntime::markVerified,
                                 markWarp = warpConnection::markVerified,
                                 markFptn = fptnConnection::markVerified,
@@ -3185,7 +3194,7 @@ internal fun OzeroDesktopApp(
                                 DesktopEngineOption.WARP.name -> listOf("POLICY", "WARP")
                                 DesktopEngineOption.FPTN.name -> listOf("POLICY", "FPTN")
                                 DesktopEngineOption.URNETWORK.name -> listOf("POLICY", "URNETWORK")
-                                DesktopEngineOption.BYEDPI.name -> if (activePolicyEngineId == "byedpi-singbox") {
+                                DesktopEngineOption.BYEDPI.name -> if (expectedPolicyEngineId != null) {
                                     listOf("POLICY")
                                 } else {
                                     listOf("BYEDPI")
@@ -3195,6 +3204,7 @@ internal fun OzeroDesktopApp(
                             DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
                                 attemptedEngineId = engineId,
                                 activePolicyEngineId = activePolicyEngineId,
+                                expectedPolicyEngineId = expectedPolicyEngineId,
                             ) {
                                 val ownerSessions = ownerSessionNames.mapNotNull(switchSessionsByOwner::get)
                                 engineSwitch.disconnectSessions(ownerSessions)

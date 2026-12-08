@@ -14,6 +14,7 @@ class DesktopEngineSessionVerifierTest {
         val verified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "WARP",
             activePolicyEngineId = "warp",
+            expectedPolicyEngineId = "warp",
             markPolicyRuntime = {
                 calls += "policy"
                 true
@@ -47,6 +48,7 @@ class DesktopEngineSessionVerifierTest {
         val verified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "SINGBOX",
             activePolicyEngineId = "masque",
+            expectedPolicyEngineId = "singbox",
             markPolicyRuntime = {
                 calls += "policy"
                 true
@@ -80,6 +82,7 @@ class DesktopEngineSessionVerifierTest {
         val cleanupComplete = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
             attemptedEngineId = "SINGBOX",
             activePolicyEngineId = "masque",
+            expectedPolicyEngineId = "singbox",
         ) {
             disconnectCalls += 1
             true
@@ -96,6 +99,7 @@ class DesktopEngineSessionVerifierTest {
         val chainVerified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "BYEDPI",
             activePolicyEngineId = "byedpi-singbox",
+            expectedPolicyEngineId = "byedpi-singbox",
             markPolicyRuntime = {
                 calls += "policy"
                 true
@@ -120,6 +124,7 @@ class DesktopEngineSessionVerifierTest {
         val standaloneVerified = DesktopEngineSessionVerifier.markVerified(
             attemptedEngineId = "BYEDPI",
             activePolicyEngineId = null,
+            expectedPolicyEngineId = null,
             markPolicyRuntime = {
                 calls += "policy"
                 true
@@ -145,5 +150,37 @@ class DesktopEngineSessionVerifierTest {
         assertTrue(chainVerified)
         assertTrue(standaloneVerified)
         assertEquals(listOf("policy", "byedpi"), calls)
+    }
+
+    @Test
+    fun `Sing-box ByeDPI chain verifies the runtime selected for that attempt`() {
+        val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+            attemptedEngineId = "SINGBOX",
+            singboxUsesByeDpiChain = true,
+        )
+        var policyVerifications = 0
+        var byeDpiVerifications = 0
+
+        val verified = DesktopEngineSessionVerifier.markVerified(
+            attemptedEngineId = "SINGBOX",
+            activePolicyEngineId = "byedpi-singbox",
+            expectedPolicyEngineId = expectedPolicyEngineId,
+            markPolicyRuntime = {
+                policyVerifications += 1
+                true
+            },
+            markWarp = { true },
+            markFptn = { true },
+            markByeDpi = {
+                byeDpiVerifications += 1
+                true
+            },
+            markUrNetwork = { true },
+        )
+
+        assertTrue(verified)
+        assertEquals("byedpi-singbox", expectedPolicyEngineId)
+        assertEquals(1, policyVerifications)
+        assertEquals(0, byeDpiVerifications)
     }
 }
