@@ -151,8 +151,8 @@ internal object WindowsNetworkServiceHost {
             }
         }
 
-        private class ImpersonationRevertFailure(error: Int) :
-            IllegalStateException("Windows service stage revert-to-self failed (Win32 error $error)")
+        private class ImpersonationRevertFailure(error: Int, cause: Throwable?) :
+            IllegalStateException("Windows service stage revert-to-self failed (Win32 error $error)", cause)
 
         private fun runRecoveryStep(
             journal: WindowsNetworkServiceJournal,
@@ -413,7 +413,7 @@ internal object WindowsNetworkServiceHost {
                 "impersonate-named-pipe-client",
                 a("ImpersonateNamedPipeClient").invokeInt(arrayOf(pipe)),
             )
-            try {
+            val authentication = runCatching {
                 val tokenOut = Memory(Native.POINTER_SIZE.toLong())
                 requireWin32Success(
                     "open-thread-token",
@@ -450,17 +450,18 @@ internal object WindowsNetworkServiceHost {
                     } finally {
                         k("CloseHandle").invokeInt(arrayOf(process))
                     }
-                    return WindowsPipeCaller(sidText, session.getInt(0), pid, local = true).also {
+                    WindowsPipeCaller(sidText, session.getInt(0), pid, local = true).also {
                         it.requireInteractiveLocal()
                     }
                 } finally {
                     k("CloseHandle").invokeInt(arrayOf(token))
                 }
-            } finally {
-                if (a("RevertToSelf").invokeInt(emptyArray()) == 0) {
-                    throw ImpersonationRevertFailure(Native.getLastError())
-                }
             }
+            val reverted = a("RevertToSelf").invokeInt(emptyArray())
+            if (reverted == 0) {
+                throw ImpersonationRevertFailure(Native.getLastError(), authentication.exceptionOrNull())
+            }
+            return authentication.getOrThrow()
         }
 
         private fun sidToString(sid: Pointer): String {

@@ -82,7 +82,19 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("fun readFrameBody(input: DataInputStream, length: Int): ByteArray", protocol)
         self.assertIn("private fun requireWin32Success(stage: String, result: Int)", host)
         self.assertIn("Native.getLastError()", host)
-        self.assertIn("throw ImpersonationRevertFailure(Native.getLastError())", host)
+        authentication = host[
+            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+        ]
+        self.assertIn("val authentication = runCatching {", authentication)
+        self.assertLess(authentication.index("runCatching {"), authentication.index('a("RevertToSelf")'))
+        self.assertLess(
+            authentication.index('a("RevertToSelf")'),
+            authentication.index("authentication.getOrThrow()"),
+        )
+        self.assertIn(
+            "throw ImpersonationRevertFailure(Native.getLastError(), authentication.exceptionOrNull())",
+            host,
+        )
         self.assertIn("catch (failure: ImpersonationRevertFailure)", host)
         self.assertIn("serviceStatus(SERVICE_STOPPED, 0, 0)\n                        return", host)
         self.assertIn("if (!fatalImpersonationRevert)", serve_method)
