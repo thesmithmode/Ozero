@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -32,6 +33,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -147,6 +149,16 @@ class OzeroDesktopAppNavigationTest {
                     back()
                     if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
                 }
+
+                clickDock("Параметры")
+                assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
+                back()
+                onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").performClick()
+                settle()
+                clickDock("Параметры")
+                assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())
+                back()
+                onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 clickDock("Туннелирование")
                 back()

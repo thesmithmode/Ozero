@@ -77,13 +77,13 @@ internal fun WarpProfileSettingsScreen(
     onDelete: (String) -> Unit,
 ) {
     val runtimeSupport = remember { DesktopWarpSupport.current() }
-    val selectedSlot = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
-    val canManageProfiles = !registrationInProgress &&
-        connectionSnapshot.state == DesktopWarpConnection.State.STOPPED &&
-        !connectionSnapshot.operationPending
+    val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
+    val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
+    val inactive = connectionSnapshot.state in inactiveStates
+    val noSession = inactive && !connectionSnapshot.sessionPresent && !connectionSnapshot.operationPending
+    val canManageProfiles = !registrationInProgress && noSession
     val canConnect = runtimeSupport.canConnect && selectedSlot != null && canManageProfiles
-    val canDisconnect = !connectionSnapshot.operationPending &&
-        connectionSnapshot.state != DesktopWarpConnection.State.STOPPED
+    val canDisconnect = !connectionSnapshot.operationPending && !noSession
     var renameTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var editDraft by remember { mutableStateOf<WarpEditDraft?>(null) }
@@ -667,7 +667,7 @@ private fun DesktopWarpConnection.Snapshot.statusLabel(): String = when (state) 
         "подключён"
     }
     DesktopWarpConnection.State.STOPPING -> "остановка"
-    DesktopWarpConnection.State.FAILED -> "ошибка или требуется очистка"
+    DesktopWarpConnection.State.FAILED -> if (sessionPresent) "требуется очистка" else "ошибка подключения"
 }
 
 private fun maskSecret(value: String): String = if (value.isBlank()) "—" else "••••••••"

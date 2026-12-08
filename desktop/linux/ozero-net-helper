@@ -191,6 +191,14 @@ class MissingHelperDependency(HelperError):
     pass
 
 
+class ResolverInspectionError(HelperError):
+    pass
+
+
+class ResidualRoutingPolicyError(HelperError):
+    pass
+
+
 class WireGuardObservationError(HelperError):
     pass
 
@@ -2673,10 +2681,11 @@ def resolved_dns_root_route_devices_from_text(output):
     return devices
 
 
-def conflicting_resolved_dns_tunnel(interface_name):
+def resolved_status(arguments, optional=False):
+    command = "resolvectl " + " ".join(arguments)
     try:
         result = subprocess.run(
-            [RESOLVECTL_PATH, "--json=short", "status"],
+            [RESOLVECTL_PATH, *arguments],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -2687,19 +2696,48 @@ def conflicting_resolved_dns_tunnel(interface_name):
             shell=False,
         )
     except FileNotFoundError:
-        return None
-    except (OSError, subprocess.TimeoutExpired):
-        raise HelperError("DNS route state could not be inspected") from None
+        if optional:
+            return None
+        raise MissingHelperDependency("resolvectl is unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise ResolverInspectionError(
+            f"DNS route state could not be inspected: {command} timed out after {IP_TIMEOUT_SECONDS}s"
+        ) from None
+    except OSError as failure:
+        raise ResolverInspectionError(
+            f"DNS route state could not be inspected: could not execute {command} (errno {failure.errno})"
+        ) from None
     if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
-        raise HelperError("DNS route inspection returned excessive output")
+        raise ResolverInspectionError(f"DNS route inspection returned excessive output: {command}")
+    if result.returncode != 0:
+        stderr = result.stderr.lower()
+        reason = None
+        if b"timed out" in stderr or b"timeout" in stderr:
+            reason = "systemd-resolved/D-Bus timed out"
+        elif b"access denied" in stderr or b"permission denied" in stderr:
+            reason = "access denied"
+        elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
+            reason = "systemd-resolved/D-Bus is unavailable"
+        if reason is not None or not optional:
+            raise ResolverInspectionError(
+                f"DNS route state could not be inspected: {command} exited with status "
+                f"{result.returncode} ({reason or 'resolver status unavailable'})"
+            )
+    return result
+
+
+def conflicting_resolved_dns_tunnel(interface_name):
+    result = resolved_status(["--json=short", "status"], optional=True)
+    if result is None:
+        return None
     if result.returncode == 0:
         try:
             status = json.loads(result.stdout.decode("utf-8", "strict"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-            raise HelperError("DNS route state could not be inspected") from None
+            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
         interfaces = status.get("Interfaces") if isinstance(status, dict) else None
         if not isinstance(interfaces, list):
-            raise HelperError("DNS route state could not be inspected")
+            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
         devices = []
         for link in interfaces:
             if not isinstance(link, dict):
@@ -2721,24 +2759,7 @@ def conflicting_resolved_dns_tunnel(interface_name):
             ):
                 devices.append(device)
     else:
-        try:
-            result = subprocess.run(
-                [RESOLVECTL_PATH, "status"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=IP_TIMEOUT_SECONDS,
-                check=False,
-                close_fds=True,
-                env=SAFE_ENVIRONMENT,
-                shell=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise HelperError("DNS route state could not be inspected") from None
-        if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
-            raise HelperError("DNS route inspection returned excessive output")
-        if result.returncode != 0:
-            return None
+        result = resolved_status(["status"])
         output = result.stdout.decode("utf-8", "replace")
         devices = resolved_dns_root_route_devices_from_text(output)
     for device in devices:
@@ -3145,6 +3166,43 @@ def restore_managed_vpns(state):
     write_state(state)
 
 
+def inactive_early_lookup(rule, family):
+    selector_keys = {
+        "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
+        "uidrange", "ipproto", "sport", "dport", "tos", "protocol", "table", "lookup",
+        "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
+    }
+    table = rule.get("table", rule.get("lookup"))
+    if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
+        return False
+    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+        return False
+    table = int(table)
+    if (
+        not 0 < table < 0xFFFFFFFF
+        or table in {253, 254, 255, ROUTE_TABLE}
+        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+    ):
+        return False
+    try:
+        return query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+        ) == []
+    except HelperError:
+        return False
+
+
+def inert_early_control_flow(rule, priority):
+    action = rule.get("action")
+    if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
+        return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}
+    target = rule.get("goto")
+    return (
+        action in (None, "goto") and type(target) is int and priority < target < BYPASS_PRIORITY
+        and not set(rule) - {"priority", "pref", "src", "iif", "goto", "action", "protocol", "iif_detached", "unresolved"}
+    )
+
+
 def validate_route_network_state(
     interface_name,
     allow_managed_vpn_handover=False,
@@ -3270,9 +3328,11 @@ def validate_route_network_state(
                     table, device, owner = conflict
                     if report_conflict(table, device, owner):
                         return validate_route_network_state(interface_name)
-                raise RouteConflictError(
+                if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
+                    continue
+                raise ResidualRoutingPolicyError(
                     "An earlier routing policy rule can bypass the Ozero tunnel. "
-                    "Disconnect the other VPN and retry; Ozero leaves existing routes unchanged."
+                    f"No active tunnel was identified for IPv{family} priority {priority}; existing rules were not changed."
                 )
 
         main_routes = query_ip_json(
@@ -4428,6 +4488,8 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         if not active_interface(interface_name):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
         def record_handoff(connection):
+            if cancel_event is not None and cancel_event.is_set():
+                raise HelperError("WARP startup was cancelled")
             state["handoffConnections"].append(connection)
             state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
             write_state(state)
@@ -4438,6 +4500,8 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             on_handoff=record_handoff,
         )
 
+        if cancel_event is not None and cancel_event.is_set():
+            raise HelperError("WARP startup was cancelled")
         apply_warp_routes(state, plan)
 
         if not plan["egressOnly"]:
@@ -6305,6 +6369,10 @@ class SessionBroker:
             interface_name = getattr(root_cause, "interface_name", None)
             params = {"interface": interface_name} if interface_name else {}
             return "ROUTE_CONFLICT", params
+        if isinstance(root_cause, ResolverInspectionError):
+            return "RESOLVER_UNAVAILABLE", {}
+        if isinstance(root_cause, ResidualRoutingPolicyError):
+            return "ROUTING_POLICY_UNVERIFIED", {}
         if message == "The ByeDPI SOCKS port is already in use":
             return "PORT_IN_USE", {"engine": "byedpi"}
         if message == "nmcli is unavailable":

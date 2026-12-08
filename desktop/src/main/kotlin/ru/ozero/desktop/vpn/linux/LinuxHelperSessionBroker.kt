@@ -109,6 +109,11 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> "Обнаружен конфликт маршрутов. Отключите другой VPN и повторите подключение."
+    "RESOLVER_UNAVAILABLE" ->
+        "Не удалось проверить маршрутизацию DNS через systemd-resolved. Проверьте службу и журнал, затем повторите."
+    "ROUTING_POLICY_UNVERIFIED" ->
+        "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN. " +
+            "Проверьте правила, оставленные предыдущим VPN, и повторите. Ozero их не менял."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
@@ -274,6 +279,7 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
+    "RESOLVER_UNAVAILABLE", "ROUTING_POLICY_UNVERIFIED",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {

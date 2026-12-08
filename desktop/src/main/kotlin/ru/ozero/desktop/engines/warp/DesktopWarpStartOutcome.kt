@@ -1,12 +1,17 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 internal fun warpStartupFailureOutcome(
     cleanupComplete: Boolean,
     safeError: String?,
-): DesktopEngineStartOutcome.Failed =
-    DesktopEngineStartOutcome.Failed(
+    failure: Throwable? = null,
+): DesktopEngineStartOutcome.Failed {
+    val details = linuxHelperFailureDetails(failure)
+    return DesktopEngineStartOutcome.Failed(
+        errorCode = details?.errorCode,
+        conflictInterface = details?.conflictInterface,
         cleanupComplete = cleanupComplete,
         message = safeError?.takeIf(String::isNotBlank) ?: if (cleanupComplete) {
             "Не удалось запустить WARP."
@@ -15,3 +20,4 @@ internal fun warpStartupFailureOutcome(
                 "Нажмите «Отключить» повторно."
         },
     )
+}

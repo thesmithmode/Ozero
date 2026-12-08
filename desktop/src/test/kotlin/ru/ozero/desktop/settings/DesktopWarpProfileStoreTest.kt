@@ -22,6 +22,21 @@ class DesktopWarpProfileStoreTest {
     lateinit var directory: Path
 
     @Test
+    fun `a newly saved profile is selected even without a persisted selection`() {
+        val store = DesktopWarpProfileStore(directory.resolve("warp-profiles.json"))
+        val generated = slot()
+
+        assertEquals(null, resolveDesktopWarpProfile(store.load(), null))
+        store.save(listOf(generated))
+
+        val profiles = store.load()
+        assertEquals(generated.id, resolveDesktopWarpProfile(profiles, null)?.id)
+        assertEquals(generated.id, resolveDesktopWarpProfile(profiles, "missing-id")?.id)
+        val newer = slot()
+        assertEquals(newer.id, resolveDesktopWarpProfile(profiles + newer, newer.id)?.id)
+    }
+
+    @Test
     fun `profiles persist in normalized format and reload without source comments`() {
         val file = directory.resolve("warp-profiles.json")
         val store = DesktopWarpProfileStore(file)

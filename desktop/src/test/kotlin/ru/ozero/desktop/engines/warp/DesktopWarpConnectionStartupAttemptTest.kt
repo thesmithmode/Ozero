@@ -73,7 +73,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     @Test
     fun `egress target is published only after adapter readiness`() {
         val connection = DesktopWarpConnection().apply {
-            egressStartupOutcomeProvider = {
+            egressStartupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = RecordingSession(),
                     interfaceName = "ozero123456789",
@@ -100,6 +100,56 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `clean routing conflict passes consent on retry and closes the egress before returning`() {
+        var closeCount = 0
+        val consents = mutableListOf<Boolean>()
+        val connection = DesktopWarpConnection().apply {
+            egressStartupOutcomeProvider = { _, consent ->
+                consents += consent
+                if (consent) {
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session = AutoCloseable { closeCount++ },
+                        interfaceName = "ozero123456789",
+                        upstreamHosts = listOf("198.51.100.1"),
+                    )
+                } else {
+                    DesktopWarpConnection.StartupOutcome.Failed(
+                        LinuxHelperBrokerException(
+                            "Conflict",
+                            errorCode = "ROUTE_CONFLICT",
+                            conflictInterface = "tun0",
+                        ),
+                    )
+                }
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            val snapshot = connection.snapshot()
+            val failure = warpStartupFailureOutcome(true, snapshot.errorMessage, snapshot.diagnosticFailure)
+            assertEquals("ROUTE_CONFLICT", failure.errorCode)
+            assertEquals("tun0", failure.conflictInterface)
+            assertFalse(snapshot.sessionPresent)
+
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connectEgressOnly(profile(), "Primary", consentHandover = true).get(2, TimeUnit.SECONDS),
+            )
+            connection.closeEgressSession()
+
+            assertEquals(listOf(false, true), consents)
+            assertEquals(1, closeCount)
+            assertFalse(connection.snapshot().sessionPresent)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `Linux egress only WARP uses broker route connector and closes its route first`() {
         val originalOsName = System.getProperty("os.name")
         val cleanup = mutableListOf<String>()
@@ -111,7 +161,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         ) { cleanup += "warp-parent" }
         val linuxSession = LinuxWarpSessionProvider.LinuxWarpSession(parentLease)
         val connection = DesktopWarpConnection().apply {
-            egressStartupOutcomeProvider = {
+            egressStartupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = linuxSession,
                     interfaceName = "ozero-warp0",
@@ -225,7 +275,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val connection = DesktopWarpConnection().apply {
             if (windows) {
-                egressStartupOutcomeProvider = {
+                egressStartupOutcomeProvider = { _, _ ->
                     DesktopWarpConnection.StartupOutcome.Started(
                         session = session,
                         interfaceName = "ozero123456789",
