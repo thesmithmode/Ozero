@@ -34,6 +34,19 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeScreenTest {
     @Test
+    fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
+        setContent {
+            home(
+                state = DesktopVpnController.State.VERIFIED,
+                ipMetadata = DesktopConnectionIpMetadata("singbox", null),
+            )
+        }
+
+        onNodeWithText("IP не определён").assertIsDisplayed()
+        onNodeWithText("IP-адрес").assertIsDisplayed()
+    }
+
+    @Test
     fun `available idle home connects and unavailable engine disables the power control`() = runComposeUiTest {
         val selectedEngineAvailable = mutableStateOf(false)
         var connectCount = 0
@@ -382,6 +395,7 @@ class DesktopHomeScreenTest {
         otherSessionOperationPending: Boolean = false,
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
+        ipMetadata: DesktopConnectionIpMetadata? = null,
         peerHandshakeConfirmed: Boolean = false,
         receivedBytes: Long? = null,
         sentBytes: Long? = null,
@@ -406,7 +420,7 @@ class DesktopHomeScreenTest {
                                     errorMessage = errorMessage,
                                 ),
                                 activeProxyEndpoint = null,
-                                verifiedIpInfo = null,
+                                ipMetadata = ipMetadata,
                             ),
                             warpSnapshot = DesktopWarpConnection.Snapshot(
                                 state = warpState,
