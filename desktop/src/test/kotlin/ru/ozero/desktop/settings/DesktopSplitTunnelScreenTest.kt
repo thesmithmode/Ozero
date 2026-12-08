@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,9 +17,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.shared.routingui.RoutingPolicyModel
@@ -88,12 +92,18 @@ class DesktopSplitTunnelScreenTest {
 
         onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
             .assertIsNotDisplayed()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).performMouseInput {
+        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, initialScroll.value())
+        scrollTag.performMouseInput {
             moveTo(center)
-            repeat(20) { scroll(1f) }
+            repeat(100) { scroll(1f) }
         }
 
-        onNodeWithText("Режимы разделения трафика").assertIsNotDisplayed()
+        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(finalScroll.value() > 0f)
+        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
         onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.")
             .assertIsDisplayed()
     }
@@ -131,10 +141,17 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()
         onNodeWithText("Группы маршрутизации").assertExists()
-        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).performMouseInput {
+        val scrollTag = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+        val initialScroll = scrollTag.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, initialScroll.value())
+        scrollTag.performMouseInput {
             moveTo(center)
-            repeat(20) { scroll(1f) }
+            repeat(100) { scroll(1f) }
         }
-        onNodeWithText("Группы маршрутизации").assertIsDisplayed()
+        val finalScroll = onNodeWithTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(finalScroll.value() > 0f)
+        assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
+        onNodeWithText("Группы маршрутизации").performScrollTo().assertIsDisplayed()
     }
 }
