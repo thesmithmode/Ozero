@@ -123,12 +123,14 @@ class SingboxProfileSettingsScreenTest {
         profiles: List<DesktopSubscriptionProfile> = emptyList(),
         bytesUsed: Long = 0,
         bytesRemaining: Long = 0,
+        lastAttemptAt: Long = 0,
     ) = DesktopSubscriptionGroup(
         id = id,
         name = name,
         url = "https://$id.example/sub",
         allowInsecureTls = insecure,
         lastUpdated = 1_700_000_000_000,
+        lastAttemptAt = lastAttemptAt,
         lastRefreshErrorCode = errorCode,
         bytesUsed = bytesUsed,
         bytesRemaining = bytesRemaining,
@@ -136,6 +138,25 @@ class SingboxProfileSettingsScreenTest {
         userOrder = order,
         profiles = profiles,
     )
+
+    @Test
+    fun `subscription cards show the latest refresh outcome`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        render(
+            Model(
+                snapshot = stopped,
+                subscriptions = listOf(
+                    group("ok", "Working source", 0, lastAttemptAt = 1_700_000_060_000),
+                    group("failed", "Failed source", 1, errorCode = "timeout", lastAttemptAt = 1_700_000_120_000),
+                ),
+            ),
+            events,
+        )
+
+        onAllNodesWithText("Последняя проверка:", substring = true).assertCountEquals(2)
+        onNodeWithText("успешно", substring = true).assertExists()
+        onNodeWithText("ошибка", substring = true).assertExists()
+    }
 
     @Test
     fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
