@@ -1,17 +1,22 @@
 package ru.ozero.desktop.settings
 
-/** Desktop engine identifiers and labels mirror engines-core EngineId used by Android. */
-enum class DesktopEngineOption(val displayName: String) {
-    BYEDPI("ByeDPI"),
-    URNETWORK("URnetwork"),
-    WARP("WARP"),
-    MASTERDNS("MasterDNS"),
-    SINGBOX("Sing-box"),
-    FPTN("FPTN"),
-    OPERA("Opera Proxy"),
-    TGWSS("Telegram WSS"),
-    MASQUE("WARP 2 (MASQUE)"),
-    GFVPN("gfVPN"),
+import ru.ozero.enginescore.EngineId
+
+/** Desktop keeps its option order and serialized names while using shared engine identity and labels. */
+enum class DesktopEngineOption {
+    BYEDPI,
+    URNETWORK,
+    WARP,
+    MASTERDNS,
+    SINGBOX,
+    FPTN,
+    OPERA,
+    TGWSS,
+    MASQUE,
+    GFVPN;
+
+    val engineId: EngineId = EngineId.valueOf(name)
+    val displayName: String = engineId.displayName
 }
 
 /** Android's default priority projected onto desktop engines; gfVPN is Android-only and TGWSS is manual-only. */

@@ -3,8 +3,19 @@ package ru.ozero.desktop.settings
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.EngineId
 
 class DesktopEngineOptionsTest {
+    @Test
+    fun `desktop options use shared engine identities and labels`() {
+        DesktopEngineOption.entries.forEach { option ->
+            val engineId = EngineId.valueOf(option.name)
+
+            assertEquals(engineId, option.engineId)
+            assertEquals(engineId.displayName, option.displayName)
+        }
+    }
+
     @Test
     fun `desktop default priority follows Android order for desktop engines`() {
         assertEquals(
