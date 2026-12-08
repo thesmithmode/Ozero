@@ -10,6 +10,7 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 
@@ -63,17 +64,37 @@ class DesktopSingboxProcess(
      * Validates and starts sing-box with JSON config. Call off the UI thread: validation
      * waits up to startupTimeoutSeconds. Keep privateDataDirectory inside app-private data.
      */
-    fun start(configJson: String, privateDataDirectory: Path): State =
-        startupCoordinator.start(configJson, privateDataDirectory)
+    fun start(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: (() -> Boolean)? = null,
+        readinessTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(startupTimeoutSeconds),
+    ): State = startupCoordinator.start(
+            configJson,
+            privateDataDirectory,
+            readinessProbe,
+            readinessTimeoutMillis,
+        )
 
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
-        fun start(configJson: String, privateDataDirectory: Path): State {
+        fun start(
+            configJson: String,
+            privateDataDirectory: Path,
+            readinessProbe: (() -> Boolean)?,
+            readinessTimeoutMillis: Long,
+        ): State {
             val reservation = reserveStart() ?: return currentStateSnapshot()
             reservation.staleExitSignal?.cancel(false)
             reservation.staleConfig?.let(::deleteConfig)
-            return startReserved(reservation.operation, configJson, privateDataDirectory)
+            return startReserved(
+                reservation.operation,
+                configJson,
+                privateDataDirectory,
+                readinessProbe,
+                readinessTimeoutMillis,
+            )
         }
 
         private fun reserveStart(): StartReservation? = synchronized(lock) {
@@ -91,13 +112,19 @@ class DesktopSingboxProcess(
             StartReservation(operation, staleConfig, staleExitSignal)
         }
 
-        private fun startReserved(operation: StartupOperation, configJson: String, privateDataDirectory: Path): State {
+        private fun startReserved(
+            operation: StartupOperation,
+            configJson: String,
+            privateDataDirectory: Path,
+            readinessProbe: (() -> Boolean)?,
+            readinessTimeoutMillis: Long,
+        ): State {
             val availability = availability()
             if (!availability.canStart) return failStartup(operation, availability.reason ?: "sing-box is unavailable.")
             val config = prepareConfig(operation, configJson, privateDataDirectory) ?: return currentStateSnapshot()
             if (!validateConfig(operation, config)) return currentStateSnapshot()
             val process = launchProcess(operation, config, privateDataDirectory) ?: return currentStateSnapshot()
-            return activateProcess(operation, process, config)
+            return activateProcess(operation, process, config, readinessProbe, readinessTimeoutMillis)
         }
 
         private fun prepareConfig(operation: StartupOperation, configJson: String, privateDataDirectory: Path): Path? {
@@ -158,24 +185,31 @@ class DesktopSingboxProcess(
                 deleteConfig(config)
                 return null
             }
-            drainWithoutLogging(process)
+            captureOutput(process)
             return process
         }
 
-        private fun activateProcess(operation: StartupOperation, process: Process, config: Path): State {
-            val exitedDuringStartup = try {
-                process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive
+        private fun activateProcess(
+            operation: StartupOperation,
+            process: Process,
+            config: Path,
+            readinessProbe: (() -> Boolean)?,
+            readinessTimeoutMillis: Long,
+        ): State {
+            val ready = try {
+                awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)
             } catch (error: Exception) {
                 terminateProcess(process)
                 failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
                 return currentStateSnapshot()
             }
-            if (exitedDuringStartup) {
+            if (!ready) {
                 val exitCode = runCatching { process.exitValue() }.getOrNull()
                 terminateProcess(process)
                 failStartup(
                     operation,
-                    "sing-box exited during startup${exitCode?.let { " (exit $it)" } ?: ""}.",
+                    if (exitCode != null) "sing-box exited during startup (exit $exitCode)."
+                    else "sing-box did not become ready before startup timed out.",
                     config,
                 )
                 return currentStateSnapshot()
@@ -203,6 +237,33 @@ class DesktopSingboxProcess(
             }
             watchExit(process, exitSignal)
             return currentStateSnapshot()
+        }
+
+        private fun awaitReadiness(
+            operation: StartupOperation,
+            process: Process,
+            readinessProbe: (() -> Boolean)?,
+            timeoutMillis: Long,
+        ): Boolean {
+            require(timeoutMillis > 0) { "Startup timeout must be positive" }
+            if (readinessProbe == null) {
+                return !process.waitFor(150, TimeUnit.MILLISECONDS) && process.isAlive && isCurrent(operation)
+            }
+            if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive || !isCurrent(operation)) {
+                return false
+            }
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+            while (true) {
+                if (!isCurrent(operation) || !process.isAlive) return false
+                if (readinessProbe()) return process.isAlive && isCurrent(operation)
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) return false
+                LockSupport.parkNanos(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(50)))
+                if (Thread.interrupted()) {
+                    Thread.currentThread().interrupt()
+                    throw InterruptedException("Interrupted while waiting for sing-box readiness")
+                }
+            }
         }
     }
 
@@ -304,7 +365,7 @@ class DesktopSingboxProcess(
             terminateProcess(process)
             return null
         }
-        drainWithoutLogging(process)
+        captureOutput(process)
         val timedOut = try {
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
@@ -383,7 +444,7 @@ class DesktopSingboxProcess(
         val generation: Long,
     )
 
-    private fun drainWithoutLogging(process: Process) {
+    private fun captureOutput(process: Process) {
         DesktopEngineOutputLogger("sing-box").drain(process.inputStream)
     }
 
