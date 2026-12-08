@@ -4118,7 +4118,10 @@ internal fun ByeDpiDesktopSettingsScreen(
         )
         if (!available) InfoCard(unavailableReason)
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard("ByeDPI запускается через системный туннель. Цепочку с Sing-box можно включить в настройках Auto-режима.")
+        InfoCard(
+            "ByeDPI запускается через системный туннель. " +
+                "Цепочку с Sing-box можно включить в настройках Auto-режима.",
+        )
         DesktopByeDpiSettingsEditor(
             settings = settings,
             error = settingsError,
