@@ -82,6 +82,7 @@ class DesktopPreferencesStoreTest {
             operaRegion = "AS",
             operaSelection = "RANDOM",
             operaServerAddress = "vpn.example,198.51.100.8:443",
+            fptnServerId = FPTN_SERVER_ID,
             singboxSortByName = true,
             urNetworkTermsAccepted = true,
         )
@@ -95,11 +96,12 @@ class DesktopPreferencesStoreTest {
                 "splitTunnelMode", "ipv6Enabled", "dnsPresetId", "manualEngineId", "engineAutoPriority",
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
-                "fptnSniDomain",
+                "fptnSniDomain", "fptnServerId",
                 "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
             ),
             properties.stringPropertyNames(),
         )
+        assertEquals(FPTN_SERVER_ID, properties.getProperty("fptnServerId"))
         assertEquals(preferences, store.load())
 
         Files.writeString(
@@ -122,11 +124,19 @@ class DesktopPreferencesStoreTest {
             lastTabId = maxIdentifier,
             lastEngineId = maxIdentifier,
             selectedServerId = maxIdentifier,
+            fptnServerId = FPTN_SERVER_ID,
         )
 
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(lastTabId = maxIdentifier + "b")
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(fptnServerId = "private.example")
+        }
+
+        val settings = temporaryDirectory.resolve("stale-fptn-selection.properties")
+        Files.writeString(settings, "fptnServerId=private.example\n")
+        assertEquals(null, DesktopPreferencesStore(settings).load().fptnServerId)
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(languageTag = maxLanguageTag + "-a")
         }
@@ -255,6 +265,7 @@ class DesktopPreferencesStoreTest {
             lastTabId = "home.main",
             lastEngineId = "engine_warp",
             selectedServerId = "server-7",
+            fptnServerId = FPTN_SERVER_ID,
             autoConnect = true,
             ipv6Enabled = true,
             dnsPresetId = "adguard",
@@ -270,12 +281,14 @@ class DesktopPreferencesStoreTest {
         assertEquals(
             setOf(
                 "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
+                "fptnServerId",
                 "autoConnect", "ipv6Enabled", "dnsPresetId", "singboxChainProfileIds", "urNetworkTermsAccepted",
                 "colorMode", "appMode",
             ),
             readProperties(backupFile).stringPropertyNames(),
         )
         assertEquals("2", readProperties(backupFile).getProperty("schemaVersion"))
+        assertEquals(FPTN_SERVER_ID, readProperties(backupFile).getProperty("fptnServerId"))
 
         val imported = store.importBackup(backupFile)
 
@@ -285,6 +298,7 @@ class DesktopPreferencesStoreTest {
                 lastTabId = "home.main",
                 lastEngineId = "engine_warp",
                 selectedServerId = "server-7",
+                fptnServerId = FPTN_SERVER_ID,
                 autoConnect = true,
                 ipv6Enabled = true,
                 dnsPresetId = "adguard",
@@ -391,5 +405,6 @@ class DesktopPreferencesStoreTest {
 
     private companion object {
         const val MAX_FILE_SIZE_BYTES = 16 * 1024
+        const val FPTN_SERVER_ID = "fptn-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
 }
