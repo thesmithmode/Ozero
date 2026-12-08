@@ -392,7 +392,6 @@ class DesktopHomeScreenTest {
         onNodeWithText("Подробнее").assertIsDisplayed().performClick()
         val errorDetails = onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG)
         errorDetails.assertExists()
-        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(longError)
         val scrollBefore = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         val maxScroll = errorDetails.fetchSemanticsNode()
@@ -402,10 +401,12 @@ class DesktopHomeScreenTest {
         val scrollAfter = errorDetails.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(scrollAfter > scrollBefore)
-        errorDetails.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -maxScroll) }
+        longError.lines().forEach { line ->
+            onNodeWithText(line).performScrollTo().assertExists()
+        }
         onNodeWithText("Закрыть").assertIsDisplayed().performClick()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
-        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertDoesNotExist()
+        onNodeWithText(longError).assertDoesNotExist()
     }
 
     @Test
