@@ -178,6 +178,10 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopFptnSniSettings
+import ru.ozero.desktop.settings.FptnSniEditorUiActions
+import ru.ozero.desktop.settings.FptnSniEditorUiState
+import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
@@ -826,7 +830,9 @@ internal fun OzeroDesktopApp(
     var selectedFptnServer by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
     }
-    var fptnSni by remember { mutableStateOf(DEFAULT_FPTN_SNI_DOMAIN) }
+    var fptnSni by remember { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniDraft by remember { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniError by remember { mutableStateOf<String?>(null) }
     var fptnImportError by remember {
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
@@ -2164,6 +2170,21 @@ internal fun OzeroDesktopApp(
                 fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
             }
         }
+    }
+    val updateFptnSni: (String) -> Unit = { candidate ->
+        val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
+        result.preferences?.let { updated ->
+            userPreferences = updated
+            fptnSni = updated.fptnSniDomain
+            fptnSniDraft = updated.fptnSniDomain
+        }
+        fptnSniError = result.error
+    }
+    val saveFptnSni: () -> Unit = { updateFptnSni(fptnSniDraft) }
+    val resetFptnSni: () -> Unit = { updateFptnSni(DEFAULT_FPTN_SNI_DOMAIN) }
+    val updateFptnSniDraft: (String) -> Unit = { draft ->
+        fptnSniDraft = draft
+        fptnSniError = null
     }
     val disconnectFptn: () -> Unit = {
         cancelDesktopIpMetadataLookup()
@@ -4019,14 +4040,18 @@ internal fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 servers = fptnToken?.servers.orEmpty(),
                                 selectedServer = selectedFptnServer,
-                                sni = fptnSni,
+                                sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
+                                sniEditorActions = FptnSniEditorUiActions(
+                                    onChange = updateFptnSniDraft,
+                                    onSave = saveFptnSni,
+                                    onReset = resetFptnSni,
+                                ),
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
                                 failure = fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
                                 onSelectServer = { selectedFptnServer = it },
-                                onSniChange = { fptnSni = it },
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
@@ -4607,7 +4632,6 @@ internal suspend fun finalizeDesktopEngineStart(
 }
 
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
-private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val MAX_DESKTOP_WARP_PROFILES = 50
 private const val SINGBOX_ENGINE_ID = "singbox"

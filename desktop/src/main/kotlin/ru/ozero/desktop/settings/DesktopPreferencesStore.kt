@@ -23,9 +23,12 @@ import ru.ozero.enginewarp.DnsPresets
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = 512
+private const val MAX_FPTN_SNI_LENGTH = 253
+internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_SINGBOX_CHAIN_PROFILES = 8
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
+private val FPTN_SNI = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 private fun isIdentifier(value: String): Boolean =
     value.length <= MAX_IDENTIFIER_LENGTH && IDENTIFIER.matches(value)
@@ -43,7 +46,7 @@ enum class DesktopAppMode(
 
 /**
  * The complete allowlist of non-secret preferences persisted by the desktop client.
- * IDs are deliberately opaque, bounded identifiers; this type does not accept profiles or JSON.
+ * Persisted values are bounded nonsecret preferences; this type does not accept profiles or JSON.
  */
 data class DesktopUserPreferences(
     val languageTag: String? = null,
@@ -61,6 +64,7 @@ data class DesktopUserPreferences(
     val operaRegion: String = "EU",
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
+    val fptnSniDomain: String = DEFAULT_FPTN_SNI_DOMAIN,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
@@ -106,6 +110,9 @@ data class DesktopUserPreferences(
                         }.isSuccess
                     )
         ) { "operaServerAddress must be a valid pinned server entry" }
+        require(fptnSniDomain.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(fptnSniDomain)) {
+            "fptnSniDomain must be a valid hostname"
+        }
     }
 }
 
@@ -235,6 +242,9 @@ class DesktopPreferencesStore(
                         OperaDesktopConfig.parse(JSONObject().put("serverAddress", address).toString())
                     }.isSuccess
             },
+            fptnSniDomain = properties.getProperty(KEY_FPTN_SNI_DOMAIN)
+                ?.takeIf { it.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(it) }
+                ?: DEFAULT_FPTN_SNI_DOMAIN,
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             colorMode = properties.getProperty(KEY_COLOR_MODE)
@@ -270,6 +280,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_OPERA_REGION, preferences.operaRegion)
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
+            setProperty(KEY_FPTN_SNI_DOMAIN, preferences.fptnSniDomain)
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
@@ -513,6 +524,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_REGION = "operaRegion"
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
+        private const val KEY_FPTN_SNI_DOMAIN = "fptnSniDomain"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_COLOR_MODE = "colorMode"
