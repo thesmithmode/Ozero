@@ -16,73 +16,89 @@ internal class ControlledSocksUpstream(
     private val destination: String,
     private val destinationPort: Int,
     private val marker: String,
+    private val cycles: Int,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
     val observedDestination = AtomicReference<String?>(null)
-    private val request = CompletableFuture<Unit>()
-    private val worker = Thread(::serveOneRequest, "ozero-installed-vpn-smoke-endpoint").apply {
+    private val requests = CompletableFuture<Unit>()
+    private val worker = Thread(::serveRequests, "ozero-installed-vpn-smoke-endpoint").apply {
         isDaemon = true
         start()
     }
 
     val port: Int = server.localPort
 
-    fun awaitMarkerRequest() {
-        request.get(10, TimeUnit.SECONDS)
+    fun awaitRequests() {
+        requests.get(10, TimeUnit.SECONDS)
     }
 
-    private fun serveOneRequest() {
+    private fun serveRequests() {
         try {
             server.soTimeout = 90_000
-            server.accept().use { client ->
-                client.soTimeout = 10_000
-                val input = client.getInputStream()
-                val output = client.getOutputStream()
-                val greeting = readExact(input, 2)
-                check(greeting[0].toInt() == 5 && greeting[1].toInt() in 1..8) {
-                    "sing-box did not use the controlled SOCKS upstream"
-                }
-                val methods = readExact(input, greeting[1].toInt())
-                check(methods.any { it.toInt() == 0 }) {
-                    "The controlled SOCKS upstream did not receive no-auth negotiation"
-                }
-                output.write(byteArrayOf(5, 0))
-                val header = readExact(input, 4)
-                check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
-                    "sing-box did not issue a SOCKS CONNECT request"
-                }
-                val host = when (header[3].toInt()) {
-                    1 -> InetAddress.getByAddress(readExact(input, 4)).hostAddress
-                    3 -> String(readExact(input, readExact(input, 1)[0].toInt()), StandardCharsets.US_ASCII)
-                    4 -> InetAddress.getByAddress(readExact(input, 16)).hostAddress
-                    else -> error("sing-box used an unsupported SOCKS address type")
-                }
-                val portBytes = readExact(input, 2)
-                val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
-                observedDestination.set("$host:$port")
-                check(host == destination && port == destinationPort) {
-                    "The installed VPN routed an unexpected destination through the controlled upstream"
-                }
-                output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
-                val httpRequest = readHttpHeaders(input)
-                check(
-                    httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
-                        "\r\nHost: ozero.test\r\n" in httpRequest,
-                ) {
-                    "The expected marker request did not reach the controlled SOCKS upstream"
-                }
-                val body = marker.toByteArray(StandardCharsets.US_ASCII)
-                output.write(
-                    ("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
-                        .toByteArray(StandardCharsets.US_ASCII),
-                )
-                output.write(body)
-                output.flush()
-                request.complete(Unit)
+            repeat(cycles) {
+                serveOneRequest(destinationPort)
+                serveOneRequest(InstalledDnsProbe.PORT)
             }
+            requests.complete(Unit)
         } catch (failure: Throwable) {
-            request.completeExceptionally(failure)
+            requests.completeExceptionally(failure)
+        }
+    }
+
+    private fun serveOneRequest(expectedPort: Int) {
+        server.accept().use { client ->
+            client.soTimeout = 10_000
+            val input = client.getInputStream()
+            val output = client.getOutputStream()
+            val greeting = readExact(input, 2)
+            check(greeting[0].toInt() == 5 && greeting[1].toInt() in 1..8) {
+                "sing-box did not use the controlled SOCKS upstream"
+            }
+            val methods = readExact(input, greeting[1].toInt())
+            check(methods.any { it.toInt() == 0 }) {
+                "The controlled SOCKS upstream did not receive no-auth negotiation"
+            }
+            output.write(byteArrayOf(5, 0))
+            val header = readExact(input, 4)
+            check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
+                "sing-box did not issue a SOCKS CONNECT request"
+            }
+            val host = when (header[3].toInt()) {
+                1 -> InetAddress.getByAddress(readExact(input, 4)).hostAddress
+                3 -> String(readExact(input, readExact(input, 1)[0].toInt()), StandardCharsets.US_ASCII)
+                4 -> InetAddress.getByAddress(readExact(input, 16)).hostAddress
+                else -> error("sing-box used an unsupported SOCKS address type")
+            }
+            val portBytes = readExact(input, 2)
+            val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
+            observedDestination.set("$host:$port")
+            check(host == destination && port == expectedPort) {
+                "The installed VPN routed an unexpected destination through the controlled upstream"
+            }
+            output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+            if (port == InstalledDnsProbe.PORT) {
+                check(readExact(input, InstalledDnsProbe.query.size).contentEquals(InstalledDnsProbe.query)) {
+                    "The expected DNS query did not reach the tunnel upstream"
+                }
+                output.write(InstalledDnsProbe.response)
+                output.flush()
+                return
+            }
+            val httpRequest = readHttpHeaders(input)
+            check(
+                httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
+                    "\r\nHost: ozero.test\r\n" in httpRequest,
+            ) {
+                "The expected marker request did not reach the controlled SOCKS upstream"
+            }
+            val body = marker.toByteArray(StandardCharsets.US_ASCII)
+            output.write(
+                ("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            output.write(body)
+            output.flush()
         }
     }
 
@@ -119,12 +135,12 @@ internal class ControlledSocksUpstream(
     }
 }
 
-internal class DirectProbeServer(private val marker: String) : AutoCloseable {
+internal class DirectProbeServer(private val marker: String, private val probes: Int) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closed = AtomicBoolean(false)
     private val worker = Thread({
         try {
-            repeat(2) {
+            repeat(probes) {
                 server.accept().use { socket ->
                     socket.soTimeout = 5_000
                     socket.getInputStream().readNBytes("probe".length)
@@ -151,5 +167,40 @@ internal class DirectProbeServer(private val marker: String) : AutoCloseable {
         if (!closed.compareAndSet(false, true)) return
         server.close()
         worker.join(2_000)
+    }
+}
+
+internal fun requestInstalledHttpMarker(destination: String, port: Int): String = Socket().use { socket ->
+    socket.connect(InetSocketAddress(destination, port), 8_000)
+    socket.soTimeout = 8_000
+    socket.getOutputStream().write(
+        "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
+            .toByteArray(StandardCharsets.US_ASCII),
+    )
+    socket.getInputStream().readBytes().toString(StandardCharsets.US_ASCII)
+}
+
+internal object InstalledDnsProbe {
+    const val PORT = 53
+
+    val query = dnsFrame("4f5a01000001000000000000056f7a65726f04746573740000010001")
+    val response = dnsFrame("4f5a81800001000100000000056f7a65726f04746573740000010001c00c000100010000003c0004cb007108")
+
+    fun verify(destination: String) {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(destination, PORT), 8_000)
+            socket.soTimeout = 8_000
+            socket.getOutputStream().write(query)
+            val actual = socket.getInputStream().readNBytes(response.size)
+            check(actual.contentEquals(response)) {
+                "DNS did not return the controlled answer through the installed tunnel"
+            }
+        }
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun dnsFrame(payload: String): ByteArray {
+        val message = payload.hexToByteArray()
+        return byteArrayOf((message.size ushr 8).toByte(), message.size.toByte()) + message
     }
 }

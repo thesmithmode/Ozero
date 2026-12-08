@@ -42,29 +42,61 @@ class LinuxDesktopVpnRuntimeCancellationTest {
     }
 
     @Test
-    fun `cancel is honored as soon as startup state becomes visible`() {
+    fun `cancel while the startup factory runs closes the engine without connecting`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
-        val entered = CountDownLatch(1)
-        val interrupted = CountDownLatch(1)
-        val engine = BlockingFailureEngine(entered, interrupted)
-        val runtime = LinuxDesktopVpnRuntime(engineFactory = { engine })
+        val factoryEntered = CountDownLatch(1)
+        val factoryInterrupted = CountDownLatch(1)
+        val startEntered = CountDownLatch(1)
+        val engine = BlockingFailureEngine(startEntered, CountDownLatch(1))
+        val runtime = LinuxDesktopVpnRuntime(
+            engineFactory = {
+                factoryEntered.countDown()
+                try {
+                    CountDownLatch(1).await(5, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    factoryInterrupted.countDown()
+                }
+                engine
+            },
+        )
 
         try {
             val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (runtime.state != DesktopVpnController.State.STARTING && System.nanoTime() < deadline) {
-                Thread.yield()
-            }
+            assertTrue(factoryEntered.await(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.STARTING, runtime.state)
             assertTrue(runtime.cancelConnect())
-            assertTrue(interrupted.await(1, TimeUnit.SECONDS))
-            assertTrue(entered.await(1, TimeUnit.SECONDS))
+            assertTrue(factoryInterrupted.await(5, TimeUnit.SECONDS))
 
             assertEquals(DesktopVpnController.State.STOPPED, attempt.get(5, TimeUnit.SECONDS))
-            assertEquals(DesktopVpnController.State.STOPPED, runtime.state)
+            assertEquals(1L, startEntered.count)
             assertNull(runtime.failure)
             assertTrue(runtime.startupCleanupComplete)
             assertTrue(engine.closed)
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
+    fun `cancel that interrupts the startup factory returns stopped`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val factoryEntered = CountDownLatch(1)
+        val runtime = LinuxDesktopVpnRuntime(
+            engineFactory = {
+                factoryEntered.countDown()
+                CountDownLatch(1).await(5, TimeUnit.SECONDS)
+                error("Startup factory was not interrupted")
+            },
+        )
+
+        try {
+            val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
+            assertTrue(factoryEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(runtime.cancelConnect())
+
+            assertEquals(DesktopVpnController.State.STOPPED, attempt.get(5, TimeUnit.SECONDS))
+            assertNull(runtime.failure)
+            assertTrue(runtime.startupCleanupComplete)
         } finally {
             runtime.close()
         }
@@ -134,7 +166,7 @@ class LinuxDesktopVpnRuntimeCancellationTest {
         override fun start(configJson: String): ProxyEngineSession {
             entered.countDown()
             try {
-                CountDownLatch(1).await()
+                CountDownLatch(1).await(10, TimeUnit.SECONDS)
             } catch (failure: InterruptedException) {
                 interrupted.countDown()
                 throw failure

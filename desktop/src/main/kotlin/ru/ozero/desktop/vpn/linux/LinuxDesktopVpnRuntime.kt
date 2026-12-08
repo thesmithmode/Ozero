@@ -129,15 +129,35 @@ class LinuxDesktopVpnRuntime(
         val engine = try {
             engineFactory(engineId)
         } catch (failure: Throwable) {
-            localFailure = failure
-            localState = DesktopVpnController.State.FAILED
-            startupThread = null
+            synchronized(startupLock) {
+                startupThread = null
+                if (cancelConnectRequested && failure is InterruptedException) {
+                    cancelConnectRequested = false
+                    localState = DesktopVpnController.State.STOPPED
+                    return localState
+                }
+                cancelConnectRequested = false
+                localFailure = failure
+                localState = DesktopVpnController.State.FAILED
+            }
             throw failure
         }
         activeEngine = engine
         selectedEngine = engineId
 
         return try {
+            val cancelledBeforeConnect = synchronized(startupLock) {
+                if (cancelConnectRequested) {
+                    localState = DesktopVpnController.State.STOPPING
+                    Thread.interrupted()
+                    true
+                } else {
+                    false
+                }
+            }
+            if (cancelledBeforeConnect) {
+                return stopLocked()
+            }
             val activeTunnelConfig = if (ipv6Enabled) tunnelConfig else tunnelConfig.copy(ipv6Address = null)
             val routePlan = DesktopRoutePlanFactory.create(
                 activeTunnelConfig,
@@ -156,6 +176,7 @@ class LinuxDesktopVpnRuntime(
             val cancelled = synchronized(startupLock) {
                 if (cancelConnectRequested) {
                     localState = DesktopVpnController.State.STOPPING
+                    Thread.interrupted()
                     true
                 } else {
                     localState = controller.state
@@ -195,12 +216,11 @@ class LinuxDesktopVpnRuntime(
     }
 
     fun cancelConnect(): Boolean {
-        val thread = synchronized(startupLock) {
+        synchronized(startupLock) {
             if (localState != DesktopVpnController.State.STARTING) return false
             cancelConnectRequested = true
-            startupThread
+            startupThread?.interrupt()
         }
-        thread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev", "byedpi", "routes"))
         return true
     }

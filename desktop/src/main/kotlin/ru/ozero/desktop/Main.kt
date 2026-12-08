@@ -408,7 +408,13 @@ fun main(args: Array<String>) {
         return
     }
     if (args.contentEquals(arrayOf("--windows-package-smoke"))) {
-        DesktopWindowsPackageSmoke.run()
+        try {
+            DesktopWindowsPackageSmoke.run(::recordWindowsHealthcheckStage)
+        } catch (failure: Throwable) {
+            recordWindowsHealthcheckStage("package:failed type=${failure.javaClass.name}")
+            DesktopApplicationExceptionLogging.recordCaught("Windows installed VPN", "Package smoke", failure)
+            kotlin.system.exitProcess(1)
+        }
         return
     }
     if (args.contentEquals(arrayOf("--windows-network-service"))) {
