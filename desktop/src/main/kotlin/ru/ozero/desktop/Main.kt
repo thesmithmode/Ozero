@@ -2993,9 +2993,8 @@ internal fun OzeroDesktopApp(
                 val started = startIdleDesktopEngine(engineId, consentHandover).await()
                 if (started != DesktopEngineStartOutcome.Started) return@connect started
 
-                val verification = desktopIpInfoProvider.fetch()
-                val info = verification.getOrNull()
-                val verified = info != null &&
+                val metadata = desktopIpInfoProvider.fetch()
+                val verification = verifyStartedDesktopEngineSession(metadata) {
                     listOf(
                         policyRuntime.markVerified(),
                         connection.markVerified(),
@@ -3004,14 +3003,14 @@ internal fun OzeroDesktopApp(
                         byeDpiRuntime.markVerified(),
                         urNetworkConnection.markVerified(),
                     ).any { it }
-                if (!verified) {
-                    val failure = verification.exceptionOrNull()
-                        ?: IllegalStateException("The active VPN session changed during external traffic verification")
+                }
+                if (!verification.sessionVerified) {
+                    val failure = IllegalStateException("The active VPN session changed before startup was finalized")
                     withContext(Dispatchers.IO) {
                         runCatching {
                             desktopLogStore.appendFailure(
                                 "Connection",
-                                "External VPN traffic verification failed",
+                                "Active VPN session verification failed",
                                 failure,
                             )
                         }
@@ -3020,22 +3019,26 @@ internal fun OzeroDesktopApp(
                     withContext(Dispatchers.Main) { desktopVerifiedConnection = null }
                     return@connect DesktopEngineStartOutcome.Failed(
                         cleanupComplete = cleanupComplete,
-                        message = "Не удалось подтвердить внешний трафик через VPN. " +
+                        message = "Подключение было остановлено до завершения запуска. " +
                             "Проверьте журнал и повторите подключение.",
-                        errorCode = "NETWORK_UNVERIFIED",
+                        errorCode = "SESSION_NOT_ACTIVE",
                     )
                 }
                 withContext(Dispatchers.IO) {
                     runCatching {
                         desktopLogStore.append(
-                            DesktopLogStore.Level.INFO,
+                            if (verification.ipInfo == null) DesktopLogStore.Level.WARN else DesktopLogStore.Level.INFO,
                             "Connection",
-                            "External VPN traffic verification succeeded",
+                            if (verification.ipInfo == null) {
+                                "Connection IP metadata unavailable"
+                            } else {
+                                "Connection IP metadata retrieved"
+                            },
                         )
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    desktopVerifiedConnection = DesktopVerifiedConnection(engineId, info!!)
+                    desktopVerifiedConnection = verification.ipInfo?.let { DesktopVerifiedConnection(engineId, it) }
                 }
                 DesktopEngineStartOutcome.Started
             }
@@ -4307,6 +4310,19 @@ private const val CONNECTION_STATE_POLL_MS = 250L
 private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
+internal data class DesktopEngineStartVerification(
+    val sessionVerified: Boolean,
+    val ipInfo: DesktopIpInfo?,
+)
+
+internal fun verifyStartedDesktopEngineSession(
+    ipInfo: Result<DesktopIpInfo>,
+    markSessionVerified: () -> Boolean,
+): DesktopEngineStartVerification = DesktopEngineStartVerification(
+    sessionVerified = markSessionVerified(),
+    ipInfo = ipInfo.getOrNull(),
+)
+
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_WARP_PROFILE_BYTES = 65_536
