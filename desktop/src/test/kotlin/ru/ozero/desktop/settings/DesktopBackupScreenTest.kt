@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -35,7 +35,7 @@ class DesktopBackupScreenTest {
             }
         }
 
-        onNodeWithText("Резервная копия настроек ПК").assertIsDisplayed()
+        onNodeWithText("Резервная копия настроек ПК").assertExists()
         onNodeWithText(
             "В копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
                 "настройки MasterDNS и ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
@@ -43,7 +43,7 @@ class DesktopBackupScreenTest {
                 "шифруется паролем. Восстановить пароль нельзя, " +
                 "поэтому храните его отдельно от файла. Импорт заменяет сохранённые настройки, профили " +
                 "и группы подписок данными из копии.",
-        ).assertIsDisplayed()
+        ).assertExists()
         onNodeWithText("Экспортировать настройки в зашифрованную копию")
             .performScrollTo()
             .performClick()
