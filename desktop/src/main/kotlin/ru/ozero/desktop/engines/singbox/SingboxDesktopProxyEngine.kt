@@ -19,10 +19,11 @@ class SingboxDesktopProxyEngine(
     private val socksPort: Int,
     private val socksHost: String = "127.0.0.1",
     startupTimeoutMillis: Long = 10_000,
+    processStarter: (ProcessBuilder) -> Process = { builder -> builder.start() },
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "singbox"
 
-    private val runtime = DesktopSingboxProcess(executable)
+    private val runtime = DesktopSingboxProcess(executable, processStarter = processStarter)
     private val startupTimeoutMillis = startupTimeoutMillis.also {
         require(it > 0) { "Startup timeout must be positive" }
     }
