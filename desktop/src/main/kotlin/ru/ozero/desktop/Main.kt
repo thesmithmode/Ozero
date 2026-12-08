@@ -521,9 +521,6 @@ private fun runDesktopApplication() = application {
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(DesktopPaths.current.urNetwork(), "desktop-1"))
     }
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
-    val desktopTrafficSessionRecorder = remember(trafficStatsStore) {
-        DesktopTrafficSessionRecorder(trafficStatsStore)
-    }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
     val shutdownExecutor = remember {
@@ -561,7 +558,7 @@ private fun runDesktopApplication() = application {
                     urNetworkConnection::stopAndClose,
                 ),
                 finishTrafficHistory = { stopped ->
-                    desktopTrafficSessionRecorder.finishAllSessions(
+                    trafficStatsStore.sessionRecorder().finishAllSessions(
                         endedAt = System.currentTimeMillis(),
                         failed = !stopped,
                     )
@@ -614,7 +611,6 @@ private fun runDesktopApplication() = application {
                     byeDpiRuntime,
                     fptnConnection,
                     trafficStatsStore,
-                    desktopTrafficSessionRecorder,
                     autoConnectCoordinator,
                     urNetworkConnection,
                     policyRuntime,
@@ -668,7 +664,6 @@ internal fun OzeroDesktopApp(
     byeDpiRuntime: LinuxDesktopVpnRuntime,
     fptnConnection: FptnDesktopConnection,
     desktopTrafficStatsStore: DesktopTrafficStatsStore,
-    desktopTrafficSessionRecorder: DesktopTrafficSessionRecorder,
     autoConnectCoordinator: DesktopAutoConnectCoordinator,
     urNetworkConnection: UrnetworkDesktopConnection,
     policyRuntime: DesktopPolicyRuntime,
@@ -874,6 +869,9 @@ internal fun OzeroDesktopApp(
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
+    val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
+        desktopTrafficStatsStore.sessionRecorder()
+    }
     val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
         mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))

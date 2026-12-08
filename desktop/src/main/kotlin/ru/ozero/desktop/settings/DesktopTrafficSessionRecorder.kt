@@ -36,78 +36,12 @@ internal class DesktopTrafficSessionRecorder(
     fun observe(observations: List<DesktopTrafficSessionObservation>, now: Long): Boolean {
         require(now >= 0L) { "Invalid desktop traffic session timestamp" }
         val bySource = observations.associateBy(DesktopTrafficSessionObservation::sourceId)
-        var finishedSession = false
-
-        observations.forEach { observation ->
-            require((observation.receivedBytes == null) == (observation.sentBytes == null)) {
-                "Both traffic counters must be present together"
-            }
-            require(observation.receivedBytes == null || observation.receivedBytes >= 0L) {
-                "Received traffic counter must be nonnegative"
-            }
-            require(observation.sentBytes == null || observation.sentBytes >= 0L) {
-                "Sent traffic counter must be nonnegative"
-            }
-        }
-
-        observations.forEach { observation ->
-            val existing = sessions[observation.sourceId] ?: return@forEach
-            if (observation.phase == DesktopTrafficSessionPhase.ACTIVE && existing.engineId != observation.engineId) {
-                flushTraffic(existing)
-                store.finishSession(existing.id, endedAt = now)
-                sessions.remove(observation.sourceId)
-                finishedSession = true
-            }
-        }
-
-        observations.forEach { observation ->
-            if (observation.phase == DesktopTrafficSessionPhase.ACTIVE && observation.sourceId !in sessions) {
-                sessions[observation.sourceId] = ActiveSession(
-                    id = store.startSession(observation.engineId, now),
-                    engineId = observation.engineId,
-                    lastCheckpointAt = now,
-                )
-            }
-            val session = sessions[observation.sourceId]
-            if (observation.phase == DesktopTrafficSessionPhase.ACTIVE && session != null) {
-                val received = observation.receivedBytes
-                val sent = observation.sentBytes
-                if (received != null && sent != null) {
-                    if (received != session.persistedReceivedBytes || sent != session.persistedSentBytes) {
-                        session.pendingReceivedBytes = received
-                        session.pendingSentBytes = sent
-                    }
-                }
-            }
-        }
-
-        sessions.toMap().forEach { (sourceId, session) ->
-            when (bySource[sourceId]?.phase) {
-                DesktopTrafficSessionPhase.STOPPED,
-                DesktopTrafficSessionPhase.FAILED -> {
-                    flushTraffic(session)
-                    store.finishSession(
-                        id = session.id,
-                        endedAt = now,
-                        failed = bySource[sourceId]?.phase == DesktopTrafficSessionPhase.FAILED,
-                    )
-                    sessions.remove(sourceId)
-                    finishedSession = true
-                }
-                DesktopTrafficSessionPhase.STARTING,
-                DesktopTrafficSessionPhase.ACTIVE,
-                DesktopTrafficSessionPhase.STOPPING,
-                null -> Unit
-            }
-        }
-
-        val checkpointDue = sessions.values.any { now - it.lastCheckpointAt >= checkpointIntervalMs }
-        if (checkpointDue) {
-            sessions.values.forEach(::flushTraffic)
-            store.checkpoint()
-            sessions.values.forEach { it.lastCheckpointAt = now }
-        }
-        return finishedSession
+        validateObservations(observations)
+        val engineChanged = replaceChangedEngineSessions(observations, now)
+        recordActiveObservations(observations, now)
+        val sessionFinished = finishTerminalSessions(bySource, now)
+        checkpointSessionsIfDue(now)
+        return engineChanged || sessionFinished
     }
 
     @Synchronized
@@ -118,6 +52,99 @@ internal class DesktopTrafficSessionRecorder(
             store.finishSession(session.id, endedAt = endedAt, failed = failed)
         }
         sessions.clear()
+    }
+
+    private fun validateObservations(observations: List<DesktopTrafficSessionObservation>) {
+        observations.forEach(::validateObservation)
+    }
+
+    private fun validateObservation(observation: DesktopTrafficSessionObservation) {
+        require((observation.receivedBytes == null) == (observation.sentBytes == null)) {
+            "Both traffic counters must be present together"
+        }
+        require(observation.receivedBytes == null || observation.receivedBytes >= 0L) {
+            "Received traffic counter must be nonnegative"
+        }
+        require(observation.sentBytes == null || observation.sentBytes >= 0L) {
+            "Sent traffic counter must be nonnegative"
+        }
+    }
+
+    private fun replaceChangedEngineSessions(
+        observations: List<DesktopTrafficSessionObservation>,
+        now: Long,
+    ): Boolean {
+        var changed = false
+        observations.forEach { if (replaceChangedEngineSession(it, now)) changed = true }
+        return changed
+    }
+
+    private fun replaceChangedEngineSession(
+        observation: DesktopTrafficSessionObservation,
+        now: Long,
+    ): Boolean {
+        if (observation.phase != DesktopTrafficSessionPhase.ACTIVE) return false
+        val existing = sessions[observation.sourceId] ?: return false
+        if (existing.engineId == observation.engineId) return false
+        flushTraffic(existing)
+        store.finishSession(existing.id, endedAt = now)
+        sessions.remove(observation.sourceId)
+        return true
+    }
+
+    private fun recordActiveObservations(observations: List<DesktopTrafficSessionObservation>, now: Long) {
+        observations.forEach { recordActiveObservation(it, now) }
+    }
+
+    private fun recordActiveObservation(observation: DesktopTrafficSessionObservation, now: Long) {
+        if (observation.phase != DesktopTrafficSessionPhase.ACTIVE) return
+        val session = sessions.getOrPut(observation.sourceId) {
+            ActiveSession(
+                id = store.startSession(observation.engineId, now),
+                engineId = observation.engineId,
+                lastCheckpointAt = now,
+            )
+        }
+        cacheTraffic(session, observation.receivedBytes, observation.sentBytes)
+    }
+
+    private fun cacheTraffic(session: ActiveSession, received: Long?, sent: Long?) {
+        if (received == null || sent == null) return
+        if (received == session.persistedReceivedBytes && sent == session.persistedSentBytes) return
+        session.pendingReceivedBytes = received
+        session.pendingSentBytes = sent
+    }
+
+    private fun finishTerminalSessions(
+        observations: Map<String, DesktopTrafficSessionObservation>,
+        now: Long,
+    ): Boolean {
+        var finished = false
+        sessions.toMap().forEach { (sourceId, session) ->
+            if (finishTerminalSession(sourceId, session, observations[sourceId], now)) finished = true
+        }
+        return finished
+    }
+
+    private fun finishTerminalSession(
+        sourceId: String,
+        session: ActiveSession,
+        observation: DesktopTrafficSessionObservation?,
+        now: Long,
+    ): Boolean {
+        val phase = observation?.phase
+        if (phase != DesktopTrafficSessionPhase.STOPPED && phase != DesktopTrafficSessionPhase.FAILED) return false
+        flushTraffic(session)
+        store.finishSession(session.id, endedAt = now, failed = phase == DesktopTrafficSessionPhase.FAILED)
+        sessions.remove(sourceId)
+        return true
+    }
+
+    private fun checkpointSessionsIfDue(now: Long) {
+        if (sessions.values.none { now - it.lastCheckpointAt >= checkpointIntervalMs }) return
+        sessions.values.forEach(::flushTraffic)
+        store.checkpoint()
+        sessions.values.forEach { it.lastCheckpointAt = now }
     }
 
     private fun flushTraffic(session: ActiveSession) {
