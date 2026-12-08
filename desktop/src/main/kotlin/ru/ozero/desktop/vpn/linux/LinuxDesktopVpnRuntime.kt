@@ -111,6 +111,7 @@ class LinuxDesktopVpnRuntime(
         bypassLan: Boolean = false,
         ipv6Enabled: Boolean = true,
     ): DesktopVpnController.State {
+        val threadWasInterruptedBeforeStartup = Thread.currentThread().isInterrupted
         check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux desktop VPN runtime can only run on Linux"
         }
@@ -129,19 +130,22 @@ class LinuxDesktopVpnRuntime(
         val engine = try {
             engineFactory(engineId)
         } catch (failure: Throwable) {
-            synchronized(startupLock) {
+            val cancelled = synchronized(startupLock) {
                 startupThread = null
-                if (cancelConnectRequested && failure is InterruptedException) {
+                val requested = cancelConnectRequested
+                if (requested && failure is InterruptedException) {
                     cancelConnectRequested = false
                     localState = DesktopVpnController.State.STOPPED
-                    Thread.interrupted()
-                    return localState
+                    return@synchronized true
                 }
                 cancelConnectRequested = false
                 localFailure = failure
                 localState = DesktopVpnController.State.FAILED
-                Thread.interrupted()
+                requested
             }
+            if (cancelled) Thread.interrupted()
+            if (threadWasInterruptedBeforeStartup) Thread.currentThread().interrupt()
+            if (cancelled && failure is InterruptedException) return localState
             throw failure
         }
         activeEngine = engine
@@ -190,6 +194,11 @@ class LinuxDesktopVpnRuntime(
             }
             localState
         } catch (startFailure: Throwable) {
+            val cancelledBeforeCleanup = synchronized(startupLock) {
+                localState = DesktopVpnController.State.STOPPING
+                cancelConnectRequested
+            }
+            if (cancelledBeforeCleanup) Thread.interrupted()
             localFailure = startFailure
             val cleanupState = runCatching { controller.stop() }.getOrElse { cleanupFailure ->
                 if (cleanupFailure !== startFailure) startFailure.addSuppressed(cleanupFailure)
@@ -214,9 +223,10 @@ class LinuxDesktopVpnRuntime(
         } finally {
             synchronized(startupLock) {
                 startupThread = null
+                if (cancelConnectRequested) Thread.interrupted()
                 cancelConnectRequested = false
-                Thread.interrupted()
             }
+            if (threadWasInterruptedBeforeStartup) Thread.currentThread().interrupt()
         }
     }
 
