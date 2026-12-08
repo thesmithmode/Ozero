@@ -36,10 +36,7 @@ class DesktopHomeScreenTest {
     @Test
     fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
         setContent {
-            home(
-                state = DesktopVpnController.State.VERIFIED,
-                ipMetadata = DesktopConnectionIpMetadata("singbox", null),
-            )
+            homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null))
         }
 
         onNodeWithText("IP не определён").assertIsDisplayed()
@@ -377,6 +374,69 @@ class DesktopHomeScreenTest {
     }
 
     @Composable
+    private fun homeWithIpMetadata(ipMetadata: DesktopConnectionIpMetadata) {
+        Box(Modifier.size(460.dp, 800.dp)) {
+            OzeroDesktopTheme {
+                HomePage(
+                    model = DesktopHomePageModel(
+                        profileError = null,
+                        session = DesktopHomePageSession(
+                            connection = DesktopHomePageConnection(
+                                snapshot = SingboxDesktopConnection.Snapshot(
+                                    state = DesktopVpnController.State.VERIFIED,
+                                    operationPending = false,
+                                    disconnecting = false,
+                                    errorMessage = null,
+                                ),
+                                activeProxyEndpoint = null,
+                                ipMetadata = ipMetadata,
+                            ),
+                            warpSnapshot = DesktopWarpConnection.Snapshot(
+                                state = DesktopWarpConnection.State.STOPPED,
+                                operationPending = false,
+                                errorMessage = null,
+                                activeProfileName = null,
+                                peerHandshakeConfirmed = false,
+                                receivedBytes = null,
+                                sentBytes = null,
+                            ),
+                            otherSession = DesktopHomeOtherSession(
+                                active = false,
+                                label = null,
+                                state = DesktopVpnController.State.STOPPED,
+                                operationPending = false,
+                            ),
+                            liveTraffic = DesktopLiveTraffic.EMPTY,
+                        ),
+                        controls = DesktopHomePageControls(
+                            appMode = DesktopAppMode.SIMPLE,
+                            manualEngineId = null,
+                            engineAutoPriority = listOf("WARP", "SINGBOX"),
+                            platformSupportedEngineIds = emptySet(),
+                            selectedEngineAvailable = true,
+                            operaConfigured = false,
+                            masqueConfigured = false,
+                            masterDnsConfigured = false,
+                            showSwitchEngine = false,
+                        ),
+                        autoConnectAtLaunch = false,
+                        showCancelConnect = false,
+                    ),
+                    actions = DesktopHomePageActions(
+                        onAutoConnectHandled = {},
+                        onAutoConnectUnavailable = {},
+                        onManualEngineSelect = {},
+                        onCancelConnect = {},
+                        onConnect = {},
+                        onDisconnect = {},
+                        onDisconnectOther = {},
+                    ),
+                )
+            }
+        }
+    }
+
+    @Composable
     private fun home(
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         operationPending: Boolean = false,
@@ -395,7 +455,6 @@ class DesktopHomeScreenTest {
         otherSessionOperationPending: Boolean = false,
         warpState: DesktopWarpConnection.State = DesktopWarpConnection.State.STOPPED,
         warpProfileName: String? = null,
-        ipMetadata: DesktopConnectionIpMetadata? = null,
         peerHandshakeConfirmed: Boolean = false,
         receivedBytes: Long? = null,
         sentBytes: Long? = null,
@@ -420,7 +479,7 @@ class DesktopHomeScreenTest {
                                     errorMessage = errorMessage,
                                 ),
                                 activeProxyEndpoint = null,
-                                ipMetadata = ipMetadata,
+                                ipMetadata = null,
                             ),
                             warpSnapshot = DesktopWarpConnection.Snapshot(
                                 state = warpState,
