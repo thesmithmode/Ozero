@@ -2,6 +2,8 @@ import contextlib
 import copy
 import importlib.machinery
 import importlib.util
+import io
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -62,9 +64,17 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         cleanup = mock.Mock(side_effect=helper.HelperError("cleanup failed"))
         with self.prepared_start(request, mock.Mock(pid=4242), cleanup=cleanup):
             with mock.patch.object(helper, "configure_awg", side_effect=helper.HelperError("configuration failed")):
-                with self.assertRaisesRegex(helper.HelperError, "cleanup is incomplete"):
+                with self.assertRaisesRegex(helper.WarpStartupCleanupError, "cleanup is incomplete") as raised:
                     helper.start_warp_lease(self.lease_id, 1000, 1000, request)
         cleanup.assert_called_once()
+
+        broker = object.__new__(helper.SessionBroker)
+        broker.error_output = io.StringIO()
+        broker._error_lock = threading.Lock()
+        broker._emit_diagnostic("start", raised.exception, mode="warp")
+        frames = [json.loads(line) for line in broker.error_output.getvalue().splitlines()]
+        self.assertEqual(["start", "stop"], [frame["operation"] for frame in frames])
+        self.assertEqual(["configuration failed", "cleanup failed"], [frame["message"] for frame in frames])
 
     def test_egress_only_start_does_not_apply_system_dns(self):
         request = warp_request(egress_only=True)

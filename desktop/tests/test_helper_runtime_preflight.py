@@ -224,6 +224,20 @@ class HelperRuntimePreflightTest(unittest.TestCase):
                     self.assertRaises(helper.HelperError):
                 helper.run_resolvectl(["revert", "awg0"])
 
+    def test_dns_mutation_failure_is_typed_without_logging_servers_or_raw_stderr(self):
+        failed = subprocess.CompletedProcess([], 1, b"", b"Access denied: private diagnostic")
+        with mock.patch.object(helper.subprocess, "run", return_value=failed), \
+                self.assertRaises(helper.ResolverAccessError) as raised:
+            helper.apply_warp_dns("awg0", ["192.0.2.53"])
+
+        self.assertIn("resolvectl dns exited with status 1 (access denied)", str(raised.exception))
+        self.assertNotIn("192.0.2.53", str(raised.exception))
+        self.assertNotIn("private diagnostic", str(raised.exception))
+        self.assertEqual(
+            ("RESOLVER_ACCESS_DENIED", {}),
+            helper.SessionBroker._safe_error_payload(helper.SessionBroker.ERROR_MESSAGE, raised.exception),
+        )
+
     def test_awg_configuration_retries_until_ready_or_stops(self):
         running = mock.Mock()
         running.poll.return_value = None

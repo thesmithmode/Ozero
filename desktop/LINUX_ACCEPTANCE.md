@@ -30,3 +30,18 @@ At 460 dp, compare each engine with Android using **select → Parameters → Ba
 | gfVPN | gfVPN | Visible but unavailable on Desktop. Do not count as a successful connection. |
 
 Compilation, screen titles, and mocked helper tests are not evidence of traffic through an installed VPN.
+
+## Regression evidence and remaining limits
+
+| Reported behavior | Code and regression coverage | Diagnostic evidence or remaining check |
+| --- | --- | --- |
+| Active VPN prevented WARP startup | WARP retains the structured conflict and retries with explicit handover consent. Helper tests cover managed handover and refusal without changing an unmanaged tunnel. | Helper records the failing operation and sanitized stack. Unsupported VPNs still need to be switched off in their own app. Verify handover and restoration on Mint. |
+| Early rules remained after the VPN stopped | Helper tests distinguish empty custom-table lookups, bounded jumps and no-ops from an effective early lookup in `main`. No automatic foreign rule deletion. | Refusal records the address family and priority. An effective foreign rule still blocks startup until it is removed by its owner or administrator. |
+| Resolver failed on clean routes | Inspection and DNS updates use bounded commands and typed failures. Tests cover activation timeout, legacy status fallback, and permission errors without leaking stderr or DNS addresses. | Confirm systemd-resolved owns its bus name on Mint. A resolver outage is still a safe refusal, not successful WARP egress. |
+| Retry required an extra disconnect | WARP startup and policy-target tests cover a clean failure, immediate retry, and cleanup completion before the caller proceeds. | Failed cleanup retains a lease for an explicit retry and emits diagnostics. Confirm routes and DNS return to baseline on installed-package failures. |
+| Generated WARP profile appeared selected but did not start | The profile card and startup use the same selection resolver. Store regression covers the first saved profile and persisted selection. | Registration and persistence failures have distinct sanitized logs. Real registration followed by immediate connect remains a Mint acceptance step. |
+| Clean ByeDPI lacked Sing-box and logged as Auto | The settings regression checks the dependency link and disabled start. The engine-label regression covers manual ByeDPI. | A Linux start rejected for a missing profile logs under ByeDPI, including starts from the settings flow. |
+| Parameters led to the wrong engine | Navigation tests cover every engine mapping and exercise the real root's Auto and WARP entry points. | Full per-engine start, cancel and retry with working credentials still requires the installed package. |
+| Back lost the caller or settings position | Root UI regression covers Home → Parameters → Home and Settings → detail → same scroll position. | Navigation and scrolling do not need routine log entries. |
+| Built-in subscription was missing | Store regression checks the packaged preset, no duplicates, and preservation of user edits. Failure during seeding keeps already loaded subscriptions. | Read and seed failures are logged separately with sanitized causes. Network availability of the subscription is a separate check. |
+| Engine row clipped and cancel was duplicated | Home regressions exercise scrolling by wheel and thumb at 460 dp, and cancellation via the primary power button. | Start, cancel and cleanup outcomes are diagnosed by engine and helper lifecycle, not by logging UI gestures. |

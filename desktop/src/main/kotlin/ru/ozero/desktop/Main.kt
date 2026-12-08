@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -683,7 +684,11 @@ internal fun OzeroDesktopApp(
     var handoverRetryInProgress by remember { mutableStateOf(false) }
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
-    val loadedSubscriptionGroups = remember(subscriptionStore) { runCatching { subscriptionStore.loadWithPresets() } }
+    val loadedSubscriptionGroups = remember(subscriptionStore) {
+        runCatching { subscriptionStore.loadWithPresets() }.onFailure { failure ->
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
+        }
+    }
     var subscriptionGroups by remember(subscriptionStore) {
         mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
     }
@@ -1002,7 +1007,6 @@ internal fun OzeroDesktopApp(
                             }
                             if (existing != null) {
                                 saveWarpProfileSelection(existing.id)
-                                warpProfileError = null
                             } else if (warpProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
                                 warpProfileError = "Достигнут лимит сохранённых WARP-профилей."
                             } else {
@@ -1015,7 +1019,6 @@ internal fun OzeroDesktopApp(
                                     withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
                                     warpProfiles = nextProfiles
                                     saveWarpProfileSelection(slot.id)
-                                    warpProfileError = null
                                 } catch (failure: Exception) {
                                     DesktopApplicationExceptionLogging.recordCaught(
                                         "Desktop",
@@ -1026,7 +1029,9 @@ internal fun OzeroDesktopApp(
                                 }
                             }
                         },
-                        onFailure = {
+                        onFailure = { failure ->
+                            if (failure is CancellationException) throw failure
+                            recordDesktopFailure("WARP", "Profile registration failed", failure)
                             warpProfileError =
                                 "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
                         },
@@ -2695,7 +2700,9 @@ internal fun OzeroDesktopApp(
                     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                         val selected = profile
                         if (selected == null) {
-                            failedBeforeStart("Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN.")
+                            val message = "Импортируйте профиль Sing-box для запуска ByeDPI через policy-TUN."
+                            recordDesktopEvent(DesktopLogStore.Level.WARN, "ByeDPI", message)
+                            failedBeforeStart(message)
                         } else {
                             runCatching { byeDpiSettings.runtimeConfig() }.fold(
                                 onSuccess = { byeDpiConfig ->
@@ -4353,6 +4360,7 @@ private fun SettingsPage(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .testTag("desktop-settings-list")
             .verticalScroll(scrollState)
             .padding(vertical = 8.dp),
     ) {

@@ -57,12 +57,17 @@ class DesktopSubscriptionStore(
 
     internal fun loadWithPresets(): List<DesktopSubscriptionGroup> {
         val existing = load()
-        val presetJson = DesktopSubscriptionStore::class.java.getResourceAsStream("/singbox/preset_groups.json")
-            ?.bufferedReader()?.use { it.readText() }
-            ?: throw IOException("Built-in sing-box subscription list is unavailable")
-        val merged = mergeDesktopSubscriptionPresets(existing, presetJson)
-        if (merged != existing) save(merged)
-        return merged
+        return runCatching {
+            val presetJson = DesktopSubscriptionStore::class.java.getResourceAsStream("/singbox/preset_groups.json")
+                ?.bufferedReader()?.use { it.readText() }
+                ?: throw IOException("Built-in sing-box subscription list is unavailable")
+            val merged = mergeDesktopSubscriptionPresets(existing, presetJson)
+            if (merged != existing) save(merged)
+            merged
+        }.getOrElse { failure ->
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Seed built-in subscriptions", failure)
+            existing
+        }
     }
 
     @Throws(IOException::class)

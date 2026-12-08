@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -41,14 +42,28 @@ def assert_preflight_rejects_rule(family):
         run_ip([family, "rule", "del", "priority", "1000", "table", "main"])
 
 
+def assert_preflight_accepts_inert_rules():
+    run_ip(["-4", "rule", "add", "priority", "9001", "lookup", "2022", "suppress_prefixlength", "0"])
+    run_ip(["-4", "rule", "add", "priority", "9010", "nop"])
+    run_ip(["-4", "rule", "add", "priority", "9002", "goto", "9010"])
+    try:
+        helper.validate_route_network_state(INTERFACE)
+    finally:
+        run_ip(["-4", "rule", "del", "priority", "9002", "goto", "9010"])
+        run_ip(["-4", "rule", "del", "priority", "9010", "nop"])
+        run_ip(["-4", "rule", "del", "priority", "9001", "lookup", "2022", "suppress_prefixlength", "0"])
+
+
 def inside_namespace():
     if os.geteuid() != 0:
         raise RuntimeError("This route preflight smoke must run as root in its temporary namespace")
     run_ip(["link", "add", "dev", INTERFACE, "type", "dummy"])
     run_ip(["link", "set", "dev", INTERFACE, "up"])
-    helper.validate_route_network_state(INTERFACE)
-    assert_preflight_rejects_rule("-4")
-    assert_preflight_rejects_rule("-6")
+    with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+        helper.validate_route_network_state(INTERFACE)
+        assert_preflight_accepts_inert_rules()
+        assert_preflight_rejects_rule("-4")
+        assert_preflight_rejects_rule("-6")
 
 
 def main():
