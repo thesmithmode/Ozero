@@ -146,13 +146,25 @@ class NetworkManagerStateTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
             helper.conflicting_resolved_dns_tunnel("ozero0")
 
-    def test_dns_activation_failure_stops_before_fallback_and_hides_raw_stderr(self):
+    def test_dns_activation_failure_retries_once_and_hides_raw_stderr(self):
         result = subprocess.CompletedProcess([], 1, b"", b"org.freedesktop.resolve1 activation timed out: private data")
         with mock.patch.object(helper.subprocess, "run", return_value=result) as run, \
                 self.assertRaisesRegex(helper.ResolverInspectionError, "status 1.*D-Bus timed out") as failure:
             helper.conflicting_resolved_dns_tunnel("ozero0")
-        run.assert_called_once()
+        self.assertEqual(2, run.call_count)
+        self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+        self.assertIn("activation retry failed", str(failure.exception))
         self.assertNotIn("private data", str(failure.exception))
+
+    def test_dns_activation_retry_still_checks_for_conflicting_dns_routes(self):
+        activation_timeout = subprocess.CompletedProcess(
+            [], 1, b"", b"org.freedesktop.resolve1 activation timed out",
+        )
+        recovered = completed(json.dumps({"Interfaces": [{"Name": "tun9", "Domains": ["~."]}]}).encode())
+        conflict = ("DNS", "tun9", None)
+        with mock.patch.object(helper.subprocess, "run", side_effect=[activation_timeout, recovered]), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
+            self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
 
     def test_systemd_unit_metadata_and_control_group_are_validated(self):
         unit = "openvpn-client@office.service"

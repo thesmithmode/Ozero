@@ -202,6 +202,10 @@ class ResolverInspectionError(HelperError):
     pass
 
 
+class ResolverActivationTimeout(ResolverInspectionError):
+    pass
+
+
 class ResolverAccessError(ResolverInspectionError):
     pass
 
@@ -2731,7 +2735,14 @@ def resolved_status(arguments, optional=False, inspection=True):
         elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
             reason = "systemd-resolved/D-Bus is unavailable"
         if reason is not None or not optional:
-            error = ResolverAccessError if reason == "access denied" else ResolverInspectionError
+            error = ResolverInspectionError
+            if reason == "access denied":
+                error = ResolverAccessError
+            elif (
+                inspection and reason == "systemd-resolved/D-Bus timed out"
+                and b"org.freedesktop.resolve1" in stderr and b"activat" in stderr
+            ):
+                error = ResolverActivationTimeout
             raise error(
                 f"{stage}: {command} exited with status "
                 f"{result.returncode} ({reason or 'resolver status unavailable'})"
@@ -2740,7 +2751,13 @@ def resolved_status(arguments, optional=False, inspection=True):
 
 
 def conflicting_resolved_dns_tunnel(interface_name):
-    result = resolved_status(["--json=short", "status"], optional=True)
+    try:
+        result = resolved_status(["--json=short", "status"], optional=True)
+    except ResolverActivationTimeout:
+        try:
+            result = resolved_status(["--json=short", "status"])
+        except ResolverInspectionError as retry_failure:
+            raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
     if result is None:
         return None
     if result.returncode == 0:
