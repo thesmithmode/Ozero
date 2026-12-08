@@ -54,7 +54,7 @@ internal enum class SettingsDestination(val title: String) {
     Warp("WARP"),
     Singbox("Sing-box"),
     Logs("Логи"),
-    TrafficStats("История сессий"),
+    TrafficStats("Статистика трафика"),
     Backup("Экспорт / Импорт"),
     About("О приложении"),
 }
