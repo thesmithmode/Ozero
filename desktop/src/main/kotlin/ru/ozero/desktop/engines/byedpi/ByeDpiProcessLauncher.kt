@@ -6,6 +6,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
 
 internal interface ByeDpiManagedProcess {
     val pid: Long
@@ -36,7 +37,7 @@ internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
         val process = ProcessBuilder(parentBoundCommand(command))
             .directory(executable.parent?.toFile())
             .redirectErrorStream(true)
-            .start()
+            .let(::startParentBoundProcess)
         return JvmManagedByeDpiProcess(process)
     }
 
