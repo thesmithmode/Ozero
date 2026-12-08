@@ -387,6 +387,9 @@ private fun DesktopSubscriptionsSection(
                             color = OzeroDesktopPalette.Text2,
                         )
                     }
+                    if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
+                        ProfileMessageCard("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+                    }
                     if (group.lastAttemptAt > 0) {
                         val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
                         Text(
