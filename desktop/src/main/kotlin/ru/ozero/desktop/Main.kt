@@ -691,7 +691,7 @@ internal fun OzeroDesktopApp(
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
     val loadedSubscriptionGroups = remember(subscriptionStore) {
-        runCatching { subscriptionStore.loadWithPresets() }.onFailure { failure ->
+        runCatching { subscriptionStore.load() }.onFailure { failure ->
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
         }
     }

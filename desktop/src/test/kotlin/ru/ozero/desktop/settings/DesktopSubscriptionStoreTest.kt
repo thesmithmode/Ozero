@@ -58,17 +58,16 @@ class DesktopSubscriptionStoreTest {
     }
 
     @Test
-    fun `the packaged preset is added once and preserves user subscriptions`() {
+    fun `a clean store stays empty until a subscription is explicitly saved`() {
         val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
-        val custom = group()
-        store.save(listOf(custom))
 
-        val seeded = store.loadWithPresets()
-        val preset = seeded.single { it.id != custom.id }
-        val renamed = preset.copy(name = "My preset", autoUpdate = false)
-        store.save(listOf(custom, renamed))
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), store.load())
+        assertTrue(Files.notExists(temp.resolve("subscriptions.json")))
 
-        assertEquals(listOf(custom, renamed), store.loadWithPresets())
+        val explicit = group()
+        store.save(listOf(explicit))
+
+        assertEquals(listOf(explicit), store.load())
     }
 
     private fun group(): DesktopSubscriptionGroup {
