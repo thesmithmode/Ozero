@@ -2,6 +2,12 @@
 
 Use the installed Debian package on a dedicated Linux Mint test machine. Record the package SHA-256, source commit, desktop scaling, available address families, and resolver backend. Keep the clean-profile run separate from the migrated-profile run.
 
+## Automated installed-package traffic evidence
+
+The `linux-deb` CI job installs the Debian package, then runs its installed launcher as the unprivileged user inside a newly created network namespace containing only loopback. The smoke uses the normal Sing-box connection path and installed network helper to create the HEV tunnel. It checks that a reserved test destination routes through the tunnel, sends an HTTP marker request and a DNS query through it, and verifies that a controlled local SOCKS endpoint receives the expected destinations and returns the expected responses. It repeats connect, traffic, and disconnect twice, then checks that routes, rules, interfaces, direct loopback access, and the helper process return to their initial state.
+
+This verifies the installed package's Linux tunnel data path and reconnect/cleanup against isolated test endpoints. The SOCKS endpoint is a local test fixture; the reserved destination is not an Internet host. This smoke does not verify public DNS/HTTPS, public egress IP, a live WARP or Sing-box server, IPv6 public egress, or behavior on a Linux Mint or other live Ubuntu desktop. Keep those live acceptance checks below open. A READY state or successful peer handshake alone is not evidence of external traffic.
+
 ## Network and recovery
 
 - With a managed VPN active, decline the handover and verify that VPN and internet access remain unchanged. Then accept a handover and verify that the same managed connection comes back after Ozero stops and after a failed Ozero start.

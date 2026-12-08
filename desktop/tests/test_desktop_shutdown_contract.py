@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN_FILE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
-SEQUENCE_FILE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopShutdownSequence.kt"
+SEQUENCE_TEST_FILE = ROOT / "desktop/src/test/kotlin/ru/ozero/desktop/DesktopShutdownSequenceTest.kt"
 
 
 class DesktopShutdownContractTest(unittest.TestCase):
@@ -18,12 +18,19 @@ class DesktopShutdownContractTest(unittest.TestCase):
 
     def test_shutdown_failure_keeps_user_informed_and_allows_retry_or_explicit_exit(self):
         main = MAIN_FILE.read_text(encoding="utf-8")
-        sequence = SEQUENCE_FILE.read_text(encoding="utf-8")
         self.assertIn('Text("Останавливаю подключения")', main)
         self.assertIn('Text("Повторить остановку")', main)
         self.assertIn('Text("Закрыть приложение")', main)
         self.assertIn("защитный сетевой lease", main)
-        self.assertIn("Thread.currentThread().interrupt()", sequence)
+
+    def test_interrupted_shutdown_runs_later_cleanup_before_restoring_flag(self):
+        sequence_test = SEQUENCE_TEST_FILE.read_text(encoding="utf-8")
+        self.assertIn(
+            "fun `interrupted stop restores the interrupt flag after all cleanup steps`()",
+            sequence_test,
+        )
+        self.assertIn('assertEquals(listOf("policy", "second", "history:false"), events)', sequence_test)
+        self.assertIn("assertTrue(Thread.currentThread().isInterrupted)", sequence_test)
 
 
 if __name__ == "__main__":
