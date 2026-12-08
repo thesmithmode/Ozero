@@ -18,35 +18,52 @@ VPN_RULE = {"priority": 1000, "table": 52, "iif": "wg0"}
 
 class HelperRouteConflictTest(unittest.TestCase):
     def test_handover_manager_requires_a_confirmed_supported_owner(self):
-        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
                 mock.patch.object(helper, "wgquick_unit_for_device", return_value=None):
-            self.assertIsNone(helper.recognized_vpn_handover_manager("tailscale0", None))
-            self.assertIsNone(helper.recognized_vpn_handover_manager("wg0", "wireguard"))
+            self.assertIsNone(helper.recognize_vpn_handover("tailscale0", None)[0])
+            self.assertIsNone(helper.recognize_vpn_handover("wg0", "wireguard")[0])
 
-        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("uuid", "vpn", "wg0")):
+        with mock.patch.object(
+            helper, "active_network_manager_vpns", return_value=[("uuid", "vpn", "wg0")],
+        ):
             self.assertEqual(
                 "network-manager",
-                helper.recognized_vpn_handover_manager("wg0", "wireguard"),
+                helper.recognize_vpn_handover("wg0", "wireguard")[0],
             )
-        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, "openvpn_unit_for_device", return_value=({"unit": "openvpn-client@work.service"}, None)):
             self.assertEqual(
                 "systemd-openvpn",
-                helper.recognized_vpn_handover_manager("tun0", "openvpn uid=0"),
+                helper.recognize_vpn_handover("tun0", "openvpn uid=0")[0],
             )
-        with mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, "wgquick_unit_for_device", return_value={"unit": "wg-quick@wg0.service"}):
             self.assertEqual(
                 "systemd-wg-quick",
-                helper.recognized_vpn_handover_manager("wg0", "wireguard"),
+                helper.recognize_vpn_handover("wg0", "wireguard")[0],
             )
+
+    def test_ambiguous_networkmanager_owner_never_falls_through_to_systemd(self):
+        profiles = [
+            ("12345678-1234-4234-8234-123456789abc", "vpn", "tun0"),
+            ("12345678-1234-4234-8234-123456789abd", "vpn", "tun0"),
+        ]
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=profiles), \
+                mock.patch.object(helper, "openvpn_unit_for_device") as openvpn:
+            manager, connection, process_owner, status = helper.recognize_vpn_handover("tun0", "openvpn uid=0")
+
+        self.assertIsNone(manager)
+        self.assertIsNone(connection)
+        self.assertIsNone(process_owner)
+        self.assertEqual("ambiguous", status)
+        openvpn.assert_not_called()
 
     def test_active_tunnel_conflict_keeps_validated_interface_and_owner_but_not_guess(self):
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=[[], [VPN_RULE]]), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "tailscale0", "tailscaled uid=1000")), \
-                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
                 mock.patch.object(helper, "wgquick_unit_for_device", return_value=None), \
                 self.assertRaises(helper.RouteConflictError) as raised:
@@ -219,7 +236,7 @@ class HelperRouteConflictTest(unittest.TestCase):
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=query), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")), \
-                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "wireguard", "wg0")), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "wireguard", "wg0")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=disconnect), \
                 mock.patch.object(helper, "describe_main_route_conflict", return_value=None), \
                 mock.patch.object(helper, "describe_fakeip_address_conflict", return_value=None), \
@@ -236,22 +253,22 @@ class HelperRouteConflictTest(unittest.TestCase):
             mock.patch.object(helper, "describe_conflicting_tunnel", return_value=("52", "wg0", "wireguard")),
         )
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "vpn", "wg0")), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "vpn", "wg0")]), \
                 self.assertRaisesRegex(helper.HelperError, "requires a recovery journal"):
             helper.validate_route_network_state(INTERFACE, True)
 
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=helper.HelperError("dbus")), \
+                mock.patch.object(helper, "active_network_manager_vpns", side_effect=helper.HelperError("dbus")), \
                 self.assertRaisesRegex(helper.RouteConflictError, "manager could not be safely inspected"):
             helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
 
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "network_manager_vpn_for_device", side_effect=helper.MissingHelperDependency("nmcli")), \
+                mock.patch.object(helper, "active_network_manager_vpns", side_effect=helper.MissingHelperDependency("nmcli")), \
                 self.assertRaises(helper.MissingHelperDependency):
             helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
 
         with common[0], common[1], common[2], \
-                mock.patch.object(helper, "network_manager_vpn_for_device", return_value=("vpn-uuid", "vpn", "wg0")), \
+                mock.patch.object(helper, "active_network_manager_vpns", return_value=[("vpn-uuid", "vpn", "wg0")]), \
                 mock.patch.object(helper, "disconnect_network_manager_vpn", side_effect=helper.HelperError("changed")), \
                 self.assertRaisesRegex(helper.RouteConflictError, "could not be handed over"):
             helper.validate_route_network_state(INTERFACE, True, lambda _entry: None)
