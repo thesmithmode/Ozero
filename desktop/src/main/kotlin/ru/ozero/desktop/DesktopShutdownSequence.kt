@@ -8,31 +8,44 @@ internal class DesktopShutdownSequence(
     private val finishTrafficHistory: (Boolean) -> Unit,
 ) {
     fun stop(): Boolean {
-        val policyStopped = attempt(stopPolicy)
-        val enginesStopped = stopEngines.map { stopEngine ->
-            attempt(stopEngine)
-        }.all { it }
-        val allStopped = policyStopped && enginesStopped
-        val historyStopped = try {
-            finishTrafficHistory(allStopped)
-            true
-        } catch (failure: Throwable) {
-            DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
-            false
-        }
-        return allStopped && historyStopped
-    }
+        val thread = Thread.currentThread()
+        var interrupted = Thread.interrupted()
 
-    private fun attempt(action: () -> Boolean): Boolean {
-        if (Thread.currentThread().isInterrupted) return false
-        return try {
-            action()
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (failure: Throwable) {
-            DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Stop desktop component", failure)
-            false
+        fun attempt(action: () -> Boolean): Boolean {
+            return try {
+                action()
+            } catch (_: InterruptedException) {
+                interrupted = true
+                false
+            } catch (failure: Throwable) {
+                DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Stop desktop component", failure)
+                false
+            } finally {
+                if (Thread.interrupted()) interrupted = true
+            }
+        }
+
+        try {
+            val policyStopped = attempt(stopPolicy)
+            val enginesStopped = stopEngines.map(::attempt).all { it }
+            val allStopped = policyStopped && enginesStopped
+            val historyStopped = try {
+                finishTrafficHistory(allStopped)
+                true
+            } catch (failure: InterruptedException) {
+                interrupted = true
+                DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
+                false
+            } catch (failure: Throwable) {
+                DesktopApplicationExceptionLogging.recordCaught("Shutdown", "Finish traffic history", failure)
+                false
+            } finally {
+                if (Thread.interrupted()) interrupted = true
+            }
+            return allStopped && historyStopped
+        } finally {
+            if (Thread.interrupted()) interrupted = true
+            if (interrupted) thread.interrupt()
         }
     }
 }

@@ -48,10 +48,13 @@ class DesktopShutdownSequenceTest {
     }
 
     @Test
-    fun `interrupted stop restores the interrupt flag and leaves later engines for retry`() {
+    fun `interrupted stop restores the interrupt flag after all cleanup steps`() {
         val events = mutableListOf<String>()
         val sequence = DesktopShutdownSequence(
-            stopPolicy = { true },
+            stopPolicy = {
+                events += "policy"
+                true
+            },
             stopEngines = listOf(
                 { throw InterruptedException("interrupted stop") },
                 {
@@ -65,7 +68,32 @@ class DesktopShutdownSequenceTest {
         try {
             assertFalse(sequence.stop())
             assertTrue(Thread.currentThread().isInterrupted)
-            assertEquals(listOf("history:false"), events)
+            assertEquals(listOf("policy", "second", "history:false"), events)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `preexisting interrupt does not skip shutdown steps and is restored afterward`() {
+        val events = mutableListOf<String>()
+        val sequence = DesktopShutdownSequence(
+            stopPolicy = {
+                events += "policy"
+                true
+            },
+            stopEngines = listOf({
+                events += "engine"
+                true
+            }),
+            finishTrafficHistory = { stopped -> events += "history:$stopped" },
+        )
+
+        Thread.currentThread().interrupt()
+        try {
+            assertTrue(sequence.stop())
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(listOf("policy", "engine", "history:true"), events)
         } finally {
             Thread.interrupted()
         }

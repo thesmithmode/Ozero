@@ -22,6 +22,11 @@ on:
         description: Release version to use for desktop installer metadata
         required: true
         type: string
+      coverage-mode:
+        description: Reusable workflow validation mode; must remain final
+        required: false
+        type: string
+        default: final
 
 permissions:
   contents: read
@@ -118,9 +123,22 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          DESKTOP_REF: ${{ inputs.desktop-ref }}
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+          COVERAGE_MODE: ${{ inputs.coverage-mode }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$EVENT_NAME" == "workflow_call" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            required=true
+          elif [[ -n "$COVERAGE_MODE" || -n "$DESKTOP_REF" || -n "$PACKAGE_VERSION" ]]; then
+            if [[ -n "$COVERAGE_MODE" && "$COVERAGE_MODE" != "final" ]]; then
+              echo "::error::Reusable desktop validation requires coverage-mode=final."
+              exit 1
+            fi
+            if [[ -z "$DESKTOP_REF" || -z "$PACKAGE_VERSION" ]]; then
+              echo "::error::Reusable desktop validation requires both desktop-ref and package-version inputs."
+              exit 1
+            fi
             required=true
           elif [[ "$EVENT_NAME" == "pull_request" ]]; then
             changed_paths="$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")"
@@ -167,14 +185,20 @@ jobs:
         with:
           name: native-linux-hev
           path: desktop/src/main/resources/native
-      - name: Run desktop tests and lint; enforce coverage on the final gate
+      - name: Run desktop tests, lint, and coverage report
         id: desktop-coverage
         shell: bash
         run: |
           set -o pipefail
-          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport jacocoTestCoverageVerification)
+          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport)
           bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Enforce final Kotlin coverage gate
+        if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode != '' || inputs.desktop-ref != '' || inputs.package-version != ''
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification --console=plain
+      - name: Enforce interim Kotlin no-regression baseline
+        if: github.event_name != 'workflow_dispatch' && inputs.coverage-mode == '' && inputs.desktop-ref == '' && inputs.package-version == ''
+        run: python3 desktop/scripts/verify_coverage_baseline.py desktop/build/reports/jacoco/test/jacocoTestReport.xml
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
         run: |
