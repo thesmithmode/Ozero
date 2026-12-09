@@ -160,7 +160,7 @@ class WindowsTelegramUnderlayRelayTest {
     @Test
     fun `session shutdown attempts every retained permit and preserves both cleanup failures`() {
         val fixture = Fixture(temp)
-        val closeAttempts = mutableMapOf<Int, Int>()
+        val closeAttempts = Collections.synchronizedMap(mutableMapOf<Int, Int>())
         val session = fixture.session { flow ->
             AutoCloseable {
                 val attempts = closeAttempts.getOrDefault(flow.localPort, 0) + 1
@@ -168,23 +168,33 @@ class WindowsTelegramUnderlayRelayTest {
                 if (attempts == 1) throw IOException("permit-${flow.localPort} cleanup failed")
             }
         }
-        fixture.commands.poll(2, TimeUnit.SECONDS)
-        fixture.helper.emit("FLOW 51 12 192.168.10.20 50125 149.154.175.50 443")
-        assertEquals("ALLOW 51", fixture.commands.poll(2, TimeUnit.SECONDS))
-        fixture.helper.emit("FLOW 52 12 192.168.10.20 50126 149.154.175.50 443")
-        assertEquals("ALLOW 52", fixture.commands.poll(2, TimeUnit.SECONDS))
+        var completed = false
+        try {
+            fixture.commands.poll(2, TimeUnit.SECONDS)
+            fixture.helper.emit("FLOW 51 12 192.168.10.20 50125 149.154.175.50 443")
+            assertEquals("ALLOW 51", fixture.commands.poll(2, TimeUnit.SECONDS))
+            fixture.helper.emit("FLOW 52 12 192.168.10.20 50126 149.154.175.50 443")
+            assertEquals("ALLOW 52", fixture.commands.poll(2, TimeUnit.SECONDS))
 
-        val failure = assertThrows(IOException::class.java) { session.close() }
+            val failure = assertThrows(IOException::class.java) { session.close() }
 
-        val aggregate = failure.cause
-        assertTrue(aggregate is IOException)
-        assertEquals("permit-50125 cleanup failed", aggregate?.cause?.message)
-        assertEquals(listOf("permit-50126 cleanup failed"), aggregate?.cause?.suppressed?.map { it.message })
-        assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts)
-        assertFalse(Files.exists(fixture.runtimeDirectory))
+            val aggregate = failure.cause
+            assertTrue(aggregate is IOException)
+            val cleanupFailure = aggregate?.cause
+            assertEquals(
+                setOf("permit-50125 cleanup failed", "permit-50126 cleanup failed"),
+                (listOfNotNull(cleanupFailure?.message) + cleanupFailure?.suppressed.orEmpty().map { it.message })
+                    .toSet(),
+            )
+            assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts.toMap())
+            assertFalse(Files.exists(fixture.runtimeDirectory))
 
-        session.close()
-        assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts)
+            session.close()
+            assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts.toMap())
+            completed = true
+        } finally {
+            if (!completed) runCatching(session::close)
+        }
     }
 
     @Test
