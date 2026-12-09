@@ -15,6 +15,7 @@ $source = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 namespace Ozero.Ci
@@ -248,6 +249,14 @@ namespace Ozero.Ci
             if (IsAdministrator(token))
             {
                 throw new InvalidOperationException("The " + label + " retains the Administrators group");
+            }
+            using (WindowsIdentity identity = new WindowsIdentity(token))
+            {
+                SecurityIdentifier authenticatedUsers = new SecurityIdentifier("S-1-5-11");
+                if (identity.Groups == null || !identity.Groups.Contains(authenticatedUsers))
+                {
+                    throw new InvalidOperationException("The " + label + " is missing the Authenticated Users group");
+                }
             }
         }
 

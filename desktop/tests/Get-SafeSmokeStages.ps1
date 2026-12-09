@@ -7,46 +7,80 @@ function Get-SafeSmokeStages {
         return 'stage summary unavailable'
     }
     $safeStages = [System.Collections.Generic.List[string]]::new()
+    $packageLinePattern = '^package:([A-Za-z0-9-]+)$'
+    $mainLinePattern = '^main-entered$'
+    $healthEnteredPattern = '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
+    $healthReturnedPattern = '^health-rpc-returned(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
+    $healthClientPattern = '^request=[0-9a-fA-F-]{36} clientPid=[0-9]+ client:([A-Za-z0-9-]+)(?: [A-Za-z0-9]+=(?:true|false|[0-9]+))*$'
+    $packageFailurePattern = '^package:failed type=[A-Za-z0-9.$]+$'
+    $processCreatedPattern = '^process-created pid=[0-9]+$'
+    $processLifecyclePattern = '^(process-resumed|process-exited|process-wait-timeout|deadline-expired)$'
+    $packageStages = @(
+        'generated-warp-started', 'generated-warp-runtime-started', 'generated-warp-runtime-active',
+        'generated-warp-runtime-stop-started', 'generated-warp-runtime-stop-completed',
+        'health-check-started', 'health-verified', 'warp-rollback-started', 'warp-rollback-verified',
+        'hev-started', 'hev-first-start', 'hev-reconnect', 'hev-http-dns-verified',
+        'hev-route-restored', 'hev-reconnect-verified', 'warp-egress-plan-verified',
+        'warp-synthetic-connect-started', 'warp-synthetic-session-verified',
+        'warp-synthetic-cleanup-verified', 'warp-installed-connect-started',
+        'warp-installed-connect-verified', 'warp-installed-snapshot-verified',
+        'warp-installed-egress-verified', 'warp-installed-cleanup-verified',
+        'broker-health-check-started', 'broker-health-check-failed', 'broker-health-verified'
+    )
+    $packagePatterns = @(
+        '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
+        '^warp-rollback-route-query-(launch-started|launch-failed|process-started|process-exited|output-read|output-read-failed)$',
+        '^warp-rollback-route-query-launch-failed-(createprocess|createpipe)-error-(?:0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|40[0-9]{8}|41[0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[01][0-9]{2}|42949672[0-8][0-9]|429496729[0-5])$',
+        '^warp-rollback-route-query-launch-failed-unknown$',
+        '^warp-installed-connect-threw-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
+        '^warp-installed-result-(ACTIVE|CANCELLED|FAILED_CLEANUP_COMPLETE|FAILED_CLEANUP_PENDING|NOT_STARTED)$',
+        '^warp-installed-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
+        '^warp-(installed|synthetic)-cleanup-attempt-[12]-(started|succeeded|failed)$',
+        '^warp-client-(route-plan-build-started|route-plan-built|runtime-config-built)$',
+        '^warp-client-(broker-pipe-open-stage-unclassified|broker-pipe-wait-started|broker-pipe-handle-create-started|broker-service-identity-check-started|broker-program-files-present|broker-program-files-missing|broker-service-identity-matched|broker-service-identity-rejected|broker-service-identity-verified|active-lease-health-entered|active-lease-health-failed|active-lease-health-returned|pipe-open-entered|pipe-open-returned|health-check-failed|pipe-close-entered|pipe-closed)$',
+        '^warp-client-broker-(pipe-wait|pipe-handle-create|service-pid-query|scm-open|scm-service-open|scm-service-status|scm-config-size|scm-config)-(succeeded|result-unavailable|win32-unknown|win32-[0-9]{1,5}|failed-win32-[0-9]{1,5})$',
+        '^broker-health-(active-lease-health-entered|active-lease-health-failed|active-lease-health-returned|pipe-open-entered|pipe-open-returned|health-check-failed|pipe-close-entered|pipe-closed|broker-pipe-open-stage-unclassified|broker-pipe-wait-started|broker-pipe-handle-create-started|broker-service-identity-check-started|broker-program-files-present|broker-program-files-missing|broker-service-identity-matched|broker-service-identity-rejected|broker-service-identity-verified)$',
+        '^broker-health-broker-(pipe-wait|pipe-handle-create|service-pid-query|scm-open|scm-service-open|scm-service-status|scm-config-size|scm-config)-(succeeded|result-unavailable|win32-unknown|win32-[0-9]{1,5}|failed-win32-[0-9]{1,5})$'
+    )
+    $healthClientStages = @(
+        'active-lease-health-entered', 'active-lease-health-returned',
+        'pipe-open-entered', 'pipe-open-returned', 'health-check-failed',
+        'pipe-close-entered', 'pipe-closed', 'request-write-entered',
+        'request-write-complete', 'response-read-entered', 'response-decoded',
+        'response-correlated', 'wait-pipe-entered', 'wait-pipe-returned',
+        'create-pipe-handle-entered', 'create-pipe-handle-returned',
+        'service-identity-check-entered', 'service-identity-verified',
+        'service-identity-pid', 'service-identity-process',
+        'service-identity-image-query', 'service-identity-program-files-present',
+        'service-identity-path-matches'
+    )
     foreach ($line in $lines) {
-        switch -Regex ($line) {
-            '^main-entered$' { $safeStages.Add('main-entered'); continue }
-            '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$' {
-                $safeStages.Add('health-rpc-entered')
-                continue
+        $safeStage = $null
+        if ($line -match $packageLinePattern) {
+            $stage = $Matches[1]
+            if ($stage -in $packageStages -or @($packagePatterns | Where-Object { $stage -match $_ }).Count -gt 0) {
+                $safeStage = $line
             }
-            '^health-rpc-returned(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$' {
-                $safeStages.Add('health-rpc-returned')
-                continue
-            }
-            '^request=[0-9a-fA-F-]{36} clientPid=[0-9]+ client:(?<stage>[A-Za-z0-9-]+)(?: [A-Za-z0-9]+=(?:true|false|[0-9]+))*$' {
-                if ($Matches.stage -in @(
-                    'active-lease-health-entered', 'active-lease-health-returned',
-                    'pipe-open-entered', 'pipe-open-returned', 'health-check-failed',
-                    'pipe-close-entered', 'pipe-closed', 'request-write-entered',
-                    'request-write-complete', 'response-read-entered', 'response-decoded',
-                    'response-correlated', 'wait-pipe-entered', 'wait-pipe-returned',
-                    'create-pipe-handle-entered', 'create-pipe-handle-returned',
-                    'service-identity-check-entered', 'service-identity-verified',
-                    'service-identity-pid', 'service-identity-process',
-                    'service-identity-image-query', 'service-identity-program-files-present',
-                    'service-identity-path-matches'
-                )) {
-                    $safeStages.Add("health-rpc:$($Matches.stage)")
-                }
-                continue
-            }
-            '^package:(generated-warp-started|generated-warp-runtime-started|generated-warp-runtime-active|generated-warp-runtime-stop-started|generated-warp-runtime-stop-completed|health-check-started|health-verified|warp-rollback-started|warp-rollback-verified|hev-started|hev-first-start|hev-reconnect|hev-http-dns-verified|hev-route-restored|hev-reconnect-verified)$' {
-                $safeStages.Add($line)
-                continue
-            }
-            '^package:failed type=[A-Za-z0-9.$]+$' { $safeStages.Add('package:failed'); continue }
-            '^process-created pid=[0-9]+$' { $safeStages.Add('process-created'); continue }
-            '^(process-resumed|process-exited|process-wait-timeout|deadline-expired)$' {
-                $safeStages.Add($line)
-                continue
-            }
+        } elseif ($line -match $mainLinePattern) {
+            $safeStage = 'main-entered'
+        } elseif ($line -match $healthEnteredPattern) {
+            $safeStage = 'health-rpc-entered'
+        } elseif ($line -match $healthReturnedPattern) {
+            $safeStage = 'health-rpc-returned'
+        } elseif ($line -match $healthClientPattern) {
+            $clientStage = $Matches[1]
+            if ($clientStage -in $healthClientStages) { $safeStage = "health-rpc:$clientStage" }
+        } elseif ($line -match $packageFailurePattern) {
+            $safeStage = 'package:failed'
+        } elseif ($line -match $processCreatedPattern) {
+            $safeStage = 'process-created'
+        } elseif ($line -match $processLifecyclePattern) {
+            $safeStage = $line
         }
-        if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }
+        if ($null -ne $safeStage) {
+            $safeStages.Add($safeStage)
+            if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }
+        }
     }
     if ($safeStages.Count -eq 0) { return 'no recognized stage marker' }
     return $safeStages -join ', '

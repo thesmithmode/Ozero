@@ -40,6 +40,8 @@ try {
     Test-OzeroPackage -Root $staged -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
     Move-Item -LiteralPath $target -Destination $backup
     Move-Item -LiteralPath $staged -Destination $target
+    & sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
     Start-Service -Name 'OzeroNetworkBroker'
     Wait-OzeroServiceTransition `
         -Name 'OzeroNetworkBroker' `

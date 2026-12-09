@@ -4,6 +4,7 @@ import com.sun.jna.Function
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.Structure
 import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
@@ -22,6 +23,98 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
+
+internal data class WindowsPipeWaitResult(val succeeded: Boolean, val errorCode: Int)
+
+/** Retries only the transient no-name window while the service recreates its pipe instance. */
+internal object WindowsPipeAvailability {
+    private const val ERROR_FILE_NOT_FOUND = 2
+    private val retryDelayNanos = TimeUnit.MILLISECONDS.toNanos(50)
+
+    fun await(
+        timeoutMillis: Long,
+        wait: (Int) -> WindowsPipeWaitResult,
+        nowNanos: () -> Long = System::nanoTime,
+        sleepNanos: (Long) -> Unit = { nanos ->
+            val millis = TimeUnit.NANOSECONDS.toMillis(nanos)
+            val remainder = (nanos - TimeUnit.MILLISECONDS.toNanos(millis)).toInt()
+            Thread.sleep(millis, remainder)
+        },
+    ) {
+        require(timeoutMillis in 1..Int.MAX_VALUE.toLong()) { "Named-pipe wait timeout must be valid" }
+        val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val startedAt = nowNanos()
+        var lastError = ERROR_FILE_NOT_FOUND
+        while (true) {
+            val remainingNanos = timeoutNanos - (nowNanos() - startedAt)
+            val waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos)
+            if (remainingNanos <= 0 || waitMillis <= 0) break
+            val result = wait(waitMillis.toInt())
+            if (result.succeeded) return
+            lastError = result.errorCode
+            if (lastError != ERROR_FILE_NOT_FOUND) break
+            val remainingAfterWait = timeoutNanos - (nowNanos() - startedAt)
+            if (remainingAfterWait <= 0) break
+            sleepNanos(minOf(retryDelayNanos, remainingAfterWait))
+        }
+        throw unavailable(lastError)
+    }
+
+    private fun unavailable(errorCode: Int) =
+        IllegalStateException("Installed Ozero network service is unavailable (Win32 error $errorCode)")
+}
+
+internal class WindowsBrokerServiceStatus : Structure() {
+    @JvmField var serviceType: Int = 0
+
+    @JvmField var currentState: Int = 0
+
+    @JvmField var controlsAccepted: Int = 0
+
+    @JvmField var win32ExitCode: Int = 0
+
+    @JvmField var serviceSpecificExitCode: Int = 0
+
+    @JvmField var checkPoint: Int = 0
+
+    @JvmField var waitHint: Int = 0
+
+    @JvmField var processId: Int = 0
+
+    @JvmField var serviceFlags: Int = 0
+
+    override fun getFieldOrder(): List<String> = listOf(
+        "serviceType", "currentState", "controlsAccepted", "win32ExitCode", "serviceSpecificExitCode",
+        "checkPoint", "waitHint", "processId", "serviceFlags",
+    )
+}
+
+internal class WindowsBrokerServiceConfig(memory: Pointer) : Structure(memory) {
+    @JvmField var serviceType: Int = 0
+
+    @JvmField var startType: Int = 0
+
+    @JvmField var errorControl: Int = 0
+
+    @JvmField var binaryPath: Pointer? = null
+
+    @JvmField var loadOrderGroup: Pointer? = null
+
+    @JvmField var tagId: Int = 0
+
+    @JvmField var dependencies: Pointer? = null
+
+    @JvmField var serviceStartName: Pointer? = null
+
+    @JvmField var displayName: Pointer? = null
+
+    override fun getFieldOrder(): List<String> = listOf(
+        "serviceType", "startType", "errorControl", "binaryPath", "loadOrderGroup", "tagId",
+        "dependencies", "serviceStartName", "displayName",
+    )
+
+    internal fun binaryPathOffset(): Int = fieldOffset("binaryPath")
+}
 
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
 class WindowsNetworkBrokerClient : RouteConfigurator {
@@ -63,27 +156,83 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         configIni: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
+        onStage: (String) -> Unit = {},
     ): WindowsWarpBrokerSession {
-        val connection = PipeConnection.open()
+        val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
+        reportStage("broker-pipe-open-started")
+        val connection = PipeConnection.open { stage ->
+            reportStage(safePipeOpenStage(stage))
+        }
+        reportStage("broker-pipe-open-completed")
         val leaseId = UUID.randomUUID()
         try {
+            reportStage("broker-start-request-started")
             val response = connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.StartWarp(
                     UUID.randomUUID(), leaseId, configIni, bypassLan, egressOnly,
                 ),
+                reportStage,
             )
+            reportStage("broker-start-response-accepted")
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
             val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly)
+            reportStage("broker-lease-publication-started")
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
             }
+            reportStage("broker-lease-published")
             return WindowsWarpBrokerSession(interfaceName, lease)
         } catch (failure: Throwable) {
+            reportStage("broker-start-client-failed")
             connection.close()
             throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
+        }
+    }
+
+    private fun safePipeOpenStage(stage: String): String = when {
+        stage == "wait-pipe-entered" -> "broker-pipe-wait-started"
+        stage.startsWith("wait-pipe-returned ") ->
+            stage.safeWin32Result("wait-pipe-returned", "broker-pipe-wait")
+        stage == "create-pipe-handle-entered" -> "broker-pipe-handle-create-started"
+        stage.startsWith("create-pipe-handle-returned ") ->
+            stage.safeWin32Result("create-pipe-handle-returned", "broker-pipe-handle-create")
+        stage == "service-identity-check-entered" -> "broker-service-identity-check-started"
+        stage.startsWith("service-identity-pid ") ->
+            stage.safeWin32Result("service-identity-pid", "broker-service-pid-query")
+        stage.startsWith("service-identity-scm-open ") ->
+            stage.safeWin32Result("service-identity-scm-open", "broker-scm-open")
+        stage.startsWith("service-identity-scm-service-open ") ->
+            stage.safeWin32Result("service-identity-scm-service-open", "broker-scm-service-open")
+        stage.startsWith("service-identity-scm-status ") ->
+            stage.safeWin32Result("service-identity-scm-status", "broker-scm-service-status")
+        stage.startsWith("service-identity-scm-config-size ") ->
+            stage.safeWin32Code("broker-scm-config-size")
+        stage.startsWith("service-identity-scm-config ") ->
+            stage.safeWin32Result("service-identity-scm-config", "broker-scm-config")
+        stage == "service-identity-program-files-present=true" -> "broker-program-files-present"
+        stage == "service-identity-program-files-present=false" -> "broker-program-files-missing"
+        stage.startsWith("service-identity-scm-matches=true ") -> "broker-service-identity-matched"
+        stage.startsWith("service-identity-scm-matches=false ") -> "broker-service-identity-rejected"
+        stage == "service-identity-verified" -> "broker-service-identity-verified"
+        else -> "broker-pipe-open-stage-unclassified"
+    }
+
+    private fun String.safeWin32Result(prefix: String, stageCode: String): String {
+        val result = Regex("^${Regex.escape(prefix)} succeeded=(true|false) ").find(this)?.groupValues?.get(1)
+            ?: return "$stageCode-result-unavailable"
+        if (result == "true") return "$stageCode-succeeded"
+        return safeWin32Code("$stageCode-failed")
+    }
+
+    private fun String.safeWin32Code(stageCode: String): String {
+        val errorCode = Regex("win32Error=(\\d+)$").find(this)?.groupValues?.get(1)?.toLongOrNull()
+        return if (errorCode != null && errorCode in 0..MAX_WIN32_ERROR_CODE) {
+            "$stageCode-win32-$errorCode"
+        } else {
+            "$stageCode-win32-unknown"
         }
     }
 
@@ -115,28 +264,34 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     /** Emits only fixed stage names; the request ID links this client trace to the service journal. */
     internal fun healthCheck(requestId: UUID, onStage: (String) -> Unit) {
+        val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         val active = activeLease
         if (active != null) {
-            onStage("active-lease-health-entered")
-            active.healthCheck()
-            onStage("active-lease-health-returned")
+            reportStage("active-lease-health-entered")
+            try {
+                active.healthCheck()
+            } catch (failure: Throwable) {
+                reportStage("active-lease-health-failed")
+                throw failure
+            }
+            reportStage("active-lease-health-returned")
             return
         }
-        onStage("pipe-open-entered")
-        val connection = PipeConnection.open(onStage)
-        onStage("pipe-open-returned")
+        reportStage("pipe-open-entered")
+        val connection = PipeConnection.open { stage -> reportStage(safePipeOpenStage(stage)) }
+        reportStage("pipe-open-returned")
         try {
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.Health(requestId, UUID.randomUUID()),
-                onStage,
+                reportStage,
             )
         } catch (failure: Throwable) {
-            onStage("health-check-failed")
+            reportStage("health-check-failed")
             throw failure
         } finally {
-            onStage("pipe-close-entered")
+            reportStage("pipe-close-entered")
             connection.close()
-            onStage("pipe-closed")
+            reportStage("pipe-closed")
         }
     }
 
@@ -147,6 +302,8 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         val warpEgressOnly: Boolean = false,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
+
+        @Volatile private var terminalCloseFailure: Throwable? = null
         private val flows = linkedMapOf<UUID, FlowLease>()
         private var policyAttachment: BrokerPolicyAttachment? = null
 
@@ -204,16 +361,45 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
+        @Synchronized
         override fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            if (!closed.compareAndSet(false, true)) {
+                terminalCloseFailure?.let { throw it }
+                return
+            }
             try {
                 synchronized(this) { flows.values.toList().forEach { it.close() } }
                 synchronized(this) { policyAttachment }?.close()
-                connection.exchange(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
-            } finally {
-                client.clearLease(this)
-                connection.close()
+            } catch (failure: Throwable) {
+                failTerminalClose(failure)
+                throw failure
             }
+            val stopped = try {
+                connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
+            } catch (failure: Throwable) {
+                failTerminalClose(failure)
+                throw failure
+            }
+            if (!stopped) {
+                closed.set(false)
+                throw RouteConfigurationException(
+                    "Windows network service rejected the stop request",
+                    DefinitiveWindowsBrokerStopRejection(),
+                )
+            }
+            client.clearLease(this)
+            try {
+                connection.close()
+            } catch (failure: Throwable) {
+                terminalCloseFailure = failure
+                throw failure
+            }
+        }
+
+        private fun failTerminalClose(failure: Throwable) {
+            client.clearLease(this)
+            runCatching(connection::close).onFailure(failure::addSuppressed)
+            terminalCloseFailure = failure
         }
 
         @Synchronized
@@ -308,6 +494,19 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     companion object {
         val shared = WindowsNetworkBrokerClient()
+        private const val MAX_WIN32_ERROR_CODE = 0xFFFF_FFFFL
+
+        internal fun isTrustedServiceIdentity(
+            pipeServerPid: Int,
+            servicePid: Int,
+            serviceState: Int,
+            serviceCommand: String,
+            expectedCommand: String,
+        ): Boolean =
+            pipeServerPid > 0 &&
+                servicePid == pipeServerPid &&
+                serviceState == 4 &&
+                serviceCommand.equals(expectedCommand, ignoreCase = true)
     }
 
     private class PipeConnection private constructor(
@@ -325,6 +524,16 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         fun exchange(
             request: WindowsNetworkBrokerProtocol.Request,
             onStage: (String) -> Unit,
+        ): WindowsNetworkBrokerProtocol.Response = exchangeResponse(request, onStage, rejectNegativeResponse = true)
+
+        @Synchronized
+        override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean =
+            exchangeResponse(request, {}, rejectNegativeResponse = false).ok
+
+        private fun exchangeResponse(
+            request: WindowsNetworkBrokerProtocol.Request,
+            onStage: (String) -> Unit,
+            rejectNegativeResponse: Boolean,
         ): WindowsNetworkBrokerProtocol.Response {
             onStage("request-write-entered")
             WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
@@ -337,7 +546,12 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             }
             onStage("response-correlated")
             if (!response.ok) {
-                throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
+                onStage("response-rejected-code-${response.errorCode}")
+                if (rejectNegativeResponse) {
+                    throw RouteConfigurationException(
+                        "Windows network service rejected request (${response.errorCode})",
+                    )
+                }
             }
             return response
         }
@@ -352,7 +566,6 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             private const val GENERIC_READ = 0x80000000.toInt()
             private const val GENERIC_WRITE = 0x40000000
             private const val OPEN_EXISTING = 3
-            private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
             fun open(onStage: (String) -> Unit = {}): PipeConnection {
                 check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
@@ -360,19 +573,24 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 }
                 val api = Api()
                 onStage("wait-pipe-entered")
-                val waitSucceeded = api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0
-                val waitError = if (waitSucceeded) 0 else Native.getLastError()
-                onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
-                check(waitSucceeded) {
-                    "Installed Ozero network service is unavailable (Win32 error $waitError)"
-                }
+                WindowsPipeAvailability.await(
+                    timeoutMillis = WAIT_TIMEOUT.toLong(),
+                    wait = { remainingMillis ->
+                        val waitSucceeded = api.waitNamedPipe(WString(PIPE), remainingMillis) != 0
+                        val waitError = if (waitSucceeded) 0 else Native.getLastError()
+                        onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
+                        WindowsPipeWaitResult(waitSucceeded, waitError)
+                    },
+                )
                 onStage("create-pipe-handle-entered")
                 val handle = api.createFile(
                     WString(PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
                     OPEN_EXISTING, 0, Pointer.NULL,
                 )
-                onStage("create-pipe-handle-returned")
-                check(handle != null && Pointer.nativeValue(handle) != -1L) {
+                val opened = handle != null && Pointer.nativeValue(handle) != -1L
+                val openError = if (opened) 0 else Native.getLastError()
+                onStage("create-pipe-handle-returned succeeded=$opened win32Error=$openError")
+                check(opened) {
                     "Could not connect to installed Ozero network service"
                 }
                 try {
@@ -398,6 +616,16 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
     private class Api {
         private val kernel = WindowsSystemLibraries.kernel32
         private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
+
+        companion object {
+            private const val SERVICE_NAME = "OzeroNetworkBroker"
+            private const val SC_MANAGER_CONNECT = 0x0001
+            private const val SERVICE_QUERY_CONFIG = 0x0001
+            private const val SERVICE_QUERY_STATUS = 0x0004
+            private const val SERVICE_RUNNING = 4
+            private const val SC_STATUS_PROCESS_INFO = 0
+            private const val MAX_SERVICE_CONFIG_BYTES = 64 * 1024
+        }
 
         fun waitNamedPipe(name: WString, timeout: Int): Int = k("WaitNamedPipeW").invokeInt(arrayOf(name, timeout))
         fun createFile(
@@ -436,31 +664,111 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             val pidError = if (readPid) 0 else Native.getLastError()
             onStage("service-identity-pid succeeded=$readPid win32Error=$pidError")
             check(readPid) { "Could not authenticate network service process" }
-            val process = k("OpenProcess").invokePointer(
-                arrayOf(0x1000, 0, pidOut.getInt(0)),
-            )
-            val opened = process != null && Pointer.nativeValue(process) != 0L
-            val processError = if (opened) 0 else Native.getLastError()
-            onStage("service-identity-process succeeded=$opened win32Error=$processError")
-            checkNotNull(process?.takeIf { opened }) { "Could not authenticate network service process" }
+            val pipeServerPid = pidOut.getInt(0)
+            var manager: Pointer? = null
+            var service: Pointer? = null
             try {
-                val path = Memory(32 * 1024L)
-                val chars = Memory(4).also { it.setInt(0, 16 * 1024) }
-                val queried = k("QueryFullProcessImageNameW").invokeInt(arrayOf(process, 0, path, chars)) != 0
-                val imageError = if (queried) 0 else Native.getLastError()
-                onStage("service-identity-image-query succeeded=$queried win32Error=$imageError")
-                check(queried) { "Could not authenticate network service executable" }
-                val actual = path.getWideString(0).replace('/', '\\')
-                val programFiles = System.getenv("ProgramFiles")
-                onStage("service-identity-program-files-present=${programFiles != null}")
-                checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
-                val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
-                val matches = actual.equals(expected, ignoreCase = true)
-                onStage("service-identity-path-matches=$matches")
-                require(matches) { "Named-pipe server is not the installed Ozero network service" }
+                manager = openServiceManager(onStage)
+                service = openBrokerService(manager, onStage)
+                val status = queryBrokerStatus(service, onStage)
+                val command = queryBrokerCommand(service, onStage)
+                val expectedCommand = expectedBrokerCommand(onStage)
+                requireTrustedServiceIdentity(pipeServerPid, status, command, expectedCommand, onStage)
             } finally {
-                k("CloseHandle").invokeInt(arrayOf(process))
+                service?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                    WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
+                        .invokeInt(arrayOf(it))
+                }
+                manager?.takeIf { Pointer.nativeValue(it) != 0L }?.let {
+                    WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
+                        .invokeInt(arrayOf(it))
+                }
             }
+        }
+
+        private fun openServiceManager(onStage: (String) -> Unit): Pointer? {
+            val handle = WindowsSystemLibraries.advapi32
+                .getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            val opened = handle != null && Pointer.nativeValue(handle) != 0L
+            val error = if (opened) 0 else Native.getLastError()
+            onStage("service-identity-scm-open succeeded=$opened win32Error=$error")
+            check(opened) { "Could not query installed network service (Win32 error $error)" }
+            return handle
+        }
+
+        private fun openBrokerService(manager: Pointer?, onStage: (String) -> Unit): Pointer? {
+            val handle = WindowsSystemLibraries.advapi32
+                .getFunction("OpenServiceW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(manager, WString(SERVICE_NAME), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+            val opened = handle != null && Pointer.nativeValue(handle) != 0L
+            val error = if (opened) 0 else Native.getLastError()
+            onStage("service-identity-scm-service-open succeeded=$opened win32Error=$error")
+            check(opened) { "Could not query installed network service (Win32 error $error)" }
+            return handle
+        }
+
+        private fun queryBrokerStatus(service: Pointer?, onStage: (String) -> Unit): WindowsBrokerServiceStatus {
+            val status = WindowsBrokerServiceStatus()
+            val bytesNeeded = Memory(Integer.BYTES.toLong())
+            val queried = WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceStatusEx", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded)) != 0
+            val error = if (queried) 0 else Native.getLastError()
+            onStage("service-identity-scm-status succeeded=$queried win32Error=$error")
+            check(queried) { "Could not query installed network service status (Win32 error $error)" }
+            status.read()
+            return status
+        }
+
+        private fun queryBrokerCommand(service: Pointer?, onStage: (String) -> Unit): String {
+            val requiredBytes = Memory(Integer.BYTES.toLong())
+            WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, Pointer.NULL, 0, requiredBytes))
+            val configSize = requiredBytes.getInt(0)
+            val sizeError = Native.getLastError()
+            onStage("service-identity-scm-config-size bytes=$configSize win32Error=$sizeError")
+            check(configSize in 1..MAX_SERVICE_CONFIG_BYTES) {
+                "Installed network service configuration size is invalid (Win32 error $sizeError)"
+            }
+            val configBuffer = Memory(configSize.toLong())
+            val queried = WindowsSystemLibraries.advapi32
+                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(service, configBuffer, configSize, requiredBytes)) != 0
+            val error = if (queried) 0 else Native.getLastError()
+            onStage("service-identity-scm-config succeeded=$queried win32Error=$error")
+            check(queried) { "Could not query installed network service configuration (Win32 error $error)" }
+            return WindowsBrokerServiceConfig(configBuffer).also { it.read() }.binaryPath?.getWideString(0).orEmpty()
+        }
+
+        private fun expectedBrokerCommand(onStage: (String) -> Unit): String {
+            val programFiles = System.getenv("ProgramFiles")
+            onStage("service-identity-program-files-present=${programFiles != null}")
+            checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
+            val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
+            return "\"$expected\" --windows-network-service"
+        }
+
+        private fun requireTrustedServiceIdentity(
+            pipeServerPid: Int,
+            status: WindowsBrokerServiceStatus,
+            command: String,
+            expectedCommand: String,
+            onStage: (String) -> Unit,
+        ) {
+            val matches = isTrustedServiceIdentity(
+                pipeServerPid,
+                status.processId,
+                status.currentState,
+                command,
+                expectedCommand,
+            )
+            onStage(
+                "service-identity-scm-matches=$matches pipePid=$pipeServerPid servicePid=${status.processId} " +
+                    "serviceRunning=${status.currentState == SERVICE_RUNNING}",
+            )
+            require(matches) { "Named-pipe server is not the running installed Ozero network service" }
         }
     }
 
@@ -497,7 +805,12 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
 internal interface WindowsBrokerPipe : AutoCloseable {
     fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response
+
+    /** Returns false only after a well-formed, correlated broker response rejects Stop. */
+    fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean = exchange(request).ok
 }
+
+internal class DefinitiveWindowsBrokerStopRejection : Exception(null, null, false, false)
 
 internal class BrokerPolicyAttachment(
     private val detach: () -> Unit,
