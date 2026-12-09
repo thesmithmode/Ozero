@@ -34,7 +34,7 @@ class WindowsWarpTunnelServiceBackendTest {
     }
 
     private companion object {
-        const val generatedIpv4OnlyProfile = """
+        val generatedIpv4OnlyProfile = """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 10.64.0.2/32
