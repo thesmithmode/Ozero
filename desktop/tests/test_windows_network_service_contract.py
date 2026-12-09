@@ -207,6 +207,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('"*S-1-5-18:(OI)(CI)F"', runtime_acl)
         self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', runtime_acl)
         self.assertNotIn("current Windows user", runtime_acl)
+        self.assertIn("runtimeAclCommandArguments().forEach", runtime_acl)
+        self.assertIn("runCaptured(icacls, listOf(directoryArgument) + arguments)", runtime_acl)
         self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
 
     def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):

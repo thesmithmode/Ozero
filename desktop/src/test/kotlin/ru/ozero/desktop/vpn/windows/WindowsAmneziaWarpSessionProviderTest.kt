@@ -1,13 +1,31 @@
 package ru.ozero.desktop.vpn.windows
 
-import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 
 class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
+
+    @Test
+    fun `runtime ACL reset and fixed SID protection are separate ordered commands`() {
+        assertEquals(
+            listOf(
+                listOf("/reset"),
+                listOf(
+                    "/inheritance:r",
+                    "/grant:r",
+                    "*S-1-5-18:(OI)(CI)F",
+                    "*S-1-5-32-544:(OI)(CI)F",
+                ),
+                listOf("/verify"),
+            ),
+            provider.runtimeAclCommandArguments(),
+        )
+    }
 
     @Test
     fun `service recovery only removes tunnel service owned by its protected runtime binary`() {
