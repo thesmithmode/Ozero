@@ -195,8 +195,11 @@ class LinuxHevPrivilegedProviderTest {
         }
 
         override fun close() {
-            client.close()
-            installed.close()
+            try {
+                client.close()
+            } finally {
+                installed.close()
+            }
         }
     }
 }

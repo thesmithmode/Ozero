@@ -427,6 +427,37 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `structured error responses reject fields outside each mode allowlist`() {
+        val invalidErrors = listOf(
+            "ROUTE_CONFLICT" to JSONObject().put("interface", "lo\nsecret=value"),
+            "PORT_IN_USE" to JSONObject().put("engine", "opera"),
+            "DEPENDENCY_MISSING" to JSONObject().put("dependency", "untrusted-package"),
+            "TOOL_UNSUPPORTED" to JSONObject().put("tool", "unexpected-tool"),
+        )
+
+        invalidErrors.forEach { (code, params) ->
+            val process = FakeBrokerProcess(
+                startError = "Unsafe structured error details",
+                startErrorCode = code,
+                startErrorParams = params,
+            )
+            val client = newClient(process)
+
+            try {
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(uuid(), JSONObject().put("mode", "routes"))
+                }
+
+                assertTrue(failure.message.orEmpty().contains("unsupported error code"))
+                assertFalse(failure.message.orEmpty().contains("untrusted-package"))
+                assertEquals(2, process.requestCount.get())
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    @Test
     fun `failed start cleanup makes a later stop a no-op`() {
         val process = FakeBrokerProcess(ignoreStarts = true)
         val client = newClient(process)
