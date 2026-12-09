@@ -120,6 +120,42 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `about page remains usable when the external link callback fails`() = runComposeUiTest {
+        val attemptedLinks = mutableListOf<URI>()
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(
+                        canOpenLinks = true,
+                        openLink = { uri ->
+                            attemptedLinks.add(uri)
+                            throw UnsupportedOperationException("fake link opener is unavailable")
+                        },
+                    )
+                }
+            }
+        }
+
+        listOf(
+            "Открыть страницу проекта",
+            "Канал Ozero в Telegram",
+            "Версии и обновления",
+        ).forEach { onNodeWithText(it).assertIsEnabled().performClick() }
+
+        runOnIdle {
+            assertEquals(
+                listOf(
+                    URI("https://github.com/thesmithmode/Ozero"),
+                    URI("https://t.me/vpn_ozero"),
+                    URI("https://github.com/thesmithmode/Ozero/releases"),
+                ),
+                attemptedLinks,
+            )
+        }
+        onNodeWithText("Новые версии нужно проверять и устанавливать вручную.", substring = true).assertExists()
+    }
+
+    @Test
     fun `about link button colors keep enabled and unavailable states legible in both themes`() {
         listOf(DesktopPalette.Dark, DesktopPalette.Light).forEach { palette ->
             val colors = desktopAboutLinkButtonColorPolicy(palette)
