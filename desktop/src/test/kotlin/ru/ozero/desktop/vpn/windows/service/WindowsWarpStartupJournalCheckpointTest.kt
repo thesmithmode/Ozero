@@ -78,29 +78,50 @@ class WindowsWarpStartupJournalCheckpointTest {
         val systemOwner = UserPrincipal { "NT AUTHORITY\\SYSTEM" }
         var assignedPath: Path? = null
         var assignedOwner: UserPrincipal? = null
+        val order = mutableListOf<String>()
 
-        assignFreshWindowsJournalFileOwner(file, temp, systemOwner) { path, owner ->
+        assignFreshWindowsJournalFileOwner(
+            file,
+            temp,
+            systemOwner,
+            { path ->
+                assertEquals(file, path)
+                order += "reparse"
+            },
+        ) { path, owner ->
             assignedPath = path
             assignedOwner = owner
+            order += "owner"
         }
 
         assertEquals(file, assignedPath)
         assertSame(systemOwner, assignedOwner)
+        assertEquals(listOf("reparse", "owner"), order)
 
         var assigned = false
         assertThrows(IllegalArgumentException::class.java) {
-            assignFreshWindowsJournalFileOwner(file, temp.resolve("nested"), systemOwner) { _, _ ->
-                assigned = true
-            }
+            assignFreshWindowsJournalFileOwner(
+                file,
+                temp.resolve("nested"),
+                systemOwner,
+                {},
+            ) { _, _ -> assigned = true }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            assignFreshWindowsJournalFileOwner(
+                file,
+                temp,
+                UserPrincipal { "NT AUTHORITY\\SYSTEM-backup" },
+                {},
+            ) { _, _ -> assigned = true }
         }
         assertThrows(IllegalArgumentException::class.java) {
             assignFreshWindowsJournalFileOwner(
                 file,
                 temp,
                 UserPrincipal { "BUILTIN\\Administrators" },
-            ) { _, _ ->
-                assigned = true
-            }
+                {},
+            ) { _, _ -> assigned = true }
         }
         assertFalse(assigned)
     }
