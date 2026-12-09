@@ -11,6 +11,11 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
+from desktop.tests.helper_source_module import load_helper_with_sources
+source_helper = load_helper_with_sources(
+    "warp_validation.py", module_name="test_helper_warp_profile_validation_warp_source",
+)
+
 
 PRIVATE_KEY = base64.b64encode(b"p" * 32).decode("ascii")
 PUBLIC_KEY = base64.b64encode(b"q" * 32).decode("ascii")
@@ -45,6 +50,7 @@ def profile(interface=None, peer=None):
 
 
 class HelperWarpProfileValidationTest(unittest.TestCase):
+    helper = helper
     def test_accepts_and_normalizes_all_supported_awg_settings(self):
         raw = profile({
             "Jc": "4",
@@ -65,7 +71,7 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
             "I5": "33",
         }, {"PersistentKeepalive": "25"})
 
-        normalized = helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
+        normalized = self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
 
         self.assertIn("Jc = 4", normalized)
         self.assertIn("H4 = 24", normalized)
@@ -74,13 +80,22 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
         self.assertIn("Endpoint = [2001:db8::8]:2408", normalized)
         self.assertIn("PersistentKeepalive = 25", normalized)
 
+    def test_wireguard_keys_and_csv_parsers_reject_empty_malformed_and_oversized_values(self):
+        self.assertTrue(self.helper.valid_wg_key(PUBLIC_KEY))
+        for value in (None, "x" * 129):
+            with self.subTest(value=value):
+                self.assertFalse(self.helper.valid_wg_key(value))
+        for value in (None, "", "one,,two", "x" * 129):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.split_csv(value, "WARP routes")
+
     def test_expands_default_routes_when_checking_a_non_egress_plan(self):
-        normalized = helper.parse_warp_profile(profile(), PLAN, DNS_SERVERS)
+        normalized = self.helper.parse_warp_profile(profile(), PLAN, DNS_SERVERS)
         self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", normalized)
 
     def test_accepts_ipv4_default_for_an_egress_only_plan(self):
         plan = dict(PLAN, egressOnly=True, tunnelRoutes=[])
-        normalized = helper.parse_warp_profile(
+        normalized = self.helper.parse_warp_profile(
             profile(peer={"AllowedIPs": "0.0.0.0/0"}), plan, DNS_SERVERS,
         )
         self.assertIn("AllowedIPs = 0.0.0.0/0", normalized)
@@ -101,8 +116,8 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
                                       "one Interface and one Peer"),
         }
         for label, (raw, message) in cases.items():
-            with self.subTest(label=label), self.assertRaisesRegex(helper.HelperError, message):
-                helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
+            with self.subTest(label=label), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
 
     def test_rejects_mismatched_addresses_mtu_and_dns(self):
         cases = (
@@ -113,8 +128,8 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
             (profile({"DNS": "1.1.1.1"}), "DNS servers do not match"),
         )
         for raw, message in cases:
-            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
-                helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
+            with self.subTest(message=message), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
 
     def test_rejects_bad_keys_routes_endpoints_keepalive_and_awg_values(self):
         cases = (
@@ -130,15 +145,19 @@ class HelperWarpProfileValidationTest(unittest.TestCase):
             (profile({"Jmin": "4", "Jmax": "3"}), "Jmin must not exceed Jmax"),
         )
         for raw, message in cases:
-            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
-                helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
+            with self.subTest(message=message), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.parse_warp_profile(raw, PLAN, DNS_SERVERS)
 
     def test_egress_only_requires_a_complete_default_route_family(self):
         plan = dict(PLAN, egressOnly=True, tunnelRoutes=[])
         raw = profile(peer={"AllowedIPs": "10.0.0.0/8"})
-        with self.assertRaisesRegex(helper.HelperError, "full IPv4 or IPv6 peer routes"):
-            helper.parse_warp_profile(raw, plan, DNS_SERVERS)
+        with self.assertRaisesRegex(self.helper.HelperError, "full IPv4 or IPv6 peer routes"):
+            self.helper.parse_warp_profile(raw, plan, DNS_SERVERS)
 
+
+
+class ExtractedHelperWarpProfileValidationTest(HelperWarpProfileValidationTest):
+    helper = source_helper
 
 if __name__ == "__main__":
     unittest.main()

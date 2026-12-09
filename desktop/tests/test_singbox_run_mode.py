@@ -17,7 +17,15 @@ loader = importlib.machinery.SourceFileLoader("ozero_net_helper_singbox_run", st
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
-
+SINGBOX_VALIDATION_PATH = Path(__file__).resolve().parents[1] / "linux" / "helper-src" / "singbox_validation.py"
+source_loader = importlib.machinery.SourceFileLoader(
+    "ozero_net_helper_singbox_validation_source", str(HELPER_PATH),
+)
+source_spec = importlib.util.spec_from_loader(source_loader.name, source_loader)
+source_helper = importlib.util.module_from_spec(source_spec)
+source_loader.exec_module(source_helper)
+singbox_validation_source = SINGBOX_VALIDATION_PATH.read_text(encoding="utf-8")
+exec(compile(singbox_validation_source, str(SINGBOX_VALIDATION_PATH), "exec"), vars(source_helper))
 BRIDGE_INTERFACE = "ozero5ac374258"
 
 
@@ -127,13 +135,14 @@ def run_request(config):
 
 
 class SingboxRunValidationTest(unittest.TestCase):
+    helper = helper
     def assert_rejected(self, config):
-        with self.assertRaises(helper.HelperError):
-            helper.validate_singbox_run_request(run_request(config))
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_singbox_run_request(run_request(config))
 
     def test_generated_socks_and_bridge_policies_are_accepted(self):
-        socks = helper.validate_singbox_run_request(run_request(socks_config()))
-        bridge = helper.validate_singbox_run_request(run_request(bridge_config()))
+        socks = self.helper.validate_singbox_run_request(run_request(socks_config()))
+        bridge = self.helper.validate_singbox_run_request(run_request(bridge_config()))
 
         self.assertIsNone(socks["bridgeInterface"])
         self.assertEqual(BRIDGE_INTERFACE, bridge["bridgeInterface"])
@@ -154,13 +163,13 @@ class SingboxRunValidationTest(unittest.TestCase):
                 b"WARN[0001] route: token=private-value\n"
                 b"INFO[0002] routine startup\n"
                 b"ERROR[0003] outbound failed\n"
-                + b"x" * (helper.MAX_ENGINE_LOG_LINE_BYTES + 1)
+                + b"x" * (self.helper.MAX_ENGINE_LOG_LINE_BYTES + 1)
                 + b"\n"
             )
 
         output = io.StringIO()
-        with mock.patch.object(helper.sys, "stderr", output):
-            capture = helper.BoundedSingboxLog(Process())
+        with mock.patch.object(self.helper.sys, "stderr", output):
+            capture = self.helper.BoundedSingboxLog(Process())
             capture._reader.join(timeout=1)
 
         frames = [json.loads(line) for line in output.getvalue().splitlines()]
@@ -187,7 +196,7 @@ class SingboxRunValidationTest(unittest.TestCase):
             },
         )
 
-        validated = helper.validate_singbox_run_request(run_request(config))
+        validated = self.helper.validate_singbox_run_request(run_request(config))
 
         self.assertEqual(BRIDGE_INTERFACE, validated["bridgeInterface"])
 
@@ -201,10 +210,10 @@ class SingboxRunValidationTest(unittest.TestCase):
             dict(run_request(socks_config()), mode="singbox-tun"),
             dict(run_request(socks_config()), config=socks_config()),
             dict(run_request(socks_config()), config='{"route":{},"route":{}}'),
-            dict(run_request(socks_config()), config=" " * (helper.MAX_SINGBOX_CONFIG_BYTES + 1)),
+            dict(run_request(socks_config()), config=" " * (self.helper.MAX_SINGBOX_CONFIG_BYTES + 1)),
         ):
-            with self.subTest(request=str(request)[:80]), self.assertRaises(helper.HelperError):
-                helper.validate_singbox_run_request(request)
+            with self.subTest(request=str(request)[:80]), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_run_request(request)
 
     def test_unexpected_top_level_sections_are_rejected(self):
         for key in ("log", "experimental", "endpoints", "certificate", "services"):
@@ -296,7 +305,7 @@ class SingboxRunValidationTest(unittest.TestCase):
                 self.assert_rejected(config)
         config = socks_config()
         config["outbounds"][0]["server"] = "::1"
-        helper.validate_singbox_run_request(run_request(config))
+        self.helper.validate_singbox_run_request(run_request(config))
 
     def test_dns_is_limited_to_fakeip_and_protected_real_dns(self):
         cases = []
@@ -346,12 +355,12 @@ class SingboxRunValidationTest(unittest.TestCase):
                 self.assert_rejected(config)
 
     def test_all_supported_dns_preset_servers_are_accepted_for_socks_and_bridge(self):
-        for server in sorted(helper.SINGBOX_REAL_DNS_SERVERS):
+        for server in sorted(self.helper.SINGBOX_REAL_DNS_SERVERS):
             for config_factory in (socks_config, bridge_config):
                 with self.subTest(server=server, mode=config_factory.__name__):
                     config = config_factory()
                     config["dns"]["servers"][1]["server"] = server
-                    helper.validate_singbox_run_request(run_request(config))
+                    self.helper.validate_singbox_run_request(run_request(config))
 
     def test_route_options_and_rules_use_only_the_generated_vocabulary(self):
         cases = []
@@ -402,12 +411,40 @@ class SingboxRunValidationTest(unittest.TestCase):
         config = socks_config()
         del config["route"]["find_process"]
         del config["route"]["auto_detect_interface"]
-        helper.validate_singbox_run_request(run_request(config))
+        self.helper.validate_singbox_run_request(run_request(config))
+
+    def test_run_lease_validation_checks_active_engine_for_bridge(self):
+        policy = {"mode": "singbox-tun", "interfaceName": self.helper.POLICY_TUN_INTERFACE}
+        with mock.patch.object(self.helper, "find_active_singbox_tun_lease", return_value=policy):
+            self.assertIs(policy, self.helper.validate_singbox_run_leases(1000, None))
+
+        lease_id = "12345678-1234-1234-1234-123456789abc"
+        states = {
+            lease_id: {
+                "uid": 1000,
+                "mode": "warp",
+                "phase": "active",
+                "interfaceName": BRIDGE_INTERFACE,
+            },
+        }
+        with mock.patch.object(self.helper, "find_active_singbox_tun_lease", return_value=policy), \
+                mock.patch.object(self.helper, "lease_files", return_value=[lease_id]), \
+                mock.patch.object(self.helper, "read_state", side_effect=states.get):
+            self.assertIs(policy, self.helper.validate_singbox_run_leases(1000, BRIDGE_INTERFACE))
+
+        with mock.patch.object(self.helper, "find_active_singbox_tun_lease", return_value=policy), \
+                mock.patch.object(self.helper, "lease_files", return_value=[]):
+            with self.assertRaisesRegex(self.helper.HelperError, "active Ozero engine lease"):
+                self.helper.validate_singbox_run_leases(1000, BRIDGE_INTERFACE)
 
     def test_session_payload_dispatch_accepts_singbox_run(self):
-        validated = helper.validate_session_start_payload(run_request(socks_config()), 1000)
+        validated = self.helper.validate_session_start_payload(run_request(socks_config()), 1000)
 
         self.assertEqual("singbox-run", validated["mode"])
+
+
+class ExtractedSingboxRunValidationTest(SingboxRunValidationTest):
+    helper = source_helper
 
 
 class SingboxRunLeaseTest(unittest.TestCase):

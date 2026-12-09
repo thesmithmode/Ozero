@@ -60,7 +60,7 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("coverage==7.6.12", workflow)
-        measured_sources = "desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py"
+        measured_sources = "desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py"
         self.assertIn(f"coverage run --branch --include='{measured_sources}'", workflow)
         self.assertIn(f"coverage report --include='{measured_sources}' --fail-under=95", workflow)
         self.assertLess(
