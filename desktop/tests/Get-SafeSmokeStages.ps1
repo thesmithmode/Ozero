@@ -29,6 +29,7 @@ function Get-SafeSmokeStages {
     )
     $packagePatterns = @(
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
+        '^warp-rollback-route-query-(requested|result-validated)$',
         '^warp-rollback-route-query-(launch-started|launch-failed|process-started|process-exited|output-read|output-read-failed)$',
         '^warp-rollback-route-query-launch-failed-(createprocess|createpipe)-error-(?:0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|40[0-9]{8}|41[0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[01][0-9]{2}|42949672[0-8][0-9]|429496729[0-5])$',
         '^warp-rollback-route-query-launch-failed-unknown$',
