@@ -133,6 +133,18 @@ class WindowsWarpStartupJournalCheckpointTest {
         assertFalse(assigned)
     }
 
+    @Test
+    fun `temporary cleanup preserves a path when CREATE_NEW did not create it`() {
+        val collision = Files.createTempFile(temp, ".journal.", ".tmp")
+        Files.writeString(collision, "preexisting")
+
+        deleteFreshWindowsJournalTemporary(collision, createdByOperation = false)
+
+        assertEquals("preexisting", Files.readString(collision))
+        deleteFreshWindowsJournalTemporary(collision, createdByOperation = true)
+        assertFalse(Files.exists(collision))
+    }
+
     private class SidPrincipal(private val accountName: String, private val sid: String) : UserPrincipal {
         override fun getName(): String = accountName
 
