@@ -195,8 +195,9 @@ private fun SettingsNetworkAndAutoStartSection(
         title = "IPv6",
         summary = desktopIpv6Summary(networkSettings.ipv6.available),
         checked = networkSettings.ipv6.enabled,
-        enabled = networkSettings.ipv6.available,
+        enabled = true,
         onCheckedChange = networkSettings.ipv6.onToggle,
+        switchTestTag = "desktop-ipv6-toggle",
     )
     DesktopDnsSettingsEntry(networkSettings.dnsPresetId) { onNavigate(SettingsDestination.Dns) }
     SettingsNavRow(
@@ -325,6 +326,7 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null,
 ) {
     val alpha = if (enabled) 1f else 0.5f
     Row(
@@ -344,7 +346,12 @@ private fun SettingsSwitchRow(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha * 0.6f),
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = switchTestTag?.let { Modifier.testTag(it) } ?: Modifier,
+        )
     }
 }
 

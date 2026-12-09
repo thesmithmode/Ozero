@@ -50,7 +50,8 @@ class DesktopNetworkSettingsTest {
         assertTrue(availableSummary.contains("движок и его профиль поддерживают IPv6"))
         assertTrue(availableSummary.contains("не добавляет поддержку IPv6"))
         assertTrue(unavailableSummary.contains("не маршрутизирует IPv6 через VPN"))
-        assertTrue(unavailableSummary.contains("Настройка сохранена"))
+        assertTrue(unavailableSummary.contains("Переключатель сохраняет настройку только"))
+        assertTrue(unavailableSummary.contains("с поддержкой IPv6"))
         assertFalse(unavailableSummary.contains("IPv6 трафик маршрутизируется через VPN"))
         assertEquals(availableSummary, desktopIpv6Summary(available = true))
     }
