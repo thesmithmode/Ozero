@@ -363,7 +363,7 @@ class OzeroDesktopAppNavigationTest {
             onNodeWithText("Закрыть").performClick()
             onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
             settle()
-            onNodeWithText("FPTN").assertIsDisplayed()
+            onNodeWithText("Импортировать токен").assertIsDisplayed()
         }
     }
 
