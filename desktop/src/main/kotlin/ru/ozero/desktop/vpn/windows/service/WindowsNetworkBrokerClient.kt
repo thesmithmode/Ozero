@@ -320,6 +320,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             )
             lateinit var attachment: BrokerPolicyAttachment
             attachment = BrokerPolicyAttachment(
+                ownerLock = this,
                 detach = {
                     connection.exchange(
                         WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy(
@@ -802,22 +803,25 @@ internal interface WindowsBrokerPipe : AutoCloseable {
 internal class DefinitiveWindowsBrokerStopRejection : Exception(null, null, false, false)
 
 internal class BrokerPolicyAttachment(
+    private val ownerLock: Any,
     private val detach: () -> Unit,
     private val onDetached: () -> Unit,
 ) : AutoCloseable {
     private var closed = false
 
-    @Synchronized
     override fun close() {
-        if (closed) return
-        detach()
-        onDetached()
-        closed = true
+        synchronized(ownerLock) {
+            if (closed) return
+            detach()
+            onDetached()
+            closed = true
+        }
     }
 
-    @Synchronized
     fun markClosed() {
-        onDetached()
-        closed = true
+        synchronized(ownerLock) {
+            onDetached()
+            closed = true
+        }
     }
 }
