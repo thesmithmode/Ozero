@@ -16,8 +16,12 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.opera.OperaDesktopServer
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
+import ru.ozero.desktop.engines.opera.OperaServerAddress
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopOperaSettingsScreenTest {
@@ -31,10 +35,15 @@ class DesktopOperaSettingsScreenTest {
                         region = "EU",
                         selection = "FASTEST",
                         serverAddress = null,
+                        serverList = OperaDesktopServerListState(),
                         autoEnabled = false,
                         saveError = null,
                         onAutoEnabledChange = {},
-                        onSave = { region, selection, address -> saved.value = Triple(region, selection, address) },
+                        onCheckServers = {},
+                        onSave = { region, selection, address ->
+                            saved.value = Triple(region, selection, address)
+                            true
+                        },
                     )
                 }
             }
@@ -68,12 +77,15 @@ class DesktopOperaSettingsScreenTest {
                         region = "EU",
                         selection = "FASTEST",
                         serverAddress = saved.value,
+                        serverList = OperaDesktopServerListState(),
                         autoEnabled = false,
                         saveError = null,
                         onAutoEnabledChange = {},
+                        onCheckServers = {},
                         onSave = { _, _, address ->
                             saveCalls.value++
                             saved.value = address
+                            true
                         },
                     )
                 }
@@ -89,5 +101,71 @@ class DesktopOperaSettingsScreenTest {
             .assertExists()
         assertEquals(currentEndpoint, saved.value)
         assertEquals(0, saveCalls.value)
+    }
+
+    @Test
+    fun `catalog refresh is explicit and selecting a listed server saves validated address`() = runComposeUiTest {
+        val saved = mutableStateOf<String?>(null)
+        val refreshes = mutableStateOf(0)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = saved.value,
+                        serverList = OperaDesktopServerListState(
+                            region = "EU",
+                            servers = listOf(OperaDesktopServer("EU", "Europe", "eu.example", "192.0.2.7", 443)),
+                        ),
+                        autoEnabled = false,
+                        saveError = null,
+                        onAutoEnabledChange = {},
+                        onCheckServers = { refreshes.value++ },
+                        onSave = { _, _, address ->
+                            assertTrue(address?.let { OperaServerAddress.parse(it) } != null)
+                            saved.value = address
+                            true
+                        },
+                    )
+                }
+            }
+        }
+
+        assertEquals(0, refreshes.value)
+        onNodeWithText("Загрузить список серверов").performClick()
+        assertEquals(1, refreshes.value)
+        onNodeWithText("eu.example").performClick()
+        assertEquals("eu.example,192.0.2.7:443", saved.value)
+    }
+
+    @Test
+    fun `failed auto save leaves manual draft and catalog failure keeps manual fallback visible`() = runComposeUiTest {
+        val currentEndpoint = "vpn.example,198.51.100.8:443"
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = currentEndpoint,
+                        serverList = OperaDesktopServerListState(region = "EU", failed = true),
+                        autoEnabled = false,
+                        saveError = "Не удалось сохранить настройки Opera Proxy.",
+                        onAutoEnabledChange = {},
+                        onCheckServers = {},
+                        onSave = { _, _, _ -> false },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Имя сервера").assertIsDisplayed()
+        onNodeWithText("IPv4-адрес").assertIsDisplayed()
+        onNodeWithText("Порт").assertIsDisplayed()
+        onNodeWithText("Не удалось получить список серверов. Можно сохранить адрес вручную или повторить проверку.")
+            .assertIsDisplayed()
+        onNodeWithText("Автовыбор").performClick()
+        onNodeWithText("vpn.example").assertIsDisplayed()
     }
 }
