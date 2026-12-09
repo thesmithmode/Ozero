@@ -12,12 +12,15 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -25,7 +28,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.shared.routingui.RoutingPolicyActionKind
 import ru.ozero.shared.routingui.RoutingPolicyModel
+import ru.ozero.shared.routingui.RoutingPolicyRuleModel
 import ru.ozero.shared.routingui.SplitTunnelContentTags
 
 @OptIn(ExperimentalTestApi::class)
@@ -156,4 +162,147 @@ class DesktopSplitTunnelScreenTest {
         onNodeWithText("Движок").performScrollTo().assertIsDisplayed()
         onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
     }
+
+    @Test
+    fun `match mode changes update only the selected routing groups`() = runComposeUiTest {
+        val policy = RoutingPolicyModel(
+            rules = listOf(
+                RoutingPolicyRuleModel(id = "browser", priority = 2, processNames = listOf("browser.exe")),
+                RoutingPolicyRuleModel(id = "domains", priority = 1, domains = listOf("example.com")),
+            ),
+        )
+        val matchModes = mutableStateOf(
+            mapOf(
+                "browser" to DesktopRoutingMatchMode.ANY,
+                "domains" to DesktopRoutingMatchMode.ALL,
+            ),
+        )
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 1000.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = policy,
+                        routingMatchModes = matchModes.value,
+                        availableEngineIds = listOf("warp"),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = {},
+                        onRoutingMatchModesChange = { matchModes.value = it },
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("browser:").performScrollTo()
+        onAllNodesWithText("AND").assertCountEquals(2)
+        onAllNodesWithText("OR").assertCountEquals(2)
+        onAllNodesWithText("AND")[0].performClick()
+        onAllNodesWithText("OR")[1].performClick()
+
+        assertEquals(
+            mapOf(
+                "browser" to DesktopRoutingMatchMode.ALL,
+                "domains" to DesktopRoutingMatchMode.ANY,
+            ),
+            matchModes.value,
+        )
+    }
+
+    @Test
+    fun `routing engine choices show desktop names and keep ids unique`() = runComposeUiTest {
+        val policy = mutableStateOf(RoutingPolicyModel())
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 1200.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = policy.value,
+                        routingMatchModes = emptyMap(),
+                        availableEngineIds = listOf(
+                            "singbox", "opera", "masque", "masterdns", "warp", "fptn", "urnetwork",
+                            "byedpi-singbox", "custom-runtime", "warp",
+                        ),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = { policy.value = it },
+                        onRoutingMatchModesChange = {},
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
+        listOf(
+            "Sing-box", "Opera", "MASQUE", "MasterDNS", "WARP", "FPTN", "URnetwork",
+            "ByeDPI → Sing-box", "custom-runtime",
+        ).forEach { label -> onNodeWithText(label).assertExists() }
+        onAllNodesWithText("WARP").assertCountEquals(1)
+        onNodeWithText("ByeDPI → Sing-box").performClick()
+
+        assertEquals("byedpi-singbox", policy.value.defaultAction.engineId)
+        onNodeWithText("Движок: ByeDPI → Sing-box").assertExists()
+    }
+
+    @Test
+    fun `rule editor preserves valid selectors while drafts are invalid and accepts bounded priority`() =
+        runComposeUiTest {
+            val policy = mutableStateOf(
+                RoutingPolicyModel(
+                    rules = listOf(
+                        RoutingPolicyRuleModel(
+                            id = "browser",
+                            priority = 5,
+                            domains = listOf("example.com"),
+                        ),
+                    ),
+                ),
+            )
+            var policyChanges = 0
+            setContent {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(700.dp, 1100.dp)) {
+                        DesktopSplitTunnelScreen(
+                            selectedMode = DesktopSplitTunnelMode.ALL,
+                            onModeChange = {},
+                            routingPolicy = policy.value,
+                            routingMatchModes = emptyMap(),
+                            availableEngineIds = listOf("warp"),
+                            routingPolicyError = null,
+                            onRoutingPolicyChange = {
+                                policyChanges++
+                                policy.value = it
+                            },
+                            onRoutingMatchModesChange = {},
+                            onImportRoutingPolicy = {},
+                            onExportRoutingPolicy = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithText("Домены, по одному в строке").performScrollTo()
+            onNode(hasSetTextAction() and hasText("example.com")).performTextReplacement("")
+            assertEquals(listOf("example.com"), policy.value.rules.single().domains)
+            assertEquals(0, policyChanges)
+
+            onNodeWithText("Домены, по одному в строке").performTextReplacement(" EXAMPLE.ORG. ")
+            assertEquals(listOf("example.org"), policy.value.rules.single().domains)
+            assertEquals(1, policyChanges)
+
+            onNode(hasSetTextAction() and hasText("5")).performTextReplacement("100001")
+            assertEquals(5, policy.value.rules.single().priority)
+            onNode(hasSetTextAction() and hasText("100001")).performTextReplacement("100000")
+            assertEquals(100_000, policy.value.rules.single().priority)
+            assertEquals(2, policyChanges)
+
+            onAllNodesWithText("Блокировать")[0].performScrollTo().performClick()
+            assertEquals(RoutingPolicyActionKind.BLOCK, policy.value.defaultAction.kind)
+            onAllNodesWithText("Движок")[0].performClick()
+            assertEquals(RoutingPolicyActionKind.ENGINE, policy.value.defaultAction.kind)
+        }
 }
