@@ -106,10 +106,6 @@ class WindowsTelegramUnderlayRelayTest {
         private val errorInput = ByteArrayInputStream(byteArrayOf())
         private val alive = AtomicInteger(1)
 
-        private val input = object : InputStream() {
-            override fun read(): Int = controlInput.read()
-        }
-
         private val output = object : OutputStream() {
             override fun write(value: Int) {
                 if (value == '\n'.code) {
@@ -139,7 +135,7 @@ class WindowsTelegramUnderlayRelayTest {
         }
 
         override fun getOutputStream(): OutputStream = output
-        override fun getInputStream(): InputStream = input
+        override fun getInputStream(): InputStream = controlInput
         override fun getErrorStream(): InputStream = errorInput
         override fun waitFor(): Int {
             alive.set(0)
