@@ -155,6 +155,26 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `duplicate active lease ID is rejected without sending a second start request`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        val leaseId = uuid()
+
+        try {
+            val lease = client.start(leaseId, JSONObject().put("mode", "hev"))
+
+            assertThrows(IllegalArgumentException::class.java) {
+                client.start(leaseId, JSONObject().put("mode", "warp"))
+            }
+            assertEquals(1, process.requestCount.get())
+            lease.stop()
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun `stopping an unknown or already stopped lease does not launch or message the broker`() {
         val launches = AtomicInteger()
         val process = FakeBrokerProcess()
@@ -907,7 +927,7 @@ class LinuxHelperSessionBrokerTest {
         override fun destroyForcibly(): Process = apply { destroy() }
     }
 
-    private class FakeBrokerProcess(
+    internal class FakeBrokerProcess(
         private val ignoreStarts: Boolean = false,
         private val stayAliveOnClose: Boolean = false,
         private val shutdownExitCode: Int = 0,
@@ -918,6 +938,7 @@ class LinuxHelperSessionBrokerTest {
         private val authorizationDelayMillis: Long = 0,
         private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
+        private val startResultOverride: JSONObject? = null,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -1020,11 +1041,16 @@ class LinuxHelperSessionBrokerTest {
                 )
                 pendingStart = null
             }
-            val result = when (request.optJSONObject("payload")?.optString("mode")) {
-                "hev", "warp" -> JSONObject().put("ready", "READY")
-                "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
-                "tgwss-underlay" -> JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
-                else -> JSONObject()
+            val result = if (request.optString("operation") == "start" && startResultOverride != null) {
+                JSONObject(startResultOverride.toString())
+            } else {
+                when (request.optJSONObject("payload")?.optString("mode")) {
+                    "hev", "warp" -> JSONObject().put("ready", "READY")
+                    "byedpi" -> JSONObject().put("ready", "READY 42").put("pid", 42)
+                    "tgwss-underlay" ->
+                        JSONObject().put("ready", "READY").put("port", 12345).put("token", "A".repeat(43))
+                    else -> JSONObject()
+                }
             }
             send(
                 JSONObject()
