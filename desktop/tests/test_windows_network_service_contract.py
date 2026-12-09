@@ -609,6 +609,16 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("OZERO_WARP_SERVICE_NAMES", service_query)
         self.assertNotIn("OZERO_ROUTE_PREFIXES", service_query)
 
+    def test_installed_warp_smoke_resolves_system_powershell_without_path_lookup(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)', smoke)
+        self.assertIn('resolve("WindowsPowerShell").resolve("v1.0").resolve("powershell.exe")', smoke)
+        self.assertIn('startPowerShell("route snapshot")', smoke)
+        self.assertIn('startPowerShell("service snapshot")', smoke)
+        self.assertNotIn('"powershell.exe",', smoke)
+
     def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
         provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
         backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")

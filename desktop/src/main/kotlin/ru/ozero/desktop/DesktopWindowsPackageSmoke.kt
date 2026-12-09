@@ -1,5 +1,8 @@
 package ru.ozero.desktop
 
+import com.sun.jna.Function
+import com.sun.jna.Memory
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
@@ -13,10 +16,13 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
+import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 
 internal object DesktopWindowsPackageSmoke {
+    private val powershellExecutable by lazy { resolvePowerShellExecutable() }
+
     fun run(reportStage: (String) -> Unit = {}) {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows package smoke is available only on Windows"
@@ -264,7 +270,7 @@ internal object DesktopWindowsPackageSmoke {
             ${'$'}rows | Sort-Object
         """.trimIndent()
         val process = ProcessBuilder(
-            "powershell.exe",
+            powershellExecutable.toString(),
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
@@ -272,7 +278,7 @@ internal object DesktopWindowsPackageSmoke {
             routeQuery,
         ).redirectErrorStream(true).apply {
             environment()["OZERO_ROUTE_PREFIXES"] = prefixes.sorted().joinToString(";")
-        }.start()
+        }.startPowerShell("route snapshot")
         if (!process.waitFor(20, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("The installed WARP rollback route snapshot timed out")
@@ -292,7 +298,7 @@ internal object DesktopWindowsPackageSmoke {
                 Select-Object -ExpandProperty Name
         """.trimIndent()
         val process = ProcessBuilder(
-            "powershell.exe",
+            powershellExecutable.toString(),
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
@@ -301,7 +307,7 @@ internal object DesktopWindowsPackageSmoke {
         ).redirectErrorStream(true).apply {
             environment()["OZERO_WARP_SERVICE_NAMES"] =
                 WindowsAmneziaWarpServiceIdentity.names(tunnelName).joinToString(";")
-        }.start()
+        }.startPowerShell("service snapshot")
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("The installed WARP service snapshot timed out")
@@ -309,6 +315,28 @@ internal object DesktopWindowsPackageSmoke {
         val output = process.inputStream.bufferedReader().use { it.readText().trim() }
         check(process.exitValue() == 0) { "The installed WARP service snapshot failed" }
         return output.isNotEmpty()
+    }
+
+    private fun resolvePowerShellExecutable(): Path {
+        val bufferSize = 32768
+        val buffer = Memory(bufferSize.toLong() * 2L)
+        buffer.clear()
+        val length = WindowsSystemLibraries.kernel32.getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(buffer, bufferSize))
+        check(length > 0 && length < bufferSize) { "Could not resolve the Windows system directory" }
+        val systemDirectory = Path.of(buffer.getWideString(0L))
+        check(systemDirectory.isAbsolute && Files.isDirectory(systemDirectory)) {
+            "The Windows system directory is invalid"
+        }
+        val executable = systemDirectory.resolve("WindowsPowerShell").resolve("v1.0").resolve("powershell.exe")
+        check(Files.isRegularFile(executable)) { "Windows PowerShell was not found in the system directory" }
+        return executable
+    }
+
+    private fun ProcessBuilder.startPowerShell(operation: String) = try {
+        start()
+    } catch (failure: IOException) {
+        throw IOException("Could not start Windows PowerShell for the installed WARP $operation", failure)
     }
 
     private const val TUNNEL_ROUTE = "192.0.2.77/32"
