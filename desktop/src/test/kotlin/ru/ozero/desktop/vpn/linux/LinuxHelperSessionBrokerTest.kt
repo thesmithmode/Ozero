@@ -685,6 +685,51 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `unclean helper shutdown preserves active lease for replacement broker recovery`() {
+        val leaseId = uuid()
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val process = FakeBrokerProcess(shutdownExitCode = 1)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            onBrokerFailure = registry::brokerFailed,
+        )
+        val replacementProcess = FakeBrokerProcess(stopFailureCount = 1)
+        val replacement = newClient(replacementProcess)
+
+        try {
+            client.start(leaseId, JSONObject().put("mode", "hev"))
+            registry.track(leaseId)
+
+            assertThrows(LinuxHelperBrokerException::class.java) { client.close() }
+
+            assertEquals(listOf(leaseId), registry.orphanedInCleanupOrder())
+            assertEquals(0, process.destroyCalls.get())
+
+            assertThrows(LinuxHelperBrokerException::class.java) {
+                registry.recoverOrphaned { replacement.stopOrphanedLease(it) }
+            }
+            assertEquals(listOf(leaseId), registry.orphanedInCleanupOrder())
+
+            registry.recoverOrphaned { replacement.stopOrphanedLease(it) }
+
+            val recoveryRequests = replacementProcess.requestBytes.toByteArray().toString(Charsets.UTF_8)
+                .lineSequence()
+                .filter { it.isNotBlank() }
+                .map(::JSONObject)
+                .toList()
+            assertEquals(listOf("stop", "stop"), recoveryRequests.map { it.getString("operation") })
+            assertEquals(listOf(leaseId, leaseId), recoveryRequests.map { it.getString("leaseId") })
+            assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
+        } finally {
+            runCatching { client.close() }
+            replacement.close()
+        }
+    }
+
+    @Test
     fun `broker EOF fails a pending start instead of leaving it usable`() {
         val process = FakeBrokerProcess(ignoreStarts = true)
         val client = newClient(process)
@@ -865,8 +910,10 @@ class LinuxHelperSessionBrokerTest {
     private class FakeBrokerProcess(
         private val ignoreStarts: Boolean = false,
         private val stayAliveOnClose: Boolean = false,
+        private val shutdownExitCode: Int = 0,
         private val startError: String? = null,
         private val startErrorCode: String? = null,
+        stopFailureCount: Int = 0,
         private val startErrorParams: JSONObject = JSONObject(),
         private val authorizationDelayMillis: Long = 0,
         private val sendAuthorized: Boolean = true,
@@ -878,6 +925,7 @@ class LinuxHelperSessionBrokerTest {
         private val clientInput = PipedOutputStream(serverInput)
         private val exited = CountDownLatch(1)
         private val pendingLine = StringBuilder()
+        private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
@@ -945,6 +993,19 @@ class LinuxHelperSessionBrokerTest {
                 send(response)
                 return
             }
+            if (request.optString("operation") == "stop" &&
+                stopFailuresRemaining.getAndUpdate {
+                    it.coerceAtLeast(0) - 1
+                } > 0
+            ) {
+                send(
+                    JSONObject()
+                        .put("requestId", request.getString("requestId"))
+                        .put("ok", false)
+                        .put("error", "Stop failed"),
+                )
+                return
+            }
             if (request.getString("operation") == "start" && ignoreStarts) {
                 pendingStart = request
                 return
@@ -986,11 +1047,12 @@ class LinuxHelperSessionBrokerTest {
 
         override fun waitFor(): Int {
             exited.await()
-            return 0
+            return shutdownExitCode
         }
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = exited.await(timeout, unit)
-        override fun exitValue(): Int = if (exited.count == 0L) 0 else throw IllegalThreadStateException()
+        override fun exitValue(): Int =
+            if (exited.count == 0L) shutdownExitCode else throw IllegalThreadStateException()
 
         override fun destroy() {
             destroyCalls.incrementAndGet()
