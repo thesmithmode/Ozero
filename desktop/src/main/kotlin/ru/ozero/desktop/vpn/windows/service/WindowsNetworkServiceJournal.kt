@@ -40,6 +40,7 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val diagnosticFile = directory.resolve("service-diagnostics.log")
     private val previousDiagnosticFile = directory.resolve("service-diagnostics.previous.log")
     private val startupStageFile = directory.resolve("startup-stage.txt")
+    private val warpStartupTraceFile = directory.resolve("warp-startup-stage.txt")
     private val healthRpcTraceFile = directory.resolve("health-rpc.trace")
     private val lock = Any()
     private val diagnosticRateLimit = mutableMapOf<String, Long>()
@@ -211,6 +212,40 @@ internal class WindowsNetworkServiceJournal private constructor(
             StandardOpenOption.WRITE,
         )
         requireProtectedPath(startupStageFile)
+        Unit
+    }
+
+    override fun beginWarpStartupTrace(): Unit = synchronized(lock) {
+        requireProtectedPath(directory)
+        Files.writeString(
+            warpStartupTraceFile,
+            "",
+            Charsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
+        requireProtectedPath(warpStartupTraceFile)
+        Unit
+    }
+
+    override fun recordWarpStartupStage(stage: WindowsWarpStartupStage): Unit = synchronized(lock) {
+        requireProtectedPath(directory)
+        val line = stage.code + System.lineSeparator()
+        val lineBytes = line.toByteArray(Charsets.UTF_8).size
+        val currentBytes = if (Files.exists(warpStartupTraceFile)) Files.size(warpStartupTraceFile) else 0L
+        if (currentBytes + lineBytes <= MAX_WARP_STARTUP_TRACE_BYTES) {
+            requireProtectedPath(warpStartupTraceFile)
+            Files.writeString(
+                warpStartupTraceFile,
+                line,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND,
+                StandardOpenOption.WRITE,
+            )
+            requireProtectedPath(warpStartupTraceFile)
+        }
         Unit
     }
 
@@ -455,6 +490,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         private const val MAX_JOURNAL_BYTES = 128 * 1024
         private const val MAX_DIAGNOSTIC_FILE_BYTES = 1024 * 1024L
         private const val MAX_DIAGNOSTIC_RECORD_CHARS = 12 * 1024
+        private const val MAX_WARP_STARTUP_TRACE_BYTES = 4 * 1024L
         private const val MAX_DIAGNOSTIC_MESSAGE_CHARS = 512
         private const val MAX_DIAGNOSTIC_STACK_FRAMES = 12
         private const val MAX_DIAGNOSTIC_CAUSES = 4
