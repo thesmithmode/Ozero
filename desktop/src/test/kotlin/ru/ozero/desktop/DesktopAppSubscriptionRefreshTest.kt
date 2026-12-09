@@ -122,6 +122,43 @@ class DesktopAppSubscriptionRefreshTest {
         }
     }
 
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `manual refresh remains available with auto update disabled and retains cached profile`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val requests = AtomicInteger()
+        val attempted = CountDownLatch(1)
+        val server = localSubscriptionServer(503, requests, attempted)
+        try {
+            val cached = seedSubscription(
+                url = "http://127.0.0.1:${server.address.port}/subscription",
+                autoUpdate = false,
+            )
+            withApp { fixture ->
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent { fixture.Content() }
+                    settle()
+                    assertTrue(!attempted.await(250, TimeUnit.MILLISECONDS))
+                    openSingboxSettings()
+                    onNodeWithText("Обновить").performClick()
+                    assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
+                    waitUntil(timeoutMillis = 10_000) {
+                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                }
+            }
+            val saved = DesktopSubscriptionStore().load().single()
+            assertEquals(cached.profiles, saved.profiles)
+            assertEquals("http", saved.lastRefreshErrorCode)
+            assertEquals(1, requests.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun localSubscriptionServer(
         statusCode: Int,
         requests: AtomicInteger,
