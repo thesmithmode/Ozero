@@ -4,6 +4,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MAIN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt"
+BYE_DPI_SCREEN = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/ByeDpiDesktopSettingsScreen.kt"
 SMOKE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopByeDpiPackageUiSmoke.kt"
 BUILD = ROOT / "desktop/build.gradle.kts"
 VERSION_CATALOG = ROOT / "gradle/libs.versions.toml"
@@ -18,6 +19,7 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
 
     def test_installed_bye_dpi_ui_smoke_renders_production_screen_and_checks_live_window(self):
         main = MAIN.read_text(encoding="utf-8")
+        bye_dpi_screen = BYE_DPI_SCREEN.read_text(encoding="utf-8")
         smoke = SMOKE.read_text(encoding="utf-8")
         build = BUILD.read_text(encoding="utf-8")
         version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
@@ -45,7 +47,7 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
             main_entry.index('args.contentEquals(arrayOf("--linux-package-smoke"))'):]
         self.assertIn("kotlin.system.exitProcess(0)", package_smoke_dispatch)
         self.assertIn('args.contentEquals(arrayOf("--windows-network-service"))', main_entry)
-        self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", main)
+        self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", bye_dpi_screen)
         self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
         self.assertIn("OzeroDesktopTheme", smoke)
         self.assertIn("height(300.dp)", smoke)
