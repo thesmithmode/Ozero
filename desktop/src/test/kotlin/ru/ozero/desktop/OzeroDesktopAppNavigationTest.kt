@@ -1,9 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -25,7 +22,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
@@ -37,27 +33,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
-import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
-import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
-import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
-import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
-import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
-import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
-import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 /**
  * Renders the real desktop application root against a temporary user home and walks every
@@ -110,46 +95,13 @@ class OzeroDesktopAppNavigationTest {
     }
 
     private fun withApp(content: ComposeUiTest.() -> Unit) {
-        val connection = SingboxDesktopConnection()
-        val warpConnection = DesktopWarpConnection()
-        val routingPolicyStore = DesktopRoutingPolicyStore()
-        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
-        val byeDpiRuntime = LinuxDesktopVpnRuntime()
-        val fptnConnection = FptnDesktopConnection()
-        val urNetworkConnection = UrnetworkDesktopConnection(
-            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
-        )
-        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
-        try {
+        DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent {
-                    Box(Modifier.size(460.dp, 800.dp)) {
-                        OzeroDesktopApp(
-                            connection,
-                            warpConnection,
-                            byeDpiRuntime,
-                            fptnConnection,
-                            DesktopTrafficStatsStore(),
-                            autoConnectCoordinator,
-                            urNetworkConnection,
-                            policyRuntime,
-                            routingPolicyStore,
-                            DesktopLogStore(),
-                        )
-                    }
-                }
+                setContent { fixture.Content() }
                 settle()
                 content()
             }
-        } finally {
-            autoConnectCoordinator.close()
-            policyRuntime.stopAndClose()
-            connection.stopAndClose()
-            warpConnection.stopAndClose()
-            byeDpiRuntime.close()
-            fptnConnection.stopAndClose()
-            urNetworkConnection.stopAndClose()
         }
     }
 
@@ -209,39 +161,11 @@ class OzeroDesktopAppNavigationTest {
                 ),
             ),
         )
-        val connection = SingboxDesktopConnection()
-        val warpConnection = DesktopWarpConnection()
-        val routingPolicyStore = DesktopRoutingPolicyStore()
-        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
-        val byeDpiRuntime = LinuxDesktopVpnRuntime()
-        val fptnConnection = FptnDesktopConnection()
-        val urNetworkConnection = UrnetworkDesktopConnection(
-            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
-        )
-        val trafficStatsStore = DesktopTrafficStatsStore()
-        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
-        val logStore = DesktopLogStore()
-        try {
+        DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = ScrollState(0)
-                setContent {
-                    Box(Modifier.size(460.dp, 800.dp)) {
-                        OzeroDesktopApp(
-                            connection,
-                            warpConnection,
-                            byeDpiRuntime,
-                            fptnConnection,
-                            trafficStatsStore,
-                            autoConnectCoordinator,
-                            urNetworkConnection,
-                            policyRuntime,
-                            routingPolicyStore,
-                            logStore,
-                            settingsScrollState = settingsScroll,
-                        )
-                    }
-                }
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
@@ -309,14 +233,6 @@ class OzeroDesktopAppNavigationTest {
                 clickDock("Туннелирование")
                 back()
             }
-        } finally {
-            autoConnectCoordinator.close()
-            policyRuntime.stopAndClose()
-            connection.stopAndClose()
-            warpConnection.stopAndClose()
-            byeDpiRuntime.close()
-            fptnConnection.stopAndClose()
-            urNetworkConnection.stopAndClose()
         }
         assertTrue(Files.isDirectory(home))
     }
