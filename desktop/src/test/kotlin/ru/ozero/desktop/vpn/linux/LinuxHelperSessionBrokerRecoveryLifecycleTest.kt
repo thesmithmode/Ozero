@@ -1,18 +1,21 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerRecoveryLifecycleTest {
     @Test
-    fun `unexpected helper exit preserves all leases until replacement cleanup before new starts`() {
+    fun `explicit orphan recovery clears stale leases before a new lease`() {
         val registry = LinuxHelperLeaseRecoveryRegistry()
+        val brokerFailureHandled = CountDownLatch(1)
         val firstLeaseId = uuid()
         val secondLeaseId = uuid()
         val crashedProcess = FakeBrokerProcess()
@@ -21,7 +24,10 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
             expectedUid = { 1000L },
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
-            onBrokerFailure = registry::brokerFailed,
+            onBrokerFailure = { helperMayHaveOwnedLeases ->
+                registry.brokerFailed(helperMayHaveOwnedLeases)
+                brokerFailureHandled.countDown()
+            },
         )
         val replacementProcess = FakeBrokerProcess(stopFailureCount = 1)
         val replacementClient = LinuxHelperSessionBrokerClient(
@@ -40,6 +46,7 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
 
             assertThrows(ExecutionException::class.java) { firstLease.exitSignal.get(2, TimeUnit.SECONDS) }
             assertThrows(ExecutionException::class.java) { secondLease.exitSignal.get(2, TimeUnit.SECONDS) }
+            assertTrue(brokerFailureHandled.await(2, TimeUnit.SECONDS))
             assertEquals(listOf(secondLeaseId, firstLeaseId), registry.orphanedInCleanupOrder())
 
             assertThrows(LinuxHelperBrokerException::class.java) {
