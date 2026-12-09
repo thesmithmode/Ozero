@@ -187,7 +187,12 @@ class LinuxHevPrivilegedProviderTest {
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
         )
-        private val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        private val installed = try {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        } catch (failure: Throwable) {
+            runCatching { client.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
 
         override fun close() {
             client.close()
