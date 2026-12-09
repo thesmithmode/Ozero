@@ -78,4 +78,25 @@ class DesktopEngineStartFinalizationTest {
         assertEquals(0, disconnectCalls)
         assertFalse(metadataLookupStarted)
     }
+
+    @Test
+    fun `inactive session reports incomplete cleanup and skips active-session work`() = runBlocking {
+        var metadataLookupStarted = false
+        var disconnectCalls = 0
+
+        val outcome = finalizeDesktopEngineStart(
+            startedOutcome = DesktopEngineStartOutcome.Started,
+            advanceActiveSession = { false },
+            disconnectSessions = {
+                disconnectCalls += 1
+                false
+            },
+            onSessionActive = { metadataLookupStarted = true },
+        )
+
+        assertEquals("SESSION_NOT_ACTIVE", (outcome as DesktopEngineStartOutcome.Failed).errorCode)
+        assertFalse(outcome.cleanupComplete)
+        assertEquals(1, disconnectCalls)
+        assertFalse(metadataLookupStarted)
+    }
 }

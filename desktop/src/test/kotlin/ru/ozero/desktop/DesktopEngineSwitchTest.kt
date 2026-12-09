@@ -152,4 +152,73 @@ class DesktopEngineSwitchTest {
         assertEquals(failure, transition.connect("WARP", listOf(session)) { failure })
         assertEquals(State.STOPPED, state)
     }
+
+    @Test
+    fun `disconnect reports whether every existing session reached stopped state`() = runTest {
+        val transition = DesktopEngineSwitch(timeoutMillis = 100, pollMillis = 5)
+        var firstState = State.ACTIVE_UNVERIFIED
+        var secondState = State.VERIFIED
+        val first = DesktopEngineSwitch.Session({ firstState }, {}, { firstState = State.STOPPED })
+        val second = DesktopEngineSwitch.Session({ secondState }, {}, { secondState = State.STOPPED })
+
+        assertTrue(transition.disconnectSessions(listOf(first, second)))
+        assertEquals(State.STOPPED, firstState)
+        assertEquals(State.STOPPED, secondState)
+    }
+
+    @Test
+    fun `disconnect succeeds when there are no active sessions`() = runTest {
+        val transition = DesktopEngineSwitch(timeoutMillis = 100, pollMillis = 5)
+
+        assertTrue(transition.disconnectSessions(emptyList()))
+    }
+
+    @Test
+    fun `disconnect times out while a session remains in stopping state`() = runTest {
+        val transition = DesktopEngineSwitch(timeoutMillis = 100, pollMillis = 5)
+        val stuck = DesktopEngineSwitch.Session({ State.STOPPING }, {}, { error("Stopping session must settle before stop") })
+
+        assertFalse(transition.disconnectSessions(listOf(stuck)))
+    }
+
+    @Test
+    fun `a cancelled cleanup releases the coordinator for a successful retry`() = runTest {
+        val cleanupStarted = CompletableDeferred<Unit>()
+        val finishCleanup = CompletableDeferred<Unit>()
+        var state = State.ACTIVE_UNVERIFIED
+        var starts = 0
+        val transition = DesktopEngineSwitch(timeoutMillis = 500, pollMillis = 5)
+        val session = DesktopEngineSwitch.Session(
+            readState = { state },
+            cancelStart = {},
+            stop = {
+                cleanupStarted.complete(Unit)
+                finishCleanup.await()
+                state = State.STOPPED
+            },
+        )
+        val cancelledAttempt = async {
+            transition.connect("WARP", listOf(session)) {
+                starts += 1
+                DesktopEngineStartOutcome.Started
+            }
+        }
+        cleanupStarted.await()
+
+        assertTrue(transition.cancelDuringCleanup())
+        finishCleanup.complete(Unit)
+
+        assertEquals(DesktopEngineStartOutcome.Cancelled, cancelledAttempt.await())
+        assertEquals(State.STOPPED, state)
+        assertEquals(0, starts)
+
+        val retry = transition.connect("WARP", listOf(session)) {
+            assertEquals(State.STOPPED, state)
+            starts += 1
+            DesktopEngineStartOutcome.Started
+        }
+
+        assertEquals(DesktopEngineStartOutcome.Started, retry)
+        assertEquals(1, starts)
+    }
 }
