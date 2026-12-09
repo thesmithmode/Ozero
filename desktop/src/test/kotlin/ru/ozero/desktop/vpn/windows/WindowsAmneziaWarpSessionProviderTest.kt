@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.nio.file.Path
 
 class WindowsAmneziaWarpSessionProviderTest {
@@ -25,6 +26,45 @@ class WindowsAmneziaWarpSessionProviderTest {
             ),
             provider.runtimeAclCommandArguments(),
         )
+    }
+
+    @Test
+    fun `packaged source manifest matches the Windows stager schema`() {
+        val manifest = javaClass.getResourceAsStream("/warp/windows-source-manifest.json")!!
+            .use { it.readBytes() }
+        val windowsManifest = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            manifest.toString(Charsets.UTF_8).replace("\n", "\r\n").toByteArray(Charsets.UTF_8)
+        val expected = WindowsAmneziaWarpManifest.RuntimeIdentity(
+            exeSha256 = "b".repeat(64),
+            wintunSha256 = "c".repeat(64),
+        )
+
+        assertEquals(expected, WindowsAmneziaWarpManifest.parse(manifest))
+        assertEquals(expected, WindowsAmneziaWarpManifest.parse(windowsManifest))
+    }
+
+    @Test
+    fun `source manifest rejects duplicate and unknown fields`() {
+        val manifest = javaClass.getResourceAsStream("/warp/windows-source-manifest.json")!!
+            .use { it.readBytes().toString(Charsets.UTF_8) }
+        val duplicated = manifest.replace(
+            "\"runtime\": \"AmneziaWG\",",
+            "\"runtime\": \"AmneziaWG\",\n  \"runtime\": \"AmneziaWG\",",
+        ).toByteArray()
+        val unknown = manifest.replace(
+            "\n}",
+            ",\n  \"unexpected_field\": \"value\"\n}",
+        ).toByteArray()
+        val unknownNumeric = manifest.replace(
+            "\n}",
+            ",\n  \"unexpected_field\": 1\n}",
+        ).toByteArray()
+        val nonString = manifest.replace("\"runtime\": \"AmneziaWG\"", "\"runtime\": 1").toByteArray()
+
+        assertThrows(IOException::class.java) { WindowsAmneziaWarpManifest.parse(duplicated) }
+        assertThrows(IOException::class.java) { WindowsAmneziaWarpManifest.parse(unknown) }
+        assertThrows(IOException::class.java) { WindowsAmneziaWarpManifest.parse(unknownNumeric) }
+        assertThrows(IOException::class.java) { WindowsAmneziaWarpManifest.parse(nonString) }
     }
 
     @Test

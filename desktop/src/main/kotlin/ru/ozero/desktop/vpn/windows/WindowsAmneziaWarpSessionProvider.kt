@@ -318,48 +318,8 @@ class WindowsAmneziaWarpSessionProvider {
         }
     }
 
-    private fun readSourceManifest(): RuntimeIdentity {
-        val source = readResource(MANIFEST_RESOURCE, MAX_MANIFEST_BYTES)
-        val text = String(source, StandardCharsets.UTF_8).removePrefix("\uFEFF")
-        val manifestFields = setOf(
-            "runtime",
-            "target",
-            "source_commit",
-            "go_version",
-            "amneziawg_exe_sha256",
-            "wintun_dll_sha256",
-            "wintun_version",
-            "wintun_archive_sha256",
-        )
-        val matches = Regex("\"([a-z_]+)\"\\s*:\\s*\"([^\"]+)\"").findAll(text).toList()
-        val values = matches.associate { it.groupValues[1] to it.groupValues[2] }
-        if (manifestFields.any { field -> matches.count { it.groupValues[1] == field } != 1 }) {
-            throw IOException("The packaged AmneziaWG Windows manifest has duplicate or missing fields.")
-        }
-        require(values["runtime"] == "AmneziaWG" && values["target"] == "windows-x86_64") {
-            "The packaged AmneziaWG Windows runtime target is invalid."
-        }
-        require(values["source_commit"] == WINDOWS_SOURCE_COMMIT) {
-            "The packaged AmneziaWG Windows source revision is not pinned."
-        }
-        require(values["go_version"] == WINDOWS_GO_VERSION) {
-            "The packaged AmneziaWG Windows Go toolchain is not pinned."
-        }
-        require(
-            values["wintun_version"] == WINTUN_VERSION &&
-                values["wintun_archive_sha256"] == WINTUN_ARCHIVE_SHA256
-        ) {
-            "The packaged Wintun source identity is not pinned."
-        }
-        val exe = values["amneziawg_exe_sha256"]
-            ?: throw IOException("The AmneziaWG Windows binary hash is missing from its manifest.")
-        val wintun = values["wintun_dll_sha256"]
-            ?: throw IOException("The Wintun hash is missing from its manifest.")
-        require(exe.matches(Regex("[0-9a-f]{64}")) && wintun.matches(Regex("[0-9a-f]{64}"))) {
-            "The packaged AmneziaWG Windows runtime manifest is invalid."
-        }
-        return RuntimeIdentity(exe, wintun)
-    }
+    private fun readSourceManifest(): WindowsAmneziaWarpManifest.RuntimeIdentity =
+        WindowsAmneziaWarpManifest.parse(readResource(MANIFEST_RESOURCE, MAX_MANIFEST_BYTES))
 
     private fun readResource(name: String, maximumBytes: Int): ByteArray {
         val stream = javaClass.getResourceAsStream(name)
@@ -410,8 +370,6 @@ class WindowsAmneziaWarpSessionProvider {
         }
     }
 
-    private data class RuntimeIdentity(val exeSha256: String, val wintunSha256: String)
-
     class WindowsAmneziaWarpSession internal constructor(
         private val tunnelName: String,
     ) : AutoCloseable {
@@ -433,10 +391,6 @@ class WindowsAmneziaWarpSessionProvider {
     }
 
     private companion object {
-        const val WINDOWS_SOURCE_COMMIT = "800416d673d83ed90ede02ca2ccd3683fe107d12"
-        const val WINDOWS_GO_VERSION = "go1.25.14"
-        const val WINTUN_VERSION = "0.14.1"
-        const val WINTUN_ARCHIVE_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
         const val EXE_RESOURCE = "/native/warp/windows-x86_64/amneziawg.exe"
         const val WINTUN_RESOURCE = "/native/warp/windows-x86_64/wintun.dll"
         const val MANIFEST_RESOURCE = "/native/warp/windows-x86_64/source-manifest.json"
