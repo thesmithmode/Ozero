@@ -26,11 +26,13 @@ class WindowsWarpStartupJournalCheckpointTest {
 
         assertEquals(
             listOf(
+                WindowsWarpStartupStage.PENDING_JOURNAL_STARTED,
                 WindowsWarpStartupStage.PENDING_JOURNAL_TARGET_VALIDATED,
                 WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED,
                 WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN,
                 WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED,
                 WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED,
+                WindowsWarpStartupStage.PENDING_JOURNALED,
             ),
             stages,
         )
