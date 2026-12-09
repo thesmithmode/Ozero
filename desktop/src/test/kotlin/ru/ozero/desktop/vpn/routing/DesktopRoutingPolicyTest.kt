@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.json.JSONObject
@@ -32,6 +33,44 @@ class DesktopRoutingPolicyTest {
         assertEquals(policy, restored)
         assertEquals("WARP", restored.defaultEngineId)
         assertEquals("192.0.2.0/24", restored.rules.single().ipCidrs.single())
+    }
+
+    @Test
+    fun `JSON preserves action and match choices when engine mappings are implicit`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.ENGINE,
+            rules = listOf(
+                rule(
+                    id = "selected-engine",
+                    processNames = listOf("browser.exe"),
+                    action = DesktopRoutingAction.ENGINE,
+                    matchMode = DesktopRoutingMatchMode.ANY,
+                ),
+                rule(
+                    id = "direct",
+                    domains = listOf("example.org"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
+                rule(
+                    id = "blocked",
+                    ipCidrs = listOf("2001:db8::/32"),
+                    action = DesktopRoutingAction.BLOCK,
+                    matchMode = DesktopRoutingMatchMode.ANY,
+                ),
+            ),
+        )
+
+        val json = JSONObject(DesktopRoutingPolicyJson.toJson(policy))
+        val groups = json.getJSONArray("groups")
+
+        assertFalse(json.has("defaultEngineId"))
+        assertFalse(groups.getJSONObject(0).has("engineId"))
+        assertEquals("ANY", groups.getJSONObject(0).getString("matchMode"))
+        assertEquals("DIRECT", groups.getJSONObject(1).getString("action"))
+        assertEquals("ALL", groups.getJSONObject(1).getString("matchMode"))
+        assertEquals("BLOCK", groups.getJSONObject(2).getString("action"))
+        assertEquals("ANY", groups.getJSONObject(2).getString("matchMode"))
+        assertEquals(policy, DesktopRoutingPolicyJson.fromJson(json.toString()))
     }
 
     @Test
