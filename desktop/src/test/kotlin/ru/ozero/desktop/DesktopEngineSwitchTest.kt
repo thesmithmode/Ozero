@@ -176,7 +176,11 @@ class DesktopEngineSwitchTest {
     @Test
     fun `disconnect times out while a session remains in stopping state`() = runTest {
         val transition = DesktopEngineSwitch(timeoutMillis = 100, pollMillis = 5)
-        val stuck = DesktopEngineSwitch.Session({ State.STOPPING }, {}, { error("Stopping session must settle before stop") })
+        val stuck = DesktopEngineSwitch.Session(
+            readState = { State.STOPPING },
+            cancelStart = {},
+            stop = { error("Stopping session must settle before stop") },
+        )
 
         assertFalse(transition.disconnectSessions(listOf(stuck)))
     }
