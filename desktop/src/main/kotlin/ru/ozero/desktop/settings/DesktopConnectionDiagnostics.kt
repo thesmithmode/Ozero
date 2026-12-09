@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 /** Shared production path for recording a failed connection and its sanitized stack details. */
 object DesktopConnectionDiagnostics {
+    private val operaToken = Regex("\\bopera\\b")
+
     fun sanitizeMessage(message: String?, fallback: String): String =
         message
             ?.let(DesktopLogStore::sanitizeForDisplay)
@@ -23,7 +25,8 @@ object DesktopConnectionDiagnostics {
                 "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале."
             "masterdns" in text -> "Не удалось запустить MasterDNS. Подробности доступны в журнале."
             "fptn" in text -> "Не удалось запустить FPTN. Подробности доступны в журнале."
-            "opera" in text -> "Не удалось запустить Opera. Подробности доступны в журнале."
+            operaToken.containsMatchIn(text) ->
+                "Не удалось запустить Opera. Подробности доступны в журнале."
             "dependency" in text || "unavailable" in text || "not installed" in text ->
                 "Необходимый системный компонент недоступен. Установите его и повторите попытку."
             "timeout" in text || "timed out" in text ->
