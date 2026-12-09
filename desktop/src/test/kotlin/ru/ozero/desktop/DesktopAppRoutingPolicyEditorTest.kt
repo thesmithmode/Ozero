@@ -1,0 +1,102 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppRoutingPolicyEditorTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `routing action saves through app root and invalid import keeps saved policy`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val policyFile = home.resolve(".config/ozero/desktop/routing-policy.json")
+        val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
+
+        DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openRoutingSettings()
+                onNodeWithText("Блокировать").performScrollTo().performClick()
+                assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
+                val savedBytes = Files.readAllBytes(policyFile)
+
+                onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
+                onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
+                    .performScrollTo()
+                    .performTextInput("{invalid")
+                onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+                onNodeWithText("Routing policy JSON is invalid").performScrollTo().assertIsDisplayed()
+                assertArrayEquals(savedBytes, Files.readAllBytes(policyFile))
+            }
+        }
+
+        DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openRoutingSettings()
+                val blockAction = onNodeWithText("Блокировать").performScrollTo().fetchSemanticsNode()
+                assertTrue(blockAction.config[SemanticsProperties.Selected])
+                assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
+            }
+        }
+    }
+
+    private fun ComposeUiTest.openRoutingSettings() {
+        onNodeWithText("Туннелирование").performClick()
+        settle()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+}
