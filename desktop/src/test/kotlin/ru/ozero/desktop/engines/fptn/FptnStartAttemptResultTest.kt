@@ -67,4 +67,54 @@ class FptnStartAttemptResultTest {
             assertTrue(connection.stopAndClose())
         }
     }
+
+    @Test
+    fun `a second startup attempt is rejected while the first resolves its server`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val token = FptnDesktopToken(1, "user", "password", emptyList())
+        val server = FptnDesktopServer("test", "127.0.0.1", 443, "fingerprint", null)
+        val connection = FptnDesktopConnection(resolveServerIpv4 = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException("synthetic startup failure")
+        })
+
+        try {
+            val firstAttempt = connection.connectAsync(token, server, "example.org")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            val rejectedAttempt = connection.connectAsync(token, server, "example.org")
+
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.NOT_STARTED,
+                rejectedAttempt.get(1, TimeUnit.SECONDS),
+            )
+            assertTrue(connection.snapshot().operationPending)
+            release.countDown()
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
+                firstAttempt.get(5, TimeUnit.SECONDS),
+            )
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `a startup attempt after close is rejected without changing stopped state`() {
+        val token = FptnDesktopToken(1, "user", "password", emptyList())
+        val server = FptnDesktopServer("test", "127.0.0.1", 443, "fingerprint", null)
+        val connection = FptnDesktopConnection()
+
+        assertTrue(connection.stopAndClose())
+
+        assertEquals(
+            FptnDesktopConnection.StartAttemptResult.NOT_STARTED,
+            connection.connectAsync(token, server, "example.org").get(1, TimeUnit.SECONDS),
+        )
+        assertEquals(ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED, connection.snapshot().state)
+        assertFalse(connection.snapshot().operationPending)
+    }
 }
