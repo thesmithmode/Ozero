@@ -234,6 +234,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             provider.index("internal fun withRoutingTableDisabled")
         ]
         self.assertLess(recover.index('"/uninstalltunnelservice"'), recover.index("WindowsAmneziaWarpProcessWait.awaitAll"))
+        self.assertLess(
+            recover.index("WindowsAmneziaWarpProcessWait.awaitAll"),
+            recover.index('"AmneziaWG tunnel service remained installed after cleanup."'),
+        )
         self.assertLess(recover.index("WindowsAmneziaWarpProcessWait.awaitAll"), recover.index("deleteTree(directory, root)"))
         self.assertIn('"AmneziaWGTunnel\\$$tunnelName", "WireGuardTunnel\\$$tunnelName"', provider)
         self.assertIn("requireSecureDirectory(ancestor)", provider)

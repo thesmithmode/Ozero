@@ -558,13 +558,6 @@ class WindowsAmneziaWarpSessionProvider {
                         ?.let(processHandles::add)
                 }
                 runCommand(executable, directory, "/uninstalltunnelservice", tunnelName)
-                check(
-                    tunnelServiceNames(tunnelName).all {
-                        WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(it) == null
-                    },
-                ) {
-                    "AmneziaWG tunnel service remained installed after cleanup."
-                }
                 if (processHandles.isNotEmpty()) {
                     processExit = "timeout"
                     check(
@@ -576,6 +569,13 @@ class WindowsAmneziaWarpSessionProvider {
                         "AmneziaWG service process did not exit within the cleanup limit."
                     }
                     processExit = "confirmed"
+                }
+                check(
+                    tunnelServiceNames(tunnelName).all {
+                        WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(it) == null
+                    },
+                ) {
+                    "AmneziaWG tunnel service remained installed after cleanup."
                 }
             }
             if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
