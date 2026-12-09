@@ -57,7 +57,10 @@ class DesktopLogStoreTest {
             "request timed out" to
                 "Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку.",
             "connection cancelled" to "Подключение отменено.",
+            "operation interrupted" to "Подключение отменено.",
             "system interrupted" to "Подключение отменено.",
+            "operating system failure" to generic,
+            "cooperative failure" to generic,
             "Ошибка подключения" to "Ошибка подключения",
         )
 
