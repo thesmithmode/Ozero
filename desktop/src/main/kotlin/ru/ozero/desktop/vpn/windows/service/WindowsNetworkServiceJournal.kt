@@ -217,6 +217,7 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     override fun beginWarpStartupTrace(): Unit = synchronized(lock) {
         requireProtectedPath(directory)
+        requireProtectedPath(warpStartupTraceFile)
         Files.writeString(
             warpStartupTraceFile,
             "",
@@ -231,6 +232,7 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     override fun recordWarpStartupStage(stage: WindowsWarpStartupStage): Unit = synchronized(lock) {
         requireProtectedPath(directory)
+        requireProtectedPath(warpStartupTraceFile)
         val line = stage.code + System.lineSeparator()
         val lineBytes = line.toByteArray(Charsets.UTF_8).size
         val currentBytes = if (Files.exists(warpStartupTraceFile)) Files.size(warpStartupTraceFile) else 0L
