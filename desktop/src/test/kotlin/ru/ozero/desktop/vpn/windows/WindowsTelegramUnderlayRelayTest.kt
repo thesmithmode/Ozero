@@ -1,0 +1,163 @@
+package ru.ozero.desktop.vpn.windows
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class WindowsTelegramUnderlayRelayTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `relay installs one permit and releases it on helper exit`() {
+        val fixture = Fixture(temp)
+        val session = fixture.session()
+        assertTrue(fixture.commands.poll(2, TimeUnit.SECONDS)!!.contains("\"interfaceIndex\":12"))
+
+        fixture.helper.emit("FLOW 17 12 192.168.10.20 50123 149.154.175.50 443")
+
+        assertEquals("ALLOW 17", fixture.commands.poll(2, TimeUnit.SECONDS))
+        assertEquals(1, fixture.installed.get())
+        assertEquals(0, fixture.closed.get())
+        session.close()
+        session.close()
+
+        assertEquals(1, fixture.closed.get())
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+    }
+
+    @Test
+    fun `relay denies invalid and duplicate flow events while releasing duplicate permit`() {
+        val fixture = Fixture(temp)
+        val session = fixture.session()
+        fixture.commands.poll(2, TimeUnit.SECONDS)
+
+        fixture.helper.emit("FLOW 21 99 192.168.10.20 50123 149.154.175.50 443")
+        assertEquals("DENY 21", fixture.commands.poll(2, TimeUnit.SECONDS))
+        assertEquals(0, fixture.installed.get())
+
+        val valid = "FLOW 22 12 192.168.10.20 50123 149.154.175.50 443"
+        fixture.helper.emit(valid)
+        assertEquals("ALLOW 22", fixture.commands.poll(2, TimeUnit.SECONDS))
+        fixture.helper.emit("FLOW 23 12 192.168.10.20 50123 149.154.175.50 443")
+        assertEquals("DENY 23", fixture.commands.poll(2, TimeUnit.SECONDS))
+        assertEquals(2, fixture.installed.get())
+        assertEquals(1, fixture.closed.get())
+
+        session.close()
+
+        assertEquals(2, fixture.closed.get())
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+    }
+
+    @Test
+    fun `relay denies flow when permit installation fails`() {
+        val fixture = Fixture(temp, failPermit = true)
+        val session = fixture.session()
+        fixture.commands.poll(2, TimeUnit.SECONDS)
+
+        fixture.helper.emit("FLOW 31 12 192.168.10.20 50123 149.154.175.50 443")
+
+        assertEquals("DENY 31", fixture.commands.poll(2, TimeUnit.SECONDS))
+        assertEquals(0, fixture.installed.get())
+        assertEquals(0, fixture.closed.get())
+        session.close()
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+    }
+
+    private class Fixture(parent: Path, private val failPermit: Boolean = false) {
+        val runtimeDirectory = Files.createDirectory(parent.resolve("runtime"))
+        val helper = FakeHelper()
+        val commands = helper.commands
+        val installed = AtomicInteger()
+        val closed = AtomicInteger()
+
+        fun session() = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            runtimeDirectory,
+            interfaceIndex = 12,
+        ) {
+            if (failPermit) error("simulated flow permit install failure")
+            installed.incrementAndGet()
+            AutoCloseable { closed.incrementAndGet() }
+        }.also { it.initialize() }
+    }
+
+    private class FakeHelper : Process() {
+        private val controlInput = PipedInputStream()
+        private val controlOutput = PipedOutputStream(controlInput)
+        private val commandBuffer = ByteArrayOutputStream()
+        val commands = LinkedBlockingQueue<String>()
+        private val errorInput = ByteArrayInputStream(byteArrayOf())
+        private val alive = AtomicInteger(1)
+
+        private val input = object : InputStream() {
+            override fun read(): Int = controlInput.read()
+        }
+
+        private val output = object : OutputStream() {
+            override fun write(value: Int) {
+                if (value == '\n'.code) {
+                    val line = commandBuffer.toString(StandardCharsets.US_ASCII.name())
+                    commandBuffer.reset()
+                    commands.offer(line)
+                    if (line.startsWith("{")) {
+                        val token = ByteArray(32) { 7 }
+                        val encodedToken = Base64.getUrlEncoder().withoutPadding().encodeToString(token)
+                        val ready = "READY 43210 $encodedToken\n"
+                        controlOutput.write(ready.toByteArray(StandardCharsets.US_ASCII))
+                        controlOutput.flush()
+                    }
+                } else {
+                    commandBuffer.write(value)
+                }
+            }
+
+            override fun close() {
+                if (alive.getAndSet(0) == 1) controlOutput.close()
+            }
+        }
+
+        fun emit(line: String) {
+            controlOutput.write((line + "\n").toByteArray(StandardCharsets.US_ASCII))
+            controlOutput.flush()
+        }
+
+        override fun getOutputStream(): OutputStream = output
+        override fun getInputStream(): InputStream = input
+        override fun getErrorStream(): InputStream = errorInput
+        override fun waitFor(): Int {
+            alive.set(0)
+            return 0
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            if (alive.get() == 0) return true
+            output.close()
+            return true
+        }
+        override fun exitValue(): Int = if (alive.get() == 0) 0 else throw IllegalThreadStateException()
+        override fun destroy() {
+            output.close()
+        }
+        override fun destroyForcibly(): Process {
+            output.close()
+            return this
+        }
+        override fun isAlive(): Boolean = alive.get() == 1
+    }
+}
