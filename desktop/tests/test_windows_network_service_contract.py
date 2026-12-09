@@ -614,6 +614,23 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("routeQuery,", route_query)
         self.assertIn("OZERO_ROUTE_PREFIXES", route_query)
         self.assertNotIn("OZERO_WARP_SERVICE_NAMES", route_query)
+        self.assertIn("${'$'}ErrorActionPreference = 'Stop'", route_query)
+        self.assertIn(
+            "Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction Stop",
+            route_query,
+        )
+        self.assertIn("${'$'}rows | Sort-Object\n                exit 0", route_query)
+        self.assertIn("} catch {\n                exit 1", route_query)
+        self.assertNotIn("SilentlyContinue", route_query)
+        route_fields = [
+            "${'$'}_.DestinationPrefix",
+            "${'$'}_.InterfaceIndex",
+            "${'$'}_.NextHop",
+            "${'$'}_.RouteMetric",
+            "${'$'}_.Protocol",
+            "${'$'}_.State",
+        ]
+        self.assertEqual(sorted(route_fields, key=route_query.index), route_fields)
         self.assertIn("val serviceQuery", service_query)
         self.assertIn("Get-Service", service_query)
         self.assertIn("serviceQuery,", service_query)
