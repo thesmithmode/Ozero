@@ -94,11 +94,18 @@ class DesktopAppConnectPreflightTest {
                 mainClock.advanceTimeBy(600)
                 waitForIdle()
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-                waitUntil(timeoutMillis = 10_000) {
-                    onAllNodesWithText(
-                        "Исправьте ошибки правил маршрутизации перед подключением.",
-                        substring = true,
-                    ).fetchSemanticsNodes().isNotEmpty()
+                // The preflight coroutine publishes its result on the Compose main dispatcher.
+                // With autoAdvance disabled, waitUntil waits on wall time without dispatching frames.
+                mainClock.autoAdvance = true
+                try {
+                    waitUntil(timeoutMillis = 10_000) {
+                        onAllNodesWithText(
+                            "Исправьте ошибки правил маршрутизации перед подключением.",
+                            substring = true,
+                        ).fetchSemanticsNodes().isNotEmpty()
+                    }
+                } finally {
+                    mainClock.autoAdvance = false
                 }
             }
         }

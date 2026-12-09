@@ -70,10 +70,7 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Automatic refresh should reach loopback server")
                     openSingboxSettings()
-                    waitUntil(timeoutMillis = 10_000) {
-                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
-                            .fetchSemanticsNodes().isNotEmpty()
-                    }
+                    awaitText("Сервер подписки вернул ошибку HTTP.")
                     scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP.")).assertIsDisplayed()
                     scrollTo(onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось."))
                         .assertIsDisplayed()
@@ -144,10 +141,7 @@ class DesktopAppSubscriptionRefreshTest {
                     openSingboxSettings()
                     onNodeWithText("Обновить").performClick()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
-                    waitUntil(timeoutMillis = 10_000) {
-                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
-                            .fetchSemanticsNodes().isNotEmpty()
-                    }
+                    awaitText("Сервер подписки вернул ошибку HTTP.")
                     scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
                 }
             }
@@ -215,5 +209,17 @@ class DesktopAppSubscriptionRefreshTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun ComposeUiTest.awaitText(text: String) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
     }
 }
