@@ -16,10 +16,29 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.AclEntryPermission
 import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.UserPrincipal
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
+
+internal fun assignFreshWindowsJournalFileOwner(
+    temporary: Path,
+    protectedDirectory: Path,
+    verifiedSystemOwner: UserPrincipal,
+    setOwner: (Path, UserPrincipal) -> Unit,
+) {
+    require("SYSTEM" in verifiedSystemOwner.name.uppercase(Locale.ROOT)) {
+        "Windows service journal owner must be LocalSystem"
+    }
+    require(temporary.toAbsolutePath().normalize().parent == protectedDirectory.toAbsolutePath().normalize()) {
+        "Windows service journal temporary file escaped its protected directory"
+    }
+    require(Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS)) {
+        "Windows service journal temporary path is not a regular file"
+    }
+    setOwner(temporary, verifiedSystemOwner)
+}
 
 /** Fixed ProgramData journals. Directory ACLs are installed by the elevated package scripts. */
 internal class WindowsNetworkServiceJournal private constructor(
@@ -390,6 +409,15 @@ internal class WindowsNetworkServiceJournal private constructor(
             "Windows service journal must not be a symbolic link"
         }
         report(WindowsWarpStartupStage.PENDING_JOURNAL_TARGET_VALIDATED)
+        val verifiedSystemOwner = if (enforceWindowsAcl) {
+            Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS).also { owner ->
+                require("SYSTEM" in owner.name.uppercase(Locale.ROOT)) {
+                    "Windows service journal directory is not owned by LocalSystem"
+                }
+            }
+        } else {
+            null
+        }
         val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
         try {
             Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
@@ -397,6 +425,10 @@ internal class WindowsNetworkServiceJournal private constructor(
                 DataOutputStream(stream).use(writer)
             }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN)
+            if (verifiedSystemOwner != null) {
+                report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED)
+                assignFreshWindowsJournalFileOwner(temporary, directory, verifiedSystemOwner, Files::setOwner)
+            }
             requireProtectedPath(temporary, onStage)
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED)
             require(Files.size(temporary) <= MAX_JOURNAL_BYTES) { "Windows service journal is too large" }
