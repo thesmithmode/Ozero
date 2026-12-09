@@ -26,10 +26,14 @@ class UrnetworkEgressPolicyLifecycleTest {
         val tunnel = RecordingTunnel(events)
         var tunLeaseClosed = 0
         var ownerClosed = 0
-        val session = RecordingRuntimeSession(tunnel, AutoCloseable {
-            tunLeaseClosed++
-            events += "urnet:tun-close"
-        }, events)
+        val session = RecordingRuntimeSession(
+            tunnel,
+            AutoCloseable {
+                tunLeaseClosed++
+                events += "urnet:tun-close"
+            },
+            events,
+        )
         val egress = UrnetworkDesktopEgressTarget(
             metadata = metadata(),
             tunnel = tunnel,
@@ -157,7 +161,6 @@ class UrnetworkEgressPolicyLifecycleTest {
             tunnel.close()
             tunLease?.close()
         }
-
     }
 
     private class RecordingPolicyProcess(private val events: MutableList<String>) : PolicyTunProcess {
