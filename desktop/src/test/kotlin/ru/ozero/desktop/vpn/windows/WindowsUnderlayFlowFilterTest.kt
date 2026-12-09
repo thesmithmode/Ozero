@@ -195,9 +195,10 @@ class WindowsUnderlayFlowFilterTest {
             assertEquals(2, filters.count { it.label.contains("bridge egress interface $egressIndex") })
             val permits = filters.filter { it.label.contains("bridge egress interface $egressIndex") }
             assertTrue(permits.all { it.action == 0x1002 })
-            assertTrue(permits.all {
+            val interfaceLuidMatches = permits.all {
                 it.conditions.single().value.pointer!!.getLong(0L) == egressIndex * 100L
-            })
+            }
+            assertTrue(interfaceLuidMatches)
         }
         assertEquals(1, filters.count { it.label.contains("permit upstream TCP/UDP 2001:4860:4860::8888") })
     }
