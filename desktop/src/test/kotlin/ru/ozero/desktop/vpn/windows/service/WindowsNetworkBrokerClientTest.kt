@@ -61,9 +61,10 @@ class WindowsNetworkBrokerClientTest {
     }
 
     @Test
-    fun `lost stop response remains failed after pipe close and is not retried as success`() {
+    fun `lost stop response remains unconfirmed until a trusted reconnect resolves it`() {
         var stopAttempts = 0
         var closeCount = 0
+        var reconnectAttempts = 0
         val pipe = object : WindowsBrokerPipe {
             override fun exchange(
                 request: WindowsNetworkBrokerProtocol.Request,
@@ -76,19 +77,149 @@ class WindowsNetworkBrokerClientTest {
                 closeCount++
             }
         }
-        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(),
+            reconnect = {
+                reconnectAttempts++
+                throw IOException("broker unavailable")
+            },
+        )
 
         assertThrows(IOException::class.java) { lease.close() }
         assertThrows(IOException::class.java) { lease.close() }
 
         assertEquals(1, stopAttempts)
+        assertEquals(1, reconnectAttempts)
         assertEquals(1, closeCount)
     }
 
     @Test
-    fun `stop exchange route failure is terminal unless broker returned a definitive rejection`() {
+    fun `confirmed stop remains complete when local pipe close fails`() {
+        var stopAttempts = 0
+        var closeAttempts = 0
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response = error("Stop must use the dedicated exchange")
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                stopAttempts++
+                return true
+            }
+
+            override fun close() {
+                closeAttempts++
+                throw IOException("local handle close failed")
+            }
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+
+        lease.close()
+        lease.close()
+
+        assertEquals(1, stopAttempts)
+        assertEquals(1, closeAttempts)
+    }
+
+    @Test
+    fun `lost stop response is reconciled against a newly trusted broker connection`() {
+        var firstStopAttempts = 0
+        var retryStopAttempts = 0
+        var reconnectAttempts = 0
+        var closeAttempts = 0
+        val stopLeaseIds = mutableListOf<UUID>()
+        val originalPipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response = error("Unexpected request")
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                firstStopAttempts++
+                stopLeaseIds += request.leaseId
+                throw IOException("stop response lost")
+            }
+
+            override fun close() {
+                closeAttempts++
+            }
+        }
+        val reconciledPipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response = error("Unexpected request")
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                retryStopAttempts++
+                stopLeaseIds += request.leaseId
+                return true
+            }
+
+            override fun close() {
+                closeAttempts++
+            }
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), originalPipe, UUID.randomUUID(),
+            reconnect = {
+                reconnectAttempts++
+                reconciledPipe
+            },
+        )
+
+        assertThrows(IOException::class.java) { lease.close() }
+        lease.close()
+        lease.close()
+
+        assertEquals(1, firstStopAttempts)
+        assertEquals(1, reconnectAttempts)
+        assertEquals(1, retryStopAttempts)
+        assertEquals(2, closeAttempts)
+        assertEquals(1, stopLeaseIds.distinct().size)
+    }
+
+    @Test
+    fun `close request blocks new policy attachments while broker stop owns child cleanup`() {
+        val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
+                requests += request
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+            }
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                requests += request
+                return false
+            }
+
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(), warpEgressOnly = true,
+        )
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero12345", "149.154.175.50/32")),
+        )
+        lease.attachWarpPolicy(plan)
+
+        assertThrows(RouteConfigurationException::class.java) { lease.close() }
+        assertThrows(IllegalStateException::class.java) { lease.attachWarpPolicy(plan) }
+
+        assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().size)
+        assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy>().size)
+        assertEquals(0, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy>().size)
+    }
+
+    @Test
+    fun `stop route failure can retry only after a trusted broker reconnect`() {
         var stopAttempts = 0
         var closeCount = 0
+        var reconnectAttempts = 0
         val pipe = object : WindowsBrokerPipe {
             override fun exchange(
                 request: WindowsNetworkBrokerProtocol.Request,
@@ -101,12 +232,19 @@ class WindowsNetworkBrokerClientTest {
                 closeCount++
             }
         }
-        val lease = WindowsNetworkBrokerClient.BrokerLease(WindowsNetworkBrokerClient(), pipe, UUID.randomUUID())
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(),
+            reconnect = {
+                reconnectAttempts++
+                throw RouteConfigurationException("broker unavailable")
+            },
+        )
 
         assertThrows(RouteConfigurationException::class.java) { lease.close() }
         assertThrows(RouteConfigurationException::class.java) { lease.close() }
 
         assertEquals(1, stopAttempts)
+        assertEquals(1, reconnectAttempts)
         assertEquals(1, closeCount)
     }
 
