@@ -3754,11 +3754,16 @@ internal fun OzeroDesktopApp(
                                 },
                                 onOpenManualEngineSettings = { engineId ->
                                     val destination = when (engineId) {
+                                        DesktopEngineOption.BYEDPI.name -> SettingsDestination.ByeDpi
                                         DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
                                         DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
                                         DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
                                         DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
                                         DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
+                                        DesktopEngineOption.WARP.name -> SettingsDestination.Warp
+                                        DesktopEngineOption.URNETWORK.name -> SettingsDestination.Urnetwork
+                                        DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
+                                        DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
                                         else -> null
                                     }
                                     if (destination != null) {

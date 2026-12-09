@@ -10,7 +10,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -43,6 +42,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -180,10 +180,37 @@ class OzeroDesktopAppNavigationTest {
                 settle()
                 back()
                 val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+                warpChip.assertIsEnabled()
                 if (DesktopWarpSupport.current().canConnect) {
-                    warpChip.assertIsEnabled()
+                    // This is the actual supported selection path on this host.
+                    warpChip.performClick()
+                    settle()
                 } else {
-                    warpChip.assertIsNotEnabled()
+                    // Capability-unavailable chips remain actionable as information links and
+                    // must not enable an unsupported connection attempt.
+                    warpChip.performClick()
+                    settle()
+                    onNodeWithText("Импорт профиля").assertIsDisplayed()
+                    onNodeWithText(
+                        "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
+                            "Для подключения не выполнены системные требования.",
+                    ).assertIsDisplayed()
+                    back()
+                    onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+                }
+                for ((engineId, explanation) in listOf(
+                    "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
+                    "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
+                )) {
+                    onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
+                        .performClick()
+                    settle()
+                    onNodeWithText(explanation).assertIsDisplayed()
+                    back()
+                    onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+                        .fetchSemanticsNode()
+                        .config[SemanticsProperties.Selected]
+                        .let { assertTrue(it, "$engineId must not replace the selected WARP engine") }
                 }
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())

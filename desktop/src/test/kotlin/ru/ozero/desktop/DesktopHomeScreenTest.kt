@@ -293,8 +293,10 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
+    fun `expert engine chips stay actionable and unsupported selections open their explanation`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
+        val openedSettings = mutableListOf<String>()
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
         setContent {
             home(
                 appMode = DesktopAppMode.EXPERT,
@@ -311,10 +313,43 @@ class DesktopHomeScreenTest {
             .assertIsEnabled()
             .performClick()
         assertEquals("BYEDPI", selectedEngine)
-        onNodeWithText("URnetwork").assertIsNotEnabled()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}URNETWORK")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals("BYEDPI", selectedEngine)
+        assertEquals(listOf("URNETWORK"), openedSettings)
         onNodeWithText("Авто").performClick()
 
         assertEquals(null, selectedEngine)
+    }
+
+    @Test
+    fun `unsupported GFVPN and TGWSS chips open their desktop explanation without selection`() = runComposeUiTest {
+        var selectedEngine: String? = "WARP"
+        val openedSettings = mutableListOf<String>()
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
+        setContent {
+            home(
+                state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selectedEngine,
+                engineAutoPriority = listOf("WARP"),
+                platformSupportedEngineIds = setOf("WARP"),
+                onManualEngineSelect = { selectedEngine = it },
+            )
+        }
+
+        for (engineId in listOf("GFVPN", "TGWSS")) {
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}$engineId")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
+        }
+
+        assertEquals("WARP", selectedEngine)
+        assertEquals(listOf("GFVPN", "TGWSS"), openedSettings)
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
     }
 
     @Test

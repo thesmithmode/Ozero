@@ -620,8 +620,11 @@ private fun HomeConnectionControls(
             DesktopEngineChipsRow(
                 selectedEngineId = manualEngineId,
                 engineOrder = engineAutoPriority,
-                enabledEngineIds = supportedEngineIds,
                 onSelect = { engineId ->
+                    if (engineId != null && engineId !in supportedEngineIds) {
+                        onOpenManualEngineSettings(engineId)
+                        return@DesktopEngineChipsRow
+                    }
                     if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
                     if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
                         suppressedEngineErrors = engineId to currentErrors
