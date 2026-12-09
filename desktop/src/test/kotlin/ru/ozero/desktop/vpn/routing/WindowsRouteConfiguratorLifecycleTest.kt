@@ -196,6 +196,48 @@ class WindowsRouteConfiguratorLifecycleTest {
     }
 
     @Test
+    fun `WARP route verification drift removes every owned route before releasing the guard`() {
+        val endpoint = "149.154.175.50"
+        val backend = FakeBackend(
+            bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-warp|Up|False"),
+            routeSelectionsByAddress = mapOf(
+                endpoint to listOf(UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true)),
+            ),
+        )
+        var guardCloseCount = 0
+        var guardRequest: WindowsEgressGuardRequest? = null
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { backend },
+            recoverOrphanedGuard = {},
+            acquireEgressGuard = { request ->
+                guardRequest = request
+                AutoCloseable {
+                    assertEquals(backend.added.size, backend.removed.size)
+                    guardCloseCount++
+                }
+            },
+        )
+        val routePlan = RoutePlan(
+            interfaceName = "ozero-policy",
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("203.0.113.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-warp", "$endpoint/32")),
+        )
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            configurator.activate(routePlan)
+        }
+
+        assertEquals("Could not prove Telegram endpoint $endpoint/32 uses the WARP interface", failure.message)
+        assertTrue(guardRequest?.ownedRoutes?.any { it.destinationPrefix == "$endpoint/32" } == true)
+        assertEquals(4, backend.added.size)
+        assertEquals(backend.added.map { it.destinationPrefix }.reversed(), backend.removed.map { it.destinationPrefix })
+        assertEquals(1, guardCloseCount)
+    }
+
+    @Test
     fun `WARP route rejects missing or hardware adapter identities before mutating routes`() {
         val endpoint = "149.154.175.50"
         val routePlan = RoutePlan(
