@@ -269,7 +269,7 @@ internal object DesktopWindowsPackageSmoke {
         operation: String,
         values: List<String>,
         reportStage: ((String) -> Unit)? = null,
-    ): String {
+    ): List<String> {
         val directory = System.getenv("OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY")
             ?.let { Path.of(it).toAbsolutePath().normalize() }
             ?: error("The Windows route observer is not configured")
@@ -285,7 +285,11 @@ internal object DesktopWindowsPackageSmoke {
         val response = responseDirectory.resolve("$nonce.response")
         val operationName = operation.takeIf { it == "ROUTES" || it == "SERVICES" }
             ?: error("The Windows route observer operation is invalid")
-        require(values.isNotEmpty() && values.size <= MAX_OBSERVER_VALUES && values.all { it.matches(OBSERVER_VALUE) }) {
+        require(
+            values.isNotEmpty() &&
+                values.size <= MAX_OBSERVER_VALUES &&
+                values.all { value -> value.matches(OBSERVER_VALUE) },
+        ) {
             "The Windows route observer input is invalid"
         }
         Files.writeString(
@@ -304,24 +308,26 @@ internal object DesktopWindowsPackageSmoke {
         check(lines.firstOrNull() == "OK|$nonce") { "The Windows route observer rejected its snapshot request" }
         val rows = lines.drop(1).filter { it.isNotBlank() }
         if (operationName == "ROUTES") {
-            check(rows.all { row ->
-                val fields = row.split('|')
-                fields.size == ROUTE_FIELD_COUNT &&
-                    fields[0] in values &&
-                    fields[1].toIntOrNull()?.let { it > 0 } == true &&
-                    fields[2].isNotBlank() &&
-                    fields[3].toIntOrNull()?.let { it >= 0 } == true &&
-                    fields[4].matches(OBSERVER_FIELD) &&
-                    fields[5].matches(OBSERVER_FIELD)
-            }) {
+            check(
+                rows.all { row ->
+                    val fields = row.split('|')
+                    fields.size == ROUTE_FIELD_COUNT &&
+                        fields[0] in values &&
+                        fields[1].toIntOrNull()?.let { it > 0 } == true &&
+                        fields[2].isNotBlank() &&
+                        fields[3].toIntOrNull()?.let { it >= 0 } == true &&
+                        fields[4].matches(OBSERVER_FIELD) &&
+                        fields[5].matches(OBSERVER_FIELD)
+                },
+            ) {
                 "The Windows route observer returned an invalid route snapshot"
             }
             reportStage?.let { runCatching { it("package:warp-rollback-route-query-result-validated") } }
-            return rows.sorted().joinToString("\n")
+            return rows.sorted()
         }
         check(rows.all { it in values }) { "The Windows route observer returned an invalid service snapshot" }
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-result-validated") } }
-        return rows.sorted().joinToString("\n")
+        return rows.sorted()
     }
 
     private val OBSERVER_VALUE = Regex(
