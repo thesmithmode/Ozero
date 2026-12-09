@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.opera.OperaServerAddress
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -155,6 +156,78 @@ class DesktopPreferencesStoreTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(engineAutoPriority = listOf("UNKNOWN"))
+        }
+    }
+
+    @Test
+    fun singboxChainProfileIdsMustBeBoundedUniqueIdentifiers() {
+        val maximumList = List(8) { "profile-$it" }
+        DesktopUserPreferences(singboxChainProfileIds = maximumList)
+
+        listOf(
+            List(9) { "profile-$it" },
+            listOf("valid-profile", "invalid profile"),
+            listOf("same-profile", "same-profile"),
+        ).forEach { ids ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopUserPreferences(singboxChainProfileIds = ids)
+            }
+        }
+    }
+
+    @Test
+    fun engineAutoPriorityMustBeNonEmptyAndFitDesktopEngineChoices() {
+        val allDesktopEngines = DESKTOP_SELECTABLE_ENGINE_IDS.toList()
+        DesktopUserPreferences(engineAutoPriority = allDesktopEngines)
+
+        listOf(
+            emptyList(),
+            allDesktopEngines + allDesktopEngines.first(),
+            listOf("UNKNOWN"),
+            listOf(allDesktopEngines.first(), allDesktopEngines.first()),
+        ).forEach { priority ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopUserPreferences(engineAutoPriority = priority)
+            }
+        }
+    }
+
+    @Test
+    fun operaPreferencesAcceptOnlySupportedSelectionsAndPinnedServerEntries() {
+        listOf("EU", "AS", "AM").forEach { region ->
+            listOf("FIRST", "RANDOM", "FASTEST").forEach { selection ->
+                DesktopUserPreferences(operaRegion = region, operaSelection = selection)
+            }
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(operaRegion = "AF")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(operaSelection = "UNKNOWN")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(operaServerAddress = "not-an-address")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopUserPreferences(operaServerAddress = "a".repeat(OperaServerAddress.MAX_STORED_LENGTH + 1))
+        }
+    }
+
+    @Test
+    fun fptnSniAndServerIdentityRequireBoundedDesktopValues() {
+        DesktopUserPreferences(fptnSniDomain = "a", fptnServerId = FPTN_SERVER_ID)
+        DesktopUserPreferences(fptnSniDomain = "a".repeat(253))
+
+        listOf("", ".example.com", "example.com.", "host name", "a".repeat(254)).forEach { host ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopUserPreferences(fptnSniDomain = host)
+            }
+        }
+        listOf("fptn-${"a".repeat(63)}", "fptn-${"g".repeat(64)}").forEach { serverId ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopUserPreferences(fptnServerId = serverId)
+            }
         }
     }
 

@@ -10,8 +10,14 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
+from desktop.tests.helper_source_module import load_helper_with_sources
+source_helper = load_helper_with_sources(
+    "process_request_validation.py", module_name="byedpi_process_request_source",
+)
+
 
 class ByeDpiArgumentValidationTest(unittest.TestCase):
+    helper = helper
     def test_validates_values_for_every_supported_value_kind(self):
         valid_values = {
             "signed_integer": "-128",
@@ -32,13 +38,13 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
         }
         for kind, value in valid_values.items():
             with self.subTest(kind=kind, value=value):
-                self.assertTrue(helper.valid_bydpi_value(kind, value))
+                self.assertTrue(self.helper.valid_bydpi_value(kind, value))
 
     def test_rejects_empty_unsafe_non_ascii_and_unknown_values(self):
         for value in (None, "", "bad\nvalue", "café"):
             with self.subTest(value=value):
-                self.assertFalse(helper.valid_bydpi_value("domain", value))
-        self.assertFalse(helper.valid_bydpi_value("unknown", "value"))
+                self.assertFalse(self.helper.valid_bydpi_value("domain", value))
+        self.assertFalse(self.helper.valid_bydpi_value("unknown", "value"))
 
     def test_integer_validation_enforces_format_ranges_and_sign(self):
         invalid = (
@@ -53,7 +59,7 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
         )
         for kind, value in invalid:
             with self.subTest(kind=kind, value=value):
-                self.assertFalse(helper.valid_bydpi_value(kind, value))
+                self.assertFalse(self.helper.valid_bydpi_value(kind, value))
 
     def test_domain_and_pattern_values_reject_malformed_input(self):
         invalid = (
@@ -79,7 +85,7 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
         )
         for kind, value in invalid:
             with self.subTest(kind=kind, value=value):
-                self.assertFalse(helper.valid_bydpi_value(kind, value))
+                self.assertFalse(self.helper.valid_bydpi_value(kind, value))
 
     def test_accepts_supported_flags_and_attached_or_separate_values(self):
         arguments = [
@@ -90,9 +96,37 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
             "-H", ":vpn.example", "-j:192.0.2.1/32", "-Kth",
             "-l:!x", "-L3", "-Mhdr", "-m1", "-nexample.org",
             "-o1", "-q2", "-Qr", "-r3", "-R5", "-s4", "-t5", "-u0",
-            "-V80-443", "--pf=443", "--no-domain",
+            "-V80-443", "--pf=443", "--no-domain", "--ttl", "5",
         ]
-        self.assertEqual(arguments, helper.validate_bydpi_arguments(arguments))
+        self.assertEqual(arguments, self.helper.validate_bydpi_arguments(arguments))
+
+    def test_bydpi_request_envelope_pins_runtime_mark_and_arguments(self):
+        request = {
+            "version": self.helper.PLAN_VERSION,
+            "mode": "byedpi",
+            "runtimeVersion": self.helper.BYEDPI_VERSION,
+            "sourceCommit": self.helper.BYEDPI_SOURCE_COMMIT,
+            "patchSha256": self.helper.BYEDPI_PATCH_SHA256,
+            "socketMark": self.helper.FWMARK,
+            "listenPort": 1080,
+            "arguments": ["-N"],
+        }
+        parsed = self.helper.parse_bydpi_request(request)
+        self.assertEqual(request, parsed)
+        invalid_requests = (
+            {"version": 1},
+            request | {"version": True},
+            request | {"mode": "other"},
+            request | {"runtimeVersion": "other"},
+            request | {"sourceCommit": "other"},
+            request | {"patchSha256": "0" * 64},
+            request | {"socketMark": self.helper.FWMARK + 1},
+            request | {"listenPort": 80},
+            request | {"arguments": ["--unknown"]},
+        )
+        for invalid in invalid_requests:
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.parse_bydpi_request(invalid)
 
     def test_rejects_invalid_argument_container_and_tokens(self):
         invalid = (
@@ -112,9 +146,13 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
         )
         for arguments, message in invalid:
             with self.subTest(arguments=arguments):
-                with self.assertRaisesRegex(helper.HelperError, message):
-                    helper.validate_bydpi_arguments(arguments)
+                with self.assertRaisesRegex(self.helper.HelperError, message):
+                    self.helper.validate_bydpi_arguments(arguments)
 
+
+
+class ExtractedByeDpiArgumentValidationTest(ByeDpiArgumentValidationTest):
+    helper = source_helper
 
 if __name__ == "__main__":
     unittest.main()
