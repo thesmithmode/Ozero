@@ -198,6 +198,43 @@ class WindowsTelegramUnderlayRelayTest {
     }
 
     @Test
+    fun `helper exit retains failed flow cleanup and session shutdown retries the lease`() {
+        val fixture = Fixture(temp)
+        val closeAttempts = AtomicInteger()
+        val firstCleanupFinished = CountDownLatch(1)
+        val session = fixture.session {
+            AutoCloseable {
+                if (closeAttempts.incrementAndGet() == 1) {
+                    try {
+                        throw IOException("permit cleanup failed as helper exited")
+                    } finally {
+                        firstCleanupFinished.countDown()
+                    }
+                }
+            }
+        }
+        var completed = false
+        try {
+            fixture.commands.poll(2, TimeUnit.SECONDS)
+            fixture.helper.emit("FLOW 61 12 192.168.10.20 50127 149.154.175.50 443")
+            assertEquals("ALLOW 61", fixture.commands.poll(2, TimeUnit.SECONDS))
+
+            fixture.helper.destroy()
+            assertTrue(firstCleanupFinished.await(2, TimeUnit.SECONDS))
+            val failure = assertThrows(IOException::class.java) { session.close() }
+
+            assertTrue(failure.cause?.message.orEmpty().contains("Could not release all Windows TGWSS WFP leases"))
+            assertEquals(2, closeAttempts.get())
+            assertFalse(fixture.helper.isAlive)
+            assertFalse(Files.exists(fixture.runtimeDirectory))
+            session.close()
+            completed = true
+        } finally {
+            if (!completed) runCatching(session::close)
+        }
+    }
+
+    @Test
     fun `invalid readiness metadata fails initialization and still removes runtime directory`() {
         val runtimeDirectory = Files.createDirectory(temp.resolve("runtime"))
         val helper = FakeHelper("READY 0 invalid-token")
