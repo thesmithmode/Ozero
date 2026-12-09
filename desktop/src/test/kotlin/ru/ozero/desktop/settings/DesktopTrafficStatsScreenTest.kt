@@ -201,4 +201,50 @@ class DesktopTrafficStatsScreenTest {
                 "могут входить маршруты FPTN и URnetwork; разбивки по маршрутам нет.",
         ).assertExists()
     }
+
+    @Test
+    fun `changing timeframe clears the engine filter`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(900.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = listOf(
+                            session("warp", "WARP", hour, 1024, 512, 10_000),
+                            session("byedpi", "BYEDPI", 2 * hour, 2048, 1024, 20_000),
+                        ),
+                        liveWarpSnapshot = stopped,
+                    )
+                }
+            }
+        }
+
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        onNodeWithText("1 сессий").assertExists()
+        onNodeWithText("Месяц").performClick()
+
+        onNodeWithText("2 сессий").assertExists()
+        onNodeWithText("Сбросить фильтры").assertDoesNotExist()
+    }
+
+    @Test
+    fun `verified live WARP counters appear without saved sessions`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(900.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = emptyList(),
+                        liveWarpSnapshot = stopped.copy(
+                            state = DesktopWarpConnection.State.VERIFIED,
+                            receivedBytes = 4096,
+                            sentBytes = 2048,
+                        ),
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Текущий WARP-сеанс").assertExists()
+        onNodeWithText("↓ 4.0 KiB").assertExists()
+        onNodeWithText("↑ 2.0 KiB").assertExists()
+    }
 }
