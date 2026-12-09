@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -75,10 +74,10 @@ class DesktopAppSubscriptionRefreshTest {
                         onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
                             .fetchSemanticsNodes().isNotEmpty()
                     }
-                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").performScrollTo().assertIsDisplayed()
-                    onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
-                        .performScrollTo().assertIsDisplayed()
-                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                    scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP.")).assertIsDisplayed()
+                    scrollTo(onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось."))
+                        .assertIsDisplayed()
+                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
                 }
             }
             val saved = DesktopSubscriptionStore().load().single()
@@ -110,8 +109,10 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(!unexpectedRequest.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings()
-                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
-                    assertTrue(onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty())
+                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
+                    assertTrue(
+                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty(),
+                    )
                 }
             }
             assertEquals(0, requests.get())
@@ -147,7 +148,7 @@ class DesktopAppSubscriptionRefreshTest {
                         onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
                             .fetchSemanticsNodes().isNotEmpty()
                     }
-                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
                 }
             }
             val saved = DesktopSubscriptionStore().load().single()

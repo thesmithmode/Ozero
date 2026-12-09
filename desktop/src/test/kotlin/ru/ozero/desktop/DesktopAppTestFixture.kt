@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -18,6 +22,18 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.scrollTo(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
+    val previousAutoAdvance = mainClock.autoAdvance
+    mainClock.autoAdvance = true
+    return try {
+        node.performScrollTo()
+        node
+    } finally {
+        mainClock.autoAdvance = previousAutoAdvance
+    }
+}
 
 internal class DesktopAppTestFixture(
     home: Path,

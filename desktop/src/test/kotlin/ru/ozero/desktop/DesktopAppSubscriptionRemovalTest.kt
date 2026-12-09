@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -97,9 +96,9 @@ class DesktopAppSubscriptionRemovalTest {
                 setContent { fixture.Content() }
                 settle()
                 openSingboxSettings()
-                onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
 
-                onNodeWithText("Удалить").performScrollTo().performClick()
+                scrollTo(onNodeWithText("Удалить")).performClick()
                 onNodeWithText("Удалить подписку?").assertIsDisplayed()
                 onAllNodesWithText("Удалить")[1].performClick()
                 settle()
