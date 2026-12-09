@@ -8,7 +8,11 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 internal object DesktopWarpPackageSmoke {
-    suspend fun verifyGeneratedIpv4OnlyProfile(linux: Boolean) {
+    suspend fun verifyGeneratedIpv4OnlyProfile(
+        linux: Boolean,
+        reportStage: (String) -> Unit = {},
+    ) {
+        val safeReportStage: (String) -> Unit = { stage -> runCatching { reportStage(stage) } }
         val registration = DesktopWarpAutoConfig(
             transport = GeneratedProfileTransport,
             mirrors = listOf("https://package-smoke.example/api/warp"),
@@ -38,7 +42,8 @@ internal object DesktopWarpPackageSmoke {
 
         if (!linux) {
             verifyWindowsConnectionRoutePlan(runtimeProfile)
-            verifyInstalledWindowsRuntime(runtimeProfile)
+            safeReportStage("package:generated-warp-runtime-started")
+            verifyInstalledWindowsRuntime(runtimeProfile, safeReportStage)
         }
     }
 
@@ -73,7 +78,7 @@ internal object DesktopWarpPackageSmoke {
         }
     }
 
-    private fun verifyInstalledWindowsRuntime(profile: DesktopWarpProfile) {
+    private fun verifyInstalledWindowsRuntime(profile: DesktopWarpProfile, reportStage: (String) -> Unit) {
         val connection = DesktopWarpConnection()
         try {
             val result = connection.connectEgressOnly(profile, "Installed IPv4-only WARP smoke")
@@ -92,11 +97,14 @@ internal object DesktopWarpPackageSmoke {
             check(target.interfaceName.startsWith("ozero")) {
                 "Installed Windows WARP runtime returned an invalid tunnel interface identity"
             }
+            reportStage("package:generated-warp-runtime-active")
         } finally {
+            reportStage("package:generated-warp-runtime-stop-started")
             stopAndCloseOrRetry(
                 connection,
                 "Installed Windows WARP runtime could not clean up the package smoke tunnel",
             )
+            reportStage("package:generated-warp-runtime-stop-completed")
         }
     }
 
