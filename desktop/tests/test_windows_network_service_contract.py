@@ -209,8 +209,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('matches(Regex("ozero[A-Za-z0-9]{9}"))', provider)
         self.assertNotIn('matches(Regex("(?i)ozero', provider)
         self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", provider)
+        self.assertIn("FILE_ATTRIBUTE_READONLY", provider)
         self.assertIn("ERROR_SHARING_VIOLATION", provider)
         self.assertIn("requireSecureDirectory(ancestor)", provider)
+        delete_tree = provider[provider.index("private fun deleteTree"):provider.index("private fun assertTunnelUnregistered")]
+        self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
+        self.assertNotIn("restrictDirectoryAcl", delete_tree)
         self.assertIn('"/reset"', provider)
         runtime_acl_start = provider.index("private fun restrictDirectoryAcl")
         runtime_acl_end = provider.index("private fun serviceRuntimeRoot")
