@@ -78,8 +78,10 @@ class DesktopAppRoutingPolicySaveFailureTest {
                     assertEquals(DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()), routingPolicyStore.load())
                     assertEquals(0, onAllNodesWithText("Routing policy parent path is not a directory").fetchSemanticsNodes().size)
                 } finally {
-                    Files.deleteIfExists(policyDirectory)
-                    if (Files.exists(displacedDirectory)) Files.move(displacedDirectory, policyDirectory)
+                    if (Files.exists(displacedDirectory)) {
+                        Files.deleteIfExists(policyDirectory)
+                        Files.move(displacedDirectory, policyDirectory)
+                    }
                 }
             }
         }
