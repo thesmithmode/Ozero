@@ -129,4 +129,137 @@ class WindowsNetworkLeaseServiceRecoveryTest {
             events,
         )
     }
+
+    @Test
+    fun `WARP route rollback retains its tunnel owner until retry then permits a new lease`() {
+        val events = mutableListOf<String>()
+        var tunnelInstalls = 0
+        var tunnelCloses = 0
+        var routeAttempts = 0
+        val networkJournal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "route-persist:$leaseId"
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "route-active:$leaseId"
+            }
+            override fun clear(leaseId: UUID) {
+                events += "route-clear:$leaseId"
+            }
+        }
+        val warpJournal = object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-persist:$leaseId"
+            }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active:$leaseId"
+            }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear:$leaseId"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+        val backend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ) = plan.copy(interfaceName = tunnelName, egressOnly = egressOnly)
+
+            override fun install(configIni: String, tunnelName: String): AutoCloseable {
+                tunnelInstalls++
+                events += "tunnel-install:$tunnelInstalls"
+                return AutoCloseable {
+                    tunnelCloses++
+                    events += "tunnel-close:$tunnelCloses"
+                    if (tunnelCloses == 1) error("tunnel removal has not completed")
+                }
+            }
+
+            override fun recover(tunnelName: String) = Unit
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    routeAttempts++
+                    if (routeAttempts == 1) {
+                        throw RouteConfigurationException(
+                            "route setup failed after tunnel installation",
+                            pendingCleanup = AutoCloseable { events += "route-close-pending" },
+                        )
+                    }
+                    events += "route-install"
+                    return AutoCloseable { events += "route-close" }
+                }
+            },
+            journal = networkJournal,
+            warpJournal = warpJournal,
+            warpBackend = backend,
+        )
+        val initialLeaseId = UUID.randomUUID()
+        val otherCaller = caller.copy(processId = caller.processId + 1)
+
+        assertThrows(RouteConfigurationException::class.java) {
+            service.startWarp(caller, initialLeaseId, "profile", bypassLan = false, egressOnly = false)
+        }
+        assertEquals(
+            listOf(
+                "warp-persist:$initialLeaseId",
+                "tunnel-install:1",
+                "route-persist:$initialLeaseId",
+                "tunnel-close:1",
+            ),
+            events,
+        )
+        assertThrows(IllegalStateException::class.java) {
+            service.startWarp(otherCaller, UUID.randomUUID(), "profile", bypassLan = false, egressOnly = false)
+        }
+
+        service.retryDisconnectedOwnerCleanup()
+
+        assertEquals(
+            listOf(
+                "warp-persist:$initialLeaseId",
+                "tunnel-install:1",
+                "route-persist:$initialLeaseId",
+                "tunnel-close:1",
+                "tunnel-close:2",
+                "route-close-pending",
+                "route-clear:$initialLeaseId",
+                "warp-clear:$initialLeaseId",
+            ),
+            events,
+        )
+        val nextLeaseId = UUID.randomUUID()
+        service.startWarp(caller, nextLeaseId, "profile", bypassLan = false, egressOnly = false)
+        assertThrows(IllegalArgumentException::class.java) {
+            service.stop(otherCaller, nextLeaseId)
+        }
+        service.stop(caller, nextLeaseId)
+
+        assertEquals(
+            listOf(
+                "warp-persist:$initialLeaseId",
+                "tunnel-install:1",
+                "route-persist:$initialLeaseId",
+                "tunnel-close:1",
+                "tunnel-close:2",
+                "route-close-pending",
+                "route-clear:$initialLeaseId",
+                "warp-clear:$initialLeaseId",
+                "warp-persist:$nextLeaseId",
+                "tunnel-install:2",
+                "route-persist:$nextLeaseId",
+                "route-install",
+                "route-active:$nextLeaseId",
+                "warp-active:$nextLeaseId",
+                "tunnel-close:3",
+                "route-close",
+                "route-clear:$nextLeaseId",
+                "warp-clear:$nextLeaseId",
+            ),
+            events,
+        )
+    }
 }
