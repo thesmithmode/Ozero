@@ -158,6 +158,36 @@ class WindowsTelegramUnderlayRelayTest {
     }
 
     @Test
+    fun `session shutdown attempts every retained permit and preserves both cleanup failures`() {
+        val fixture = Fixture(temp)
+        val closeAttempts = mutableMapOf<Int, Int>()
+        val session = fixture.session { flow ->
+            AutoCloseable {
+                val attempts = closeAttempts.getOrDefault(flow.localPort, 0) + 1
+                closeAttempts[flow.localPort] = attempts
+                if (attempts == 1) throw IOException("permit-${flow.localPort} cleanup failed")
+            }
+        }
+        fixture.commands.poll(2, TimeUnit.SECONDS)
+        fixture.helper.emit("FLOW 51 12 192.168.10.20 50125 149.154.175.50 443")
+        assertEquals("ALLOW 51", fixture.commands.poll(2, TimeUnit.SECONDS))
+        fixture.helper.emit("FLOW 52 12 192.168.10.20 50126 149.154.175.50 443")
+        assertEquals("ALLOW 52", fixture.commands.poll(2, TimeUnit.SECONDS))
+
+        val failure = assertThrows(IOException::class.java) { session.close() }
+
+        val aggregate = failure.cause
+        assertTrue(aggregate is IOException)
+        assertEquals("permit-50125 cleanup failed", aggregate?.cause?.message)
+        assertEquals(listOf("permit-50126 cleanup failed"), aggregate?.cause?.suppressed?.map { it.message })
+        assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts)
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+
+        session.close()
+        assertEquals(mapOf(50125 to 2, 50126 to 2), closeAttempts)
+    }
+
+    @Test
     fun `invalid readiness metadata fails initialization and still removes runtime directory`() {
         val runtimeDirectory = Files.createDirectory(temp.resolve("runtime"))
         val helper = FakeHelper("READY 0 invalid-token")
