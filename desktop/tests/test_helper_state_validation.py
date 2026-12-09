@@ -7,10 +7,13 @@ from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+LEASE_STATE_PATH = Path(__file__).resolve().parents[1] / "linux" / "helper-src" / "lease_state.py"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_state_validation", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
+lease_state_source = LEASE_STATE_PATH.read_text(encoding="utf-8")
+exec(compile(lease_state_source, str(LEASE_STATE_PATH), "exec"), vars(helper))
 
 
 class HelperStateValidationTest(unittest.TestCase):
