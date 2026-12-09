@@ -26,12 +26,11 @@ internal const val DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG = "desktop-engine-chips-row
 internal const val DESKTOP_ENGINE_SCROLLBAR_TEST_TAG = "desktop-engine-scrollbar"
 internal const val DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX = "desktop-engine-chip-"
 
-/** Desktop port of Android's EngineChipsRow; unavailable engine runtimes stay visible but disabled. */
+/** Desktop port of Android's EngineChipsRow; capability checks happen when a chip is activated. */
 @Composable
 fun DesktopEngineChipsRow(
     selectedEngineId: String?,
     engineOrder: List<String>,
-    enabledEngineIds: Set<String>,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -62,7 +61,9 @@ fun DesktopEngineChipsRow(
                 FilterChip(
                     selected = selectedEngineId == id,
                     onClick = { onSelect(id) },
-                    enabled = id == null || id in enabledEngineIds,
+                    // Keep every engine discoverable and actionable. Home routes unsupported chips
+                    // to their desktop capability/settings explanation without selecting them.
+                    enabled = true,
                     label = { Text(engine?.displayName ?: "Авто") },
                     modifier = Modifier.testTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX${id ?: "AUTO"}"),
                     colors = FilterChipDefaults.filterChipColors(

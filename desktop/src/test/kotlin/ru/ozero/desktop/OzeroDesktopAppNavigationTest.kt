@@ -17,9 +17,11 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,8 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -97,6 +101,49 @@ class OzeroDesktopAppNavigationTest {
     private fun ComposeUiTest.back() {
         onNode(hasContentDescription("Назад")).performClick()
         settle()
+    }
+
+    private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
+        val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        warpChip.assertIsEnabled()
+        if (DesktopWarpSupport.current().canConnect) {
+            // This is the actual supported selection path on this host.
+            warpChip.performClick()
+            settle()
+        } else {
+            // Capability-unavailable chips remain actionable as information links and
+            // must not enable an unsupported connection attempt.
+            warpChip.performClick()
+            settle()
+            onNodeWithText("Импорт профиля").assertIsDisplayed()
+            onNodeWithText(
+                "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
+                    "Для подключения не выполнены системные требования.",
+            ).assertIsDisplayed()
+            back()
+            onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+        }
+        for ((engineId, explanation) in listOf(
+            "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
+            "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
+        )) {
+            onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
+                moveTo(centerLeft.copy(x = 2f))
+                press()
+                moveTo(center)
+                moveTo(centerRight)
+                release()
+            }
+            val engineChip = onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
+            engineChip.assertIsDisplayed().performClick()
+            settle()
+            onNodeWithText(explanation).assertIsDisplayed()
+            back()
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Selected]
+                .let { assertTrue(it, "$engineId must not replace the selected WARP engine") }
+        }
     }
 
     @Test
@@ -179,12 +226,7 @@ class OzeroDesktopAppNavigationTest {
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 back()
-                val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-                if (DesktopWarpSupport.current().canConnect) {
-                    warpChip.assertIsEnabled()
-                } else {
-                    warpChip.assertIsNotEnabled()
-                }
+                assertEngineChipNavigationBehavior()
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())
                 back()
