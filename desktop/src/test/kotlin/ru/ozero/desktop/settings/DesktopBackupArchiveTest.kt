@@ -460,6 +460,52 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `version six decode normalizes legacy engine ids and split tunnel mode`() {
+        val password = "correct horse battery staple".toCharArray()
+        val preferences = JSONObject()
+            .put("autoConnect", true)
+            .put("manualEngineId", DesktopEngineOption.GFVPN.name)
+            .put("engineAutoPriority", listOf("WARP", "GFVPN", "TGWSS").joinToString(","))
+            .put("splitTunnelMode", "FUTURE_MODE")
+            .put("desktopProxyChainEnabled", true)
+        val document = versionSixDocument().put("preferences", preferences)
+
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+
+        assertNull(restored.preferences.manualEngineId)
+        assertEquals(listOf(DesktopEngineOption.WARP.name), restored.preferences.engineAutoPriority)
+        assertEquals(DesktopSplitTunnelMode.ALL, restored.preferences.splitTunnelMode)
+        assertTrue(restored.preferences.autoConnect)
+        assertTrue(restored.preferences.desktopProxyChainEnabled)
+    }
+
+    @Test
+    fun `version six decode rejects unknown desktop engines malformed types and DNS ids`() {
+        val password = "correct horse battery staple".toCharArray()
+        val malformedPreferences = listOf(
+            "unsupported manual engine" to JSONObject()
+                .put("autoConnect", false)
+                .put("manualEngineId", "UNKNOWN_ENGINE"),
+            "unsupported auto priority entry" to JSONObject()
+                .put("autoConnect", false)
+                .put("engineAutoPriority", "WARP,UNKNOWN_ENGINE"),
+            "non-boolean autoConnect" to JSONObject()
+                .put("autoConnect", "false"),
+            "unknown DNS preset" to JSONObject()
+                .put("autoConnect", false)
+                .put("dnsPresetId", "not-a-preset"),
+        )
+
+        malformedPreferences.forEach { (description, preferences) ->
+            val document = versionSixDocument().put("preferences", preferences)
+            val failure = assertThrows(java.io.IOException::class.java, {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            }, description)
+            assertEquals("Backup preferences are invalid", failure.message, description)
+        }
+    }
+
+    @Test
     fun `version six rejects invalid ByeDPI whitelist settings`() {
         val password = "correct horse battery staple".toCharArray()
         val invalidSettings = DesktopByeDpiSettings(
