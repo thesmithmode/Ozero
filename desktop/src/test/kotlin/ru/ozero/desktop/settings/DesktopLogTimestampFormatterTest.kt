@@ -32,6 +32,16 @@ class DesktopLogTimestampFormatterTest {
     }
 
     @Test
+    fun `keeps an extreme instant visible when local formatting is out of range`() {
+        val timestamp = Instant.MAX
+
+        assertEquals(
+            timestamp.toString(),
+            DesktopLogTimestampFormatter.format(timestamp, ZoneId.of("UTC"), Locale.US),
+        )
+    }
+
+    @Test
     fun `keeps unparseable timestamps visible`() {
         assertEquals("timestamp-unavailable", DesktopLogTimestampFormatter.format("timestamp-unavailable"))
     }
