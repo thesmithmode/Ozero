@@ -264,28 +264,34 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     /** Emits only fixed stage names; the request ID links this client trace to the service journal. */
     internal fun healthCheck(requestId: UUID, onStage: (String) -> Unit) {
+        val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         val active = activeLease
         if (active != null) {
-            onStage("active-lease-health-entered")
-            active.healthCheck()
-            onStage("active-lease-health-returned")
+            reportStage("active-lease-health-entered")
+            try {
+                active.healthCheck()
+            } catch (failure: Throwable) {
+                reportStage("active-lease-health-failed")
+                throw failure
+            }
+            reportStage("active-lease-health-returned")
             return
         }
-        onStage("pipe-open-entered")
-        val connection = PipeConnection.open(onStage)
-        onStage("pipe-open-returned")
+        reportStage("pipe-open-entered")
+        val connection = PipeConnection.open { stage -> reportStage(safePipeOpenStage(stage)) }
+        reportStage("pipe-open-returned")
         try {
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.Health(requestId, UUID.randomUUID()),
-                onStage,
+                reportStage,
             )
         } catch (failure: Throwable) {
-            onStage("health-check-failed")
+            reportStage("health-check-failed")
             throw failure
         } finally {
-            onStage("pipe-close-entered")
+            reportStage("pipe-close-entered")
             connection.close()
-            onStage("pipe-closed")
+            reportStage("pipe-closed")
         }
     }
 
@@ -296,6 +302,8 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         val warpEgressOnly: Boolean = false,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
+
+        @Volatile private var terminalCloseFailure: Throwable? = null
         private val flows = linkedMapOf<UUID, FlowLease>()
         private var policyAttachment: BrokerPolicyAttachment? = null
 
@@ -353,16 +361,45 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
+        @Synchronized
         override fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            if (!closed.compareAndSet(false, true)) {
+                terminalCloseFailure?.let { throw it }
+                return
+            }
             try {
                 synchronized(this) { flows.values.toList().forEach { it.close() } }
                 synchronized(this) { policyAttachment }?.close()
-                connection.exchange(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
-            } finally {
-                client.clearLease(this)
-                connection.close()
+            } catch (failure: Throwable) {
+                failTerminalClose(failure)
+                throw failure
             }
+            val stopped = try {
+                connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
+            } catch (failure: Throwable) {
+                failTerminalClose(failure)
+                throw failure
+            }
+            if (!stopped) {
+                closed.set(false)
+                throw RouteConfigurationException(
+                    "Windows network service rejected the stop request",
+                    DefinitiveWindowsBrokerStopRejection(),
+                )
+            }
+            client.clearLease(this)
+            try {
+                connection.close()
+            } catch (failure: Throwable) {
+                terminalCloseFailure = failure
+                throw failure
+            }
+        }
+
+        private fun failTerminalClose(failure: Throwable) {
+            client.clearLease(this)
+            runCatching(connection::close).onFailure(failure::addSuppressed)
+            terminalCloseFailure = failure
         }
 
         @Synchronized
@@ -487,6 +524,16 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         fun exchange(
             request: WindowsNetworkBrokerProtocol.Request,
             onStage: (String) -> Unit,
+        ): WindowsNetworkBrokerProtocol.Response = exchangeResponse(request, onStage, rejectNegativeResponse = true)
+
+        @Synchronized
+        override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean =
+            exchangeResponse(request, {}, rejectNegativeResponse = false).ok
+
+        private fun exchangeResponse(
+            request: WindowsNetworkBrokerProtocol.Request,
+            onStage: (String) -> Unit,
+            rejectNegativeResponse: Boolean,
         ): WindowsNetworkBrokerProtocol.Response {
             onStage("request-write-entered")
             WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(request))
@@ -500,7 +547,11 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             onStage("response-correlated")
             if (!response.ok) {
                 onStage("response-rejected-code-${response.errorCode}")
-                throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
+                if (rejectNegativeResponse) {
+                    throw RouteConfigurationException(
+                        "Windows network service rejected request (${response.errorCode})",
+                    )
+                }
             }
             return response
         }
@@ -754,7 +805,12 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
 internal interface WindowsBrokerPipe : AutoCloseable {
     fun exchange(request: WindowsNetworkBrokerProtocol.Request): WindowsNetworkBrokerProtocol.Response
+
+    /** Returns false only after a well-formed, correlated broker response rejects Stop. */
+    fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean = exchange(request).ok
 }
+
+internal class DefinitiveWindowsBrokerStopRejection : Exception(null, null, false, false)
 
 internal class BrokerPolicyAttachment(
     private val detach: () -> Unit,
