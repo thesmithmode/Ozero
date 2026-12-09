@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,7 +25,10 @@ class SingboxDesktopConnectionCleanupRetryTest {
         val connection = connection(controller, engine)
 
         try {
-            assertEquals(DesktopEngineStartOutcome.Started, connection.connectWithOutcome(profile()).get())
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS),
+            )
 
             assertFalse(connection.stopAndClose())
             assertEquals(0, sessionCloseAttempts.get())
@@ -49,7 +53,10 @@ class SingboxDesktopConnectionCleanupRetryTest {
         val connection = connection(controller, engine)
 
         try {
-            assertEquals(DesktopEngineStartOutcome.Started, connection.connectWithOutcome(profile()).get())
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS),
+            )
 
             assertFalse(connection.stopAndClose())
             assertEquals(1, sessionCloseAttempts.get())
@@ -69,7 +76,12 @@ class SingboxDesktopConnectionCleanupRetryTest {
         SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
 
     private fun profile() = SingboxDesktopProfile.parse(
-        """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"proxy.example","server_port":1080}]}""",
+        """
+            {
+              "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
+              "outbounds": [{"type": "socks", "server": "proxy.example", "server_port": 1080}]
+            }
+        """.trimIndent(),
     )
 
     private class FakeEngine(
