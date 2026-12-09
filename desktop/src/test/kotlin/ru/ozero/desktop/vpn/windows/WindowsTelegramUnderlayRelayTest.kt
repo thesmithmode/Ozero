@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
@@ -91,27 +92,37 @@ class WindowsTelegramUnderlayRelayTest {
     }
 
     @Test
-    fun `helper closed event releases its exact permit and ignores unknown lease ids`() {
+    fun `helper closed event releases only its exact permit and retains other flow leases`() {
         val fixture = Fixture(temp)
-        val permitClosed = AtomicInteger()
-        val closeCompleted = CountDownLatch(1)
-        val session = fixture.session {
+        val closedPorts = Collections.synchronizedList(mutableListOf<Int>())
+        val firstCloseCompleted = CountDownLatch(1)
+        val session = fixture.session { flow ->
             AutoCloseable {
-                permitClosed.incrementAndGet()
-                closeCompleted.countDown()
+                closedPorts += flow.localPort
+                firstCloseCompleted.countDown()
             }
         }
-        fixture.commands.poll(2, TimeUnit.SECONDS)
-        fixture.helper.emit("FLOW 41 12 192.168.10.20 50123 149.154.175.50 443")
-        assertEquals("ALLOW 41", fixture.commands.poll(2, TimeUnit.SECONDS))
+        var completed = false
+        try {
+            fixture.commands.poll(2, TimeUnit.SECONDS)
+            fixture.helper.emit("FLOW 41 12 192.168.10.20 50123 149.154.175.50 443")
+            assertEquals("ALLOW 41", fixture.commands.poll(2, TimeUnit.SECONDS))
+            fixture.helper.emit("FLOW 43 12 192.168.10.20 50124 149.154.175.50 443")
+            assertEquals("ALLOW 43", fixture.commands.poll(2, TimeUnit.SECONDS))
 
-        fixture.helper.emit("CLOSED 41")
-        assertTrue(closeCompleted.await(2, TimeUnit.SECONDS))
-        fixture.helper.emit("CLOSED 999")
-        session.close()
+            fixture.helper.emit("CLOSED 999")
+            fixture.helper.emit("CLOSED 41")
+            assertTrue(firstCloseCompleted.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf(50123), closedPorts.toList())
 
-        assertEquals(1, permitClosed.get())
-        assertFalse(Files.exists(fixture.runtimeDirectory))
+            session.close()
+            completed = true
+
+            assertEquals(listOf(50123, 50124), closedPorts.toList())
+            assertFalse(Files.exists(fixture.runtimeDirectory))
+        } finally {
+            if (!completed) runCatching(session::close)
+        }
     }
 
     @Test
@@ -127,17 +138,23 @@ class WindowsTelegramUnderlayRelayTest {
                 cleanupCompleted.countDown()
             }
         }
-        fixture.commands.poll(2, TimeUnit.SECONDS)
-        fixture.helper.emit("FLOW 42 12 192.168.10.20 50124 149.154.175.50 443")
-        assertEquals("ALLOW 42", fixture.commands.poll(2, TimeUnit.SECONDS))
+        var completed = false
+        try {
+            fixture.commands.poll(2, TimeUnit.SECONDS)
+            fixture.helper.emit("FLOW 42 12 192.168.10.20 50124 149.154.175.50 443")
+            assertEquals("ALLOW 42", fixture.commands.poll(2, TimeUnit.SECONDS))
 
-        fixture.helper.emit("CLOSED 42")
-        assertTrue(cleanupCompleted.await(2, TimeUnit.SECONDS))
-        session.close()
+            fixture.helper.emit("CLOSED 42")
+            assertTrue(cleanupCompleted.await(2, TimeUnit.SECONDS))
+            session.close()
+            completed = true
 
-        assertEquals(2, closeAttempts.get())
-        assertFalse(fixture.helper.isAlive)
-        assertFalse(Files.exists(fixture.runtimeDirectory))
+            assertEquals(2, closeAttempts.get())
+            assertFalse(fixture.helper.isAlive)
+            assertFalse(Files.exists(fixture.runtimeDirectory))
+        } finally {
+            if (!completed) runCatching(session::close)
+        }
     }
 
     @Test
