@@ -1,5 +1,8 @@
 package ru.ozero.desktop.vpn.windows
 
+import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -155,6 +158,76 @@ class WindowsUnderlayFlowFilterTest {
             assertThrows(IllegalArgumentException::class.java) {
                 WindowsEgressGuard.validateWarpTelegramEndpointsForTest(7, invalidEndpoints)
             }
+        }
+    }
+
+    @Test
+    fun `protected prefixes block only routed destinations outside tunnel`() {
+        val filters = WindowsEgressGuard.buildFiltersForTest(
+            tunnelInterfaceIndex = 7,
+            permittedEgressInterfaceIndices = listOf(3, 4),
+            bypassEndpoints = listOf(WindowsEgressGuard.BypassEndpoint("2001:4860:4860::8888", 2, true)),
+            protectedNetworks = listOf("10.20.0.0/16", "2001:db8:1234::/48"),
+            interfaceLuidResolver = { it.toLong() * 100 },
+        )
+
+        assertTrue(filters.none { it.label.startsWith("block non-tunnel") })
+        listOf(
+            "10.20.0.0/16" to "block routed network 10.20.0.0/16 outside tunnel",
+            "2001:db8:1234::/48" to "block routed network 2001:db8:1234::/48 outside tunnel",
+        ).forEach { (prefix, label) ->
+            val networkBlock = filters.single { it.label == label }
+            val transportBlock = filters.single { it.label == "block routed TCP/UDP network $prefix outside tunnel" }
+            assertEquals(0x1001, networkBlock.action)
+            assertEquals(9, networkBlock.flags)
+            assertEquals(9, transportBlock.flags)
+            assertAddressPrefix(networkBlock, prefix)
+            assertAddressPrefix(transportBlock, prefix)
+            val interfaceMatch = networkBlock.conditions.single {
+                it.fieldKey.toString() == "4cd62a49-59c3-4969-b7f3-bda5d32890a4"
+            }
+            assertEquals(10, interfaceMatch.matchType)
+            assertEquals(4, interfaceMatch.type)
+            assertEquals(700L, interfaceMatch.value.pointer!!.getLong(0L))
+        }
+
+        listOf(3, 4).forEach { egressIndex ->
+            assertEquals(2, filters.count { it.label.contains("bridge egress interface $egressIndex") })
+            val permits = filters.filter { it.label.contains("bridge egress interface $egressIndex") }
+            assertTrue(permits.all { it.action == 0x1002 })
+            assertTrue(permits.all {
+                it.conditions.single().value.pointer!!.getLong(0L) == egressIndex * 100L
+            })
+        }
+        assertEquals(1, filters.count { it.label.contains("permit upstream TCP/UDP 2001:4860:4860::8888") })
+    }
+
+    private fun assertAddressPrefix(filter: WindowsEgressGuard.FilterSpec, prefix: String) {
+        val condition = filter.conditions.single {
+            it.fieldKey.toString() == "b235ae9a-1d64-49b8-a44c-5ff3d9095045"
+        }
+        assertEquals(0, condition.matchType)
+        val networkAddress = prefix.substringBeforeLast('/')
+        val addressBytes = InetAddress.getByName(networkAddress).address
+        if (addressBytes.size == 4) {
+            assertEquals(0x100, condition.type)
+            assertEquals(addressBytes.toList(), condition.value.pointer!!.getByteArray(0L, 4).toList())
+            val maskBytes = ByteArray(4) { index ->
+                val remaining = prefix.substringAfterLast('/').toInt() - index * 8
+                when {
+                    remaining >= 8 -> 0xff.toByte()
+                    remaining <= 0 -> 0
+                    else -> (0xff shl (8 - remaining)).toByte()
+                }
+            }
+            assertEquals(
+                ByteBuffer.wrap(maskBytes).order(ByteOrder.LITTLE_ENDIAN).int,
+                condition.value.pointer!!.getInt(4L),
+            )
+        } else {
+            assertEquals(0x101, condition.type)
+            assertEquals(addressBytes.toList(), condition.value.pointer!!.getByteArray(0L, 16).toList())
+            assertEquals(prefix.substringAfterLast('/').toByte(), condition.value.pointer!!.getByte(16L))
         }
     }
 
