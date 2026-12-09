@@ -378,6 +378,19 @@ jobs:
           else
             rm -rf desktop/src/main/resources/native .gradle/native-cache-manifest
           fi
+      - name: Restore FPTN Conan dependency cache
+        id: fptn-conan-cache
+        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn'
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
       - name: Stage HEV Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target linux-x86_64
@@ -418,7 +431,24 @@ jobs:
         run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
       - name: Build FPTN Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn'
-        run: python desktop/scripts/native/fptn/stage.py --target linux-x86_64 --output desktop/src/main/resources/native/fptn/linux-x86_64
+        run: python desktop/scripts/native/fptn/stage.py --target linux-x86_64 --output desktop/src/main/resources/native/fptn/linux-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
+      - name: Save FPTN Conan dependency cache
+        if: >-
+          steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn' &&
+          steps.fptn-conan-cache.outputs.cache-hit != 'true' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/PC' &&
+          hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz') != '' &&
+          hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json') != ''
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
       - name: Build URnetwork Linux SDK
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'urnetwork-sdk'
         run: python desktop/scripts/native/urnetwork-sdk/stage.py --target linux-x86_64
@@ -576,6 +606,19 @@ jobs:
             Remove-Item -Force .gradle/native-cache-manifest -ErrorAction SilentlyContinue
           }
           "valid=$($valid.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Restore FPTN Conan dependency cache
+        id: fptn-conan-cache
+        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn'
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
       - name: Stage HEV Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'hev'
         run: python desktop/scripts/native/stage-hev.py --target windows-x86_64
@@ -605,7 +648,24 @@ jobs:
         run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
       - name: Build FPTN Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn'
-        run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64
+        run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
+      - name: Save FPTN Conan dependency cache
+        if: >-
+          steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'fptn' &&
+          steps.fptn-conan-cache.outputs.cache-hit != 'true' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/PC' &&
+          hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz') != '' &&
+          hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json') != ''
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 3
+        with:
+          path: |
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz
+            .gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json
+          key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
       - name: Build URnetwork Windows SDK
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'urnetwork-sdk'
         run: python desktop/scripts/native/urnetwork-sdk/stage.py --target windows-x86_64

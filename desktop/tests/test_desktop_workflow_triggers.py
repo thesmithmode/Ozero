@@ -260,6 +260,25 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs: desktop-linux-helper-tests", linux_native)
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
 
+    def test_fptn_conan_cache_is_separate_exact_and_trusted(self):
+        for job, target in (("native-linux", "linux-x86_64"), ("native-windows", "windows-x86_64")):
+            block = job_block(".github/workflows/desktop.yml", job)
+            with self.subTest(job=job):
+                self.assertIn("Restore FPTN Conan dependency cache", block)
+                self.assertIn("actions/cache/restore@v6", block)
+                self.assertIn("continue-on-error: true", block)
+                self.assertIn("Save FPTN Conan dependency cache", block)
+                self.assertIn("actions/cache/save@v6", block)
+                self.assertIn("github.event_name == 'push'", block)
+                self.assertIn("github.ref == 'refs/heads/PC'", block)
+                self.assertIn("desktop/scripts/native/fptn/stage.py", block)
+                self.assertIn("desktop/scripts/native/fptn/pins.json", block)
+                self.assertNotIn("desktop/scripts/native/fptn/overlay", block)
+                self.assertIn(f"--target {target}", block)
+                self.assertIn("--conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz", block)
+                self.assertIn("hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz') != ''", block)
+                self.assertIn("hashFiles('.gradle/fptn-conan-dependency-cache/conan-cache.tgz.manifest.json') != ''", block)
+
     def test_windows_desktop_tests_are_exhaustively_sharded_and_package_smoke_is_independent(self):
         workflow = ".github/workflows/desktop.yml"
         tests = job_block(workflow, "windows-tests")
