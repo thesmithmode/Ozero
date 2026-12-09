@@ -15,6 +15,17 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
+internal object WindowsPipeReadResult {
+    private const val ERROR_BROKEN_PIPE = 109
+    private const val ERROR_NO_DATA = 232
+
+    fun byteCount(readSucceeded: Boolean, bytesRead: Int, errorCode: Int): Int {
+        if (readSucceeded) return bytesRead
+        if (errorCode == ERROR_BROKEN_PIPE || errorCode == ERROR_NO_DATA) return 0
+        throw IllegalStateException("Named-pipe read failed (Win32 error $errorCode)")
+    }
+}
+
 /** LocalSystem SCM process and named-pipe endpoint for privileged route/DNS/WFP changes. */
 internal object WindowsNetworkServiceHost {
     private const val SERVICE_NAME = "OzeroNetworkBroker"
@@ -525,10 +536,9 @@ internal object WindowsNetworkServiceHost {
 
         private fun read(pipe: Pointer, memory: Memory, length: Int): Int {
             val count = Memory(4)
-            check(k("ReadFile").invokeInt(arrayOf(pipe, memory, length, count, Pointer.NULL)) != 0) {
-                "Named-pipe read failed"
-            }
-            return count.getInt(0)
+            val succeeded = k("ReadFile").invokeInt(arrayOf(pipe, memory, length, count, Pointer.NULL)) != 0
+            val errorCode = if (succeeded) 0 else Native.getLastError()
+            return WindowsPipeReadResult.byteCount(succeeded, count.getInt(0), errorCode)
         }
 
         private fun requireWin32Success(stage: String, result: Int) {
