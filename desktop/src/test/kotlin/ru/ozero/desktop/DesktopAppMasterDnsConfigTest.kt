@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -93,7 +92,12 @@ class DesktopAppMasterDnsConfigTest {
                 setContent { fixture.Content() }
                 settle()
                 openMasterDnsSettings()
-                onNode(hasSetTextAction() and hasText("8.8.8.8")).performScrollTo()
+                onNode(hasSetTextAction() and hasText("server = true"))
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                onNode(hasSetTextAction() and hasText("8.8.8.8"))
+                    .performScrollTo()
+                    .assertIsDisplayed()
                 assertEquals(DesktopMasterDnsConfig("server = true", listOf("8.8.8.8")), configStore.load())
             }
         }
