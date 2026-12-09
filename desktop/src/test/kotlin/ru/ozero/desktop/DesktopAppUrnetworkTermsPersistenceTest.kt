@@ -1,0 +1,127 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppUrnetworkTermsPersistenceTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `URnetwork acceptance stays open after save failure and persists on retry`() {
+        val preferencesStore = DesktopPreferencesStore()
+        preferencesStore.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val settingsFile = DesktopPaths.current.preferences()
+        val displacedSettingsFile = settingsFile.resolveSibling("${settingsFile.fileName}.saved")
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openUrnetworkSettings()
+                onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
+                onNodeWithText("Просмотреть и принять").performSemanticsAction(SemanticsActions.OnClick)
+                onNodeWithText("Условия URnetwork").assertIsDisplayed()
+
+                Files.move(settingsFile, displacedSettingsFile)
+                try {
+                    Files.createDirectory(settingsFile)
+                    Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
+                    onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
+                    onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
+                    onNodeWithText("Условия URnetwork").assertIsDisplayed()
+                    assertFalse(DesktopPreferencesStore(displacedSettingsFile).load().urNetworkTermsAccepted)
+
+                    Files.delete(settingsFile.resolve("blocker"))
+                    Files.delete(settingsFile)
+                    Files.move(displacedSettingsFile, settingsFile)
+                    onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
+                    settle()
+                    onNodeWithText("Условия подтверждены.").assertIsDisplayed()
+                    onNodeWithText("Просмотреть и принять").assertDoesNotExist()
+                    assertTrue(
+                        onAllNodesWithText("Не удалось сохранить подтверждение условий.")
+                            .fetchSemanticsNodes().isEmpty(),
+                    )
+                    assertTrue(preferencesStore.load().urNetworkTermsAccepted)
+                } finally {
+                    if (Files.exists(displacedSettingsFile)) {
+                        Files.deleteIfExists(settingsFile.resolve("blocker"))
+                        Files.deleteIfExists(settingsFile)
+                        Files.move(displacedSettingsFile, settingsFile)
+                    }
+                }
+            }
+        }
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openUrnetworkSettings()
+                onNodeWithText("Условия подтверждены.").assertIsDisplayed()
+                onNodeWithText("Просмотреть и принять").assertDoesNotExist()
+                assertTrue(preferencesStore.load().urNetworkTermsAccepted)
+            }
+        }
+    }
+
+    private fun ComposeUiTest.openUrnetworkSettings() {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        onAllNodesWithText("URnetwork").filterToOne(hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+}
