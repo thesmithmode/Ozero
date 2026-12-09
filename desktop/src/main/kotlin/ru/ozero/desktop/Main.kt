@@ -734,6 +734,7 @@ internal fun OzeroDesktopApp(
     var profileSaveError by remember { mutableStateOf<String?>(null) }
     var operaServerList by remember { mutableStateOf(OperaDesktopServerListState()) }
     var operaServerListJob by remember { mutableStateOf<Job?>(null) }
+    val operaServerListGeneration = remember { AtomicLong() }
     val desktopDnsSettings = DesktopDnsSettings(
         selectedPresetId = userPreferences.dnsPresetId,
         onPresetSelected = { presetId ->
@@ -809,19 +810,24 @@ internal fun OzeroDesktopApp(
     val checkOperaServers: (String) -> Unit = { regionName ->
         val region = OperaDesktopRegion.entries.firstOrNull { it.name == regionName }
         if (region != null) {
+            val generation = operaServerListGeneration.incrementAndGet()
             operaServerListJob?.cancel()
             operaServerList = OperaDesktopServerListState(region = region.name, loading = true)
             operaServerListJob = coroutineScope.launch(Dispatchers.IO) {
                 try {
                     val servers = DesktopProxyEngineFactory.listOperaServers(region)
                     withContext(Dispatchers.Main) {
-                        operaServerList = OperaDesktopServerListState(region = region.name, servers = servers)
+                        if (operaServerListGeneration.get() == generation) {
+                            operaServerList = OperaDesktopServerListState(region = region.name, servers = servers)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        operaServerList = OperaDesktopServerListState(region = region.name, failed = true)
+                        if (operaServerListGeneration.get() == generation) {
+                            operaServerList = OperaDesktopServerListState(region = region.name, failed = true)
+                        }
                     }
                 }
             }

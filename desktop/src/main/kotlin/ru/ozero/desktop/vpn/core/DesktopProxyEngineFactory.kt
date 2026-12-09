@@ -18,6 +18,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServer
 import ru.ozero.desktop.engines.opera.OperaDesktopServerCatalog
+import ru.ozero.desktop.engines.opera.OperaCatalogCleanupTimeoutException
 
 /** Creates supported proxy adapters from the verified runtimes staged into desktop packages. */
 object DesktopProxyEngineFactory {
@@ -33,13 +34,17 @@ object DesktopProxyEngineFactory {
     suspend fun listOperaServers(region: OperaDesktopRegion): List<OperaDesktopServer> {
         val target = target(OPERA_ID)
         val workspace = createPrivateDirectory()
+        var retainWorkspaceForActiveRuntime = false
         try {
             val binary = workspace.resolve(target.fileName)
             copyResource(target.resource, binary)
             setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
             return OperaDesktopServerCatalog(binary.toFile(), workspace.resolve("catalog").toFile()).list(region)
+        } catch (failure: OperaCatalogCleanupTimeoutException) {
+            retainWorkspaceForActiveRuntime = failure.runtimeMayStillBeActive
+            throw failure
         } finally {
-            deleteTree(workspace)
+            if (!retainWorkspaceForActiveRuntime) deleteTree(workspace)
         }
     }
 
