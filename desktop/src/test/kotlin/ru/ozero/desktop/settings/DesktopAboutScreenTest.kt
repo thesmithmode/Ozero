@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.net.URI
@@ -117,6 +119,46 @@ class DesktopAboutScreenTest {
         onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertExists()
 
         assertEquals(emptyList<URI>(), openedLinks)
+    }
+
+    @Test
+    fun `about page remains usable when the external link callback fails`() = runComposeUiTest {
+        val attemptedLinks = mutableListOf<URI>()
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(
+                        canOpenLinks = true,
+                        openLink = { uri ->
+                            attemptedLinks.add(uri)
+                            throw UnsupportedOperationException("fake link opener is unavailable")
+                        },
+                    )
+                }
+            }
+        }
+
+        listOf(
+            "Открыть страницу проекта",
+            "Канал Ozero в Telegram",
+            "Версии и обновления",
+        ).forEach { label ->
+            onNodeWithText(label)
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+        }
+
+        runOnIdle {
+            assertEquals(
+                listOf(
+                    URI("https://github.com/thesmithmode/Ozero"),
+                    URI("https://t.me/vpn_ozero"),
+                    URI("https://github.com/thesmithmode/Ozero/releases"),
+                ),
+                attemptedLinks,
+            )
+        }
+        onNodeWithText("Новые версии нужно проверять и устанавливать вручную.", substring = true).assertExists()
     }
 
     @Test
