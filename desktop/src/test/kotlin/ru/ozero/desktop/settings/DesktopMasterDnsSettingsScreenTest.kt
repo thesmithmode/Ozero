@@ -120,7 +120,6 @@ class DesktopMasterDnsSettingsScreenTest {
             }
         }
 
-        onNodeWithText("Подключение…").assertExists()
         onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
         onNode(hasSetTextAction() and hasText("server = true")).assertIsNotEnabled()
         onNode(isToggleable()).assertIsNotEnabled()
