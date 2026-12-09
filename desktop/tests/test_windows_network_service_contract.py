@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 
@@ -210,6 +211,22 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("runtimeAclCommandArguments().forEach", runtime_acl)
         self.assertIn("runCaptured(icacls, listOf(directoryArgument) + arguments)", runtime_acl)
         self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
+
+    def test_warp_windows_manifest_stager_and_consumer_fields_match(self):
+        stager = (ROOT / "desktop/scripts/native/warp/stage-windows.ps1").read_text(encoding="utf-8")
+        parser = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsAmneziaWarpManifest.kt").read_text(encoding="utf-8")
+        generated_fields = re.findall(
+            r"^\s+([a-z0-9_]+)\s*=",
+            stager.split("    @{", maxsplit=1)[1].split("} | ConvertTo-Json", maxsplit=1)[0],
+            re.MULTILINE,
+        )
+        parser_fields = re.findall(
+            r'"([a-z0-9_]+)"',
+            parser.split("private val manifestFields = setOf(", maxsplit=1)[1].split(")", maxsplit=1)[0],
+        )
+
+        self.assertEqual(generated_fields, parser_fields)
+        self.assertIn("JSONObject(text)", parser)
 
     def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):
         backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
