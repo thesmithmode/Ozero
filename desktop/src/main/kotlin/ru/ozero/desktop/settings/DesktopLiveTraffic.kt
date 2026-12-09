@@ -14,6 +14,7 @@ data class DesktopLiveTraffic(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
     val sessionStartMs: Long = 0L,
+    val hasTrafficSample: Boolean = false,
 ) {
     companion object {
         val EMPTY = DesktopLiveTraffic()
@@ -50,7 +51,15 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
             lastTx = txBytes
             hasPrevious = true
         }
-        current = DesktopLiveTraffic(samples.toList(), rxBps, txBps, rxBytes, txBytes, startMs)
+        current = DesktopLiveTraffic(
+            samples = samples.toList(),
+            rxBps = rxBps,
+            txBps = txBps,
+            rxBytes = rxBytes,
+            txBytes = txBytes,
+            sessionStartMs = startMs,
+            hasTrafficSample = true,
+        )
         return current
     }
 
