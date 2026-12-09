@@ -74,6 +74,29 @@ class DesktopWarpProfileEditorTest {
         assertNull(editDesktopWarpProfile(slot, draft.copy(name = "..\\outside")))
     }
 
+    @Test
+    fun `every numeric draft field rejects values outside its integer range`() {
+        val slot = slot()
+        val draft = draftFromConfig(slot.profile.config, slot.id, slot.name)
+        val invalidDrafts = listOf(
+            "mtu" to draft.copy(mtu = "2147483648"),
+            "keepalive" to draft.copy(keepalive = "2147483648"),
+            "jc" to draft.copy(jc = "2147483648"),
+            "jmin" to draft.copy(jmin = "2147483648"),
+            "jmax" to draft.copy(jmax = "2147483648"),
+            "s1" to draft.copy(s1 = "2147483648"),
+            "s2" to draft.copy(s2 = "2147483648"),
+            "h1" to draft.copy(h1 = "9223372036854775808"),
+            "h2" to draft.copy(h2 = "9223372036854775808"),
+            "h3" to draft.copy(h3 = "9223372036854775808"),
+            "h4" to draft.copy(h4 = "9223372036854775808"),
+        )
+
+        invalidDrafts.forEach { (field, invalidDraft) ->
+            assertNull(editDesktopWarpProfile(slot, invalidDraft), field)
+        }
+    }
+
     private fun slot(): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
         id = UUID.randomUUID().toString(),
         name = "Imported",
