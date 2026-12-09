@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -16,6 +18,38 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopMasqueSettingsScreenTest {
+    @Test
+    fun `active registered profile keeps error visible and disables profile controls`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(460.dp, 900.dp)) {
+                OzeroDesktopTheme {
+                    DesktopMasqueSettingsScreen(
+                        registered = true,
+                        transport = MasqueTransport.H3,
+                        autoEnabled = true,
+                        canClear = true,
+                        active = true,
+                        busy = false,
+                        error = "Туннель завершился с ошибкой",
+                        onRegister = {},
+                        onClear = {},
+                        onTransport = {},
+                        onAutoEnabled = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Профиль зарегистрирован").assertIsDisplayed()
+        onNodeWithText("Туннель завершился с ошибкой").assertIsDisplayed()
+        onNodeWithText("Зарегистрировать WARP").assertIsNotEnabled()
+        onNodeWithText("Удалить профиль").assertIsNotEnabled()
+        onNodeWithText("Авто").assertIsNotEnabled()
+        onNodeWithText("HTTP/2").assertIsNotEnabled()
+        onNodeWithText("HTTP/3").assertIsNotEnabled()
+        onNode(isToggleable()).assertIsNotEnabled()
+    }
+
     @Test
     fun `registration asks for Cloudflare terms and cancel does not register`() = runComposeUiTest {
         val registrations = mutableListOf<Unit>()
