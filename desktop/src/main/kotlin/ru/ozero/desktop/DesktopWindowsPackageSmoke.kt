@@ -362,21 +362,7 @@ internal object DesktopWindowsPackageSmoke {
                 .redirectOutput(outputFile.toFile())
                 .redirectErrorStream(true)
                 .apply { request.environmentVariables.forEach { (name, value) -> environment()[name] = value } }
-            process = try {
-                processBuilder.start()
-            } catch (launchFailure: IOException) {
-                val wrappedFailure = IOException(
-                    "Could not start Windows PowerShell for the installed WARP ${request.operation}",
-                    launchFailure,
-                )
-                if (request.operation == "route snapshot") {
-                    val failureCode = windowsProcessLaunchFailureCode(wrappedFailure)
-                    request.reportStage?.let {
-                        runCatching { it("package:warp-rollback-route-query-launch-failed-$failureCode") }
-                    }
-                }
-                throw wrappedFailure
-            }
+            process = startPowerShellSnapshot(processBuilder, request)
             request.reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-started") } }
             if (!process.waitFor(request.timeoutSeconds, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
@@ -386,14 +372,7 @@ internal object DesktopWindowsPackageSmoke {
                 error(request.timeoutMessage)
             }
             request.reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-exited") } }
-            val output = try {
-                Files.newInputStream(outputFile).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } catch (readFailure: IOException) {
-                request.reportStage?.let {
-                    runCatching { it("package:warp-rollback-route-query-output-read-failed") }
-                }
-                throw IOException(request.outputReadFailureMessage, readFailure)
-            }
+            val output = readPowerShellSnapshotOutput(outputFile, request)
             request.reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read") } }
             check(process.exitValue() == 0) { request.snapshotFailureMessage }
             return output
@@ -403,6 +382,34 @@ internal object DesktopWindowsPackageSmoke {
         } finally {
             cleanupPowerShellSnapshot(process, tempFiles, failure)
         }
+    }
+
+    private fun startPowerShellSnapshot(builder: ProcessBuilder, request: PowerShellSnapshotRequest): Process = try {
+        builder.start()
+    } catch (launchFailure: IOException) {
+        val wrappedFailure = IOException(
+            "Could not start Windows PowerShell for the installed WARP ${request.operation}",
+            launchFailure,
+        )
+        reportPowerShellLaunchFailure(request, wrappedFailure)
+        throw wrappedFailure
+    }
+
+    private fun reportPowerShellLaunchFailure(request: PowerShellSnapshotRequest, failure: IOException) {
+        if (request.operation != "route snapshot") return
+        val failureCode = windowsProcessLaunchFailureCode(failure)
+        request.reportStage?.let {
+            runCatching { it("package:warp-rollback-route-query-launch-failed-$failureCode") }
+        }
+    }
+
+    private fun readPowerShellSnapshotOutput(file: Path, request: PowerShellSnapshotRequest): String = try {
+        Files.newInputStream(file).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (readFailure: IOException) {
+        request.reportStage?.let {
+            runCatching { it("package:warp-rollback-route-query-output-read-failed") }
+        }
+        throw IOException(request.outputReadFailureMessage, readFailure)
     }
 
     private fun cleanupPowerShellSnapshot(process: Process?, tempFiles: List<Path>, failure: Throwable?) {
