@@ -35,10 +35,12 @@ class DesktopDnsSettingsScreenTest {
         onNodeWithText("DNS-сервер").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         onNodeWithTag("desktop-dns-preset-google").assertIsSelected()
         onNodeWithText("Закрыть").performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithTag("desktop-dns-preset-google").assertDoesNotExist()
 
         onNodeWithText("DNS-сервер").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         onNodeWithTag("desktop-dns-preset-google").assertIsSelected()
         onNodeWithText("Закрыть").performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithTag("desktop-dns-preset-google").assertDoesNotExist()
 
         runOnIdle { assertEquals(emptyList<String>(), selectedPresets) }
     }
