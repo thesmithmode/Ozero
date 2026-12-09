@@ -1392,6 +1392,7 @@ jobs:
               $serviceDiagnosticFiles = @{
                 'health-rpc.trace' = 'service.trace'
                 'startup-stage.txt' = 'startup-stage.txt'
+                'warp-startup-stage.txt' = 'warp-startup-stage.txt'
                 'service-diagnostics.log' = 'service-diagnostics.log'
               }
               foreach ($file in $serviceDiagnosticFiles.Keys) {

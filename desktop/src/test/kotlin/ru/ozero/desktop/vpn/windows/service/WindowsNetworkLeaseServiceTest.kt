@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,6 +21,68 @@ class WindowsNetworkLeaseServiceTest {
         tunnelRoutes = listOf("0.0.0.0/0"),
         bypassRoutes = listOf("198.51.100.8/32"),
     )
+
+    @Test
+    fun `WARP install failure records only fixed phase codes and cleanup result`() {
+        val stages = mutableListOf<WindowsWarpStartupStage>()
+        val warpJournal = object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+            override fun markWarpActive(leaseId: UUID) = Unit
+            override fun clearWarp(leaseId: UUID) = Unit
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+            override fun recordWarpStartupStage(stage: WindowsWarpStartupStage) {
+                stages += stage
+            }
+        }
+        val backend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ): RoutePlan = plan.copy(
+                interfaceName = tunnelName,
+                tunnelRoutes = emptyList(),
+                egressOnly = true,
+            )
+
+            override fun install(configIni: String, tunnelName: String): AutoCloseable =
+                throw IllegalArgumentException("sensitive runtime detail")
+
+            override fun recover(tunnelName: String) = Unit
+        }
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = error("egress startup has no route lease")
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+                override fun markActive(leaseId: UUID) = Unit
+                override fun clear(leaseId: UUID) = Unit
+            },
+            warpJournal = warpJournal,
+            warpBackend = backend,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            service.startWarp(caller, UUID.randomUUID(), "sensitive profile", bypassLan = false, egressOnly = true)
+        }
+
+        assertEquals(
+            listOf(
+                WindowsWarpStartupStage.PLAN_VALIDATION_STARTED,
+                WindowsWarpStartupStage.PLAN_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_STARTED,
+                WindowsWarpStartupStage.PENDING_JOURNALED,
+                WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED,
+                WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL,
+                WindowsWarpStartupStage.FAILURE_CLEANUP_STARTED,
+                WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE,
+            ),
+            stages,
+        )
+        assertFalse(stages.joinToString { it.code }.contains("sensitive"))
+    }
 
     @Test
     fun `WARP egress tunnel stays under one lease until policy routes attach`() {

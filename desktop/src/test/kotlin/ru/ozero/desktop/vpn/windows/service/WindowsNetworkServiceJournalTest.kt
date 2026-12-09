@@ -31,6 +31,26 @@ class WindowsNetworkServiceJournalTest {
     }
 
     @Test
+    fun `WARP startup trace contains only bounded allowlisted stage codes`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val trace = temp.resolve("warp-startup-stage.txt")
+        journal.beginWarpStartupTrace()
+        journal.recordWarpStartupStage(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
+        journal.recordWarpStartupStage(WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL)
+        journal.recordWarpStartupStage(WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE)
+
+        assertEquals(
+            listOf(
+                "WARP_START_TUNNEL_INSTALL_STARTED",
+                "WARP_START_FAILED_TUNNEL_INSTALL",
+                "WARP_START_FAILURE_CLEANUP_COMPLETE",
+            ),
+            Files.readAllLines(trace),
+        )
+        assertTrue(Files.size(trace) < 256)
+    }
+
+    @Test
     fun `health RPC trace stores bounded stage metadata without request payloads`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val connectionId = UUID.randomUUID()
