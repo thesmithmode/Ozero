@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Function
 import com.sun.jna.WString
+import com.sun.jna.platform.win32.Advapi32Util
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
 import ru.ozero.desktop.vpn.routing.WindowsDnsRecoveryJournal
@@ -10,16 +11,47 @@ import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.nio.file.Files
+import java.nio.file.FileSystems
 import java.nio.file.Path
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.AclEntryPermission
 import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.UserPrincipal
 import java.time.Instant
-import java.util.Locale
 import java.util.UUID
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
+
+internal fun assignFreshWindowsJournalFileOwner(
+    temporary: Path,
+    protectedDirectory: Path,
+    protectedDirectoryOwner: UserPrincipal,
+    expectedSystemOwner: UserPrincipal,
+    verifyNotReparse: (Path) -> Unit,
+    setOwner: (Path, UserPrincipal) -> Unit,
+) {
+    require(sameWindowsPrincipal(protectedDirectoryOwner, expectedSystemOwner)) {
+        "Windows service journal owner must be LocalSystem"
+    }
+    require(temporary.toAbsolutePath().normalize().parent == protectedDirectory.toAbsolutePath().normalize()) {
+        "Windows service journal temporary file escaped its protected directory"
+    }
+    require(Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS)) {
+        "Windows service journal temporary path is not a regular file"
+    }
+    verifyNotReparse(temporary)
+    setOwner(temporary, expectedSystemOwner)
+}
+
+internal const val LOCAL_SYSTEM_SID = "S-1-5-18"
+internal const val LOCAL_ADMINISTRATORS_SID = "S-1-5-32-544"
+
+internal fun sameWindowsPrincipal(actual: UserPrincipal, expected: UserPrincipal): Boolean = actual == expected
+
+internal fun deleteFreshWindowsJournalTemporary(temporary: Path, createdByOperation: Boolean) {
+    if (createdByOperation) Files.deleteIfExists(temporary)
+}
 
 /** Fixed ProgramData journals. Directory ACLs are installed by the elevated package scripts. */
 internal class WindowsNetworkServiceJournal private constructor(
@@ -44,6 +76,8 @@ internal class WindowsNetworkServiceJournal private constructor(
     private val healthRpcTraceFile = directory.resolve("health-rpc.trace")
     private val lock = Any()
     private val diagnosticRateLimit = mutableMapOf<String, Long>()
+    private val localSystemPrincipal by lazy { resolveWellKnownPrincipal(LOCAL_SYSTEM_SID) }
+    private val localAdministratorsPrincipal by lazy { resolveWellKnownPrincipal(LOCAL_ADMINISTRATORS_SID) }
 
     override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = synchronized(lock) {
         require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
@@ -390,20 +424,43 @@ internal class WindowsNetworkServiceJournal private constructor(
             "Windows service journal must not be a symbolic link"
         }
         report(WindowsWarpStartupStage.PENDING_JOURNAL_TARGET_VALIDATED)
+        val verifiedSystemOwners = if (enforceWindowsAcl) {
+            val expectedOwner = localSystemPrincipal
+            val directoryOwner = Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS)
+            require(sameWindowsPrincipal(directoryOwner, expectedOwner)) {
+                "Windows service journal directory is not owned by LocalSystem"
+            }
+            directoryOwner to expectedOwner
+        } else {
+            null
+        }
         val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
+        var temporaryCreated = false
         try {
             Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
+                temporaryCreated = true
                 report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED)
                 DataOutputStream(stream).use(writer)
             }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN)
+            if (verifiedSystemOwners != null) {
+                report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED)
+                assignFreshWindowsJournalFileOwner(
+                    temporary,
+                    directory,
+                    verifiedSystemOwners.first,
+                    verifiedSystemOwners.second,
+                    ::requireNoReparsePoint,
+                    Files::setOwner,
+                )
+            }
             requireProtectedPath(temporary, onStage)
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED)
             require(Files.size(temporary) <= MAX_JOURNAL_BYTES) { "Windows service journal is too large" }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
-            Files.deleteIfExists(temporary)
+            deleteFreshWindowsJournalTemporary(temporary, temporaryCreated)
         }
     }
 
@@ -420,17 +477,12 @@ internal class WindowsNetworkServiceJournal private constructor(
         ).toAbsolutePath().normalize()
         val normalized = target.toAbsolutePath().normalize()
         require(normalized.startsWith(programData)) { "Windows service recovery state escaped ProgramData" }
-        val attributes = WindowsSystemLibraries.kernel32
-            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
         val protectedBoundary = programData.resolve("Ozero")
         var current: Path? = if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) normalized else normalized.parent
         report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA)
         while (current != null && current.startsWith(programData)) {
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                val value = attributes.invokeInt(arrayOf(WString(current.toString())))
-                require(value != INVALID_FILE_ATTRIBUTES && value and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
-                    "Windows service recovery path contains a reparse point or inaccessible directory"
-                }
+                requireNoReparsePoint(current)
                 if (current == normalized) report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_REPARSE_VALIDATED)
                 if (current == protectedBoundary || current == directory || current == normalized) {
                     verifySystemOnlyWriteAcl(
@@ -444,6 +496,24 @@ internal class WindowsNetworkServiceJournal private constructor(
         }
     }
 
+    private fun requireNoReparsePoint(path: Path) {
+        val attributes = WindowsSystemLibraries.kernel32
+            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+        val value = attributes.invokeInt(arrayOf(WString(path.toString())))
+        require(value != INVALID_FILE_ATTRIBUTES && value and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+            "Windows service recovery path contains a reparse point or inaccessible directory"
+        }
+    }
+
+    private fun resolveWellKnownPrincipal(sid: String): UserPrincipal {
+        val account = Advapi32Util.getAccountBySid(sid)
+        require(account.sidString.equals(sid, ignoreCase = true)) {
+            "Windows well-known principal SID lookup returned an unexpected identity"
+        }
+        val accountName = checkNotNull(account.fqn)
+        return FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(accountName)
+    }
+
     private fun verifySystemOnlyWriteAcl(
         path: Path,
         onCheck: ((WindowsWarpStartupStage) -> Unit)? = null,
@@ -451,8 +521,11 @@ internal class WindowsNetworkServiceJournal private constructor(
         val aclView = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
             ?: throw IllegalStateException("Windows service recovery ACL could not be inspected")
         onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE)
-        val owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name.uppercase(Locale.ROOT)
-        require("SYSTEM" in owner) { "Windows service recovery path is not owned by LocalSystem" }
+        val owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)
+        onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_READ)
+        require(sameWindowsPrincipal(owner, localSystemPrincipal)) {
+            "Windows service recovery path is not owned by LocalSystem"
+        }
         onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_VALIDATED)
         val writePermissions = setOf(
             AclEntryPermission.WRITE_DATA,
@@ -465,8 +538,11 @@ internal class WindowsNetworkServiceJournal private constructor(
         )
         aclView.acl.forEach { entry ->
             if (entry.permissions().any(writePermissions::contains)) {
-                val principal = entry.principal().name.uppercase(Locale.ROOT)
-                require("SYSTEM" in principal || "ADMINISTRATORS" in principal) {
+                val principal = entry.principal()
+                require(
+                    sameWindowsPrincipal(principal, localSystemPrincipal) ||
+                        sameWindowsPrincipal(principal, localAdministratorsPrincipal),
+                ) {
                     "Windows service recovery path grants writes outside LocalSystem and Administrators"
                 }
             }

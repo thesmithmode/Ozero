@@ -276,7 +276,7 @@ internal object WindowsNetworkServiceHost {
                     if (healthRequest) trace("request-handler-entered")
                     var warpFailureCode = 0
                     fun failureCode(genericCode: Int) =
-                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..24) {
+                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..26) {
                             warpFailureCode
                         } else {
                             genericCode
