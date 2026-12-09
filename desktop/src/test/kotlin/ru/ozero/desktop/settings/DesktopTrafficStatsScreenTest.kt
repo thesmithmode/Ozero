@@ -247,4 +247,65 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("↓ 4.0 KiB").assertExists()
         onNodeWithText("↑ 2.0 KiB").assertExists()
     }
+
+    @Test
+    fun `engine filters combine and session sorts reorder recent rows`() = runComposeUiTest {
+        val sessions = listOf(
+            session("new-warp", "WARP", hour, 100, 10, 10 * 60_000L),
+            session("long-singbox", "SINGBOX", hour + 10 * 60_000L, 200, 20, 20 * 60_000L),
+            session("old-byedpi", "BYEDPI", 2 * hour, 300, 30, 60_000L),
+        )
+        setContent {
+            Box(Modifier.size(900.dp, 3000.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = sessions,
+                        liveWarpSnapshot = stopped,
+                    )
+                }
+            }
+        }
+
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        onNode(hasText("WARP") and hasClickAction()).performClick()
+        onNodeWithText("2 сессий").assertExists()
+        onNode(hasText("SINGBOX") and hasClickAction()).performClick()
+        onNodeWithText("3 сессий").assertExists()
+        onNode(hasText("BYEDPI") and hasClickAction()).performClick()
+        onNodeWithText("2 сессий").assertExists()
+        onNodeWithText("Сбросить фильтры").performClick()
+        onNodeWithText("3 сессий").assertExists()
+
+        scrollTo("История сессий")
+        onNodeWithText("История сессий", substring = true).performClick()
+        waitForIdle()
+
+        fun rowTop(receivedBytesLabel: String): Float {
+            val historyHeaderTop = onNodeWithText("История сессий", substring = true)
+                .fetchSemanticsNode().boundsInRoot.top
+            return onAllNodesWithText(receivedBytesLabel, substring = true)
+                .fetchSemanticsNodes()
+                .map { it.boundsInRoot.top }
+                .filter { it > historyHeaderTop }
+                .minOrNull() ?: error("No session row found for $receivedBytesLabel")
+        }
+
+        fun assertOrder(first: String, second: String, third: String) {
+            assertTrue(rowTop(first) < rowTop(second), "$first should appear before $second")
+            assertTrue(rowTop(second) < rowTop(third), "$second should appear before $third")
+        }
+
+        assertOrder("↓ 100 B", "↓ 200 B", "↓ 300 B")
+        onNodeWithText("↕ Сортировка").performClick()
+        onNodeWithText("По объёму трафика").performClick()
+        assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
+
+        onNodeWithText("↕ Сортировка").performClick()
+        onNodeWithText("По длительности").performClick()
+        assertOrder("↓ 200 B", "↓ 100 B", "↓ 300 B")
+
+        onNodeWithText("↕ Сортировка").performClick()
+        onNodeWithText("Сначала старые").performClick()
+        assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
+    }
 }
