@@ -1,0 +1,109 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.semantics.SemanticsActions
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppDnsPreferenceTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `DNS preset change is saved through settings and restored on app startup`() {
+        val preferencesStore = DesktopPreferencesStore()
+        assertEquals("cf", preferencesStore.load().dnsPresetId)
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openSettings()
+                openDnsSettings()
+                onNodeWithText("DNS-сервер").performClick()
+                onNodeWithTag("desktop-dns-preset-google").performClick()
+                settle()
+                assertEquals("google", preferencesStore.load().dnsPresetId)
+                onNodeWithText("Google · 8.8.8.8").assertExists()
+            }
+        }
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openSettings()
+                openDnsSettings()
+                onNodeWithText("Google · 8.8.8.8").assertExists()
+            }
+        }
+    }
+
+    private fun ComposeUiTest.openSettings() {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        scrollTo(onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable()))
+        settle()
+    }
+
+    private fun ComposeUiTest.scrollTo(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            node.performScrollTo()
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
+    }
+
+    private fun ComposeUiTest.openDnsSettings() {
+        onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+}
