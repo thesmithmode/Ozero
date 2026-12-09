@@ -47,17 +47,17 @@ internal object WindowsPipeAvailability {
         var lastError = ERROR_FILE_NOT_FOUND
         while (true) {
             val remainingNanos = timeoutNanos - (nowNanos() - startedAt)
-            if (remainingNanos <= 0) throw unavailable(lastError)
             val waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos)
-            if (waitMillis <= 0) throw unavailable(lastError)
+            if (remainingNanos <= 0 || waitMillis <= 0) break
             val result = wait(waitMillis.toInt())
             if (result.succeeded) return
             lastError = result.errorCode
-            if (lastError != ERROR_FILE_NOT_FOUND) throw unavailable(lastError)
+            if (lastError != ERROR_FILE_NOT_FOUND) break
             val remainingAfterWait = timeoutNanos - (nowNanos() - startedAt)
-            if (remainingAfterWait <= 0) throw unavailable(lastError)
+            if (remainingAfterWait <= 0) break
             sleepNanos(minOf(retryDelayNanos, remainingAfterWait))
         }
+        throw unavailable(lastError)
     }
 
     private fun unavailable(errorCode: Int) =
