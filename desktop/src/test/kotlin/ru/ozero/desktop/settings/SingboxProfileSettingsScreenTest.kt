@@ -194,6 +194,57 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `subscription edits and TLS retry respect store and refresh state`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val profile = DesktopSubscriptionProfile("secure-node", "Secure node", profileJson("node.example"))
+        val subscription = group(
+            id = "secure-source",
+            name = "Secure source",
+            order = 0,
+            errorCode = "tls_certificate",
+            profiles = listOf(profile),
+        )
+        val update = render(
+            Model(snapshot = stopped, subscriptions = listOf(subscription), storeAvailable = false),
+            events,
+        )
+
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        onNodeWithText("Обновить все").assertIsNotEnabled()
+        onNodeWithText("Повторить без проверки сертификата").assertIsNotEnabled()
+        assertTrue(events.isEmpty(), events.toString())
+
+        update(Model(snapshot = stopped, subscriptions = listOf(subscription), refreshing = "secure-source"))
+        onNodeWithText("Обновление…").assertExists()
+        onNodeWithText("Изменить").assertIsNotEnabled()
+        onNodeWithText("Повторить без проверки сертификата").assertIsNotEnabled()
+
+        update(Model(snapshot = stopped, subscriptions = listOf(subscription)))
+        click("Изменить")
+        onNode(hasSetTextAction() and hasText("https://secure-source.example/sub"))
+            .performTextReplacement(" ")
+        onNodeWithText("Сохранить подписку").assertIsNotEnabled()
+        assertTrue(events.none { it.startsWith("edit:") }, events.toString())
+
+        onNode(hasSetTextAction() and hasText(" "))
+            .performTextReplacement("https://secure-source.example/sub")
+        onNodeWithText("Сохранить подписку").assertIsEnabled()
+        click("Сохранить подписку")
+        assertTrue("edit:secure-source:Secure source:https://secure-source.example/sub" in events, events.toString())
+
+        click("Повторить без проверки сертификата")
+        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        assertTrue(events.none { it.startsWith("insecure:") }, events.toString())
+
+        click("Повторить без проверки сертификата")
+        onNodeWithText("Доверять и повторить").performClick()
+        waitForIdle()
+        assertTrue("insecure:secure-source" in events, events.toString())
+    }
+
+    @Test
     fun `cached subscription profile keeps its origin and route summary after refresh failure`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val sourceJson = profileJsonWithServers((1..6).map { "node-$it.example" })
