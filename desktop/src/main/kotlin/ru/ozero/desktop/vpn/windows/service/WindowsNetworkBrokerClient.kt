@@ -297,19 +297,20 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     internal class BrokerLease(
         private val client: WindowsNetworkBrokerClient,
-        private val connection: WindowsBrokerPipe,
+        private var connection: WindowsBrokerPipe,
         private val leaseId: UUID,
         val warpEgressOnly: Boolean = false,
+        private val reconnect: () -> WindowsBrokerPipe = { PipeConnection.open() },
     ) : AutoCloseable {
-        private val closed = AtomicBoolean(false)
-
-        @Volatile private var terminalCloseFailure: Throwable? = null
+        private var cleanupComplete = false
+        private var stopOutcomeUnknown = false
+        private var stopConfirmed = false
         private val flows = linkedMapOf<UUID, FlowLease>()
         private var policyAttachment: BrokerPolicyAttachment? = null
 
         @Synchronized
         fun attachWarpPolicy(plan: RoutePlan): AutoCloseable {
-            check(!closed.get()) { "Windows network service lease is closing" }
+            check(!cleanupComplete) { "Windows network service lease is closing" }
             check(policyAttachment == null) { "A WARP policy route is already attached" }
             val attachmentId = UUID.randomUUID()
             connection.exchange(
@@ -338,7 +339,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WindowsEgressGuard.WarpTelegramFlow): AutoCloseable {
-            check(!closed.get()) { "Windows network service lease is closing" }
+            check(!cleanupComplete) { "Windows network service lease is closing" }
             val id = UUID.randomUUID()
             connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
@@ -357,49 +358,37 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
         @Synchronized
         fun healthCheck(): WindowsNetworkBrokerProtocol.Response {
-            check(!closed.get()) { "Windows network service lease is closed" }
+            check(!cleanupComplete) { "Windows network service lease is closed" }
             return connection.exchange(WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), leaseId))
         }
 
         @Synchronized
         override fun close() {
-            if (!closed.compareAndSet(false, true)) {
-                terminalCloseFailure?.let { throw it }
-                return
-            }
-            try {
-                synchronized(this) { flows.values.toList().forEach { it.close() } }
-                synchronized(this) { policyAttachment }?.close()
-            } catch (failure: Throwable) {
-                failTerminalClose(failure)
-                throw failure
+            if (stopConfirmed) return
+            cleanupComplete = true
+            if (stopOutcomeUnknown) {
+                connection = reconnect()
+                stopOutcomeUnknown = false
             }
             val stopped = try {
                 connection.stop(WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId))
             } catch (failure: Throwable) {
-                failTerminalClose(failure)
+                stopOutcomeUnknown = true
+                runCatching(connection::close).onFailure(failure::addSuppressed)
                 throw failure
             }
             if (!stopped) {
-                closed.set(false)
                 throw RouteConfigurationException(
                     "Windows network service rejected the stop request",
                     DefinitiveWindowsBrokerStopRejection(),
                 )
             }
+            stopConfirmed = true
+            flows.values.forEach(FlowLease::markClosed)
+            flows.clear()
+            policyAttachment?.markClosed()
             client.clearLease(this)
-            try {
-                connection.close()
-            } catch (failure: Throwable) {
-                terminalCloseFailure = failure
-                throw failure
-            }
-        }
-
-        private fun failTerminalClose(failure: Throwable) {
-            client.clearLease(this)
-            runCatching(connection::close).onFailure(failure::addSuppressed)
-            terminalCloseFailure = failure
+            runCatching(connection::close)
         }
 
         @Synchronized
@@ -822,6 +811,12 @@ internal class BrokerPolicyAttachment(
     override fun close() {
         if (closed) return
         detach()
+        onDetached()
+        closed = true
+    }
+
+    @Synchronized
+    fun markClosed() {
         onDetached()
         closed = true
     }
