@@ -1,4 +1,8 @@
+import os
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 
@@ -181,11 +185,41 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
-        self.assertIn("repeat(cycles)", smoke)
-        self.assertIn("requestInstalledHttpMarker(destination, port)", smoke)
-        self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
-        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", smoke)
+        self.assertIn("val cycles = 2", smoke)
+        cycle = smoke[smoke.index("repeat(cycles)"):smoke.index("upstream.awaitRequests()")]
+        self.assertIn("repeat(cycles)", cycle)
+        self.assertIn('if (cycle == 0) "package:hev-first-start" else "package:hev-reconnect"', smoke)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)", cycle)
+        self.assertIn("requestInstalledHttpMarker(destination, port)", cycle)
+        self.assertIn("InstalledDnsProbe.verify(destination)", cycle)
+        self.assertIn("hev.close()", cycle)
+        self.assertIn("check(hev.awaitExit(100))", cycle)
+        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", cycle)
         self.assertIn('reportStage("package:hev-reconnect-verified")', smoke)
+
+    def test_windows_package_smoke_marks_each_lifecycle_boundary(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        for marker in (
+            "package:generated-warp-started",
+            "package:health-check-started",
+            "package:health-verified",
+            "package:warp-rollback-started",
+            "package:warp-rollback-verified",
+            "package:hev-started",
+        ):
+            self.assertIn(f'reportStage("{marker}")', smoke)
+        warp_smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('safeReportStage("package:generated-warp-runtime-started")', warp_smoke)
+        for marker in (
+            "package:generated-warp-runtime-active",
+            "package:generated-warp-runtime-stop-started",
+            "package:generated-warp-runtime-stop-completed",
+        ):
+            self.assertIn(f'reportStage("{marker}")', warp_smoke)
 
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -240,6 +274,123 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             r"Add-Type -TypeDefinition \$source -Language CSharp\s*\}",
         )
         self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
+
+    def test_limited_token_failures_report_only_sanitized_smoke_stages(self):
+        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        self.assertIn("Get-SafeSmokeStages.ps1", smoke_helper)
+        self.assertIn("Get-SafeSmokeStages -Path $stagePath", smoke_helper)
+        self.assertIn("limited-token Ozero smoke exited with code $($process.ExitCode). Stages: $stages", smoke_helper)
+        self.assertIn("limited-token Ozero smoke ($ArgumentList) exceeded its", smoke_helper)
+        self.assertIn("Stages: $stages", smoke_helper)
+        self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
+        self.assertIn("stage summary unavailable", smoke_helper)
+        self.assertIn("health-rpc-entered", sanitizer)
+        self.assertIn("package:failed", sanitizer)
+        self.assertNotIn("$stages = (Get-Content -LiteralPath $stagePath -Raw)", smoke_helper)
+
+    def test_safe_smoke_stage_filter_accepts_known_markers_and_rejects_untrusted_text(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        sanitizer = ROOT / "desktop/tests/Get-SafeSmokeStages.ps1"
+        request_id = "12345678-1234-1234-1234-123456789abc"
+        with tempfile.TemporaryDirectory() as temp_directory:
+            fixture = pathlib.Path(temp_directory) / "stages.txt"
+            fixture.write_text(
+                "\n".join(
+                    (
+                        "main-entered",
+                        f"health-rpc-entered request={request_id} clientPid=42",
+                        f"request={request_id} clientPid=42 client:wait-pipe-returned succeeded=false win32Error=5",
+                        "package:generated-warp-started",
+                        "package:failed type=java.lang.IllegalStateException",
+                        r"C:\\Users\\runner\\AppData\\Local\\Temp\\secret.txt",
+                        "https://private.example/profile?token=secret",
+                        "Invoke-WebRequest https://attacker.example",
+                        "package:failed type=java.lang.IllegalStateException; Invoke-Expression 'secret'",
+                    ),
+                ),
+                encoding="utf-8",
+            )
+            safe_sanitizer = str(sanitizer).replace("'", "''")
+            safe_fixture = str(fixture).replace("'", "''")
+            module_directory = pathlib.Path(temp_directory) / "modules"
+            module_directory.mkdir()
+            environment = os.environ.copy()
+            environment["XDG_CACHE_HOME"] = str(pathlib.Path(temp_directory) / "cache")
+            environment["XDG_CONFIG_HOME"] = str(pathlib.Path(temp_directory) / "config")
+            environment["XDG_DATA_HOME"] = str(pathlib.Path(temp_directory) / "data")
+            environment["PSModulePath"] = str(module_directory)
+            result = subprocess.run(
+                [
+                    powershell,
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f". '{safe_sanitizer}'; "
+                    f"Get-SafeSmokeStages -Path '{safe_fixture}'; "
+                    "function Get-Content { throw 'C:\\private\\secret.txt https://private.example/token' }; "
+                    f"Get-SafeSmokeStages -Path '{safe_fixture}'",
+                ],
+                check=False,
+                capture_output=True,
+                env=environment,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary, read_failure_summary = result.stdout.strip().splitlines()
+        self.assertEqual(
+            summary,
+            "main-entered, health-rpc-entered, health-rpc:wait-pipe-returned, "
+            "package:generated-warp-started, package:failed",
+        )
+        self.assertNotIn("secret", summary)
+        self.assertNotIn("https://", summary)
+        self.assertNotIn("C:\\", summary)
+        self.assertNotIn("Invoke-", summary)
+        self.assertEqual(read_failure_summary, "stage summary unavailable")
+        self.assertNotIn("secret", read_failure_summary)
+
+    def test_safe_smoke_stage_filter_keeps_the_latest_bounded_events(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        sanitizer = ROOT / "desktop/tests/Get-SafeSmokeStages.ps1"
+        with tempfile.TemporaryDirectory() as temp_directory:
+            fixture = pathlib.Path(temp_directory) / "stages.txt"
+            fixture.write_text(
+                "main-entered\n" + "process-created pid=7\n" * 41 +
+                "package:failed type=java.lang.IllegalStateException\n",
+                encoding="utf-8",
+            )
+            module_directory = pathlib.Path(temp_directory) / "modules"
+            module_directory.mkdir()
+            environment = os.environ.copy()
+            environment["XDG_CACHE_HOME"] = str(pathlib.Path(temp_directory) / "cache")
+            environment["XDG_CONFIG_HOME"] = str(pathlib.Path(temp_directory) / "config")
+            environment["XDG_DATA_HOME"] = str(pathlib.Path(temp_directory) / "data")
+            environment["PSModulePath"] = str(module_directory)
+            safe_sanitizer = str(sanitizer).replace("'", "''")
+            safe_fixture = str(fixture).replace("'", "''")
+            result = subprocess.run(
+                [
+                    powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                    f". '{safe_sanitizer}'; Get-SafeSmokeStages -Path '{safe_fixture}'",
+                ],
+                check=False,
+                capture_output=True,
+                env=environment,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = result.stdout.strip()
+        self.assertNotIn("main-entered", summary)
+        self.assertEqual(summary.count("process-created"), 39)
+        self.assertTrue(summary.endswith("package:failed"))
 
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
