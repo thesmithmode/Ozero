@@ -165,7 +165,12 @@ class LinuxRouteConfiguratorBrokerTest {
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
         )
-        private val registration = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        private val registration = try {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        } catch (failure: Throwable) {
+            runCatching { client.close() }.onFailure(failure::addSuppressed)
+            throw failure
+        }
 
         override fun close() {
             try {

@@ -81,7 +81,14 @@ class SingboxPolicyTunRunnerAdmissionTest {
 
         assertTrue(failure.message.contains("exited before protected routes"))
         assertEquals(
-            listOf("device.create", "process.start", "process.stop", "device.close", "target.close"),
+            listOf(
+                "device.create",
+                "process.start",
+                "process.stop",
+                "device.close",
+                "session.close",
+                "engine.close",
+            ),
             events,
         )
         assertFalse(events.contains("routes.activate"))
