@@ -12,6 +12,10 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 private data class QueryServiceConfigOffsets(
     val binaryPath: Int,
@@ -213,6 +217,75 @@ class WindowsNetworkBrokerClientTest {
         assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().size)
         assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy>().size)
         assertEquals(0, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy>().size)
+    }
+
+    @Test
+    fun `concurrent policy close cannot race broker stop or invert lifecycle locks`() {
+        val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
+        val stopStarted = CountDownLatch(1)
+        val releaseStop = CountDownLatch(1)
+        val detachStarted = CountDownLatch(1)
+        val childCloseStarted = CountDownLatch(1)
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
+                requests += request
+                if (request is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy) detachStarted.countDown()
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+            }
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                stopStarted.countDown()
+                check(releaseStop.await(10, TimeUnit.SECONDS))
+                requests += request
+                return true
+            }
+
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(), warpEgressOnly = true,
+        )
+        val plan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero12345", "149.154.175.50/32")),
+        )
+        val attachment = lease.attachWarpPolicy(plan)
+        val childThread = AtomicReference<Thread?>()
+        val executor = Executors.newFixedThreadPool(2) { task ->
+            Thread(task, "broker-lease-close-test").apply { isDaemon = true }
+        }
+        try {
+            val stop = executor.submit { lease.close() }
+            assertTrue(stopStarted.await(2, TimeUnit.SECONDS))
+            val childClose = executor.submit {
+                childThread.set(Thread.currentThread())
+                childCloseStarted.countDown()
+                attachment.close()
+            }
+            assertTrue(childCloseStarted.await(2, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (childThread.get()?.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.sleep(1)
+            }
+            assertEquals(Thread.State.BLOCKED, childThread.get()?.state)
+            assertEquals(1L, detachStarted.count)
+
+            releaseStop.countDown()
+            stop.get(2, TimeUnit.SECONDS)
+            childClose.get(2, TimeUnit.SECONDS)
+
+            assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().size)
+            assertEquals(0, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy>().size)
+            assertEquals(1, detachStarted.count)
+        } finally {
+            releaseStop.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
