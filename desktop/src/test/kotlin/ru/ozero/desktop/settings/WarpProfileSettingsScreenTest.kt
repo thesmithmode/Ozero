@@ -273,6 +273,11 @@ class WarpProfileSettingsScreenTest {
         )
         onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithText("Регистрация устройства", substring = true).assertExists()
+        onNodeWithText("Создать копию").assertIsNotEnabled()
+        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
+        onNodeWithText("Удалить").assertIsNotEnabled()
         click("Отменить генерацию")
         assertTrue("cancel" in calls.events)
 
@@ -301,6 +306,8 @@ class WarpProfileSettingsScreenTest {
             ),
         )
         onNodeWithText("Туннель потерял handshake").assertIsDisplayed()
+        onNodeWithTag(WARP_SELECTED_ENDPOINT_TEST_TAG).assertTextEquals("198.51.100.1:2408")
+        onNodeWithText("Переименовать").assertIsNotEnabled()
         onNodeWithText("Отключить").assertIsEnabled()
         click("Отключить")
         assertTrue("disconnect" in calls.events)
