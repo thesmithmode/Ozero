@@ -241,6 +241,12 @@ def stage_pinned_conan_recipes(workspace: Path, env: dict[str, str]) -> None:
         )
 
 
+def conan_build_profile_args(target: str) -> list[str]:
+    if target == "windows-x86_64":
+        return ["-s:b", "compiler.cppstd=17"]
+    return []
+
+
 def conan_recipe_source_pin(conandata: Path, version: str) -> tuple[str, str]:
     try:
         contents = conandata.read_text(encoding="utf-8")
@@ -774,6 +780,7 @@ def build(target: str, output: Path) -> None:
                 "fptn/*:build_only_fptn_lib=False",
                 "-o",
                 "fptn/*:with_gui_client=False",
+                *conan_build_profile_args(target),
                 "-c",
                 "tools.cmake.cmaketoolchain:generator="
                 + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),

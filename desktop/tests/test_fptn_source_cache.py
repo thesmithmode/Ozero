@@ -25,6 +25,15 @@ loader.exec_module(stage)
 
 
 class FptnSourceCacheTest(unittest.TestCase):
+    def test_windows_build_profile_matches_native_cpp_standard(self):
+        self.assertEqual(
+            stage.conan_build_profile_args("windows-x86_64"),
+            ["-s:b", "compiler.cppstd=17"],
+        )
+
+    def test_linux_build_profile_keeps_existing_settings(self):
+        self.assertEqual(stage.conan_build_profile_args("linux-x86_64"), [])
+
     def test_pinned_cci_recipes_are_exported_after_source_pin_validation(self):
         cci_commit = "a" * 40
         fmt_sha = "b" * 64
