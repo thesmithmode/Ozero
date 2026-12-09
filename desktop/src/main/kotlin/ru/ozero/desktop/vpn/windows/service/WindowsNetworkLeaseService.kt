@@ -44,9 +44,11 @@ internal interface WindowsWarpTunnelJournal {
         leaseId: UUID,
         ownerSid: String,
         tunnelName: String,
-        _onStage: (WindowsWarpStartupStage) -> Unit,
+        onStage: (WindowsWarpStartupStage) -> Unit,
     ) {
+        runCatching { onStage(WindowsWarpStartupStage.PENDING_JOURNAL_STARTED) }
         persistWarpPending(leaseId, ownerSid, tunnelName)
+        runCatching { onStage(WindowsWarpStartupStage.PENDING_JOURNALED) }
     }
     fun markWarpActive(leaseId: UUID)
     fun clearWarp(leaseId: UUID)
@@ -257,10 +259,8 @@ internal class WindowsNetworkLeaseService(
         val attempt = WarpStartAttempt(caller, leaseId, plan, tunnelName, backend, tunnelJournal)
         var failureStage = WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
         try {
-            report(WindowsWarpStartupStage.PENDING_JOURNAL_STARTED)
             tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName, ::report)
             attempt.warpJournalWritten = true
-            report(WindowsWarpStartupStage.PENDING_JOURNALED)
 
             failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
             report(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
