@@ -397,7 +397,7 @@ internal class WindowsNetworkServiceJournal private constructor(
                 DataOutputStream(stream).use(writer)
             }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN)
-            requireProtectedPath(temporary)
+            requireProtectedPath(temporary, onStage)
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED)
             require(Files.size(temporary) <= MAX_JOURNAL_BYTES) { "Windows service journal is too large" }
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED)
@@ -407,7 +407,13 @@ internal class WindowsNetworkServiceJournal private constructor(
         }
     }
 
-    private fun requireProtectedPath(target: Path) {
+    private fun requireProtectedPath(
+        target: Path,
+        onCheck: ((WindowsWarpStartupStage) -> Unit)? = null,
+    ) {
+        fun report(stage: WindowsWarpStartupStage) {
+            runCatching { onCheck?.invoke(stage) }
+        }
         if (!enforceWindowsAcl) return
         val programData = Path.of(
             System.getenv("ProgramData") ?: throw IllegalStateException("ProgramData is required for recovery state"),
@@ -418,14 +424,19 @@ internal class WindowsNetworkServiceJournal private constructor(
             .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
         val protectedBoundary = programData.resolve("Ozero")
         var current: Path? = if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) normalized else normalized.parent
+        report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA)
         while (current != null && current.startsWith(programData)) {
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
                 val value = attributes.invokeInt(arrayOf(WString(current.toString())))
                 require(value != INVALID_FILE_ATTRIBUTES && value and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
                     "Windows service recovery path contains a reparse point or inaccessible directory"
                 }
+                if (current == normalized) report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_REPARSE_VALIDATED)
                 if (current == protectedBoundary || current == directory || current == normalized) {
-                    verifySystemOnlyWriteAcl(current)
+                    verifySystemOnlyWriteAcl(
+                        current,
+                        if (current == normalized) ::report else null,
+                    )
                 }
             }
             if (current == programData) break
@@ -433,11 +444,16 @@ internal class WindowsNetworkServiceJournal private constructor(
         }
     }
 
-    private fun verifySystemOnlyWriteAcl(path: Path) {
+    private fun verifySystemOnlyWriteAcl(
+        path: Path,
+        onCheck: ((WindowsWarpStartupStage) -> Unit)? = null,
+    ) {
         val aclView = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
             ?: throw IllegalStateException("Windows service recovery ACL could not be inspected")
+        onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE)
         val owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name.uppercase(Locale.ROOT)
         require("SYSTEM" in owner) { "Windows service recovery path is not owned by LocalSystem" }
+        onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_VALIDATED)
         val writePermissions = setOf(
             AclEntryPermission.WRITE_DATA,
             AclEntryPermission.APPEND_DATA,
@@ -455,6 +471,7 @@ internal class WindowsNetworkServiceJournal private constructor(
                 }
             }
         }
+        onCheck?.invoke(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED)
     }
 
     private fun writeList(out: DataOutputStream, values: List<String>) {
