@@ -48,7 +48,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-kotlin-coverage:",
             "linux-route-preflight:",
             "native-linux:",
+            "native-linux-fptn:",
             "native-windows:",
+            "native-windows-fptn:",
             "linux-routing-smokes:",
             "linux-functional-smokes:",
             "linux-deb:",
@@ -67,9 +69,65 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         kotlin = job_block(workflow, "desktop-kotlin-coverage")
 
         self.assertIn("needs: [desktop-coverage-scope, native-linux]", kotlin)
+        self.assertNotIn("native-linux-fptn", kotlin)
         self.assertIn("Download Linux sing-box runtime for bundled-config checks", kotlin)
         self.assertIn("name: native-linux-singbox", kotlin)
+        self.assertIn("name: native-linux-hev", kotlin)
         self.assertIn("path: desktop/src/main/resources/native", kotlin)
+
+    def test_native_fptn_builds_keep_their_artifacts_but_do_not_block_independent_smokes(self):
+        workflow = ".github/workflows/desktop.yml"
+        linux = job_block(workflow, "native-linux")
+        linux_fptn = job_block(workflow, "native-linux-fptn")
+        windows = job_block(workflow, "native-windows")
+        windows_fptn = job_block(workflow, "native-windows-fptn")
+        linux_package = job_block(workflow, "linux-deb")
+        windows_package = job_block(workflow, "windows-package")
+        windows_tests = job_block(workflow, "windows-tests")
+
+        self.assertNotIn("component: fptn", linux)
+        self.assertNotIn("component: fptn", windows)
+        self.assertIn("name: Linux native — fptn", linux_fptn)
+        self.assertIn("name: Windows native — fptn", windows_fptn)
+        for job, target, artifact in (
+            (linux_fptn, "linux-x86_64", "native-linux-fptn"),
+            (windows_fptn, "windows-x86_64", "native-windows-fptn"),
+        ):
+            with self.subTest(target=target):
+                self.assertIn(f"--target {target}", job)
+                self.assertIn(f"name: {artifact}", job)
+                self.assertIn("record-desktop-validation-sha", job)
+                self.assertIn("timeout-minutes: 60", job)
+                self.assertIn("timeout-minutes: 45", job)
+                self.assertIn("Restore FPTN Conan dependency cache", job)
+                self.assertIn("continue-on-error: true", job)
+                self.assertIn("cache-hit != 'true'", job)
+
+        for job, native_id in (
+            (linux_package, "native-linux"),
+            (windows_package, "native-windows"),
+        ):
+            self.assertIn(f"{native_id}, {native_id}-fptn", job)
+        self.assertIn("needs: [native-windows, native-windows-fptn]", windows_tests)
+        expected_runtime_patterns = {
+            "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
+            "linux-functional-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
+            "windows-routing-smokes": "native-windows-{singbox,warp}",
+            "windows-functional-smokes": "native-windows-{hev,warp,byedpi,singbox,tgwss-underlay}",
+        }
+        for job_name, artifact_pattern in expected_runtime_patterns.items():
+            job = job_block(workflow, job_name)
+            with self.subTest(job=job_name):
+                self.assertIn(f"pattern: '{artifact_pattern}'", job)
+                self.assertIn("merge-multiple: true", job)
+                self.assertNotIn("native-linux-fptn", job)
+                self.assertNotIn("native-windows-fptn", job)
+                if job_name.startswith("linux-"):
+                    self.assertIn("Verify Linux executables", job)
+                if job_name == "windows-routing-smokes":
+                    self.assertIn("Verify Windows routing smoke inputs", job)
+                if job_name == "windows-functional-smokes":
+                    self.assertIn("Verify Windows functional smoke inputs", job)
 
     def test_linux_warp_build_uses_preinstalled_compiler_tools_without_apt_network_access(self):
         native_linux = job_block(".github/workflows/desktop.yml", "native-linux")
@@ -228,7 +286,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-kotlin-coverage",
             "linux-route-preflight",
             "native-linux",
+            "native-linux-fptn",
             "native-windows",
+            "native-windows-fptn",
             "linux-routing-smokes",
             "linux-functional-smokes",
             "linux-deb",
@@ -261,7 +321,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
 
     def test_fptn_conan_cache_is_separate_exact_and_trusted(self):
-        for job, target in (("native-linux", "linux-x86_64"), ("native-windows", "windows-x86_64")):
+        for job, target in (("native-linux-fptn", "linux-x86_64"), ("native-windows-fptn", "windows-x86_64")):
             block = job_block(".github/workflows/desktop.yml", job)
             with self.subTest(job=job):
                 self.assertIn("Restore FPTN Conan dependency cache", block)
@@ -303,7 +363,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         ):
             self.assertIn(f"excludeTestsMatching('{class_name}')", remainder)
 
-        self.assertIn("needs: [native-windows]", package)
+        self.assertIn("needs: [native-windows, native-windows-fptn]", package)
+        linux_package = job_block(workflow, "linux-deb")
+        self.assertIn("needs: [native-linux, native-linux-fptn]", linux_package)
+        self.assertIn("pattern: native-linux-*", linux_package)
+        self.assertIn("pattern: native-windows-*", package)
         self.assertNotIn("windows-tests", package)
         self.assertIn("packageDistributionForCurrentOS", package)
         self.assertNotIn(" test packageDistributionForCurrentOS", package)
