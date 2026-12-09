@@ -122,6 +122,52 @@ class WindowsRouteConfiguratorLifecycleTest {
     }
 
     @Test
+    fun `mixed existing bypass tunnel and WARP routes leave only missing route owned by the lease`() {
+        val endpoint = "149.154.175.50"
+        val existing = listOf(
+            RouteEntry("203.0.113.8/32", 2, "192.0.2.1", 5),
+            RouteEntry("0.0.0.0/1", 7, "0.0.0.0", 6),
+            RouteEntry("$endpoint/32", 12, "0.0.0.0", 7),
+        )
+        val backend = FakeBackend(
+            existing = existing,
+            upstreamsByAddress = mapOf(
+                "203.0.113.8" to UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+                endpoint to UpstreamRoute(7, 12, "0.0.0.0", "$endpoint/32", false),
+            ),
+        )
+        var guardRequest: WindowsEgressGuardRequest? = null
+        var guardClosed = false
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { backend },
+            recoverOrphanedGuard = {},
+            acquireEgressGuard = { request ->
+                guardRequest = request
+                AutoCloseable { guardClosed = true }
+            },
+        )
+        val plan = RoutePlan(
+            interfaceName = "ozero-policy",
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+            bypassRoutes = listOf("203.0.113.8/32"),
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-warp", "$endpoint/32")),
+        )
+
+        val lease = configurator.activate(plan)
+
+        assertEquals(listOf("128.0.0.0/1"), backend.added.map { it.destinationPrefix })
+        assertEquals(listOf("128.0.0.0/1"), guardRequest?.ownedRoutes?.map { it.destinationPrefix })
+        assertFalse(guardClosed)
+        lease.close()
+
+        assertEquals(listOf("128.0.0.0/1"), backend.removed.map { it.destinationPrefix })
+        assertTrue(guardClosed)
+        assertTrue(existing.all { route -> backend.removed.none { it.destinationPrefix == route.destinationPrefix } })
+    }
+
+    @Test
     fun `IPv4 bypass peer drift after installation rolls back the owned routes`() {
         val backend = FakeBackend(
             routeSelectionsByAddress = mapOf(
