@@ -22,8 +22,11 @@ class OperaServerAddressTest {
     fun `structured fields enforce hostname ipv4 and port constraints`() {
         listOf(
             Triple("", "198.51.100.8", "443"),
+            Triple("vpn.example", "", "443"),
+            Triple("vpn.example", "198.51.100.8", " "),
             Triple("vpn.example", "198.51.100", "443"),
             Triple("vpn.example", "198.51.100.256", "443"),
+            Triple("vpn.example", "198.51.100.x", "443"),
             Triple("vpn.example", "198.51.100.8", "0"),
             Triple("vpn.example", "198.51.100.8", "65536"),
             Triple("vpn.example", "198.51.100.8", "abc"),
@@ -32,5 +35,17 @@ class OperaServerAddressTest {
                 OperaServerAddress.fromFields(host, ip, port)
             }
         }
+    }
+
+    @Test
+    fun `parser accepts minimum and maximum IPv4 octets and port values`() {
+        assertEquals(
+            OperaServerAddress("vpn.example", "0.0.0.0", 1),
+            OperaServerAddress.parse("vpn.example,0.0.0.0:1"),
+        )
+        assertEquals(
+            OperaServerAddress("vpn.example", "255.255.255.255", 65_535),
+            OperaServerAddress.parse("vpn.example,255.255.255.255:65535"),
+        )
     }
 }
