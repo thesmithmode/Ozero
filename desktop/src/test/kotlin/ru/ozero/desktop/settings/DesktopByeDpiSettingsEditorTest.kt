@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelectable
 import androidx.compose.ui.test.assertIsSelected
@@ -18,6 +20,33 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsEditorTest {
+    @Test
+    fun `simple and command line modes keep saved args intact`() = runComposeUiTest {
+        val original = DesktopByeDpiSettings(args = "-Kt,h -o1")
+        var saved: DesktopByeDpiSettings? = null
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 600.dp)) {
+                    DesktopByeDpiSettingsEditor(
+                        settings = original,
+                        error = null,
+                        enabled = true,
+                        onSave = { saved = it },
+                    )
+                }
+            }
+        }
+
+        val commandLine = onNode(hasText("Командная строка") and isSelectable())
+        onNode(hasText("Параметры", substring = false)).assertIsDisplayed()
+        commandLine.assertIsSelected()
+        onNode(hasText("Простой") and isSelectable()).performClick().assertIsSelected()
+        onNode(hasText("Параметры", substring = false)).assertDoesNotExist()
+
+        onNode(hasText("Сохранить параметры")).performClick()
+        assertEquals(original.args, saved?.args)
+    }
+
     @Test
     fun `hosts filter labels form accessible selectable options`() = runComposeUiTest {
         var saved: DesktopByeDpiSettings? = null
