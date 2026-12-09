@@ -1,0 +1,66 @@
+package ru.ozero.desktop.vpn.routing
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class DesktopRoutingPolicyParserBoundaryTest {
+    @Test
+    fun `parser canonicalizes international domains and accepts both absolute path forms`() {
+        val rule = rule()
+            .put("processPaths", JSONArray(listOf("/usr/local/bin/browser", "C:\\Apps\\Browser.exe")))
+            .put("domains", JSONArray(listOf("BÜCHER.example")))
+            .put("domainSuffixes", JSONArray(listOf("cdn.example.org")))
+            .put("ipCidrs", JSONArray(listOf("2001:db8::7/64")))
+        val policy = DesktopRoutingPolicyJson.fromJson(policy(rule).toString())
+        val parsed = policy.rules.single()
+
+        assertEquals(listOf("/usr/local/bin/browser", "C:\\Apps\\Browser.exe"), parsed.processPaths)
+        assertEquals(listOf("xn--bcher-kva.example"), parsed.domains)
+        assertEquals(listOf("cdn.example.org"), parsed.domainSuffixes)
+        assertEquals(listOf("2001:db8::/64"), parsed.ipCidrs)
+    }
+
+    @Test
+    fun `parser rejects invalid selector values and unsupported rule states`() {
+        val invalidRules = listOf(
+            rule().put("processNames", JSONArray(listOf(" browser.exe"))),
+            rule().put("processPaths", JSONArray(listOf("relative/browser.exe"))),
+            rule().put("domains", JSONArray(listOf("192.0.2.1"))),
+            rule().put("ipCidrs", JSONArray(listOf("192.0.2.1/33"))),
+            rule().put("ipCidrs", JSONArray(listOf("example.org/24"))),
+            rule().put("matchMode", "UNRECOGNIZED"),
+            rule().put("action", "UNRECOGNIZED"),
+        )
+
+        invalidRules.forEachIndexed { index, invalidRule ->
+            assertThrows(
+                IllegalArgumentException::class.java,
+                {
+                    DesktopRoutingPolicyJson.fromJson(policy(invalidRule).toString())
+                },
+                "Invalid parser case $index: $invalidRule",
+            )
+        }
+    }
+
+    private fun policy(rule: JSONObject): JSONObject = JSONObject()
+        .put("version", DesktopRoutingPolicyJson.SCHEMA_VERSION)
+        .put("defaultAction", DesktopRoutingAction.DIRECT.name)
+        .put("groups", JSONArray().put(rule))
+
+    private fun rule(): JSONObject = JSONObject()
+        .put("id", "browser")
+        .put("priority", 10)
+        .put("enabled", true)
+        .put("processNames", JSONArray(listOf("browser.exe")))
+        .put("processPaths", JSONArray())
+        .put("domains", JSONArray())
+        .put("domainSuffixes", JSONArray())
+        .put("ipCidrs", JSONArray())
+        .put("action", DesktopRoutingAction.ENGINE.name)
+        .put("engineId", "WARP")
+        .put("matchMode", DesktopRoutingMatchMode.ALL.name)
+}
