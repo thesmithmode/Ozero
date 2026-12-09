@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -103,15 +104,68 @@ class WindowsNetworkBrokerClientTest {
     fun `SCM structures match Windows layouts and expose configured service command`() {
         val status = WindowsBrokerServiceStatus()
         assertEquals(36, status.size())
-        val configMemory = Memory(128)
+        // SERVICE_STATUS_PROCESS is nine consecutive DWORDs on both Windows ABIs.
+        (0 until 9).forEach { index -> status.pointer.setInt(index * 4L, 0x501 + index) }
+        status.read()
+        assertEquals(0x501, status.serviceType)
+        assertEquals(0x502, status.currentState)
+        assertEquals(0x503, status.controlsAccepted)
+        assertEquals(0x504, status.win32ExitCode)
+        assertEquals(0x505, status.serviceSpecificExitCode)
+        assertEquals(0x506, status.checkPoint)
+        assertEquals(0x507, status.waitHint)
+        assertEquals(0x508, status.processId)
+        assertEquals(0x509, status.serviceFlags)
+
+        // The Windows SDK QUERY_SERVICE_CONFIGW declaration is three DWORDs, three
+        // pointer-sized fields, a DWORD tag, then three more pointer-sized fields. These
+        // fixture offsets come from that declaration, not the JNA Structure under test.
+        val pointerSize = Native.POINTER_SIZE
+        val (binaryPathOffset, loadOrderGroupOffset, tagIdOffset, dependenciesOffset,
+            serviceStartNameOffset, displayNameOffset, configSize) = when (pointerSize) {
+            4 -> listOf(12, 16, 20, 24, 28, 32, 36)
+            8 -> listOf(16, 24, 32, 40, 48, 56, 64)
+            else -> error("Unsupported native pointer size: $pointerSize")
+        }
+        val configMemory = Memory(configSize.toLong())
         val config = WindowsBrokerServiceConfig(configMemory)
-        val commandMemory = Memory(512)
+
         val command = "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
-        commandMemory.setWideString(0, command)
-        configMemory.setPointer(config.binaryPathOffset().toLong(), commandMemory)
+        val group = "OzeroGroup"
+        val dependencies = "Tcpip"
+        val serviceAccount = "LocalSystem"
+        val displayName = "Ozero Network Broker"
+        val binaryPathMemory = wideString(command)
+        val groupMemory = wideString(group)
+        val dependenciesMemory = wideString(dependencies)
+        val serviceAccountMemory = wideString(serviceAccount)
+        val displayNameMemory = wideString(displayName)
+
+        configMemory.setInt(0, 0x101)
+        configMemory.setInt(4, 0x202)
+        configMemory.setInt(8, 0x303)
+        configMemory.setPointer(binaryPathOffset.toLong(), binaryPathMemory)
+        configMemory.setPointer(loadOrderGroupOffset.toLong(), groupMemory)
+        configMemory.setInt(tagIdOffset.toLong(), 0x404)
+        configMemory.setPointer(dependenciesOffset.toLong(), dependenciesMemory)
+        configMemory.setPointer(serviceStartNameOffset.toLong(), serviceAccountMemory)
+        configMemory.setPointer(displayNameOffset.toLong(), displayNameMemory)
         config.read()
 
+        assertEquals(configSize, config.size())
+        assertEquals(0x101, config.serviceType)
+        assertEquals(0x202, config.startType)
+        assertEquals(0x303, config.errorControl)
         assertEquals(command, config.binaryPath?.getWideString(0))
+        assertEquals(group, config.loadOrderGroup?.getWideString(0))
+        assertEquals(0x404, config.tagId)
+        assertEquals(dependencies, config.dependencies?.getWideString(0))
+        assertEquals(serviceAccount, config.serviceStartName?.getWideString(0))
+        assertEquals(displayName, config.displayName?.getWideString(0))
+    }
+
+    private fun wideString(value: String): Memory = Memory((value.length + 1L) * Native.WCHAR_SIZE).also {
+        it.setWideString(0, value)
     }
 
     @Test
