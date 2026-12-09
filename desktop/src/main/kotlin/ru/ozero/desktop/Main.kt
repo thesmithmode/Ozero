@@ -1698,6 +1698,10 @@ internal fun OzeroDesktopApp(
                                 masqueError = null
                                 fptnRawToken = backup.fptnToken
                                 fptnToken = restoredFptnToken
+                                val restoredFptnSniEditor = DesktopFptnSniSettings.restoredEditorState(preferences)
+                                fptnSni = restoredFptnSniEditor.saved
+                                fptnSniDraft = restoredFptnSniEditor.draft
+                                fptnSniError = restoredFptnSniEditor.error
                                 selectedFptnServer = FptnDesktopServerSelection.resolve(
                                     preferences.fptnServerId,
                                     restoredFptnToken?.servers.orEmpty(),
