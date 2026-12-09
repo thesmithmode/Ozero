@@ -1,0 +1,192 @@
+package ru.ozero.desktop.engines.warp
+
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class DesktopWarpConnectionExitHandlingTest {
+    @Test
+    fun `zero exit is still unexpected and retains the session until disconnect`() {
+        val exit = CompletableFuture<Int>()
+        val session = RecordingSession()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = session,
+                    peerHandshakeConfirmed = true,
+                    onExit = exit,
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(5, TimeUnit.SECONDS),
+            )
+            assertTrue(connection.markVerified())
+
+            exit.complete(0)
+
+            awaitSnapshot(connection) {
+                it.state == DesktopWarpConnection.State.FAILED && it.errorMessage != null
+            }
+            val snapshot = connection.snapshot()
+            assertTrue(snapshot.errorMessage.orEmpty().contains("helper stopped unexpectedly"))
+            assertFalse(snapshot.peerHandshakeConfirmed)
+            assertTrue(snapshot.sessionPresent)
+            assertTrue(snapshot.diagnosticFailure?.message.orEmpty().contains("helper stopped unexpectedly"))
+
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            assertFalse(connection.snapshot().sessionPresent)
+            assertEquals(1, session.closeCalls.get())
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `exceptional exit retains lease and rejects reconnect until disconnect`() {
+        val exit = CompletableFuture<Int>()
+        val firstSession = RecordingSession()
+        val retrySession = RecordingSession()
+        val attempts = AtomicInteger()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                if (attempts.incrementAndGet() == 1) {
+                    DesktopWarpConnection.StartupOutcome.Started(session = firstSession, onExit = exit)
+                } else {
+                    DesktopWarpConnection.StartupOutcome.Started(session = retrySession)
+                }
+            }
+        }
+        val processFailure = IllegalStateException("synthetic WARP process failure")
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(5, TimeUnit.SECONDS),
+            )
+            exit.completeExceptionally(processFailure)
+
+            awaitSnapshot(connection) {
+                it.state == DesktopWarpConnection.State.FAILED && it.errorMessage != null
+            }
+            val failedSnapshot = connection.snapshot()
+            assertTrue(failedSnapshot.errorMessage.orEmpty().contains("runtime exited unexpectedly"))
+            assertTrue(failedSnapshot.sessionPresent)
+            assertTrue(failedSnapshot.diagnosticFailure != null)
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.NotStarted,
+                connection.connect(profile(), "Retry").get(1, TimeUnit.SECONDS),
+            )
+            assertEquals(1, attempts.get())
+            assertEquals(0, firstSession.closeCalls.get())
+
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            assertEquals(1, firstSession.closeCalls.get())
+
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Retry").get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(2, attempts.get())
+            assertEquals("Retry", connection.snapshot().activeProfileName)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(1, retrySession.closeCalls.get())
+    }
+
+    @Test
+    fun `late exit from an earlier session generation does not fail the replacement`() {
+        val firstExit = CompletableFuture<Int>()
+        val secondExit = CompletableFuture<Int>()
+        val firstSession = RecordingSession()
+        val secondSession = RecordingSession()
+        val attempts = AtomicInteger()
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                if (attempts.incrementAndGet() == 1) {
+                    DesktopWarpConnection.StartupOutcome.Started(session = firstSession, onExit = firstExit)
+                } else {
+                    DesktopWarpConnection.StartupOutcome.Started(session = secondSession, onExit = secondExit)
+                }
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "First").get(5, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Second").get(5, TimeUnit.SECONDS),
+            )
+            firstExit.complete(1)
+
+            val replacementSnapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, replacementSnapshot.state)
+            assertEquals("Second", replacementSnapshot.activeProfileName)
+            assertTrue(replacementSnapshot.sessionPresent)
+            assertEquals(1, firstSession.closeCalls.get())
+            assertEquals(0, secondSession.closeCalls.get())
+
+            secondExit.complete(1)
+            awaitSnapshot(connection) {
+                it.state == DesktopWarpConnection.State.FAILED && it.errorMessage != null
+            }
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(1, secondSession.closeCalls.get())
+    }
+
+    private fun profile() = DesktopWarpProfile.parse(
+        """
+            [Interface]
+            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            Address = 10.64.0.2/32, fd00::2/128
+            DNS = 1.1.1.1
+            MTU = 1280
+
+            [Peer]
+            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = 198.51.100.1:2408
+            PersistentKeepalive = 25
+        """.trimIndent(),
+    )
+
+    private fun awaitSnapshot(
+        connection: DesktopWarpConnection,
+        predicate: (DesktopWarpConnection.Snapshot) -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (System.nanoTime() < deadline) {
+            if (predicate(connection.snapshot())) return
+            Thread.sleep(10)
+        }
+        assertFalse(true, "Timed out waiting for WARP snapshot: ${connection.snapshot()}")
+    }
+
+    private class RecordingSession : AutoCloseable {
+        val closeCalls = AtomicInteger()
+
+        override fun close() {
+            closeCalls.incrementAndGet()
+        }
+    }
+}
