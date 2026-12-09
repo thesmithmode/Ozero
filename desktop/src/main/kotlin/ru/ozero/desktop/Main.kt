@@ -2569,7 +2569,7 @@ internal fun OzeroDesktopApp(
             bypassLan,
             engineId.lowercase(),
             consentHandover,
-            ipv6Enabled,
+            desktopIpv6EnabledForEngine(ipv6Enabled, engineId),
             dnsServerAddress,
         )
     }
