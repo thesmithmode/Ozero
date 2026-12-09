@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +26,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -154,7 +152,6 @@ import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
-import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
@@ -202,7 +199,6 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
-import ru.ozero.desktop.settings.loadDesktopSubscriptionPresets
 import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
@@ -650,14 +646,7 @@ internal fun OzeroDesktopApp(
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
     val loadedSubscriptionGroups = remember(subscriptionStore) {
-        runCatching { subscriptionStore.load() }.mapCatching { groups ->
-            runCatching {
-                subscriptionStore.addMissingPresets(groups, loadDesktopSubscriptionPresets())
-            }.getOrElse { failure ->
-                DesktopApplicationExceptionLogging.recordCaught("sing-box", "Add built-in subscriptions", failure)
-                groups
-            }
-        }.onFailure { failure ->
+        runCatching { subscriptionStore.load() }.onFailure { failure ->
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
         }
     }
@@ -4380,75 +4369,6 @@ internal fun OzeroDesktopApp(
 }
 
 @Composable
-internal fun ByeDpiDesktopSettingsScreen(
-    modifier: Modifier = Modifier,
-    available: Boolean,
-    unavailableReason: String,
-    state: DesktopVpnController.State,
-    failure: String?,
-    operationPending: Boolean,
-    settings: DesktopByeDpiSettings,
-    settingsError: String?,
-    settingsEditable: Boolean,
-    onSaveSettings: (DesktopByeDpiSettings) -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("ByeDPI", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text(
-            text = when (state) {
-                DesktopVpnController.State.STOPPED -> "Отключено"
-                DesktopVpnController.State.STARTING -> "Подключение…"
-                DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-                DesktopVpnController.State.VERIFIED -> "Подключено"
-                DesktopVpnController.State.STOPPING -> "Отключение…"
-                DesktopVpnController.State.FAILED -> "Ошибка соединения"
-            },
-            color = OzeroDesktopPalette.Aqua,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (!available) InfoCard(unavailableReason)
-        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard(
-            "ByeDPI запускается через системный туннель. " +
-                "Цепочку с Sing-box можно включить в настройках Auto-режима.",
-        )
-        DesktopByeDpiSettingsEditor(
-            settings = settings,
-            error = settingsError,
-            enabled = settingsEditable,
-            onSave = onSaveSettings,
-        )
-        if (state == DesktopVpnController.State.STOPPED) {
-            Button(
-                onClick = onConnect,
-                enabled = available && !operationPending,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(if (operationPending) "Подготовка…" else "Подключить ByeDPI")
-            }
-        } else {
-            OutlinedButton(
-                onClick = onDisconnect,
-                enabled = !operationPending,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(if (operationPending) "Остановка…" else "Отключить ByeDPI")
-            }
-        }
-    }
-}
-
-@Composable
 private fun DesktopHeader(title: String, onBack: () -> Unit) {
     // Android TopAppBar: a back arrow and a single title.
     Row(
@@ -4650,40 +4570,6 @@ private fun SingboxDesktopProfile.desktopSelectionId(): String {
         String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
     }
     return SINGBOX_PROFILE_ID_PREFIX + fingerprint
-}
-
-@Composable
-internal fun DesktopBackupScreen(
-    modifier: Modifier = Modifier,
-    message: String?,
-    busy: Boolean,
-    onExport: () -> Unit,
-    onImport: () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Резервная копия настроек ПК", style = MaterialTheme.typography.titleMedium)
-        InfoCard(
-            "В копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
-                "настройки MasterDNS и ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
-                "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
-                "шифруется паролем. Восстановить пароль нельзя, " +
-                "поэтому храните его отдельно от файла. Импорт заменяет сохранённые настройки, профили " +
-                "и группы подписок данными из копии.",
-        )
-        OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text(if (busy) "Обработка резервной копии…" else "Экспортировать настройки в зашифрованную копию")
-        }
-        OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Импортировать настройки из зашифрованной копии")
-        }
-        message?.let { InfoCard(it) }
-    }
 }
 
 @Composable
