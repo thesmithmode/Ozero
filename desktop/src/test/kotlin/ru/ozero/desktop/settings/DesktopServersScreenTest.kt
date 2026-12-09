@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,6 +25,37 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopServersScreenTest {
+    @Test
+    fun `stale server selection is shown as unavailable and can be cleared`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        setContent {
+            Box(Modifier.size(700.dp, 1200.dp)) {
+                OzeroDesktopTheme {
+                    DesktopServersScreen(
+                        selectedServerId = "removed-server",
+                        savedServerId = null,
+                        preferencesError = null,
+                        onServerSelect = { events += "select:$it" },
+                        onSaveSelection = { events += "save" },
+                        onClearSelection = { events += "clear" },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Выберите сервер").assertIsDisplayed()
+        onNodeWithText("Сервер не выбран").assertIsDisplayed()
+        onNodeWithText("Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно.")
+            .assertIsDisplayed()
+        onNodeWithText("Сохранить выбор").assertIsNotEnabled()
+        onNodeWithText("Очистить выбор")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+
+        runOnIdle { assertEquals(listOf("clear"), events) }
+    }
+
     @Test
     fun `server picker selects a catalog server and exposes save and clear actions`() = runComposeUiTest {
         val option = desktopGfVpnServerOptions().first()
