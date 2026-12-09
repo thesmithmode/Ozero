@@ -970,6 +970,8 @@ class LinuxHelperSessionBrokerTest {
         private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
         private val startResultOverride: JSONObject? = null,
+        private val authorizationEventOverride: JSONObject? = null,
+        private val readyEventOverride: JSONObject? = null,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -1005,8 +1007,17 @@ class LinuxHelperSessionBrokerTest {
         init {
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
-                if (sendAuthorized) send(JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000))
-                if (sendReady) send(JSONObject().put("event", "ready").put("version", 1).put("uid", 1000))
+                if (sendAuthorized) {
+                    send(
+                        authorizationEventOverride
+                            ?: JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000),
+                    )
+                }
+                if (sendReady) {
+                    send(
+                        readyEventOverride ?: JSONObject().put("event", "ready").put("version", 1).put("uid", 1000),
+                    )
+                }
             }
             if (authorizationDelayMillis > 0) {
                 Thread({
