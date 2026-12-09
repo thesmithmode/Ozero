@@ -405,6 +405,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "package:generated-warp-runtime-stop-started",
             "package:warp-installed-result-ACTIVE",
             "package:warp-installed-cleanup-attempt-1-failed",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
+            "package:warp-rollback-route-query-launch-failed-createpipe-error-4294967295",
+            "package:warp-rollback-route-query-launch-failed-unknown",
             "package:warp-client-broker-scm-config-size-win32-5",
             "package:broker-health-broker-scm-open-failed-win32-5",
             "package:failed type=java.lang.IllegalStateException",
@@ -417,6 +420,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "package:../../secret.txt",
             "package:warp-installed-failure-SECRET_PATH",
             "package:warp-installed-unrecognized-event",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-4294967296",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-12345678901",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-C:\\Users\\runner\\secret.exe",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-private-text",
             "package:failed type=java.lang.IllegalStateException; read secret",
         ):
             self.assertFalse(accepted(line), line)
@@ -441,6 +448,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         f"request={stage_file} clientPid=42 client:wait-pipe-returned succeeded=false win32Error=5",
                         "package:warp-client-broker-scm-config-size-win32-5",
                         "package:generated-warp-runtime-stop-started",
+                        "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
+                        "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
                         "package:failed type=java.lang.IllegalStateException",
                         r"C:\\Users\\runner\\secret.txt",
@@ -475,6 +484,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("health-rpc:wait-pipe-returned", summary)
         self.assertIn("package:warp-client-broker-scm-config-size-win32-5", summary)
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
+        self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
+        self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
         self.assertNotIn("secret", summary)
         self.assertNotIn("https://", summary)
 
