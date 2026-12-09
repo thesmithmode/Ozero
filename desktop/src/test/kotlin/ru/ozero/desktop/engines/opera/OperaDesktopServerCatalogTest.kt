@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -29,6 +30,42 @@ class OperaDesktopServerCatalogTest {
         val catalog = catalog("too-many")
 
         assertThrows(IOException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
+    }
+
+    @Test
+    fun `listing preserves escaped quotes and commas in quoted csv fields`() = runBlocking {
+        val rows = catalog("quoted").list(OperaDesktopRegion.EU)
+
+        assertEquals(1, rows.size)
+        assertEquals("Europe, \"West\"", rows.single().countryName)
+        assertEquals("eu.example", rows.single().host)
+    }
+
+    @Test
+    fun `nonzero listing process exit removes invocation directory`() {
+        val catalog = catalog("exit-failure")
+
+        assertThrows(IllegalStateException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
+
+        assertTrue(File(temp, "catalog").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `launch failure removes invocation directory`() {
+        val catalog = catalog("valid") { throw IOException("fixture launch failed") }
+
+        assertThrows(IOException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
+
+        assertTrue(File(temp, "catalog").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `overlong output line stops process and removes invocation directory`() {
+        val catalog = catalog("overlong")
+
+        assertThrows(IOException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
+
+        assertTrue(File(temp, "catalog").listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -87,6 +124,21 @@ object OperaCatalogFixtureProcess {
             "too-many" -> {
                 println("country_code,country_name,host,ip_address,port")
                 repeat(2_001) { index -> println("EU,Europe,server$index.example,192.0.2.1,443") }
+            }
+            "quoted" -> {
+                println("country_code,country_name,host,ip_address,port")
+                println("EU,\"Europe, \"\"West\"\"\",eu.example,192.0.2.8,443")
+            }
+            "exit-failure" -> {
+                println("country_code,country_name,host,ip_address,port")
+                println("EU,Europe,eu.example,192.0.2.8,443")
+                kotlin.system.exitProcess(2)
+            }
+            "overlong" -> {
+                println("country_code,country_name,host,ip_address,port")
+                repeat(16_385) { print('x') }
+                println()
+                Thread.sleep(TimeUnit.SECONDS.toMillis(10))
             }
             "sleep" -> Thread.sleep(TimeUnit.SECONDS.toMillis(10))
         }
