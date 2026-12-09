@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -149,6 +148,8 @@ class DesktopAppFptnServerPreferenceTest {
 
     private fun ComposeUiTest.assertSelectedFptnServer(expectedName: String) {
         val serverNames = listOf("Primary server", "Fallback server")
+        scrollTo(onNodeWithText("Primary server"))
+        serverNames.forEach { onNodeWithText(it).assertIsDisplayed() }
         val nameBounds = serverNames.associateWith { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
         val radioNodes = onAllNodes(isSelectable()).fetchSemanticsNodes()
         assertEquals(2, radioNodes.size)
