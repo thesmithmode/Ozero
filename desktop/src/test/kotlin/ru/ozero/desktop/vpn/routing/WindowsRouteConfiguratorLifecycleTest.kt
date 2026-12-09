@@ -93,6 +93,62 @@ class WindowsRouteConfiguratorLifecycleTest {
     }
 
     @Test
+    fun `matching preexisting full tunnel routes remain unowned across guarded lease close`() {
+        val existing = listOf(
+            RouteEntry("203.0.113.8/32", 2, "192.0.2.1", 5),
+            RouteEntry("0.0.0.0/0", 7, "0.0.0.0", 6),
+        )
+        val backend = FakeBackend(existing = existing)
+        val guardRequests = mutableListOf<WindowsEgressGuardRequest>()
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { backend },
+            recoverOrphanedGuard = {},
+            acquireEgressGuard = { request ->
+                guardRequests += request
+                AutoCloseable { }
+            },
+        )
+        val fullTunnelPlan = plan().copy(tunnelRoutes = listOf("0.0.0.0/0"))
+
+        val lease = configurator.activate(fullTunnelPlan)
+
+        assertTrue(backend.added.isEmpty())
+        assertEquals(1, guardRequests.size)
+        assertTrue(guardRequests.single().ownedRoutes.isEmpty())
+        lease.close()
+
+        assertTrue(backend.removed.isEmpty())
+    }
+
+    @Test
+    fun `IPv4 bypass peer drift after installation rolls back the owned routes`() {
+        val backend = FakeBackend(
+            routeSelectionsByAddress = mapOf(
+                "203.0.113.8" to listOf(
+                    UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+                    UpstreamRoute(7, 2, "192.0.2.254", "0.0.0.0/0", true),
+                ),
+            ),
+        )
+        val configurator = configurator(backend)
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            configurator.activate(plan())
+        }
+
+        assertTrue(failure.message.orEmpty().contains("Could not prove bypass endpoint 203.0.113.8"))
+        assertEquals(
+            listOf("198.18.0.0/15", "203.0.113.8/32"),
+            backend.added.map { it.destinationPrefix },
+        )
+        assertEquals(
+            listOf("203.0.113.8/32", "198.18.0.0/15"),
+            backend.removed.map { it.destinationPrefix },
+        )
+    }
+
+    @Test
     fun `WARP allowlisted host route resolves to its separate owned adapter and is cleaned up`() {
         val endpoint = "149.154.175.50"
         val warpInterface = "ozero-warp"
@@ -247,6 +303,7 @@ class WindowsRouteConfiguratorLifecycleTest {
         private val existing: List<RouteEntry> = emptyList(),
         private val upstream: UpstreamRoute = UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
         private val upstreamsByAddress: Map<String, UpstreamRoute> = emptyMap(),
+        private val routeSelectionsByAddress: Map<String, List<UpstreamRoute>> = emptyMap(),
         private val bridgeAdapters: Map<String, String> = emptyMap(),
         private val failAddPrefix: String? = null,
         private val failRemoveOnceFor: String? = null,
@@ -254,8 +311,14 @@ class WindowsRouteConfiguratorLifecycleTest {
         val added = mutableListOf<RouteEntry>()
         val removed = mutableListOf<RouteEntry>()
         private var removeFailureAvailable = failRemoveOnceFor != null
+        private val addressLookupCounts = mutableMapOf<String, Int>()
 
         override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
+            routeSelectionsByAddress[address]?.let { selections ->
+                val lookupIndex = addressLookupCounts.getOrDefault(address, 0)
+                addressLookupCounts[address] = lookupIndex + 1
+                return selections[lookupIndex.coerceAtMost(selections.lastIndex)]
+            }
             upstreamsByAddress[address]?.let { return it }
             val ownedWarpRoute = if (
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address, 443) != null
