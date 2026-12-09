@@ -80,11 +80,10 @@ class WindowsWarpRuntimeFileDeletionTest {
     }
 
     @Test
-    fun `access denied retries stop at the attempt limit`() {
-        var now = 0L
+    fun `access denied fails immediately as a persistent file denial`() {
         var attempts = 0
         val target = WindowsWarpRuntimeDeleteTarget(
-            WindowsWarpRuntimeFileRole.ENCRYPTED_CONFIG,
+            WindowsWarpRuntimeFileRole.SUPPORT_DLL,
             isDirectory = false,
             isReadOnly = false,
         )
@@ -96,14 +95,47 @@ class WindowsWarpRuntimeFileDeletionTest {
                     attempts++
                     WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_ACCESS_DENIED)
                 },
+                nowNanos = { 0L },
+                sleepNanos = {},
+            )
+        }
+
+        assertEquals(1, attempts)
+        assertTrue(failure.message.orEmpty().contains("role=SUPPORT_DLL"))
+        assertTrue(failure.message.orEmpty().contains("win32Error=5"))
+        assertTrue(failure is WindowsWarpRuntimeDeletionFailure)
+        if (failure is WindowsWarpRuntimeDeletionFailure) {
+            assertEquals(WindowsWarpRuntimeFileRole.SUPPORT_DLL, failure.role)
+            assertEquals(5, failure.errorCode)
+            assertEquals(false, failure.isReadOnly)
+        }
+    }
+
+    @Test
+    fun `sharing failures remain bounded by the retry attempt limit`() {
+        var now = 0L
+        var attempts = 0
+        val target = WindowsWarpRuntimeDeleteTarget(
+            WindowsWarpRuntimeFileRole.SUPPORT_DLL,
+            isDirectory = false,
+            isReadOnly = false,
+        )
+        val failure = assertThrows(java.io.IOException::class.java) {
+            WindowsWarpRuntimeFileDeletion.delete(
+                assertTunnelUnregistered = {},
+                inspect = { target },
+                delete = {
+                    attempts++
+                    WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION)
+                },
                 nowNanos = { now },
                 sleepNanos = { now += it },
             )
         }
 
         assertEquals(6, attempts)
-        assertTrue(failure.message.orEmpty().contains("role=ENCRYPTED_CONFIG"))
-        assertTrue(failure.message.orEmpty().contains("win32Error=5"))
+        assertTrue(failure.message.orEmpty().contains("role=SUPPORT_DLL"))
+        assertTrue(failure.message.orEmpty().contains("win32Error=32"))
     }
 
     @Test
