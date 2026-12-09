@@ -222,12 +222,9 @@ internal object DesktopWindowsPackageSmoke {
                 "The installed WARP rollback left its AmneziaWG tunnel service registered"
             }
         } finally {
-            val cleanupSucceeded = try {
-                connection.stopAndClose()
-            } catch (failure: Throwable) {
-                reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
-                throw failure
-            }
+            val cleanupSucceeded = runCatching { connection.stopAndClose() }
+                .onFailure { reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED) }
+                .getOrThrow()
             if (!cleanupSucceeded) {
                 reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
                 error("The installed WARP rollback smoke could not complete final lease cleanup")
