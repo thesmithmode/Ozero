@@ -22,7 +22,7 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopOperaSettingsScreenTest {
     @Test
-    fun `region and selection labels are Russian while saved ids stay stable`() = runComposeUiTest {
+    fun `settings labels are Russian while saved ids stay stable`() = runComposeUiTest {
         val saved = mutableStateOf<Triple<String, String, String?>?>(null)
         setContent {
             OzeroDesktopTheme {
@@ -40,6 +40,8 @@ class DesktopOperaSettingsScreenTest {
             }
         }
 
+        onNodeWithText("Прокси Opera").assertIsDisplayed()
+        onNodeWithText("Использовать в режиме «Авто»").assertIsDisplayed()
         onNodeWithText("Европа").assertIsDisplayed()
         onNodeWithText("Азия").assertIsDisplayed()
         onNodeWithText("Америка").assertIsDisplayed()
