@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.net.URI
@@ -140,7 +142,11 @@ class DesktopAboutScreenTest {
             "Открыть страницу проекта",
             "Канал Ozero в Telegram",
             "Версии и обновления",
-        ).forEach { onNodeWithText(it).assertIsEnabled().performClick() }
+        ).forEach { label ->
+            onNodeWithText(label)
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+        }
 
         runOnIdle {
             assertEquals(
