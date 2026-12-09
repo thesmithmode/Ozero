@@ -49,7 +49,10 @@ import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.loadDesktopSubscriptionPresets
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
@@ -149,6 +152,17 @@ class OzeroDesktopAppNavigationTest {
     @Test
     @Timeout(value = 900, unit = TimeUnit.SECONDS)
     fun `app root renders home and every settings destination`() {
+        DesktopSubscriptionStore().save(
+            loadDesktopSubscriptionPresets().mapIndexed { index, preset ->
+                DesktopSubscriptionGroup(
+                    id = DesktopSubscriptionStore.newGroupId(),
+                    name = preset.name,
+                    url = preset.url,
+                    autoUpdate = false,
+                    userOrder = index,
+                )
+            },
+        )
         val connection = SingboxDesktopConnection()
         val warpConnection = DesktopWarpConnection()
         val routingPolicyStore = DesktopRoutingPolicyStore()

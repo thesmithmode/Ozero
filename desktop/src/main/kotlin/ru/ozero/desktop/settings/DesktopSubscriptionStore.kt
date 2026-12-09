@@ -43,6 +43,8 @@ data class DesktopSubscriptionGroup(
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
 )
 
+data class DesktopSubscriptionPreset(val name: String, val url: String)
+
 /** Stores subscription URLs and generated proxy credentials in a private, atomic file. */
 class DesktopSubscriptionStore(
     file: Path = defaultDesktopSubscriptionFile(),
@@ -57,7 +59,7 @@ class DesktopSubscriptionStore(
 
     @Throws(IOException::class)
     fun load(): List<DesktopSubscriptionGroup> {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Desktop subscription path is not a regular file")
         }
@@ -81,6 +83,40 @@ class DesktopSubscriptionStore(
         }.sortedBy(DesktopSubscriptionGroup::userOrder)
         validateGroups(groups)
         return groups
+    }
+
+    @Throws(IOException::class)
+    fun loadWithPresets(presets: List<DesktopSubscriptionPreset>): List<DesktopSubscriptionGroup> {
+        return addMissingPresets(load(), presets)
+    }
+
+    @Throws(IOException::class)
+    fun addMissingPresets(
+        groups: List<DesktopSubscriptionGroup>,
+        presets: List<DesktopSubscriptionPreset>,
+    ): List<DesktopSubscriptionGroup> {
+        validateGroups(groups)
+        val knownUrls = groups.mapTo(mutableSetOf()) { it.url }
+        val additions = presets.distinctBy(DesktopSubscriptionPreset::url)
+            .filter { it.url !in knownUrls }
+            .mapIndexed { index, preset ->
+                require(preset.name.isNotBlank() && preset.name.length <= MAX_NAME_LENGTH) {
+                    "Subscription preset name is invalid"
+                }
+                require(preset.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(preset.url)) {
+                    "Subscription preset URL must be a valid HTTP or HTTPS URL"
+                }
+                DesktopSubscriptionGroup(
+                    id = newGroupId(),
+                    name = preset.name,
+                    url = preset.url,
+                    userOrder = groups.size + index,
+                )
+            }
+        if (additions.isEmpty()) return groups
+        val seeded = groups + additions
+        save(seeded)
+        return seeded
     }
 
     @Throws(IOException::class)

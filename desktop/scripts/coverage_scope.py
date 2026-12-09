@@ -4,6 +4,7 @@ import sys
 SOURCE_PREFIXES = (
     "desktop/src/main/kotlin/",
     "desktop/src/main/java/",
+    "desktop/src/test/kotlin/",
     "shared-routing-ui/src/commonMain/kotlin/",
     "shared-routing-ui/src/jvmMain/kotlin/",
     "shared-warp-settings/src/main/kotlin/",
@@ -15,6 +16,7 @@ SOURCE_PREFIXES = (
 )
 SOURCE_SUFFIXES = {".kt", ".java"}
 BUILD_CONFIGURATIONS = {
+    "app/src/main/assets/singbox/preset_groups.json",
     "detekt.yml",
     "desktop/detekt-baseline.xml",
     "desktop/detekt-desktop.yml",

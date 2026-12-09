@@ -54,6 +54,28 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `IP metadata success shows address flag and location`() = runComposeUiTest {
+        setContent {
+            homeWithIpMetadata(
+                DesktopConnectionIpMetadata(
+                    engineId = "singbox",
+                    info = DesktopIpInfo(
+                        ip = "203.0.113.8",
+                        country = "Example Country",
+                        countryCode = "US",
+                        city = "Example City",
+                    ),
+                ),
+            )
+        }
+
+        onNodeWithText("203.0.113.8").assertIsDisplayed()
+        onNodeWithText("🇺🇸").assertIsDisplayed()
+        onNodeWithText("Example City, Example Country").assertIsDisplayed()
+        onAllNodesWithText("IP не определён").assertCountEquals(0)
+    }
+
+    @Test
     fun `available idle home connects and unavailable engine disables the power control`() = runComposeUiTest {
         val selectedEngineAvailable = mutableStateOf(false)
         var connectCount = 0

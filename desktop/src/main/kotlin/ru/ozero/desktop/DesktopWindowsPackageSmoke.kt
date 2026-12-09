@@ -25,6 +25,7 @@ internal object DesktopWindowsPackageSmoke {
             "Installed Windows package smoke must run with an unelevated UI token"
         }
         reportStage("package:unelevated-token-verified")
+        reportStage("package:generated-warp-started")
         runBlocking {
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(
                 linux = false,
@@ -32,6 +33,7 @@ internal object DesktopWindowsPackageSmoke {
             )
         }
         reportStage("package:warp-runtime-verified")
+        reportStage("package:health-check-started")
         reportStage("package:broker-health-check-started")
         try {
             WindowsNetworkBrokerClient.shared.healthCheck(UUID.randomUUID()) { stage ->
@@ -43,8 +45,10 @@ internal object DesktopWindowsPackageSmoke {
         }
         reportStage("package:broker-health-verified")
         reportStage("package:health-verified")
+        reportStage("package:warp-rollback-started")
         verifyInstalledWarpFailureRollback()
         reportStage("package:warp-rollback-verified")
+        reportStage("package:hev-started")
         verifyInstalledHevTraffic(reportStage)
         val userTemp = System.getenv("LOCALAPPDATA")
             ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
