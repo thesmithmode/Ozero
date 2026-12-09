@@ -285,6 +285,18 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun malformedExistingPreferencesDoNotStartLegacyMigration() {
+        val settingsFile = temporaryDirectory.resolve("malformed-preferences.properties")
+        val malformedContents = "languageTag=\\uZZZZ\n"
+        Files.writeString(settingsFile, malformedContents)
+
+        val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
+
+        assertEquals(DesktopUserPreferences(), loaded)
+        assertEquals(malformedContents, Files.readString(settingsFile))
+    }
+
+    @Test
     fun oversizedPreferencesFileIsRejected() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         Files.write(settingsFile, ByteArray(MAX_FILE_SIZE_BYTES + 1) { 'x'.code.toByte() })
