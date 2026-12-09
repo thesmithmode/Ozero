@@ -3,17 +3,24 @@ package ru.ozero.desktop.settings
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
-import ru.ozero.enginescore.EngineId
 
 class DesktopEngineOptionsTest {
     @Test
-    fun `desktop options use shared engine identities and labels`() {
-        DesktopEngineOption.entries.forEach { option ->
-            val engineId = EngineId.valueOf(option.name)
-
-            assertEquals(engineId, option.engineId)
-            assertEquals(engineId.displayName, option.displayName)
-        }
+    fun `desktop engine catalog preserves persisted ids display names and order`() {
+        assertEquals(
+            listOf(
+                "BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX",
+                "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN",
+            ),
+            DesktopEngineOption.entries.map { it.name },
+        )
+        assertEquals(
+            listOf(
+                "ByeDPI", "URnetwork", "WARP", "MasterDNS", "Sing-box",
+                "FPTN", "Opera Proxy", "Telegram WSS", "WARP 2 (MASQUE)", "gfVPN",
+            ),
+            DesktopEngineOption.entries.map { it.displayName },
+        )
     }
 
     @Test

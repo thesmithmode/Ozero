@@ -2,22 +2,7 @@ package ru.ozero.desktop.settings
 
 import ru.ozero.enginescore.EngineId
 
-/** Desktop keeps its option order and serialized names while using shared engine identity and labels. */
-enum class DesktopEngineOption {
-    BYEDPI,
-    URNETWORK,
-    WARP,
-    MASTERDNS,
-    SINGBOX,
-    FPTN,
-    OPERA,
-    TGWSS,
-    MASQUE,
-    GFVPN;
-
-    val engineId: EngineId = EngineId.valueOf(name)
-    val displayName: String = engineId.displayName
-}
+typealias DesktopEngineOption = EngineId
 
 /** Android's default priority projected onto desktop engines; gfVPN is Android-only and TGWSS is manual-only. */
 val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
