@@ -49,6 +49,10 @@ internal const val LOCAL_ADMINISTRATORS_SID = "S-1-5-32-544"
 
 internal fun sameWindowsPrincipal(actual: UserPrincipal, expected: UserPrincipal): Boolean = actual == expected
 
+internal fun deleteFreshWindowsJournalTemporary(temporary: Path, createdByOperation: Boolean) {
+    if (createdByOperation) Files.deleteIfExists(temporary)
+}
+
 /** Fixed ProgramData journals. Directory ACLs are installed by the elevated package scripts. */
 internal class WindowsNetworkServiceJournal private constructor(
     private val directory: Path,
@@ -431,8 +435,10 @@ internal class WindowsNetworkServiceJournal private constructor(
             null
         }
         val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
+        var temporaryCreated = false
         try {
             Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
+                temporaryCreated = true
                 report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED)
                 DataOutputStream(stream).use(writer)
             }
@@ -454,7 +460,7 @@ internal class WindowsNetworkServiceJournal private constructor(
             report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
-            Files.deleteIfExists(temporary)
+            deleteFreshWindowsJournalTemporary(temporary, temporaryCreated)
         }
     }
 
