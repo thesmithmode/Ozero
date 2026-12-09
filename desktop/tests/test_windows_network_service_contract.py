@@ -206,18 +206,18 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("secureServiceDirectory(appRoot, create)", provider)
         self.assertIn("secureServiceDirectory(root, create)", provider)
         self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
-        self.assertIn('matches(Regex("ozero[A-Za-z0-9]{9}"))', provider)
-        self.assertNotIn('matches(Regex("(?i)ozero', provider)
+        delete_tree = provider[provider.index("private fun deleteTree"):provider.index("private fun assertTunnelUnregistered")]
+        self.assertIn('matches(Regex("ozero[A-Za-z0-9]{9}"))', delete_tree)
+        self.assertNotIn('(?i)', delete_tree)
         self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", provider)
         self.assertIn("FILE_ATTRIBUTE_READONLY", provider)
         self.assertIn("ERROR_SHARING_VIOLATION", provider)
         self.assertIn("requireSecureDirectory(ancestor)", provider)
-        delete_tree = provider[provider.index("private fun deleteTree"):provider.index("private fun assertTunnelUnregistered")]
         self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
         self.assertNotIn("restrictDirectoryAcl", delete_tree)
         self.assertIn('"/reset"', provider)
         runtime_acl_start = provider.index("private fun restrictDirectoryAcl")
-        runtime_acl_end = provider.index("private fun serviceRuntimeRoot")
+        runtime_acl_end = provider.index("private fun serviceRuntimeRoot(create")
         runtime_acl = provider[runtime_acl_start:runtime_acl_end]
         self.assertNotIn("whoami.exe", runtime_acl)
         self.assertIn('"*S-1-5-18:(OI)(CI)F"', runtime_acl)
@@ -315,7 +315,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("service-identity-process", sanitizer)
         self.assertIn("generated-warp-runtime-stop-started", sanitizer)
         self.assertIn("warp-(installed|synthetic)-cleanup-attempt-[12]", sanitizer)
-        self.assertIn("broker-scm-config", sanitizer)
+        self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
 
     def test_safe_stage_filter_rejects_untrusted_inputs_and_keeps_known_diagnostics(self):
@@ -332,6 +332,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         "main-entered",
                         f"health-rpc-entered request={stage_file} clientPid=42",
                         f"request={stage_file} clientPid=42 client:wait-pipe-returned succeeded=false win32Error=5",
+                        "package:warp-client-broker-scm-config-size-win32-5",
                         "package:generated-warp-runtime-stop-started",
                         "package:warp-installed-cleanup-attempt-1-failed",
                         "package:failed type=java.lang.IllegalStateException",
@@ -365,6 +366,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = result.stdout.strip()
         self.assertIn("health-rpc:wait-pipe-returned", summary)
+        self.assertIn("package:warp-client-broker-scm-config-size-win32-5", summary)
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
         self.assertNotIn("secret", summary)
         self.assertNotIn("https://", summary)
