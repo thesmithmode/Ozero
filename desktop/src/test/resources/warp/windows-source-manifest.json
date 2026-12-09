@@ -1,0 +1,12 @@
+{
+  "runtime": "AmneziaWG",
+  "target": "windows-x86_64",
+  "source_repository": "https://github.com/amnezia-vpn/amneziawg-windows-client",
+  "source_commit": "800416d673d83ed90ede02ca2ccd3683fe107d12",
+  "patched_build_script_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "go_version": "go1.25.14",
+  "amneziawg_exe_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "wintun_dll_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "wintun_version": "0.14.1",
+  "wintun_archive_sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+}
