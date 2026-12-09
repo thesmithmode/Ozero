@@ -454,4 +454,86 @@ class WindowsNetworkBrokerClientTest {
         assertEquals(2, detachRequests.size)
         assertEquals(1, detachRequests.map { it.attachmentId }.distinct().size)
     }
+
+    @Test
+    fun `rejected policy attachment leaves lease available for a later attach and detach`() {
+        val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
+        var rejectFirstAttachment = true
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
+                requests += request
+                if (request is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy && rejectFirstAttachment) {
+                    rejectFirstAttachment = false
+                    throw RouteConfigurationException("policy route installation was rejected")
+                }
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+            }
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                requests += request
+                return true
+            }
+
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(), warpEgressOnly = true,
+        )
+
+        assertThrows(RouteConfigurationException::class.java) { lease.attachWarpPolicy(policyPlan()) }
+        val firstAttachment = lease.attachWarpPolicy(policyPlan())
+        firstAttachment.close()
+        val secondAttachment = lease.attachWarpPolicy(policyPlan())
+        secondAttachment.close()
+        lease.close()
+
+        val attachments = requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy>()
+        val detachments = requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy>()
+        assertEquals(3, attachments.size)
+        assertEquals(2, detachments.size)
+        assertEquals(attachments[1].attachmentId, detachments[0].attachmentId)
+        assertEquals(attachments[2].attachmentId, detachments[1].attachmentId)
+    }
+
+    @Test
+    fun `confirmed parent stop marks attached policy released without a second detach request`() {
+        val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
+        val pipe = object : WindowsBrokerPipe {
+            override fun exchange(
+                request: WindowsNetworkBrokerProtocol.Request,
+            ): WindowsNetworkBrokerProtocol.Response {
+                requests += request
+                return WindowsNetworkBrokerProtocol.Response(request.requestId, ok = true)
+            }
+
+            override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
+                requests += request
+                return true
+            }
+
+            override fun close() = Unit
+        }
+        val lease = WindowsNetworkBrokerClient.BrokerLease(
+            WindowsNetworkBrokerClient(), pipe, UUID.randomUUID(), warpEgressOnly = true,
+        )
+        val attachment = lease.attachWarpPolicy(policyPlan())
+
+        lease.close()
+        attachment.close()
+        lease.close()
+
+        assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy>().size)
+        assertEquals(0, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy>().size)
+        assertEquals(1, requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>().size)
+    }
+
+    private fun policyPlan() = RoutePlan(
+        interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+        fwmark = null,
+        tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+        bypassRoutes = listOf("198.51.100.8/32"),
+        warpTelegramRoutes = listOf(WarpTelegramRoute("ozero12345", "149.154.175.50/32")),
+    )
 }
