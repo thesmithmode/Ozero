@@ -318,6 +318,65 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
 
+    def test_safe_stage_allowlist_regexes_are_valid_narrow_and_bounded(self):
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        declared_patterns = re.findall(
+            r"^\s*\$([A-Za-z]+Pattern) = '([^']+)'$",
+            sanitizer,
+            re.MULTILINE,
+        )
+        self.assertGreaterEqual(len(declared_patterns), 7)
+        compiled_line_patterns = {name: re.compile(pattern) for name, pattern in declared_patterns}
+        package_patterns_match = re.search(r"\$packagePatterns = @\((.*?)^\s*\)", sanitizer, re.DOTALL | re.MULTILINE)
+        package_stages_match = re.search(r"\$packageStages = @\((.*?)^\s*\)", sanitizer, re.DOTALL | re.MULTILINE)
+        self.assertIsNotNone(package_patterns_match)
+        self.assertIsNotNone(package_stages_match)
+        package_patterns = [
+            re.compile(pattern)
+            for pattern in re.findall(r"^\s*'([^']+)'[,]?$", package_patterns_match.group(1), re.MULTILINE)
+        ]
+        package_stages = set(re.findall(r"'([^']+)'", package_stages_match.group(1)))
+        self.assertGreaterEqual(len(package_patterns), 8)
+
+        def accepted(line):
+            package_match = compiled_line_patterns["packageLinePattern"].fullmatch(line)
+            if package_match:
+                stage = package_match.group(1)
+                return stage in package_stages or any(pattern.fullmatch(stage) for pattern in package_patterns)
+            if compiled_line_patterns["packageFailurePattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["mainLinePattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["healthEnteredPattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["healthReturnedPattern"].fullmatch(line):
+                return True
+            return False
+
+        for line in (
+            "package:generated-warp-runtime-stop-started",
+            "package:warp-installed-result-ACTIVE",
+            "package:warp-installed-cleanup-attempt-1-failed",
+            "package:warp-client-broker-scm-config-size-win32-5",
+            "package:broker-health-broker-scm-open-failed-win32-5",
+            "package:failed type=java.lang.IllegalStateException",
+            "main-entered",
+        ):
+            self.assertTrue(accepted(line), line)
+        for line in (
+            r"C:\Users\runner\secret.txt",
+            "https://private.example/profile?token=secret",
+            "package:../../secret.txt",
+            "package:warp-installed-failure-SECRET_PATH",
+            "package:warp-installed-unrecognized-event",
+            "package:failed type=java.lang.IllegalStateException; read secret",
+        ):
+            self.assertFalse(accepted(line), line)
+        self.assertIn("$safeStages.Add($safeStage)", sanitizer)
+        self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
+        self.assertLess(sanitizer.index("$safeStages.Add($safeStage)"), sanitizer.index("if ($safeStages.Count -gt 40)"))
+        self.assertNotIn("continue", sanitizer)
+
     def test_safe_stage_filter_rejects_untrusted_inputs_and_keeps_known_diagnostics(self):
         powershell = shutil.which("pwsh")
         if powershell is None:
