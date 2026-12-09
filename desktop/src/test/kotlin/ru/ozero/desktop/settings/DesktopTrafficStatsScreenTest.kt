@@ -298,14 +298,17 @@ class DesktopTrafficStatsScreenTest {
         assertOrder("↓ 100 B", "↓ 200 B", "↓ 300 B")
         onNodeWithText("↕ Сортировка").performClick()
         onNodeWithText("По объёму трафика").performClick()
+        waitForIdle()
         assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
 
         onNodeWithText("↕ Сортировка").performClick()
         onNodeWithText("По длительности").performClick()
+        waitForIdle()
         assertOrder("↓ 200 B", "↓ 100 B", "↓ 300 B")
 
         onNodeWithText("↕ Сортировка").performClick()
         onNodeWithText("Сначала старые").performClick()
+        waitForIdle()
         assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
     }
 }
