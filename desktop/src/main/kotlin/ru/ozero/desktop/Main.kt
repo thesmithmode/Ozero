@@ -1570,6 +1570,7 @@ internal fun OzeroDesktopApp(
                 fptnSnapshot.operationPending,
             warpSessionPresent = warpConnectionSnapshot.sessionPresent,
             urNetworkState = urNetworkSnapshot.state,
+            urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,
         )
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
