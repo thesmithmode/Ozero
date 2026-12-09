@@ -6,6 +6,7 @@ from desktop.scripts.coverage_scope import needs_kotlin_coverage
 class DesktopCoverageScopeTest(unittest.TestCase):
     def test_desktop_production_sources_require_coverage(self):
         changes = (
+            "app/src/main/assets/singbox/preset_groups.json",
             "desktop/src/main/kotlin/ru/ozero/Main.kt",
             "desktop/src/main/java/ru/ozero/NativeBridge.java",
             "shared-routing-ui/src/commonMain/kotlin/ru/ozero/Editor.kt",
@@ -34,10 +35,10 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(needs_kotlin_coverage([path]))
 
-    def test_non_production_changes_do_not_require_coverage(self):
+    def test_unrelated_changes_do_not_require_coverage(self):
         changes = (
             "AGENTS.md",
-            "desktop/src/test/kotlin/ru/ozero/MainTest.kt",
+            "app/src/main/assets/unrelated.json",
             "shared-routing-ui/src/jvmTest/kotlin/ru/ozero/EditorTest.kt",
             "docs/architecture.md",
             "desktop/resources/icon.svg",
@@ -47,7 +48,17 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(needs_kotlin_coverage([path]))
 
-    def test_empty_or_mixed_changes_follow_production_presence(self):
+    def test_desktop_kotlin_test_changes_require_coverage(self):
+        changes = (
+            "desktop/src/test/kotlin/ru/ozero/desktop/settings/DesktopBackupScreenTest.kt",
+            "desktop/src/test/kotlin/ru/ozero/desktop/settings/DesktopSubscriptionStoreTest.kt",
+        )
+
+        for path in changes:
+            with self.subTest(path=path):
+                self.assertTrue(needs_kotlin_coverage([path]))
+
+    def test_empty_or_mixed_changes_follow_validation_scope(self):
         self.assertFalse(needs_kotlin_coverage([]))
         self.assertTrue(
             needs_kotlin_coverage(

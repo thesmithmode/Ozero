@@ -102,7 +102,7 @@ jobs:
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
   desktop-coverage-scope:
-    name: Decide whether desktop production sources changed
+    name: Decide whether Desktop Kotlin validation is required
     runs-on: ubuntu-22.04
     outputs:
       required: ${{ steps.scope.outputs.required }}
