@@ -162,7 +162,6 @@ import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopSpeedHistory
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
@@ -183,7 +182,6 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopServersScreen
-import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
 import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -4669,45 +4667,6 @@ private fun SingboxDesktopProfile.desktopSelectionId(): String {
         String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
     }
     return SINGBOX_PROFILE_ID_PREFIX + fingerprint
-}
-
-@Composable
-private fun SettingsDestinationPage(
-    destination: SettingsDestination,
-    modifier: Modifier = Modifier,
-) {
-    val message = when (destination) {
-        SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
-        SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
-        SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
-            "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +
-                "трафика через удалённую инфраструктуру ещё не проверена. Доступность зависит от условий " +
-                "сервиса и учётной записи; перед первым запуском подтвердите условия."
-        } else {
-            "Встроенный URnetwork desktop host runtime поддерживает только Windows/Linux x64; " +
-                "на этой системе он недоступен."
-        }
-        SettingsDestination.AutoMode,
-        SettingsDestination.ByeDpi,
-        SettingsDestination.Dns,
-        SettingsDestination.Fptn,
-        SettingsDestination.Masque,
-        SettingsDestination.MasterDns,
-        SettingsDestination.Opera,
-        SettingsDestination.Warp,
-        SettingsDestination.Singbox,
-        SettingsDestination.Logs,
-        SettingsDestination.TrafficStats,
-        SettingsDestination.Backup,
-        SettingsDestination.About -> "Для этого раздела доступен отдельный экран настроек."
-    }
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(destination.title, style = MaterialTheme.typography.titleMedium)
-        InfoCard(message)
-    }
 }
 
 @Composable
