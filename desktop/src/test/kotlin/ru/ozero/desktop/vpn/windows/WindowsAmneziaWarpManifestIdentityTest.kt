@@ -1,6 +1,8 @@
 package ru.ozero.desktop.vpn.windows
 
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -13,6 +15,13 @@ class WindowsAmneziaWarpManifestIdentityTest {
 
     @Test
     fun `source manifest rejects every alternate build identity and runtime target`() {
+        assertEquals(
+            WindowsAmneziaWarpManifest.RuntimeIdentity(
+                exeSha256 = manifest.getString("amneziawg_exe_sha256"),
+                wintunSha256 = manifest.getString("wintun_dll_sha256"),
+            ),
+            WindowsAmneziaWarpManifest.parse(manifest.toString().toByteArray(Charsets.UTF_8)),
+        )
         val substitutions = listOf(
             "source_repository" to "https://example.invalid/amneziawg",
             "patched_build_script_sha256" to "not-a-sha256",
@@ -27,10 +36,13 @@ class WindowsAmneziaWarpManifestIdentityTest {
         )
 
         substitutions.forEach { (field, replacement) ->
+            assertNotEquals(manifest.getString(field), replacement, "$field replacement must differ")
             val mutated = JSONObject(manifest.toString()).put(field, replacement).toString()
-            val failure = assertThrows(IllegalArgumentException::class.java, "$field must remain pinned") {
-                WindowsAmneziaWarpManifest.parse(mutated.toByteArray(Charsets.UTF_8))
-            }
+            val failure = assertThrows(
+                IllegalArgumentException::class.java,
+                { WindowsAmneziaWarpManifest.parse(mutated.toByteArray(Charsets.UTF_8)) },
+                "$field must remain pinned",
+            )
             assertTrue(failure.message.orEmpty().isNotBlank())
         }
     }
