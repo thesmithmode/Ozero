@@ -121,44 +121,69 @@ class OperaDesktopServerCatalog(
         reader.interrupt()
 
         val deadline = System.nanoTime() + CLEANUP_TIMEOUT_NANOS
-        var interrupted = false
-        var readerTimedOut = false
+        var interrupted = awaitProcessTree(process, descendants, deadline)
+        val readerResult = awaitReader(reader, deadline)
+        val readerTimedOut = readerResult.stillAlive
+        interrupted = interrupted || readerResult.interrupted
         try {
-            while (process.isAlive || descendants.any { it.isAlive }) {
-                val remainingNanos = deadline - System.nanoTime()
-                if (remainingNanos <= 0L) {
-                    throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
-                }
-                try {
-                    if (process.isAlive) {
-                        process.waitFor(remainingNanos.coerceAtMost(100_000_000L), TimeUnit.NANOSECONDS)
-                    } else {
-                        Thread.sleep(25L)
-                    }
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                    process.destroyForcibly()
-                    descendants.forEach { runCatching { it.destroyForcibly() } }
-                }
-            }
-            while (reader.isAlive) {
-                val remainingNanos = deadline - System.nanoTime()
-                if (remainingNanos <= 0L) break
-                try {
-                    val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
-                    reader.join(remainingMillis)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                    reader.interrupt()
-                }
-            }
-            readerTimedOut = reader.isAlive
-        } finally {
             if (!process.isAlive && descendants.none { it.isAlive }) invocationDir.deleteRecursively()
+        } finally {
             if (interrupted) Thread.currentThread().interrupt()
         }
         if (readerTimedOut) throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = false)
     }
+
+    private fun awaitProcessTree(
+        process: Process,
+        descendants: List<ProcessHandle>,
+        deadline: Long,
+    ): Boolean {
+        var interrupted = false
+        while (process.isAlive || descendants.any { it.isAlive }) {
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0L) {
+                throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
+            }
+            try {
+                waitBriefly(process, remainingNanos)
+            } catch (_: InterruptedException) {
+                interrupted = true
+                stopProcessTree(process, descendants)
+            }
+        }
+        return interrupted
+    }
+
+    @Throws(InterruptedException::class)
+    private fun waitBriefly(process: Process, remainingNanos: Long) {
+        if (process.isAlive) {
+            process.waitFor(remainingNanos.coerceAtMost(100_000_000L), TimeUnit.NANOSECONDS)
+        } else {
+            Thread.sleep(25L)
+        }
+    }
+
+    private fun awaitReader(reader: Thread, deadline: Long): ReaderWaitResult {
+        var interrupted = false
+        while (reader.isAlive && System.nanoTime() < deadline) {
+            try {
+                val remainingNanos = deadline - System.nanoTime()
+                val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                reader.join(remainingMillis)
+            } catch (_: InterruptedException) {
+                interrupted = true
+                reader.interrupt()
+            }
+        }
+        return ReaderWaitResult(interrupted = interrupted, stillAlive = reader.isAlive)
+    }
+
+    private fun stopProcessTree(process: Process, descendants: List<ProcessHandle>) {
+        process.destroyForcibly()
+        descendants.forEach { runCatching { it.destroyForcibly() } }
+    }
+
+    private data class ReaderWaitResult(val interrupted: Boolean, val stillAlive: Boolean)
 
     private fun readOutput(process: Process, rows: MutableList<OperaDesktopServer>) {
         process.inputStream.use { input ->
@@ -217,7 +242,9 @@ class OperaDesktopServerCatalog(
                 } else {
                     quoted = !quoted
                 }
-                ',' -> if (quoted) field.append(char) else {
+                ',' -> if (quoted) {
+                    field.append(char)
+                } else {
                     fields += field.toString()
                     field.setLength(0)
                 }
