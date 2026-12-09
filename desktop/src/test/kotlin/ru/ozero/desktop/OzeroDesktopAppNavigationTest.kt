@@ -100,6 +100,42 @@ class OzeroDesktopAppNavigationTest {
         settle()
     }
 
+    private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
+        val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+        warpChip.assertIsEnabled()
+        if (DesktopWarpSupport.current().canConnect) {
+            // This is the actual supported selection path on this host.
+            warpChip.performClick()
+            settle()
+        } else {
+            // Capability-unavailable chips remain actionable as information links and
+            // must not enable an unsupported connection attempt.
+            warpChip.performClick()
+            settle()
+            onNodeWithText("Импорт профиля").assertIsDisplayed()
+            onNodeWithText(
+                "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
+                    "Для подключения не выполнены системные требования.",
+            ).assertIsDisplayed()
+            back()
+            onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+        }
+        for ((engineId, explanation) in listOf(
+            "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
+            "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
+        )) {
+            onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
+                .performClick()
+            settle()
+            onNodeWithText(explanation).assertIsDisplayed()
+            back()
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Selected]
+                .let { assertTrue(it, "$engineId must not replace the selected WARP engine") }
+        }
+    }
+
     @Test
     @Timeout(value = 900, unit = TimeUnit.SECONDS)
     fun `app root renders home and every settings destination`() {
@@ -180,39 +216,7 @@ class OzeroDesktopAppNavigationTest {
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 back()
-                val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-                warpChip.assertIsEnabled()
-                if (DesktopWarpSupport.current().canConnect) {
-                    // This is the actual supported selection path on this host.
-                    warpChip.performClick()
-                    settle()
-                } else {
-                    // Capability-unavailable chips remain actionable as information links and
-                    // must not enable an unsupported connection attempt.
-                    warpChip.performClick()
-                    settle()
-                    onNodeWithText("Импорт профиля").assertIsDisplayed()
-                    onNodeWithText(
-                        "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
-                            "Для подключения не выполнены системные требования.",
-                    ).assertIsDisplayed()
-                    back()
-                    onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
-                }
-                for ((engineId, explanation) in listOf(
-                    "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
-                    "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
-                )) {
-                    onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
-                        .performClick()
-                    settle()
-                    onNodeWithText(explanation).assertIsDisplayed()
-                    back()
-                    onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-                        .fetchSemanticsNode()
-                        .config[SemanticsProperties.Selected]
-                        .let { assertTrue(it, "$engineId must not replace the selected WARP engine") }
-                }
+                assertEngineChipNavigationBehavior()
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())
                 back()
