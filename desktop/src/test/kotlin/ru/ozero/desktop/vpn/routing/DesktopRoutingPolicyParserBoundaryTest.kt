@@ -24,6 +24,47 @@ class DesktopRoutingPolicyParserBoundaryTest {
     }
 
     @Test
+    fun `parser canonicalizes domain length boundaries and rejects invalid selectors`() {
+        val maximumLengthDomain = listOf("a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61))
+            .joinToString(".")
+        val validRule = rule()
+            .put("domains", JSONArray(listOf("BÜCHER.example", "a".repeat(63) + ".example", maximumLengthDomain)))
+            .put("domainSuffixes", JSONArray(listOf("CDN.Example.org")))
+        val parsed = DesktopRoutingPolicyJson.fromJson(policy(validRule).toString()).rules.single()
+
+        assertEquals(
+            listOf("xn--bcher-kva.example", "${"a".repeat(63)}.example", maximumLengthDomain),
+            parsed.domains,
+        )
+        assertEquals(listOf("cdn.example.org"), parsed.domainSuffixes)
+
+        val tooLongDomain = listOf("a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(62))
+            .joinToString(".")
+        val invalidDomains = listOf(
+            "empty domain" to "",
+            "leading dot" to ".example.org",
+            "trailing dot" to "example.org.",
+            "surrounding whitespace" to " example.org",
+            "overlong label" to "${"a".repeat(64)}.example.org",
+            "overlong full name" to tooLongDomain,
+            "leading label hyphen" to "-proxy.example.org",
+            "trailing label hyphen" to "proxy-.example.org",
+            "unsupported punctuation" to "proxy_name.example.org",
+            "IP address instead of domain" to "192.0.2.1",
+        )
+
+        invalidDomains.forEach { (description, domain) ->
+            val invalidRule = rule().put("domains", JSONArray(listOf(domain)))
+
+            assertThrows(
+                IllegalArgumentException::class.java,
+                { DesktopRoutingPolicyJson.fromJson(policy(invalidRule).toString()) },
+                description,
+            )
+        }
+    }
+
+    @Test
     fun `parser rejects invalid selector values and unsupported rule states`() {
         val invalidRules = listOf(
             rule().put("processNames", JSONArray(listOf(" browser.exe"))),
