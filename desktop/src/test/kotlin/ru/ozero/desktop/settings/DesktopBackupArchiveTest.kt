@@ -358,26 +358,36 @@ class DesktopBackupArchiveTest {
     @Test
     fun `version six rejects malformed subscription group field types`() {
         val password = "correct horse battery staple".toCharArray()
+        val validDocument = versionSixDocument(JSONArray())
+            .put("subscriptionGroups", JSONArray().put(subscriptionGroupJson()))
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(validDocument.toString(), 6, password), password)
+
+        assertEquals(listOf("group-1"), restored.subscriptionGroups.map(DesktopSubscriptionGroup::id))
+
         val malformedGroups = listOf(
-            subscriptionGroupJson().put("id", 7),
-            subscriptionGroupJson().put("allowInsecureTls", "false"),
-            subscriptionGroupJson().put("autoUpdateDelayMinutes", Int.MAX_VALUE.toLong() + 1L),
-            subscriptionGroupJson().put("lastUpdated", 1.5),
-            subscriptionGroupJson().put("lastRefreshErrorCode", false),
-            subscriptionGroupJson().put("profiles", JSONArray().put("not-an-object")),
-            subscriptionGroupJson().put(
+            "subscription ID must be a string" to subscriptionGroupJson().put("id", 7),
+            "TLS flag must be a boolean" to subscriptionGroupJson().put("allowInsecureTls", "false"),
+            "update delay must fit an integer" to
+                subscriptionGroupJson().put("autoUpdateDelayMinutes", Int.MAX_VALUE.toLong() + 1L),
+            "timestamps must be exact integers" to subscriptionGroupJson().put("lastUpdated", 1.5),
+            "refresh error must be null or a string" to subscriptionGroupJson().put("lastRefreshErrorCode", false),
+            "profile entries must be objects" to
+                subscriptionGroupJson().put("profiles", JSONArray().put("not-an-object")),
+            "profile fields must have supported types" to subscriptionGroupJson().put(
                 "profiles",
                 JSONArray().put(JSONObject().put("id", 7).put("name", "Profile").put("profileJson", "{}")),
             ),
-            subscriptionGroupJson().put("unsupported", true),
+            "group fields must be allowlisted" to subscriptionGroupJson().put("unsupported", true),
         )
 
-        malformedGroups.forEach { group ->
+        malformedGroups.forEach { (description, group) ->
             val document = versionSixDocument(JSONArray()).put("subscriptionGroups", JSONArray().put(group))
 
-            assertThrows(java.io.IOException::class.java) {
-                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
-            }
+            assertThrows(
+                java.io.IOException::class.java,
+                { DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password) },
+                description,
+            )
         }
     }
 
