@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
@@ -77,6 +79,60 @@ class DesktopAppLogNavigationTest {
                 onNodeWithText("Нет событий для выбранных фильтров.").assertIsDisplayed()
                 assertTrue(logStore.readRecent().isEmpty())
             }
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `logs clear failure is shown and refresh recovers after the file path is repaired`() {
+        val logFile = home.resolve("logs/desktop.log")
+        val logStore = DesktopLogStore(logFile)
+        logStore.append(DesktopLogStore.Level.INFO, "Fixture", "seed event")
+
+        DesktopAppTestFixture(home, DesktopRoutingPolicyStore(), logStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                onNode(hasText("Настройки") and hasClickAction()).performClick()
+                settle()
+                onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable())
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                onNodeWithText("Desktop запущен", substring = true).assertIsDisplayed()
+
+                Files.delete(logFile)
+                Files.createDirectory(logFile)
+                onNodeWithText("Очистить").performClick()
+                onNodeWithText("Очистить журнал").performClick()
+                awaitText("Не удалось очистить журнал на этом устройстве.")
+                onNodeWithText("Не удалось очистить журнал на этом устройстве.").assertIsDisplayed()
+
+                Files.delete(logFile)
+                logStore.append(DesktopLogStore.Level.INFO, "Fixture", "recovered event")
+                onNodeWithText("Обновить").performClick()
+                awaitText("recovered event")
+                onNodeWithText("Не удалось очистить журнал на этом устройстве.").assertDoesNotExist()
+            }
+        }
+
+        assertTrue(logStore.readRecent().any { "recovered event" in it })
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
         }
     }
 }
