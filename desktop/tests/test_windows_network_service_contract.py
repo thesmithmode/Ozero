@@ -98,17 +98,40 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             authentication.index('a("RevertToSelf")'),
             authentication.index("authentication.getOrThrow()"),
         )
-        self.assertIn(
-            "throw ImpersonationRevertFailure(Native.getLastError(), authentication.exceptionOrNull())",
-            host,
-        )
-        self.assertIn("catch (failure: ImpersonationRevertFailure)", host)
-        self.assertIn("serviceStatus(SERVICE_STOPPED, 0, 0)\n                        return", host)
-        self.assertIn("if (!fatalImpersonationRevert)", serve_method)
+        self.assertIn("Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)", authentication)
         self.assertLess(
-            serve_method.index("if (!fatalImpersonationRevert)"),
-            serve_method.index("leases.releaseAfterPipeDisconnect(owner)"),
+            authentication.index('a("RevertToSelf")'),
+            authentication.index("Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)"),
         )
+        self.assertLess(
+            authentication.index("Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)"),
+            authentication.index("authentication.getOrThrow()"),
+        )
+        self.assertNotIn("ImpersonationRevertFailure", host)
+        recovery = host[
+            host.index("leases.recoverBeforeAcceptingClients"):
+            host.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
+        ]
+        self.assertLess(recovery.index("recoverHevProcesses"), recovery.index("recoverWarpTunnel"))
+        self.assertLess(recovery.index("recoverWarpTunnel"), recovery.index("recoverNetworkState"))
+        self.assertLess(
+            host.index("leases.recoverBeforeAcceptingClients"),
+            host.index("serveOnePipe(leases, journal)"),
+        )
+        self.assertIn("leases.releaseAfterPipeDisconnect(owner)", serve_method)
+
+    def test_installer_and_updater_enable_scm_restart_for_process_failures(self):
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        starts = ((installer, "sc.exe start OzeroNetworkBroker"), (updater, "Start-Service -Name 'OzeroNetworkBroker'"))
+        for script, start_marker in starts:
+            self.assertIn(
+                "sc.exe failure OzeroNetworkBroker reset= 86400 "
+                "actions= restart/5000/restart/5000/restart/30000",
+                script,
+            )
+            self.assertIn("Could not configure automatic network-state recovery", script)
+            self.assertLess(script.index("sc.exe failure OzeroNetworkBroker"), script.index(start_marker))
 
     def test_open_thread_token_uses_pointer_sized_current_thread_handle(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
