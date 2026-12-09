@@ -568,6 +568,25 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("AllowedIPs = ::/0", smoke)
         self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
 
+    def test_installed_warp_rollback_reports_only_fixed_phases(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        phases = (
+            "profile-and-route-plan", "initial-route-snapshot", "start-and-inject-failure",
+            "active-lease-route-snapshot", "stop-failed-start-lease", "stopped-state-check",
+            "restored-route-snapshot", "tunnel-service-absence", "final-cleanup-failed",
+        )
+        for phase in phases:
+            self.assertIn(f'("{phase}")', smoke)
+            self.assertIn(phase, sanitizer)
+        self.assertIn('reportStage("package:warp-rollback-phase-${phase.stage}")', smoke)
+        self.assertIn("^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$", sanitizer)
+        self.assertIn("InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED", smoke)
+        self.assertNotIn("InstalledWarpRollbackPhase.FINAL_CLEANUP,", smoke)
+        self.assertIn("runCatching { reportStage(", smoke)
+
     def test_installed_warp_smoke_uses_distinct_route_and_service_queries(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
