@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,17 +9,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,12 +47,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -58,6 +66,10 @@ import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
+
+internal const val HOME_ERROR_SLOT_TEST_TAG = "desktop-home-error-slot"
+internal const val HOME_ERROR_DETAILS_TEST_TAG = "desktop-home-error-details"
+internal const val HOME_ERROR_DETAILS_MESSAGE_TEST_TAG = "desktop-home-error-details-message"
 
 @Composable
 internal fun HomePage(
@@ -583,16 +595,22 @@ private fun HomeConnectionControls(
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
     val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
-    LaunchedEffect(currentErrors, suppressedEngineErrors) {
+    var dismissedErrors by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(currentErrors, suppressedEngineErrors, dismissedErrors) {
         val suppressed = suppressedEngineErrors?.second.orEmpty()
         if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
             suppressedEngineErrors = null
+        }
+        val activeDismissedErrors = dismissedErrors.intersect(currentErrors)
+        if (activeDismissedErrors != dismissedErrors) {
+            dismissedErrors = activeDismissedErrors
         }
     }
     val suppressedForSelection = suppressedEngineErrors
         ?.takeIf { it.first == manualEngineId }
         ?.second.orEmpty()
-    val visibleErrors = currentErrors.filterNot(suppressedForSelection::contains)
+    val visibleErrors = currentErrors.filterNot { it in suppressedForSelection || it in dismissedErrors }
+    var errorDetails by remember { mutableStateOf<List<String>?>(null) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -620,11 +638,104 @@ private fun HomeConnectionControls(
                 Text("Переключить движок")
             }
         }
-        visibleErrors.forEach { InfoCard(it) }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .testTag(HOME_ERROR_SLOT_TEST_TAG),
+        ) {
+            visibleErrors.firstOrNull()?.let { error ->
+                HomeErrorCard(
+                    message = error,
+                    errorCount = visibleErrors.size,
+                    onShowDetails = { errorDetails = visibleErrors },
+                    onDismiss = { dismissedErrors = dismissedErrors + error },
+                )
+            }
+        }
         if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
             TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
                 Text("Открыть настройки движка")
             }
+        }
+    }
+    errorDetails?.let { messages ->
+        AlertDialog(
+            onDismissRequest = { errorDetails = null },
+            title = { Text("Сообщение об ошибке") },
+            text = {
+                val detailLines = messages.flatMap { it.lines() }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                        .testTag(HOME_ERROR_DETAILS_TEST_TAG),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(detailLines) { messageLine ->
+                        Text(
+                            text = messageLine,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 32.dp)
+                                .testTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = OzeroDesktopPalette.Text2,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { errorDetails = null }) {
+                    Text("Закрыть")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeErrorCard(
+    message: String,
+    errorCount: Int,
+    onShowDetails: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().height(104.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onShowDetails,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(if (errorCount > 1) "Подробнее ($errorCount)" else "Подробнее")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text("Скрыть")
+                }
+            }
+            Text(
+                text = message,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = OzeroDesktopPalette.Text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

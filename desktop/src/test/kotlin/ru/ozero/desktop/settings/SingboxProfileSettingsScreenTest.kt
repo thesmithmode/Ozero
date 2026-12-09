@@ -156,6 +156,31 @@ class SingboxProfileSettingsScreenTest {
         onAllNodesWithText("Последняя проверка:", substring = true).assertCountEquals(2)
         onNodeWithText("успешно", substring = true).assertExists()
         onNodeWithText("ошибка", substring = true).assertExists()
+        onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertExists()
+    }
+
+    @Test
+    fun `first subscription refresh failure does not claim cached data is shown`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        render(
+            Model(
+                snapshot = stopped,
+                subscriptions = listOf(
+                    group(
+                        "first-load-failed",
+                        "First load failed",
+                        0,
+                        errorCode = "timeout",
+                        lastAttemptAt = 1_700_000_120_000,
+                    )
+                        .copy(lastUpdated = 0, profiles = emptyList()),
+                ),
+            ),
+            events,
+        )
+
+        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
+        onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertDoesNotExist()
     }
 
     @Test
