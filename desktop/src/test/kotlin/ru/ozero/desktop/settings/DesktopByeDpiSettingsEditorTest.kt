@@ -4,14 +4,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelectable
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -38,13 +39,17 @@ class DesktopByeDpiSettingsEditorTest {
         }
 
         val commandLine = onNode(hasText("Командная строка") and isSelectable())
-        onNode(hasText("Параметры", substring = false)).assertIsDisplayed()
+        val simple = onNode(hasText("Простой") and isSelectable())
+        val argsField = onNode(hasSetTextAction() and hasText("Параметры", substring = false))
         commandLine.assertIsSelected()
-        onNode(hasText("Простой") and isSelectable()).performClick().assertIsSelected()
-        onNode(hasText("Параметры", substring = false)).assertDoesNotExist()
+        argsField.performTextReplacement("-Kt,h -o2")
+        simple.performClick().assertIsSelected()
 
         onNode(hasText("Сохранить параметры")).performClick()
         assertEquals(original.args, saved?.args)
+
+        commandLine.performClick().assertIsSelected()
+        onNode(hasText("-Kt,h -o2", substring = false)).assertIsDisplayed()
     }
 
     @Test
