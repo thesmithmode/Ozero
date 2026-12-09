@@ -69,6 +69,43 @@ class UrnetworkDesktopConnectionCancellationTest {
         }
     }
 
+    @Test
+    fun `failed snapshot exposes retained cleanup but not clean startup failure`() {
+        val directory = Files.createTempDirectory("ozero-urnetwork-failed-snapshot-test-")
+        val adapter = UrnetworkDesktopHostAdapter(directory, "test")
+        val cleanFailure = UrnetworkDesktopConnection(adapter) {
+            error("synthetic startup failure")
+        }
+        var retainedCleanupClosed = false
+        val retainedCleanup = AutoCloseable { retainedCleanupClosed = true }
+        val retainedFailure = UrnetworkDesktopConnection(adapter) {
+            throw UrnetworkStartupCleanupException(IllegalStateException("synthetic cleanup failure"), retainedCleanup)
+        }
+
+        try {
+            assertTrue(runCatching { cleanFailure.connect(termsAccepted = true) }.isFailure)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, cleanFailure.snapshot().state)
+            assertFalse(cleanFailure.snapshot().cleanupPending)
+
+            assertTrue(runCatching { retainedFailure.connect(termsAccepted = true) }.isFailure)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, retainedFailure.snapshot().state)
+            assertTrue(retainedFailure.snapshot().cleanupPending)
+            assertTrue(retainedFailure.stopAndClose())
+            assertTrue(retainedCleanupClosed)
+
+            assertFalse(
+                UrnetworkDesktopConnection.Snapshot(
+                    state = UrnetworkDesktopConnection.State.FAILED,
+                    failure = "synthetic startup failure",
+                ).cleanupPending,
+            )
+        } finally {
+            assertTrue(cleanFailure.stopAndClose())
+            assertTrue(retainedFailure.stopAndClose())
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     private class FakeRuntimeSession : UrnetworkDesktopRuntimeSession {
         private val exit = CompletableFuture<Throwable>()
 

@@ -8,9 +8,12 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopBackupImportGuardTest {
     @Test
-    fun `every non-stopped URnetwork state blocks backup import`() {
+    fun `starting connected verified and stopping URnetwork states block backup import`() {
         UrnetworkDesktopConnection.State.entries
-            .filter { it != UrnetworkDesktopConnection.State.STOPPED }
+            .filter {
+                it != UrnetworkDesktopConnection.State.STOPPED &&
+                    it != UrnetworkDesktopConnection.State.FAILED
+            }
             .forEach { state ->
                 assertTrue(
                     desktopBackupImportBlocked(
@@ -35,6 +38,29 @@ class DesktopBackupImportGuardTest {
                 operationPending = false,
                 warpSessionPresent = false,
                 urNetworkState = UrnetworkDesktopConnection.State.STOPPED,
+            ),
+        )
+    }
+
+    @Test
+    fun `failed URnetwork state blocks backup import only while cleanup is retained`() {
+        val failedState = UrnetworkDesktopConnection.State.FAILED
+
+        assertFalse(
+            desktopBackupImportBlocked(
+                vpnStates = emptyList(),
+                operationPending = false,
+                warpSessionPresent = false,
+                urNetworkState = failedState,
+            ),
+        )
+        assertTrue(
+            desktopBackupImportBlocked(
+                vpnStates = emptyList(),
+                operationPending = false,
+                warpSessionPresent = false,
+                urNetworkState = failedState,
+                urNetworkCleanupPending = true,
             ),
         )
     }
