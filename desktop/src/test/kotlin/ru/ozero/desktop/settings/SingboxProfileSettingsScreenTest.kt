@@ -184,6 +184,25 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `subscription expiry is shown in local date format`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val expiryDate = 1_800_000_000L
+        render(
+            Model(
+                snapshot = stopped,
+                subscriptions = listOf(group("expiry", "Expiry source", 0).copy(expiryDate = expiryDate)),
+            ),
+            events,
+        )
+
+        val expected = "Подписка до: ${DesktopLogTimestampFormatter.format(
+            java.time.Instant.ofEpochSecond(expiryDate),
+        )}"
+        onNodeWithText(expected).assertExists()
+        onNodeWithText("Подписка до: ${java.time.Instant.ofEpochSecond(expiryDate)}").assertDoesNotExist()
+    }
+
+    @Test
     fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val nodeA = DesktopSubscriptionProfile("node-a", "Zulu node", profileJson("a.example"))

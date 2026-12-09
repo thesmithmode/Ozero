@@ -11,10 +11,15 @@ from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+PROTOCOL_PATH = Path(__file__).resolve().parents[1] / "linux" / "helper-src" / "protocol.py"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_protocol", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
+
+protocol_source = PROTOCOL_PATH.read_text(encoding="utf-8")
+protocol_namespace = {"json": json, "HelperError": helper.HelperError}
+exec(compile(protocol_source, str(PROTOCOL_PATH), "exec"), protocol_namespace)
 
 
 def info(mode, uid=0, nlink=1, size=0):
@@ -72,6 +77,37 @@ class HelperProtocolTest(unittest.TestCase):
                 helper.parse_json_bytes(raw, 100)
         with self.assertRaisesRegex(helper.HelperError, "too large"):
             helper.parse_json_bytes(b"{}", 1)
+
+    def test_extracted_protocol_source_matches_payload_for_bounded_json_cases(self):
+        extracted_parse = protocol_namespace["parse_json_bytes"]
+        valid = b'{"mode":"unsupported"}'
+        self.assertEqual({"mode": "unsupported"}, helper.parse_json_bytes(valid, 100))
+        self.assertEqual(helper.parse_json_bytes(valid, 100), extracted_parse(valid, 100))
+        self.assertEqual({"mode": "unsupported"}, extracted_parse(valid, 100))
+
+        invalid_cases = (
+            (b"{}", 1, "too large"),
+            (b'{"mode":"x","mode":"y"}', 100, "duplicate fields"),
+            (b"not-json", 100, "input is invalid"),
+            (b"\xff", 100, "input is invalid"),
+            (b"NaN", 100, "unsupported value"),
+        )
+        for raw, limit, message in invalid_cases:
+            for parse in (helper.parse_json_bytes, extracted_parse):
+                with self.subTest(raw=raw, parse=parse.__module__), self.assertRaisesRegex(
+                    helper.HelperError, message,
+                ):
+                    parse(raw, limit)
+
+        raw_request = valid + b"\n"
+        with mock.patch.object(helper.sys, "stdin", self.stdin), \
+                mock.patch.object(
+                    helper.os,
+                    "read",
+                    side_effect=[raw_request[index:index + 1] for index in range(len(raw_request))] + [b""],
+                ), \
+                self.assertRaisesRegex(helper.HelperError, "unsupported"):
+            helper.read_request()
 
     def test_request_dispatches_each_supported_mode_and_rejects_unknown_schema(self):
         cases = (

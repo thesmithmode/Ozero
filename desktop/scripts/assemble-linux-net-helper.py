@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+"""Assemble the single installed Linux network helper from audited sources."""
+
+import argparse
+from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SOURCE_DIRECTORY = REPO_ROOT / "desktop" / "linux" / "helper-src"
+CORE_NAME = "core.template"
+PROTOCOL_NAME = "protocol.py"
+OUTPUT = REPO_ROOT / "desktop" / "linux" / "ozero-net-helper"
+MARKER = b"@@OZERO_HELPER_PROTOCOL@@\n"
+EXPECTED_INPUTS = {CORE_NAME, PROTOCOL_NAME}
+
+
+def assemble():
+    if SOURCE_DIRECTORY.is_symlink() or not SOURCE_DIRECTORY.is_dir():
+        raise ValueError("Linux helper source directory is unavailable")
+    try:
+        names = {path.name for path in SOURCE_DIRECTORY.iterdir()}
+    except OSError as error:
+        raise ValueError("Linux helper source directory is unavailable") from error
+    if names != EXPECTED_INPUTS:
+        raise ValueError("Linux helper source directory has missing or unexpected inputs")
+    core_path = SOURCE_DIRECTORY / CORE_NAME
+    protocol_path = SOURCE_DIRECTORY / PROTOCOL_NAME
+    if any(path.is_symlink() or not path.is_file() for path in (core_path, protocol_path)):
+        raise ValueError("Linux helper assembly inputs must be regular files")
+    core = core_path.read_bytes()
+    protocol = protocol_path.read_bytes()
+    if core.count(MARKER) != 1:
+        raise ValueError("Linux helper template must contain exactly one protocol marker")
+    if not protocol.endswith(b"\n") or protocol.endswith(b"\n\n"):
+        raise ValueError("Linux helper protocol source must end with one newline")
+    return core.replace(MARKER, protocol + b"\n\n", 1)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="fail if the checked-in helper is stale")
+    mode.add_argument("--write", action="store_true", help="regenerate the checked-in helper")
+    args = parser.parse_args(argv)
+    try:
+        assembled = assemble()
+        if args.write:
+            if OUTPUT.is_symlink() or (OUTPUT.exists() and not OUTPUT.is_file()):
+                raise ValueError("Linux helper output must be a regular file")
+            OUTPUT.write_bytes(assembled)
+            OUTPUT.chmod(0o755)
+            return 0
+        if not OUTPUT.is_file() or OUTPUT.is_symlink() or OUTPUT.read_bytes() != assembled:
+            raise ValueError("checked-in Linux helper is stale; run the assembler with --write")
+    except (OSError, ValueError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

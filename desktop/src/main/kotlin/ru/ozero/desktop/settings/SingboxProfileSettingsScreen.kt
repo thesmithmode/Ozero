@@ -402,7 +402,9 @@ private fun DesktopSubscriptionsSection(
                     }
                     if (group.expiryDate > 0) {
                         Text(
-                            "Подписка до: ${java.time.Instant.ofEpochSecond(group.expiryDate)}",
+                            "Подписка до: ${DesktopLogTimestampFormatter.format(
+                                java.time.Instant.ofEpochSecond(group.expiryDate),
+                            )}",
                             style = MaterialTheme.typography.bodySmall,
                             color = OzeroDesktopPalette.Text2,
                         )
