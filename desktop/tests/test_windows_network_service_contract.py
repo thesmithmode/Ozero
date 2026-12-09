@@ -200,6 +200,13 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("secureServiceDirectory(root, create)", provider)
         self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
         self.assertIn('"/reset"', provider)
+        runtime_acl_start = provider.index("private fun restrictDirectoryAcl")
+        runtime_acl_end = provider.index("private fun serviceRuntimeRoot")
+        runtime_acl = provider[runtime_acl_start:runtime_acl_end]
+        self.assertNotIn("whoami.exe", runtime_acl)
+        self.assertIn('"*S-1-5-18:(OI)(CI)F"', runtime_acl)
+        self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', runtime_acl)
+        self.assertNotIn("current Windows user", runtime_acl)
         self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
 
     def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):
