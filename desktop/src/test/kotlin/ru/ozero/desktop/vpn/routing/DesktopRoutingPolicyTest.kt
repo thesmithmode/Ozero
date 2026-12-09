@@ -239,6 +239,73 @@ class DesktopRoutingPolicyTest {
     }
 
     @Test
+    fun `compiler uses configured engine mappings and custom terminal action tags`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.ENGINE,
+            defaultEngineId = "WARP",
+            rules = listOf(
+                rule(id = "direct", domains = listOf("direct.example"), action = DesktopRoutingAction.DIRECT),
+                rule(id = "blocked", domains = listOf("blocked.example"), action = DesktopRoutingAction.BLOCK),
+            ),
+        )
+
+        val compiled = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = policy,
+            activeEngine = DesktopRoutingEngineOutbound("active-engine"),
+            engineOutbounds = mapOf("WARP" to DesktopRoutingEngineOutbound("mapped-warp")),
+            directOutboundTag = "host-direct",
+            blockOutboundTag = "policy-block",
+        )
+
+        assertEquals("host-direct", compiled.getJSONObject(0).getString("outbound"))
+        assertEquals("policy-block", compiled.getJSONObject(1).getString("outbound"))
+        assertEquals("mapped-warp", compiled.getJSONObject(2).getString("outbound"))
+    }
+
+    @Test
+    fun `compiler accepts exact Linux route rule limit and rejects first excess selector`() {
+        fun anyRule(index: Int, selectorCount: Int) =
+            rule(
+                id = "many-$index",
+                processNames = if (selectorCount >= 1) listOf("app-$index") else emptyList(),
+                processPaths = if (selectorCount >= 2) listOf("/opt/app-$index") else emptyList(),
+                domains = if (selectorCount >= 3) listOf("host-$index.example") else emptyList(),
+                domainSuffixes = if (selectorCount >= 4) listOf("suffix-$index.example") else emptyList(),
+                ipCidrs = if (selectorCount >= 5) listOf("192.0.${index / 256}.${index % 256}/32") else emptyList(),
+                action = DesktopRoutingAction.DIRECT,
+                matchMode = DesktopRoutingMatchMode.ANY,
+            )
+
+        val atLimit = DesktopRoutingPolicy(
+            DesktopRoutingAction.BLOCK,
+            List(204) { anyRule(it, 5) },
+        )
+        val validCompilation = DesktopRoutingPolicySingboxCompiler.compile(
+            policy = atLimit,
+            activeEngine = DesktopRoutingEngineOutbound("active-vpn"),
+        )
+
+        assertEquals(1_021, validCompilation.length())
+        assertEquals("direct", validCompilation.getJSONObject(1_019).getString("outbound"))
+        assertEquals("block", validCompilation.getJSONObject(1_020).getString("outbound"))
+        assertEquals(setOf("action", "outbound"), validCompilation.getJSONObject(1_020).keys().asSequence().toSet())
+
+        val overLimit = DesktopRoutingPolicy(
+            DesktopRoutingAction.DIRECT,
+            atLimit.rules + anyRule(204, 1),
+        )
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicySingboxCompiler.compile(
+                policy = overLimit,
+                activeEngine = DesktopRoutingEngineOutbound("active-vpn"),
+            )
+        }
+
+        assertEquals("Routing groups expand beyond the Linux policy router rule limit", failure.message)
+    }
+
+    @Test
     fun `bridge default route excludes local interface destinations`() {
         val compiled = DesktopRoutingPolicySingboxCompiler.compile(
             policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
