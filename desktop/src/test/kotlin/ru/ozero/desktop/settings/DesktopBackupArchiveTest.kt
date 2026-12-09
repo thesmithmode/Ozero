@@ -260,21 +260,32 @@ class DesktopBackupArchiveTest {
         Files.write(target, original)
         try {
             Files.createSymbolicLink(link, target.fileName)
-        } catch (_: Exception) {
+        } catch (_: UnsupportedOperationException) {
             org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symbolic links are unavailable on this runner")
+        } catch (failure: java.nio.file.FileSystemException) {
+            val reason = failure.reason.orEmpty().lowercase()
+            if (reason.contains("not supported") ||
+                reason.contains("operation not permitted") ||
+                reason.contains("permission denied")
+            ) {
+                org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symbolic links are unavailable: $failure")
+            } else {
+                throw failure
+            }
         }
 
         val readFailure = assertThrows(java.io.IOException::class.java) {
             DesktopBackupArchive.read(link, password)
         }
         assertEquals("Backup file is not a regular file", readFailure.message)
-        assertThrows(java.io.IOException::class.java) {
+        val writeFailure = assertThrows(java.io.IOException::class.java) {
             DesktopBackupArchive.write(
                 link,
                 DesktopBackupData(DesktopUserPreferences(), emptyList()),
                 password,
             )
         }
+        assertEquals("Backup destination is not a regular file", writeFailure.message)
 
         assertTrue(Files.isSymbolicLink(link))
         assertArrayEquals(original, Files.readAllBytes(target))
