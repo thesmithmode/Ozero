@@ -293,8 +293,10 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert engine chips enable only supported engines and report selection`() = runComposeUiTest {
+    fun `expert engine chips stay actionable and unsupported selections open their explanation`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
+        val openedSettings = mutableListOf<String>()
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
         setContent {
             home(
                 appMode = DesktopAppMode.EXPERT,
@@ -311,7 +313,12 @@ class DesktopHomeScreenTest {
             .assertIsEnabled()
             .performClick()
         assertEquals("BYEDPI", selectedEngine)
-        onNodeWithText("URnetwork").assertIsNotEnabled()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}URNETWORK")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals("BYEDPI", selectedEngine)
+        assertEquals(listOf("URNETWORK"), openedSettings)
         onNodeWithText("Авто").performClick()
 
         assertEquals(null, selectedEngine)
@@ -440,19 +447,30 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert home keeps the Android gfVPN engine visible while desktop runtime is unavailable`() =
+    fun `expert home routes the unavailable gfVPN chip to its explanation without selecting it`() =
         runComposeUiTest {
+            var selectedEngine: String? = "WARP"
+            val openedSettings = mutableListOf<String>()
+            unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
             setContent {
                 home(
+                    state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
                     appMode = DesktopAppMode.EXPERT,
+                    manualEngineId = selectedEngine,
                     engineAutoPriority = listOf("WARP", "SINGBOX"),
+                    platformSupportedEngineIds = setOf("WARP"),
+                    onManualEngineSelect = { selectedEngine = it },
                 )
             }
 
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo()
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
                 .assertIsDisplayed()
-                .assertIsNotEnabled()
+                .assertIsEnabled()
+                .performClick()
+            assertEquals("WARP", selectedEngine)
+            assertEquals(listOf("GFVPN"), openedSettings)
+            onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
             // As on Android, home shows no explanatory paragraphs; the reason lives in the engine settings page.
             onAllNodesWithText("gfVPN сейчас доступен только на Android", substring = true).assertCountEquals(0)
             onAllNodesWithText("Импортировать JSON-профиль").assertCountEquals(0)
