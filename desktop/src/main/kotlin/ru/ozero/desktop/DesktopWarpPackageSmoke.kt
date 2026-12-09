@@ -145,6 +145,7 @@ internal object DesktopWarpPackageSmoke {
         is RouteConfigurationException -> "ROUTE_CONFIGURATION"
         is SecurityException -> "SECURITY"
         is IllegalArgumentException -> "ILLEGAL_ARGUMENT"
+        is IllegalStateException -> "ILLEGAL_STATE"
         is java.io.IOException -> "IO"
         is UnsupportedOperationException -> "UNSUPPORTED"
         is LinkageError -> "NATIVE_LINKAGE"
