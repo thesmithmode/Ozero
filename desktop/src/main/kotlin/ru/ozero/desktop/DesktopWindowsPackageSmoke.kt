@@ -256,21 +256,27 @@ internal object DesktopWindowsPackageSmoke {
     ): List<String> {
         require(prefixes.isNotEmpty()) { "The installed WARP rollback smoke has no routes to snapshot" }
         val routeQuery = """
-            ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
-            ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
-                Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-                    ForEach-Object {
-                        @(
-                            ${'$'}_.DestinationPrefix
-                            ${'$'}_.InterfaceIndex
-                            ${'$'}_.NextHop
-                            ${'$'}_.RouteMetric
-                            ${'$'}_.Protocol
-                            ${'$'}_.State
-                        ) -join '|'
-                    }
+            ${'$'}ErrorActionPreference = 'Stop'
+            try {
+                ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
+                ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
+                    Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction Stop |
+                        ForEach-Object {
+                            @(
+                                ${'$'}_.DestinationPrefix
+                                ${'$'}_.InterfaceIndex
+                                ${'$'}_.NextHop
+                                ${'$'}_.RouteMetric
+                                ${'$'}_.Protocol
+                                ${'$'}_.State
+                            ) -join '|'
+                        }
+                }
+                ${'$'}rows | Sort-Object
+                exit 0
+            } catch {
+                exit 1
             }
-            ${'$'}rows | Sort-Object
         """.trimIndent()
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-launch-started") } }
         val output = runPowerShellSnapshot(
