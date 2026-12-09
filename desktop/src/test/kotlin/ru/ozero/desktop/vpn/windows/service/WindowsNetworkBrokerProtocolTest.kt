@@ -47,6 +47,75 @@ class WindowsNetworkBrokerProtocolTest {
     }
 
     @Test
+    fun `decoder rejects invalid exact flow identities even when encoded by an untrusted caller`() {
+        val requestId = UUID.randomUUID()
+        val leaseId = UUID.randomUUID()
+        val invalidFlows = listOf(
+            WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
+                requestId, leaseId, UUID.randomUUID(), "ozero123456789", 0,
+                "10.20.30.40", 50_123, "149.154.175.50",
+            ),
+            WindowsNetworkBrokerProtocol.Request.PermitWarpFlow(
+                requestId, leaseId, UUID.randomUUID(), "ozero123456789", 12,
+                "10.20.30.40", 0, "149.154.175.50",
+            ),
+        )
+
+        invalidFlows.forEach { request ->
+            val encoded = WindowsNetworkBrokerProtocol.encode(request)
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsNetworkBrokerProtocol.decodeRequest(encoded)
+            }
+        }
+    }
+
+    @Test
+    fun `decoder validates untrusted WARP start policy and response status fields`() {
+        val id = UUID.randomUUID()
+        listOf(
+            untrustedWarpStart(id, UUID.randomUUID(), "", bypassLan = false, egressOnly = false),
+            untrustedWarpStart(id, UUID.randomUUID(), "profile", bypassLan = true, egressOnly = true),
+        ).forEach { frame ->
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsNetworkBrokerProtocol.decodeRequest(frame)
+            }
+        }
+
+        val invalidResponses = listOf(
+            WindowsNetworkBrokerProtocol.Response(id, ok = true, errorCode = 1),
+            WindowsNetworkBrokerProtocol.Response(id, ok = false, errorCode = 0),
+            WindowsNetworkBrokerProtocol.Response(
+                id,
+                ok = false,
+                errorCode = 1,
+                tunnelInterfaceName = "ozero123456789",
+            ),
+            WindowsNetworkBrokerProtocol.Response(id, ok = false, errorCode = 1, processExitCode = 2),
+        )
+        invalidResponses.forEach { response ->
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.encode(response))
+            }
+        }
+    }
+
+    @Test
+    fun `frame body rejects oversized and truncated payload lengths`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsNetworkBrokerProtocol.readFrameBody(
+                DataInputStream(ByteArrayInputStream(byteArrayOf())),
+                WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1,
+            )
+        }
+        assertThrows(java.io.EOFException::class.java) {
+            WindowsNetworkBrokerProtocol.readFrameBody(
+                DataInputStream(ByteArrayInputStream(byteArrayOf(1, 2))),
+                3,
+            )
+        }
+    }
+
+    @Test
     fun `framing bounds length before allocating payload`() {
         val bytes = ByteArrayOutputStream().also { output ->
             DataOutputStream(output).writeInt(WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1)
@@ -211,5 +280,29 @@ class WindowsNetworkBrokerProtocolTest {
         val encoded = WindowsNetworkBrokerProtocol.encode(request)
         assertEquals(request, WindowsNetworkBrokerProtocol.decodeRequest(encoded))
         assertFalse(request.toString().contains("sdk-secret"))
+    }
+
+    private fun untrustedWarpStart(
+        requestId: UUID,
+        leaseId: UUID,
+        config: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+    ): ByteArray = ByteArrayOutputStream().use { buffer ->
+        DataOutputStream(buffer).use { output ->
+            output.writeInt(0x4f5a4e42)
+            output.writeShort(2)
+            output.writeByte(7)
+            output.writeLong(requestId.mostSignificantBits)
+            output.writeLong(requestId.leastSignificantBits)
+            output.writeLong(leaseId.mostSignificantBits)
+            output.writeLong(leaseId.leastSignificantBits)
+            val bytes = config.toByteArray(Charsets.UTF_8)
+            output.writeShort(bytes.size)
+            output.write(bytes)
+            output.writeBoolean(bypassLan)
+            output.writeBoolean(egressOnly)
+        }
+        buffer.toByteArray()
     }
 }
