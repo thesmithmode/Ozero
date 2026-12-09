@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.unit.dp
+import java.awt.Desktop
+import java.net.URI
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
@@ -53,6 +56,19 @@ import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
 
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
+
+internal data class WarpInfoLinkEnvironment(
+    val canOpenLinks: Boolean,
+    val openLink: (URI) -> Unit,
+)
+
+internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
+    WarpInfoLinkEnvironment(
+        canOpenLinks = Desktop.isDesktopSupported() &&
+            runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false),
+        openLink = { Desktop.getDesktop().browse(it) },
+    )
+}
 
 @Composable
 internal fun WarpProfileSettingsScreen(
@@ -85,11 +101,13 @@ internal fun WarpProfileSettingsScreen(
     val canManageProfiles = !registrationInProgress && noSession
     val canConnect = runtimeSupport.canConnect && selectedSlot != null && canManageProfiles
     val canDisconnect = !connectionSnapshot.operationPending && !noSession
+    val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
     var renameTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var editDraft by remember { mutableStateOf<WarpEditDraft?>(null) }
     var editError by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
+    var infoDialogVisible by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -100,6 +118,14 @@ internal fun WarpProfileSettingsScreen(
     ) {
         WarpRuntimeCard(runtimeSupport, connectionSnapshot)
         (connectionSnapshot.errorMessage ?: importError)?.let { WarpMessageCard(it, isError = true) }
+        OutlinedButton(
+            onClick = { infoDialogVisible = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = desktopSurfaceOutlinedButtonColors(),
+        ) {
+            Text("Информация о WARP")
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
@@ -359,6 +385,55 @@ internal fun WarpProfileSettingsScreen(
             },
         )
     }
+
+    if (infoDialogVisible) {
+        WarpInfoLinksDialog(
+            canOpenLinks = infoLinkEnvironment.canOpenLinks,
+            onDismiss = { infoDialogVisible = false },
+            onOpenLink = infoLinkEnvironment.openLink,
+        )
+    }
+}
+
+private data class WarpInfoLink(val label: String, val url: String, val testTag: String)
+
+private val WARP_INFO_LINKS = listOf(
+    WarpInfoLink("WireGuard и WARP", "https://ptechgithub.github.io/wg/", "warp_info_wireguard"),
+    WarpInfoLink("Зеркала регистрации", "https://warp-mirrors.vercel.app/", "warp_info_mirrors"),
+)
+
+@Composable
+private fun WarpInfoLinksDialog(
+    canOpenLinks: Boolean,
+    onDismiss: () -> Unit,
+    onOpenLink: (URI) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Информация о WARP") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Внешние информационные ресурсы WARP.")
+                WARP_INFO_LINKS.forEach { link ->
+                    TextButton(
+                        onClick = { runCatching { onOpenLink(URI(link.url)) } },
+                        enabled = canOpenLinks,
+                        modifier = Modifier.fillMaxWidth().testTag(link.testTag),
+                    ) {
+                        Text(link.label)
+                    }
+                }
+                if (!canOpenLinks) {
+                    Text(
+                        "Система не позволяет открывать ссылки из Ozero.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+    )
 }
 
 @Composable
