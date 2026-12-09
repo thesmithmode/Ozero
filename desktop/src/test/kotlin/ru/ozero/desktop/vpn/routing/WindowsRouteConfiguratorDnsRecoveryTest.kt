@@ -29,7 +29,7 @@ class WindowsRouteConfiguratorDnsRecoveryTest {
             },
         )
         val plan = RoutePlan(
-            interfaceName = "ozero-dns-test",
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
             fwmark = null,
             tunnelRoutes = listOf("0.0.0.0/0"),
             bypassRoutes = listOf("203.0.113.8/32"),
