@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -100,6 +101,128 @@ class DesktopSingboxProcessTest {
         assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
     }
 
+    @Test
+    fun `rejected config never launches the runtime process and removes the private config`(
+        @TempDir temporaryDirectory: Path,
+    ) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        var processStarts = 0
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            processStarter = { builder ->
+                processStarts++
+                check(builder.command().contains("check"))
+                ExitedProcess(19)
+            },
+        )
+
+        val state = runtime.start("{}", privateDirectory, readinessProbe = { true })
+
+        assertTrue(state is DesktopSingboxProcess.State.Failed)
+        assertTrue((state as DesktopSingboxProcess.State.Failed).message.contains("config rejected (exit 19)"))
+        assertEquals(1, processStarts)
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+    }
+
+    @Test
+    fun `config validation timeout terminates the checker and removes its private config`(
+        @TempDir temporaryDirectory: Path,
+    ) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        val validationProcess = TimedValidationProcess()
+        var processStarts = 0
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            startupTimeoutSeconds = 1,
+            shutdownTimeoutSeconds = 1,
+            processStarter = { builder ->
+                processStarts++
+                check(builder.command().contains("check"))
+                validationProcess
+            },
+        )
+
+        val state = runtime.start("{}", privateDirectory, readinessProbe = { true })
+
+        assertTrue(state is DesktopSingboxProcess.State.Failed)
+        assertTrue((state as DesktopSingboxProcess.State.Failed).message.contains("validation timed out"))
+        assertEquals(1, processStarts)
+        assertTrue(validationProcess.destroyed)
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+    }
+
+    @Test
+    fun `check receives a private config file from the selected app data directory`(@TempDir temporaryDirectory: Path) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        val process = ControlledProcess()
+        var configObserved = false
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            processStarter = { builder ->
+                val configArgument = builder.command().windowed(2).first { it[0] == "-c" }[1]
+                val configPath = Path.of(configArgument)
+                if (builder.command().contains("check")) {
+                    configObserved = true
+                    assertEquals(privateDirectory.toAbsolutePath().normalize(), configPath.parent)
+                    assertEquals("{\"credential\":\"private-value\"}", Files.readString(configPath))
+                    runCatching { Files.getPosixFilePermissions(configPath) }.getOrNull()?.let { permissions ->
+                        assertEquals(
+                            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                            permissions,
+                        )
+                    }
+                    ExitedProcess(0)
+                } else {
+                    process
+                }
+            },
+        )
+
+        val state = runtime.start(
+            "{\"credential\":\"private-value\"}",
+            privateDirectory,
+            readinessProbe = { true },
+        )
+
+        assertTrue(configObserved)
+        assertTrue(state is DesktopSingboxProcess.State.ProcessRunning)
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+    }
+
+    @Test
+    fun `runtime child exit completes the exit signal reports failure and removes its config`(
+        @TempDir temporaryDirectory: Path,
+    ) {
+        val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "test binary")
+        executable.toFile().setExecutable(true)
+        val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+        val process = ControlledProcess()
+        val runtime = DesktopSingboxProcess(
+            executable = executable,
+            processStarter = { builder ->
+                if (builder.command().contains("check")) ExitedProcess(0) else process
+            },
+        )
+        val state = runtime.start("{}", privateDirectory, readinessProbe = { true })
+        assertTrue(state is DesktopSingboxProcess.State.ProcessRunning)
+        val exitSignal = runtime.exitSignal()?.toCompletableFuture()
+
+        process.exitWith(23)
+
+        assertEquals(23, exitSignal?.get(5, TimeUnit.SECONDS))
+        val failed = runtime.state() as? DesktopSingboxProcess.State.Failed
+        assertTrue(failed?.message?.contains("exit 23") == true)
+        assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+    }
+
     private class BlockingValidationProcess(private val started: CountDownLatch) : Process() {
         private val finished = CountDownLatch(1)
 
@@ -155,6 +278,8 @@ class DesktopSingboxProcessTest {
 
         @Volatile
         private var alive = true
+        @Volatile
+        private var result = 0
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
@@ -166,16 +291,41 @@ class DesktopSingboxProcessTest {
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = finished.await(timeout, unit)
 
-        override fun exitValue(): Int = if (alive) error("process is still running") else 0
+        override fun exitValue(): Int = if (alive) error("process is still running") else result
         override fun pid(): Long = 1
         override fun destroy() {
-            alive = false
-            finished.countDown()
+            exitWith(0)
         }
         override fun destroyForcibly(): Process {
             destroy()
             return this
         }
         override fun isAlive(): Boolean = alive
+
+        fun exitWith(code: Int) {
+            result = code
+            alive = false
+            finished.countDown()
+        }
+    }
+
+    private class TimedValidationProcess : Process() {
+        var destroyed = false
+            private set
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = if (destroyed) 143 else error("process is still running")
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = destroyed
+        override fun exitValue(): Int = if (destroyed) 143 else error("process is still running")
+        override fun destroy() {
+            destroyed = true
+        }
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
+        override fun isAlive(): Boolean = !destroyed
     }
 }

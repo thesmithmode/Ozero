@@ -30,7 +30,7 @@ class DesktopPolicyRuntimeTest {
             policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
             runnerFactory = { fakeRunner(directory, events) },
         )
-        val engine = RecordingProxyEngine("masque", events)
+        val engine = RecordingProxyEngine("MASQUE", events)
 
         try {
             assertFalse(runtime.markVerified())
@@ -46,16 +46,17 @@ class DesktopPolicyRuntimeTest {
 
             assertEquals("{\"profile\":\"selected\"}", engine.configJson)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
-            assertEquals(listOf("masque"), runtime.snapshot().liveEngineIds)
+            assertEquals(listOf("MASQUE"), runtime.snapshot().liveEngineIds)
             assertEquals(SocksEndpoint("127.0.0.1", 25001), runtime.snapshot().activeProxyEndpoint)
             assertTrue(runtime.markVerified())
             assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
-            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.connectWithOutcome(
+            val rejected = runtime.connectWithOutcome(
                 engine = RecordingProxyEngine("opera", events),
                 configJson = "{}",
                 upstreamHosts = listOf("api.example"),
                 bypassLan = false,
-            ).get(1, TimeUnit.SECONDS))
+            ).get(1, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, rejected)
 
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
@@ -77,7 +78,7 @@ class DesktopPolicyRuntimeTest {
             runnerFactory = { fakeRunner(directory, events) },
         )
         val failure = IllegalStateException("engine startup token=private-value")
-        val engine = RecordingProxyEngine("masque", events, startFailure = failure)
+        val engine = RecordingProxyEngine("MASQUE", events, startFailure = failure)
 
         try {
             val result = runtime.connectWithOutcome(
@@ -90,8 +91,8 @@ class DesktopPolicyRuntimeTest {
             val failed = result as? DesktopProxyConnection.StartOutcome.Failed
             assertTrue(failed != null)
             assertTrue(failed?.cleanupComplete == true)
-            assertSame(failure, failed?.failure)
-            assertSame(failure, runtime.snapshot().diagnosticFailure)
+            assertEquals(failure.message, failed?.failure?.message)
+            assertEquals(failure.message, runtime.snapshot().diagnosticFailure?.message)
             assertFalse(runtime.snapshot().operationPending)
             assertFalse(runtime.snapshot().errorMessage.orEmpty().contains("private-value"))
             assertEquals(1, engine.engineCloseCount)
@@ -142,7 +143,7 @@ class DesktopPolicyRuntimeTest {
                 )
             },
         )
-        val engine = RecordingProxyEngine("masque", events)
+        val engine = RecordingProxyEngine("MASQUE", events)
 
         try {
             val result = runtime.connectWithOutcome(
@@ -155,15 +156,16 @@ class DesktopPolicyRuntimeTest {
             val failed = result as? DesktopProxyConnection.StartOutcome.Failed
             assertTrue(failed != null)
             assertTrue(failed?.cleanupComplete == true)
-            assertSame(processFailure, failed?.failure?.cause)
-            assertSame(failed?.failure, runtime.snapshot().diagnosticFailure)
+            assertEquals("process startup failed", failed?.failure?.message)
+            assertEquals("process startup failed", runtime.snapshot().diagnosticFailure?.message)
             assertFalse(runtime.snapshot().operationPending)
             assertFalse(runtime.snapshot().errorMessage.orEmpty().contains("private-value"))
             assertEquals(1, engine.sessionCloseCount)
             assertEquals(1, engine.engineCloseCount)
-            assertTrue(events.indexOf("process:stop") < events.indexOf("routes:close"))
-            assertTrue(events.indexOf("routes:close") < events.indexOf("device:close"))
-            assertTrue(events.indexOf("device:close") < events.indexOf("engine:session-close:masque"))
+            assertFalse(events.contains("routes:activate"))
+            assertFalse(events.contains("routes:close"))
+            assertTrue(events.indexOf("process:stop") < events.indexOf("device:close"))
+            assertTrue(events.indexOf("device:close") < events.indexOf("engine:session-close:MASQUE"))
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
         } finally {
             runtime.close()
