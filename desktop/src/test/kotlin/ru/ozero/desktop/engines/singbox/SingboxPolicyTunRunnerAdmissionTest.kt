@@ -1,0 +1,168 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+
+class SingboxPolicyTunRunnerAdmissionTest {
+    @Test
+    fun `invalid config retains target when failure cleanup throws and stop retries only target cleanup`() {
+        val events = mutableListOf<String>()
+        val sessionCloseAttempts = AtomicInteger()
+        val target = target(events, sessionClose = {
+            if (sessionCloseAttempts.incrementAndGet() == 1) error("session close failed")
+        })
+        val runner = runner(events)
+
+        val failure = runner.start("{}", listOf(target)) as SingboxPolicyTunRunner.State.Failed
+
+        assertTrue(failure.message.isNotBlank())
+        assertEquals(1, failure.failure?.suppressed?.size)
+        assertEquals(1, sessionCloseAttempts.get())
+        assertTrue(runner.hasPendingCleanup())
+        assertFalse(events.contains("device.create"))
+        assertFalse(events.contains("process.start"))
+
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+        assertEquals(2, sessionCloseAttempts.get())
+        assertEquals(2, events.count { it == "engine.close" })
+        assertFalse(runner.hasPendingCleanup())
+    }
+
+    @Test
+    fun `stale helper interface fails before route or process activation and releases device target`() {
+        val events = mutableListOf<String>()
+        val outbound = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4"))
+        val target = bridge(events)
+        val runner = runner(events, configured = false)
+
+        val failure = runner.start(SingboxPolicyTunConfig.build(policy(), outbound), listOf(target))
+            as SingboxPolicyTunRunner.State.Failed
+
+        assertTrue(failure.message.contains("helper-owned policy TUN interface"))
+        assertEquals(
+            listOf("device.create", "process.stop", "device.close", "target.close"),
+            events,
+        )
+        assertFalse(runner.hasPendingCleanup())
+    }
+
+    @Test
+    fun `target exiting while interface becomes ready prevents protected route activation`() {
+        val events = mutableListOf<String>()
+        val targetExit = CompletableFuture<Int>()
+        val target = target(events, onExit = targetExit)
+        val runner = SingboxPolicyTunRunner(
+            process = process(events),
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.create"
+                AutoCloseable { events += "device.close" }
+            },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                events += "routes.activate"
+                AutoCloseable { events += "routes.close" }
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = PolicyTunInterfaceProbe {
+                targetExit.complete(1)
+                true
+            },
+            startupTimeoutMillis = 100,
+            pollIntervalMillis = 1,
+        )
+
+        val failure = runner.start(validConfig(target), listOf(target)) as SingboxPolicyTunRunner.State.Failed
+
+        assertTrue(failure.message.contains("exited before protected routes"))
+        assertEquals(
+            listOf("device.create", "process.start", "process.stop", "device.close", "target.close"),
+            events,
+        )
+        assertFalse(events.contains("routes.activate"))
+        assertFalse(runner.hasPendingCleanup())
+    }
+
+    private fun runner(events: MutableList<String>, configured: Boolean = true) = SingboxPolicyTunRunner(
+        process = process(events),
+        deviceFactory = PolicyTunDeviceLeaseFactory {
+            events += "device.create"
+            AutoCloseable { events += "device.close" }
+        },
+        routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+            events += "routes.activate"
+            AutoCloseable { events += "routes.close" }
+        },
+        privateDataDirectory = Path.of("/private"),
+        interfaceProbe = object : PolicyTunInterfaceProbe {
+            override fun isConfigured(interfaceName: String): Boolean = configured
+            override fun isReady(interfaceName: String): Boolean = true
+        },
+        startupTimeoutMillis = 100,
+        pollIntervalMillis = 1,
+    )
+
+    private fun process(events: MutableList<String>) = object : PolicyTunProcess {
+        private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+
+        override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
+            events += "process.start"
+            return PolicyTunProcess.State.Running(7).also { current = it }
+        }
+
+        override fun state(): PolicyTunProcess.State = current
+        override fun exitSignal() = null
+
+        override fun stop(): PolicyTunProcess.State {
+            events += "process.stop"
+            return PolicyTunProcess.State.Stopped.also { current = it }
+        }
+    }
+
+    private fun target(
+        events: MutableList<String>,
+        onExit: CompletableFuture<Int>? = null,
+        sessionClose: () -> Unit = {},
+    ) = PolicyTunTargetProxy.start(
+        engine = object : DesktopProxyEngine, AutoCloseable {
+            override val id: String = "OPERA"
+            override fun start(configJson: String) = ProxyEngineSession(
+                "127.0.0.1",
+                24000,
+                onExit = onExit,
+                closeAction = {
+                    events += "session.close"
+                    sessionClose()
+                },
+            )
+
+            override fun close() {
+                events += "engine.close"
+            }
+        },
+        configJson = "{}",
+        upstreamHosts = listOf("proxy.example"),
+    )
+
+    private fun bridge(events: MutableList<String>) = PolicyTunTargetBridge(
+        outboundTarget = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4")),
+        targetOwner = AutoCloseable { events += "target.close" },
+        exited = { false },
+        exit = null,
+    )
+
+    private fun policy() = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+        ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+        emptyList(),
+    )
+
+    private fun validConfig(target: PolicyTunTargetProxy) = SingboxPolicyTunConfig.build(
+        policy(),
+        target,
+    )
+}
