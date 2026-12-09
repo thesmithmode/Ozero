@@ -1,0 +1,181 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppSubscriptionRefreshTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `failed auto refresh reports the failure and preserves cached profile`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val requests = AtomicInteger()
+        val attempted = CountDownLatch(1)
+        val server = localSubscriptionServer(503, requests, attempted)
+        try {
+            val cached = seedSubscription(
+                url = "http://127.0.0.1:${server.address.port}/subscription",
+                autoUpdate = true,
+            )
+            withApp { fixture ->
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent { fixture.Content() }
+                    settle()
+                    assertTrue(attempted.await(5, TimeUnit.SECONDS), "Automatic refresh should reach loopback server")
+                    openSingboxSettings()
+                    waitUntil(timeoutMillis = 10_000) {
+                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").performScrollTo().assertIsDisplayed()
+                    onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+                        .performScrollTo().assertIsDisplayed()
+                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                }
+            }
+            val saved = DesktopSubscriptionStore().load().single()
+            assertEquals(cached.profiles, saved.profiles)
+            assertEquals(1, saved.serverCount)
+            assertEquals("http", saved.lastRefreshErrorCode)
+            assertTrue(saved.lastAttemptAt > 0)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `disabled auto refresh keeps the cached profile without a request`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val requests = AtomicInteger()
+        val unexpectedRequest = CountDownLatch(1)
+        val server = localSubscriptionServer(503, requests, unexpectedRequest)
+        try {
+            val cached = seedSubscription(
+                url = "http://127.0.0.1:${server.address.port}/subscription",
+                autoUpdate = false,
+            )
+            withApp { fixture ->
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    setContent { fixture.Content() }
+                    settle()
+                    assertTrue(!unexpectedRequest.await(250, TimeUnit.MILLISECONDS))
+                    openSingboxSettings()
+                    onNodeWithText("Cached primary").performScrollTo().assertIsDisplayed()
+                    assertTrue(onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty())
+                }
+            }
+            assertEquals(0, requests.get())
+            val saved = DesktopSubscriptionStore().load().single()
+            assertEquals(cached, saved)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun localSubscriptionServer(
+        statusCode: Int,
+        requests: AtomicInteger,
+        requestLatch: CountDownLatch? = null,
+    ): HttpServer =
+        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/subscription") { exchange ->
+                requests.incrementAndGet()
+                requestLatch?.countDown()
+                exchange.sendResponseHeaders(statusCode, -1)
+                exchange.close()
+            }
+            start()
+        }
+
+    private fun seedSubscription(url: String, autoUpdate: Boolean): DesktopSubscriptionGroup {
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val profileJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
+             "uuid":"00000000-0000-4000-8000-000000000000"}]}
+        """.trimIndent()
+        val group = DesktopSubscriptionGroup(
+            id = groupId,
+            name = "Cached local source",
+            url = url,
+            autoUpdate = autoUpdate,
+            lastUpdated = 1,
+            serverCount = 1,
+            profiles = listOf(
+                DesktopSubscriptionProfile(
+                    id = DesktopSubscriptionStore.profileId(groupId, profileJson),
+                    name = "Cached primary",
+                    profileJson = profileJson,
+                ),
+            ),
+        )
+        DesktopSubscriptionStore().save(listOf(group))
+        return group
+    }
+
+    private fun withApp(content: (DesktopAppTestFixture) -> Unit) {
+        DesktopAppTestFixture(home).use(content)
+    }
+
+    private fun ComposeUiTest.openSingboxSettings() {
+        onNodeWithText("Настройки").performClick()
+        settle()
+        onAllNodesWithText("Sing-box").filterToOne(hasClickAction()).performClick()
+        settle()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+}
