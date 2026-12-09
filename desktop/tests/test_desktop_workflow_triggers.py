@@ -275,7 +275,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         ):
             with self.subTest(test_class=class_name):
                 self.assertIn(class_name, tests)
-        self.assertIn("--init-script', '.github/scripts/windows-test-remainder.init.gradle", tests)
+        self.assertIn("--init-script', '../.github/scripts/windows-test-remainder.init.gradle", tests)
         remainder = (REPOSITORY_ROOT / ".github/scripts/windows-test-remainder.init.gradle").read_text()
         for class_name in (
             "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
@@ -291,6 +291,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("needs: [windows-tests, windows-service-package-contract, windows-package]", required)
         self.assertIn("always() && !cancelled()", required)
         self.assertIn("python -m unittest desktop.tests.test_windows_network_service_contract -v", contract)
+        self.assertIn("command -v pwsh", contract)
         self.assertNotIn("needs:", contract)
 
 
