@@ -44,6 +44,7 @@ internal object WindowsNetworkServiceHost {
     private const val PIPE_REJECT_REMOTE_CLIENTS = 0x8
     private const val ERROR_PIPE_CONNECTED = 535
     private const val ERROR_PIPE_LISTENING = 536
+    private const val FATAL_IMPERSONATION_REVERT_EXIT_CODE = 70
 
     fun run() {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
@@ -105,8 +106,8 @@ internal object WindowsNetworkServiceHost {
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
             )
-            while (true) {
-                try {
+            WindowsNetworkServiceStartupRecovery().recover(
+                recover = {
                     leases.recoverBeforeAcceptingClients(
                         recoverHevProcesses = {
                             runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE") {
@@ -124,13 +125,11 @@ internal object WindowsNetworkServiceHost {
                             }
                         },
                     )
-                    break
-                } catch (failure: Throwable) {
-                    // Fail closed: never create the pipe until persisted network state is recovered.
+                },
+                onFailure = { failure ->
                     runCatching { journal.recordFailure("RECOVERY", failure) }
-                    Thread.sleep(1_000)
-                }
-            }
+                },
+            )
             while (true) {
                 serviceStatus(SERVICE_RUNNING, SERVICE_ACCEPT_STOP or SERVICE_ACCEPT_SHUTDOWN, 0)
                 while (!stopRequested.get()) {
@@ -138,10 +137,6 @@ internal object WindowsNetworkServiceHost {
                         // A disconnected owner with failed cleanup is retried before a new pipe is exposed.
                         leases.retryDisconnectedOwnerCleanup()
                         serveOnePipe(leases, journal)
-                    } catch (failure: ImpersonationRevertFailure) {
-                        runCatching { journal.recordFailure("PIPE", failure) }
-                        serviceStatus(SERVICE_STOPPED, 0, 0)
-                        return
                     } catch (failure: Throwable) {
                         // Reject the failed connection and retain the service-owned lease state.
                         runCatching { journal.recordFailure("PIPE", failure) }
@@ -161,9 +156,6 @@ internal object WindowsNetworkServiceHost {
                 Thread.sleep(1_000)
             }
         }
-
-        private class ImpersonationRevertFailure(error: Int, cause: Throwable?) :
-            IllegalStateException("Windows service stage revert-to-self failed (Win32 error $error)", cause)
 
         private fun runRecoveryStep(
             journal: WindowsNetworkServiceJournal,
@@ -234,7 +226,6 @@ internal object WindowsNetworkServiceHost {
             activePipe = pipe
             trace("pipe-created")
             var caller: WindowsPipeCaller? = null
-            var fatalImpersonationRevert = false
             try {
                 if (!awaitPipeClient(pipe) || stopRequested.get()) return
                 trace("client-connected")
@@ -256,12 +247,7 @@ internal object WindowsNetworkServiceHost {
                     trace("frame-length-read-entered")
                     val frameLength = WindowsNetworkBrokerProtocol.readFrameLength(input)
                     trace("authentication-entered")
-                    val authenticatedCaller = try {
-                        authenticateCaller(pipe, allowedCaller, authenticatedProcessId)
-                    } catch (failure: ImpersonationRevertFailure) {
-                        fatalImpersonationRevert = true
-                        throw failure
-                    }
+                    val authenticatedCaller = authenticateCaller(pipe, allowedCaller, authenticatedProcessId)
                     trace("authentication-complete")
                     if (caller == null) caller = authenticatedCaller
                     require(caller == authenticatedCaller) {
@@ -379,11 +365,9 @@ internal object WindowsNetworkServiceHost {
             } catch (_: IOException) {
                 // EOF releases the service-owned lease associated with this process identity.
             } finally {
-                if (!fatalImpersonationRevert) {
-                    caller?.let { owner ->
-                        runCatching { leases.releaseAfterPipeDisconnect(owner) }
-                            .onFailure { failure -> runCatching { journal.recordFailure("DISCONNECT", failure) } }
-                    }
+                caller?.let { owner ->
+                    runCatching { leases.releaseAfterPipeDisconnect(owner) }
+                        .onFailure { failure -> runCatching { journal.recordFailure("DISCONNECT", failure) } }
                 }
                 trace("pipe-closed")
                 k("DisconnectNamedPipe").invokeInt(arrayOf(pipe))
@@ -507,7 +491,7 @@ internal object WindowsNetworkServiceHost {
             }
             val reverted = a("RevertToSelf").invokeInt(emptyArray())
             if (reverted == 0) {
-                throw ImpersonationRevertFailure(Native.getLastError(), authentication.exceptionOrNull())
+                Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)
             }
             return authentication.getOrThrow()
         }
@@ -620,6 +604,22 @@ internal object WindowsNetworkServiceHost {
                     check(count > 0) { "Named-pipe write made no progress" }
                     written += count
                 }
+            }
+        }
+    }
+}
+
+internal class WindowsNetworkServiceStartupRecovery(
+    private val retryDelay: () -> Unit = { Thread.sleep(1_000) },
+) {
+    fun recover(recover: () -> Unit, onFailure: (Throwable) -> Unit) {
+        while (true) {
+            try {
+                recover()
+                return
+            } catch (failure: Throwable) {
+                onFailure(failure)
+                retryDelay()
             }
         }
     }

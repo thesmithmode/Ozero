@@ -42,6 +42,8 @@ try {
     Move-Item -LiteralPath $staged -Destination $target
     & sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
+    & sc.exe failure OzeroNetworkBroker reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
     Start-Service -Name 'OzeroNetworkBroker'
     Wait-OzeroServiceTransition `
         -Name 'OzeroNetworkBroker' `
