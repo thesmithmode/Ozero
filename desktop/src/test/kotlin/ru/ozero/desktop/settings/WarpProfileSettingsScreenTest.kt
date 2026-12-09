@@ -1,7 +1,9 @@
 package ru.ozero.desktop.settings
 
+import java.net.URI
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -69,6 +71,7 @@ class WarpProfileSettingsScreenTest {
     private class Calls {
         val events = mutableListOf<String>()
         val edits = mutableListOf<WarpEditDraft>()
+        val openedInfoLinks = mutableListOf<URI>()
         var acceptEdit = false
     }
 
@@ -84,35 +87,46 @@ class WarpProfileSettingsScreenTest {
         val cooldownMs: Long = 0L,
     )
 
-    private fun ComposeUiTest.render(initial: State, calls: Calls): (State) -> Unit {
+    private fun ComposeUiTest.render(
+        initial: State,
+        calls: Calls,
+        canOpenInfoLinks: Boolean = true,
+    ): (State) -> Unit {
         var state by mutableStateOf(initial)
         setContent {
             Box(Modifier.size(900.dp, 1400.dp)) {
-                OzeroDesktopTheme {
-                    WarpProfileSettingsScreen(
-                        profiles = state.profiles,
-                        selectedProfileId = state.selected,
-                        importError = state.importError,
-                        connectionSnapshot = state.snapshot,
-                        registrationInProgress = state.registering,
-                        registrationProgress = state.progress,
-                        registrationCurrent = state.current,
-                        registrationTotal = state.total,
-                        cooldownRemainingMs = state.cooldownMs,
-                        onGenerate = { calls.events += "generate" },
-                        onCancelGenerate = { calls.events += "cancel" },
-                        onImport = { calls.events += "import" },
-                        onConnect = { calls.events += "connect" },
-                        onDisconnect = { calls.events += "disconnect" },
-                        onCreateCopy = { calls.events += "copy" },
-                        onSelect = { calls.events += "select:$it" },
-                        onRename = { id, name -> calls.events += "rename:$id:$name" },
-                        onEdit = { draft ->
-                            calls.edits += draft
-                            calls.acceptEdit
-                        },
-                        onDelete = { calls.events += "delete:$it" },
-                    )
+                CompositionLocalProvider(
+                    LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
+                        canOpenLinks = canOpenInfoLinks,
+                        openLink = calls.openedInfoLinks::add,
+                    ),
+                ) {
+                    OzeroDesktopTheme {
+                        WarpProfileSettingsScreen(
+                            profiles = state.profiles,
+                            selectedProfileId = state.selected,
+                            importError = state.importError,
+                            connectionSnapshot = state.snapshot,
+                            registrationInProgress = state.registering,
+                            registrationProgress = state.progress,
+                            registrationCurrent = state.current,
+                            registrationTotal = state.total,
+                            cooldownRemainingMs = state.cooldownMs,
+                            onGenerate = { calls.events += "generate" },
+                            onCancelGenerate = { calls.events += "cancel" },
+                            onImport = { calls.events += "import" },
+                            onConnect = { calls.events += "connect" },
+                            onDisconnect = { calls.events += "disconnect" },
+                            onCreateCopy = { calls.events += "copy" },
+                            onSelect = { calls.events += "select:$it" },
+                            onRename = { id, name -> calls.events += "rename:$id:$name" },
+                            onEdit = { draft ->
+                                calls.edits += draft
+                                calls.acceptEdit
+                            },
+                            onDelete = { calls.events += "delete:$it" },
+                        )
+                    }
                 }
             }
         }
@@ -120,6 +134,38 @@ class WarpProfileSettingsScreenTest {
             state = next
             waitForIdle()
         }
+    }
+
+    @Test
+    fun `WARP information links open only after an explicit user click`() = runComposeUiTest {
+        val calls = Calls()
+        render(State(emptyList(), null, stopped), calls)
+
+        assertTrue(calls.openedInfoLinks.isEmpty())
+        click("Информация о WARP")
+        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
+        onNodeWithTag("warp_info_wireguard").performClick()
+        onNodeWithTag("warp_info_mirrors").performClick()
+
+        assertEquals(
+            listOf(
+                URI("https://ptechgithub.github.io/wg/"),
+                URI("https://warp-mirrors.vercel.app/"),
+            ),
+            calls.openedInfoLinks,
+        )
+    }
+
+    @Test
+    fun `WARP information links are disabled when system browser is unavailable`() = runComposeUiTest {
+        val calls = Calls()
+        render(State(emptyList(), null, stopped), calls, canOpenInfoLinks = false)
+
+        click("Информация о WARP")
+        onNodeWithTag("warp_info_wireguard").assertIsNotEnabled()
+        onNodeWithTag("warp_info_mirrors").assertIsNotEnabled()
+        onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
+        assertTrue(calls.openedInfoLinks.isEmpty())
     }
 
     private fun ComposeUiTest.click(
