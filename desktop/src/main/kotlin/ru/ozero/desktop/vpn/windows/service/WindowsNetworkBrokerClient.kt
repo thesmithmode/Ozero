@@ -24,6 +24,46 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
+internal data class WindowsPipeWaitResult(val succeeded: Boolean, val errorCode: Int)
+
+/** Retries only the transient no-name window while the service recreates its pipe instance. */
+internal object WindowsPipeAvailability {
+    private const val ERROR_FILE_NOT_FOUND = 2
+    private val retryDelayNanos = TimeUnit.MILLISECONDS.toNanos(50)
+
+    fun await(
+        timeoutMillis: Long,
+        wait: (Int) -> WindowsPipeWaitResult,
+        nowNanos: () -> Long = System::nanoTime,
+        sleepNanos: (Long) -> Unit = { nanos ->
+            val millis = TimeUnit.NANOSECONDS.toMillis(nanos)
+            val remainder = (nanos - TimeUnit.MILLISECONDS.toNanos(millis)).toInt()
+            Thread.sleep(millis, remainder)
+        },
+    ) {
+        require(timeoutMillis in 1..Int.MAX_VALUE.toLong()) { "Named-pipe wait timeout must be valid" }
+        val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val startedAt = nowNanos()
+        var lastError = ERROR_FILE_NOT_FOUND
+        while (true) {
+            val remainingNanos = timeoutNanos - (nowNanos() - startedAt)
+            if (remainingNanos <= 0) throw unavailable(lastError)
+            val waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos)
+            if (waitMillis <= 0) throw unavailable(lastError)
+            val result = wait(waitMillis.toInt())
+            if (result.succeeded) return
+            lastError = result.errorCode
+            if (lastError != ERROR_FILE_NOT_FOUND) throw unavailable(lastError)
+            val remainingAfterWait = timeoutNanos - (nowNanos() - startedAt)
+            if (remainingAfterWait <= 0) throw unavailable(lastError)
+            sleepNanos(minOf(retryDelayNanos, remainingAfterWait))
+        }
+    }
+
+    private fun unavailable(errorCode: Int) =
+        IllegalStateException("Installed Ozero network service is unavailable (Win32 error $errorCode)")
+}
+
 internal class WindowsBrokerServiceStatus : Structure() {
     @JvmField var serviceType: Int = 0
 
@@ -482,12 +522,15 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                 }
                 val api = Api()
                 onStage("wait-pipe-entered")
-                val waitSucceeded = api.waitNamedPipe(WString(PIPE), WAIT_TIMEOUT) != 0
-                val waitError = if (waitSucceeded) 0 else Native.getLastError()
-                onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
-                check(waitSucceeded) {
-                    "Installed Ozero network service is unavailable (Win32 error $waitError)"
-                }
+                WindowsPipeAvailability.await(
+                    timeoutMillis = WAIT_TIMEOUT.toLong(),
+                    wait = { remainingMillis ->
+                        val waitSucceeded = api.waitNamedPipe(WString(PIPE), remainingMillis) != 0
+                        val waitError = if (waitSucceeded) 0 else Native.getLastError()
+                        onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
+                        WindowsPipeWaitResult(waitSucceeded, waitError)
+                    },
+                )
                 onStage("create-pipe-handle-entered")
                 val handle = api.createFile(
                     WString(PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
