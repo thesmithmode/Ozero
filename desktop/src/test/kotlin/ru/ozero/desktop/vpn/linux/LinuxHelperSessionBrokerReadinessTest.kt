@@ -1,0 +1,122 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.util.UUID
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+class LinuxHelperSessionBrokerReadinessTest {
+    @Test
+    fun `ready response keeps optional mode metadata bounded and redacts session token`() {
+        val token = "A".repeat(43)
+        val process = FakeBrokerProcess(
+            startResultOverride = JSONObject()
+                .put("ready", "READY")
+                .put("pid", 42)
+                .put("port", 12345)
+                .put("token", token),
+        )
+        val client = newClient(process)
+
+        try {
+            val lease = client.start(uuid(), JSONObject().put("mode", "tgwss-underlay"))
+
+            assertEquals("READY", lease.ready.ready)
+            assertEquals(42L, lease.ready.pid)
+            assertEquals(12345, lease.ready.port)
+            assertArrayEquals(ByteArray(32), lease.ready.token)
+            assertTrue(lease.ready.toString().contains("[redacted]"))
+            assertFalse(lease.ready.toString().contains(token))
+            lease.stop()
+        } finally {
+            client.close()
+        }
+
+        val genericProcess = FakeBrokerProcess(startResultOverride = JSONObject())
+        val genericClient = newClient(genericProcess)
+        try {
+            val genericLease = genericClient.start(uuid(), JSONObject().put("mode", "routes"))
+
+            assertEquals(null, genericLease.ready.ready)
+            assertEquals(null, genericLease.ready.pid)
+            assertEquals(null, genericLease.ready.port)
+            assertEquals(null, genericLease.ready.token)
+            genericLease.stop()
+        } finally {
+            genericClient.close()
+        }
+    }
+
+    @Test
+    fun `malformed ready metadata rejects start and stops the helper lease before returning`() {
+        val invalidResults = listOf(
+            JSONObject().put("unexpected", "field") to "unexpected readiness metadata",
+            JSONObject().put("ready", 7) to "invalid readiness metadata",
+            JSONObject().put("pid", 0) to "invalid process identity",
+            JSONObject().put("pid", 12.5) to "invalid process identity",
+            JSONObject().put("port", 65_536) to "invalid port",
+            JSONObject().put("port", 1.5) to "invalid port",
+            JSONObject().put("token", "invalid") to "invalid session credentials",
+            JSONObject().put("token", "A".repeat(42) + "B") to "invalid session credentials",
+        )
+
+        invalidResults.forEach { (result, expectedMessage) ->
+            val process = FakeBrokerProcess(startResultOverride = result)
+            val client = newClient(process)
+            val leaseId = uuid()
+
+            try {
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(leaseId, JSONObject().put("mode", "test"))
+                }
+
+                assertTrue(failure.message.orEmpty().contains(expectedMessage))
+                assertEquals(2, process.requestCount.get())
+                val operations = process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+                    .lineSequence()
+                    .filter(String::isNotBlank)
+                    .map { JSONObject(it).getString("operation") }
+                    .toList()
+                assertEquals(listOf("start", "stop"), operations)
+                client.stop(leaseId)
+                assertEquals(2, process.requestCount.get())
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    @Test
+    fun `failed lease stop remains retryable until helper confirms cleanup`() {
+        val process = FakeBrokerProcess(stopFailureCount = 1)
+        val client = newClient(process)
+        val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+
+        try {
+            assertThrows(LinuxHelperBrokerException::class.java) { lease.stop() }
+
+            assertFalse(lease.exitSignal.isDone)
+            assertEquals(2, process.requestCount.get())
+            lease.stop()
+
+            assertEquals(3, process.requestCount.get())
+            assertEquals(0, lease.exitSignal.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    private fun newClient(process: FakeBrokerProcess) = LinuxHelperSessionBrokerClient(
+        launchBroker = { process },
+        expectedUid = { 1000L },
+        startupTimeoutMillis = 2_000,
+        defaultRequestTimeoutMillis = 2_000,
+    )
+
+    private fun uuid(): String = UUID.randomUUID().toString()
+}
