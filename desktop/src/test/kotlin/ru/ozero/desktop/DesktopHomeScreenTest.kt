@@ -475,19 +475,28 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert home keeps the Android gfVPN engine visible while desktop runtime is unavailable`() =
+    fun `expert home routes the unavailable gfVPN chip to its explanation without selecting it`() =
         runComposeUiTest {
+            var selectedEngine: String? = "WARP"
+            val openedSettings = mutableListOf<String>()
+            unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
             setContent {
                 home(
                     appMode = DesktopAppMode.EXPERT,
+                    manualEngineId = selectedEngine,
                     engineAutoPriority = listOf("WARP", "SINGBOX"),
+                    platformSupportedEngineIds = setOf("WARP"),
+                    onManualEngineSelect = { selectedEngine = it },
                 )
             }
 
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo()
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN")
                 .assertIsDisplayed()
-                .assertIsNotEnabled()
+                .assertIsEnabled()
+                .performClick()
+            assertEquals("WARP", selectedEngine)
+            assertEquals(listOf("GFVPN"), openedSettings)
             // As on Android, home shows no explanatory paragraphs; the reason lives in the engine settings page.
             onAllNodesWithText("gfVPN сейчас доступен только на Android", substring = true).assertCountEquals(0)
             onAllNodesWithText("Импортировать JSON-профиль").assertCountEquals(0)

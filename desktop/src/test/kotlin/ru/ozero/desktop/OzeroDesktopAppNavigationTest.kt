@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -126,6 +127,7 @@ class OzeroDesktopAppNavigationTest {
             "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
         )) {
             onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
+                .performScrollTo()
                 .performClick()
             settle()
             onNodeWithText(explanation).assertIsDisplayed()
