@@ -3,12 +3,11 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
@@ -94,7 +93,13 @@ class DesktopAppTrafficStatsActionsTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.scrollTo(text: String) {
-        onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
