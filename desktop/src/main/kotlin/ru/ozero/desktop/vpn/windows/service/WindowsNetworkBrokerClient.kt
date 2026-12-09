@@ -118,32 +118,33 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         egressOnly: Boolean,
         onStage: (String) -> Unit = {},
     ): WindowsWarpBrokerSession {
-        onStage("broker-pipe-open-started")
+        val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
+        reportStage("broker-pipe-open-started")
         val connection = PipeConnection.open()
-        onStage("broker-pipe-open-completed")
+        reportStage("broker-pipe-open-completed")
         val leaseId = UUID.randomUUID()
         try {
-            onStage("broker-start-request-started")
+            reportStage("broker-start-request-started")
             val response = connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.StartWarp(
                     UUID.randomUUID(), leaseId, configIni, bypassLan, egressOnly,
                 ),
-                onStage,
+                reportStage,
             )
-            onStage("broker-start-response-accepted")
+            reportStage("broker-start-response-accepted")
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
             val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly)
-            onStage("broker-lease-publication-started")
+            reportStage("broker-lease-publication-started")
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
             }
-            onStage("broker-lease-published")
+            reportStage("broker-lease-published")
             return WindowsWarpBrokerSession(interfaceName, lease)
         } catch (failure: Throwable) {
-            onStage("broker-start-client-failed")
+            reportStage("broker-start-client-failed")
             connection.close()
             throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
         }
