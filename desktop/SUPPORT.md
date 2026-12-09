@@ -23,6 +23,14 @@ The desktop interface does not currently offer a language selector. Its visible 
 
 Desktop preferences and backup archives can preserve a `languageTag`, but the desktop UI does not read it to select a locale. A saved tag therefore has no effect on the displayed interface. The former Settings row only opened a Russian-only notice and did not apply a language. A selector should return only after the UI copy is covered by complete resources for each offered language and the selected locale is applied consistently at startup and after changes.
 
+## Sing-box settings
+
+Desktop supports importing a profile, selecting a subscription profile, composing a chain, sorting servers by name, and refreshing user-added subscriptions. Subscription update timestamps use local time, and failed updates retain cached profiles while showing the failed attempt.
+
+Desktop does not offer latency probing or automatic fastest-server selection. Android's probe depends on the bound `SingboxProbeEngineService`, which starts a temporary sing-box runtime and routes HTTP 204 probes through each candidate profile. The desktop implementation exposes no equivalent isolated probe API: `SingboxDesktopConnection` starts the actual policy TUN and changes routes. Reusing that connection for per-server tests would alter system routing while settings are open, so the Android probe is not presented as a desktop setting.
+
+Android's advanced DNS and probe-timeout controls are tied to that probe runtime. Desktop has no per-profile probe timeout or probe DNS setting; its system DNS selection is in General settings. Restoring seeded subscription sources is also omitted: desktop only uses sources that the user adds, and opening third-party sources automatically would contact external hosts without an explicit user choice.
+
 ## Политика платформ и пакетов для ПК
 
 Эта страница описывает цели desktop-пакетов и имеющиеся проверки в ветке `PC`. Сборка или изолированный smoke в CI не подтверждают готовность к выпуску или прохождение публичного VPN-трафика.
@@ -45,3 +53,11 @@ Desktop preferences and backup archives can preserve a `languageTag`, but the de
 В desktop-версии пока нет выбора языка. Видимые надписи в основном заданы на русском и хранятся непосредственно в Compose-экранах. Единственный `ResourceBundle` desktop — `desktop-ui_ru.properties` — содержит три сообщения о требованиях для Linux и не является полным переводом интерфейса. Второго полного набора ресурсов desktop нет, поэтому приложение не может честно предложить выбор между двумя переведёнными языками.
 
 Настройки desktop и архивы резервных копий сохраняют поле `languageTag`, но интерфейс desktop не использует его для выбора локали. Сохранённый тег не влияет на отображаемый язык. Ранее пункт в настройках лишь открывал русскоязычное уведомление и не менял язык. Возвращать выбор следует после того, как весь текст интерфейса будет покрыт полными ресурсами для каждого предлагаемого языка, а выбранная локаль будет применяться при запуске и после изменения.
+
+## Настройки sing-box
+
+Desktop поддерживает импорт профиля, выбор профиля подписки, сборку цепочки, сортировку серверов по имени и обновление подписок, добавленных пользователем. Время обновления показано в локальном часовом поясе; при ошибке остаются сохранённые серверы и отображается результат последней попытки.
+
+В desktop нет проверки задержки и автоматического выбора самого быстрого сервера. Android-проверка зависит от связанного сервиса `SingboxProbeEngineService`: он запускает временный sing-box runtime и проводит HTTP 204-проверки через каждый профиль-кандидат. В desktop нет эквивалентного изолированного API: `SingboxDesktopConnection` поднимает настоящий policy-TUN и меняет системные маршруты. Повторное использование этого подключения для проверки серверов изменяло бы маршрутизацию, пока открыт экран настроек, поэтому Android-проверка не включена в desktop.
+
+Расширенные DNS-настройки и время ожидания Android относятся к этому probe runtime. В desktop нет DNS или тайм-аута отдельной проверки профиля; системный DNS выбирается в общих настройках. Восстановление предустановленных подписок также отсутствует: desktop использует источники, добавленные пользователем, и не открывает сторонние источники автоматически без явного выбора пользователя.
