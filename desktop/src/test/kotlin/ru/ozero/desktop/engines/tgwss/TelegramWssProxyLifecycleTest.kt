@@ -122,6 +122,53 @@ class TelegramWssProxyLifecycleTest {
         assertEquals(1, transportClosures.get())
     }
 
+    @Test
+    fun `a winning fallback transport is preferred for the next Telegram connection`() {
+        val direct = RecordingWebSockets(protocol = null)
+        val fallback = RecordingWebSockets()
+        val proxy = TelegramWssProxy(
+            webSockets = direct,
+            fallbackWebSockets = fallback,
+            closeTransport = {},
+        )
+        val port = proxy.start()
+
+        try {
+            repeat(2) {
+                Socket("127.0.0.1", port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    connectToTelegram(input, output)
+
+                    val (header, encryptedPacket) = encryptedInitAndPacket()
+                    output.write(header)
+                    output.write(encryptedPacket)
+                    output.flush()
+
+                    val winner = checkNotNull(fallback.sessions.poll(2, TimeUnit.SECONDS))
+                    val expectedInit = checkNotNull(TelegramInit.prepare(header, TelegramDestination(2, false)))
+                    assertArrayEquals(expectedInit, checkNotNull(winner.sent.poll(2, TimeUnit.SECONDS)).toByteArray())
+                    assertArrayEquals(
+                        encryptedPacket,
+                        checkNotNull(winner.sent.poll(2, TimeUnit.SECONDS)).toByteArray(),
+                    )
+
+                    winner.listener.onMessage(winner, "close this test flow")
+                    assertEquals(-1, input.read())
+                }
+            }
+
+            assertEquals(1, direct.sessions.size)
+            assertTrue(direct.sessions.single().cancelled)
+            assertEquals(2, fallback.sessions.size)
+            awaitActiveConnections(proxy, 0)
+            assertEquals(0, proxy.activeConnections)
+        } finally {
+            proxy.close()
+        }
+    }
+
     private fun connectToTelegram(input: DataInputStream, output: java.io.OutputStream) {
         output.write(byteArrayOf(5, 1, 0))
         output.flush()
@@ -135,6 +182,12 @@ class TelegramWssProxyLifecycleTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         while (proxy.bytesOut != expected && System.nanoTime() < deadline) Thread.sleep(1)
         assertEquals(expected, proxy.bytesOut)
+    }
+
+    private fun awaitActiveConnections(proxy: TelegramWssProxy, expected: Int) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (proxy.activeConnections != expected && System.nanoTime() < deadline) Thread.sleep(1)
+        assertEquals(expected, proxy.activeConnections)
     }
 
     private fun encryptedInitAndPacket(): Pair<ByteArray, ByteArray> {
