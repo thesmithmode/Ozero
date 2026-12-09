@@ -52,6 +52,18 @@ private const val WAIT_OBJECT_0 = 0
 private const val WAIT_TIMEOUT = 258
 private const val SERVICE_STOPPED = 1
 
+internal object WindowsAmneziaWarpServiceIdentity {
+    fun names(tunnelName: String): List<String> =
+        listOf("AmneziaWGTunnel\$$tunnelName", "WireGuardTunnel\$$tunnelName")
+
+    fun supports(name: String): Boolean {
+        val separator = name.indexOf('\$')
+        return separator > 0 && name.indexOf('\$', separator + 1) == -1 &&
+            name.substring(0, separator) in setOf("AmneziaWGTunnel", "WireGuardTunnel") &&
+            name.substring(separator + 1).matches(Regex("ozero[A-Za-z0-9]{9}"))
+    }
+}
+
 private fun serviceRuntimeRootPath(): Path {
     val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
         .toAbsolutePath().normalize()
@@ -285,8 +297,7 @@ private class WindowsWarpRuntimeTreeCleaner(
 private object WindowsAmneziaWarpServiceProcessInspector {
     fun queryWindowsServiceBinaryPath(name: String): String? {
         require(
-            (name.startsWith("AmneziaWG\$") || name.startsWith("WireGuardTunnel\$")) &&
-                name.substringAfterLast('\$').matches(Regex("ozero[A-Za-z0-9]{9}")),
+            WindowsAmneziaWarpServiceIdentity.supports(name),
         ) {
             "Invalid AmneziaWG service identity."
         }
@@ -673,7 +684,7 @@ class WindowsAmneziaWarpSessionProvider {
         }
     }
 
-    private fun tunnelServiceNames(name: String): List<String> = listOf("AmneziaWG\$$name", "WireGuardTunnel\$$name")
+    private fun tunnelServiceNames(name: String): List<String> = WindowsAmneziaWarpServiceIdentity.names(name)
 
     internal fun isOwnedServiceBinary(binaryPath: String, expectedExecutable: Path): Boolean {
         val command = binaryPath.trim()

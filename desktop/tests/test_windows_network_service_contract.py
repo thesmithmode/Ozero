@@ -235,7 +235,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         ]
         self.assertLess(recover.index('"/uninstalltunnelservice"'), recover.index("WindowsAmneziaWarpProcessWait.awaitAll"))
         self.assertLess(recover.index("WindowsAmneziaWarpProcessWait.awaitAll"), recover.index("deleteTree(directory, root)"))
-        self.assertIn('"AmneziaWG\\$$name", "WireGuardTunnel\\$$name"', provider)
+        self.assertIn('"AmneziaWGTunnel\\$$tunnelName", "WireGuardTunnel\\$$tunnelName"', provider)
         self.assertIn("requireSecureDirectory(ancestor)", provider)
         self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
         self.assertNotIn("restrictDirectoryAcl", delete_tree)
