@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Test
 
 class DesktopUiTextTest {
     @Test
+    fun `Opera settings labels are loaded from Russian resources`() {
+        assertEquals("Прокси Opera", DesktopUiText.operaSettingsTitle)
+        assertEquals("Использовать в режиме «Авто»", DesktopUiText.operaAutoModeLabel)
+        assertEquals("доменное имя", DesktopUiText.operaHostPlaceholder)
+    }
+
+    @Test
     fun `Linux WARP prerequisite text is loaded in Russian`() {
         assertEquals(
             "Установите пакет Ozero для Debian/Ubuntu, включающий сетевой помощник.",

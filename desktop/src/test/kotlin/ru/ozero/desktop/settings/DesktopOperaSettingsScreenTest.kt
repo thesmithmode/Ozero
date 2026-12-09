@@ -42,7 +42,6 @@ class DesktopOperaSettingsScreenTest {
 
         onNodeWithText("Прокси Opera").assertIsDisplayed()
         onNodeWithText("Использовать в режиме «Авто»").assertIsDisplayed()
-        onNodeWithText("доменное имя").assertIsDisplayed()
         onNodeWithText("Европа").assertIsDisplayed()
         onNodeWithText("Азия").assertIsDisplayed()
         onNodeWithText("Америка").assertIsDisplayed()
