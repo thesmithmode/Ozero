@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.shared.routingui.RoutingPolicyRuleModel
 import ru.ozero.shared.routingui.RoutingPolicyModel
 import ru.ozero.shared.routingui.SplitTunnelContentTags
 
@@ -155,5 +157,90 @@ class DesktopSplitTunnelScreenTest {
         assertEquals(finalScroll.maxValue(), finalScroll.value(), 0.1f)
         onNodeWithText("Движок").performScrollTo().assertIsDisplayed()
         onNodeWithText("Группы маршрутизации").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `match mode changes update only the selected routing groups`() = runComposeUiTest {
+        val policy = RoutingPolicyModel(
+            rules = listOf(
+                RoutingPolicyRuleModel(id = "browser", priority = 2, processNames = listOf("browser.exe")),
+                RoutingPolicyRuleModel(id = "domains", priority = 1, domains = listOf("example.com")),
+            ),
+        )
+        val matchModes = mutableStateOf(
+            mapOf(
+                "browser" to DesktopRoutingMatchMode.ANY,
+                "domains" to DesktopRoutingMatchMode.ALL,
+            ),
+        )
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 1000.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = policy,
+                        routingMatchModes = matchModes.value,
+                        availableEngineIds = listOf("warp"),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = {},
+                        onRoutingMatchModesChange = { matchModes.value = it },
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("browser:").performScrollTo()
+        onAllNodesWithText("AND").assertCountEquals(2)
+        onAllNodesWithText("OR").assertCountEquals(2)
+        onAllNodesWithText("AND")[0].performClick()
+        onAllNodesWithText("OR")[1].performClick()
+
+        assertEquals(
+            mapOf(
+                "browser" to DesktopRoutingMatchMode.ALL,
+                "domains" to DesktopRoutingMatchMode.ANY,
+            ),
+            matchModes.value,
+        )
+    }
+
+    @Test
+    fun `routing engine choices show desktop names and keep ids unique`() = runComposeUiTest {
+        val policy = mutableStateOf(RoutingPolicyModel())
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 1200.dp)) {
+                    DesktopSplitTunnelScreen(
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = {},
+                        routingPolicy = policy.value,
+                        routingMatchModes = emptyMap(),
+                        availableEngineIds = listOf(
+                            "singbox", "opera", "masque", "masterdns", "warp", "fptn", "urnetwork",
+                            "byedpi-singbox", "custom-runtime", "warp",
+                        ),
+                        routingPolicyError = null,
+                        onRoutingPolicyChange = { policy.value = it },
+                        onRoutingMatchModesChange = {},
+                        onImportRoutingPolicy = {},
+                        onExportRoutingPolicy = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
+        listOf(
+            "Sing-box", "Opera", "MASQUE", "MasterDNS", "WARP", "FPTN", "URnetwork",
+            "ByeDPI → Sing-box", "custom-runtime",
+        ).forEach { label -> onNodeWithText(label).assertExists() }
+        onAllNodesWithText("WARP").assertCountEquals(1)
+        onNodeWithText("ByeDPI → Sing-box").performClick()
+
+        assertEquals("byedpi-singbox", policy.value.defaultAction.engineId)
+        onNodeWithText("Движок: ByeDPI → Sing-box").assertExists()
     }
 }
