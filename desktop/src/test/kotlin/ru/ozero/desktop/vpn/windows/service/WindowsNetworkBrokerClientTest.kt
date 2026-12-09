@@ -13,6 +13,16 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.io.IOException
 import java.util.UUID
 
+private data class QueryServiceConfigOffsets(
+    val binaryPath: Int,
+    val loadOrderGroup: Int,
+    val tagId: Int,
+    val dependencies: Int,
+    val serviceStartName: Int,
+    val displayName: Int,
+    val size: Int,
+)
+
 class WindowsNetworkBrokerClientTest {
     @Test
     fun `stop rejection remains retryable over the live broker pipe`() {
@@ -117,17 +127,16 @@ class WindowsNetworkBrokerClientTest {
         assertEquals(0x508, status.processId)
         assertEquals(0x509, status.serviceFlags)
 
-        // The Windows SDK QUERY_SERVICE_CONFIGW declaration is three DWORDs, three
+        // The Windows SDK QUERY_SERVICE_CONFIGW declaration is three DWORDs, two
         // pointer-sized fields, a DWORD tag, then three more pointer-sized fields. These
         // fixture offsets come from that declaration, not the JNA Structure under test.
         val pointerSize = Native.POINTER_SIZE
-        val (binaryPathOffset, loadOrderGroupOffset, tagIdOffset, dependenciesOffset,
-            serviceStartNameOffset, displayNameOffset, configSize) = when (pointerSize) {
-            4 -> listOf(12, 16, 20, 24, 28, 32, 36)
-            8 -> listOf(16, 24, 32, 40, 48, 56, 64)
+        val offsets = when (pointerSize) {
+            4 -> QueryServiceConfigOffsets(12, 16, 20, 24, 28, 32, 36)
+            8 -> QueryServiceConfigOffsets(16, 24, 32, 40, 48, 56, 64)
             else -> error("Unsupported native pointer size: $pointerSize")
         }
-        val configMemory = Memory(configSize.toLong())
+        val configMemory = Memory(offsets.size.toLong())
         val config = WindowsBrokerServiceConfig(configMemory)
 
         val command = "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
@@ -144,15 +153,15 @@ class WindowsNetworkBrokerClientTest {
         configMemory.setInt(0, 0x101)
         configMemory.setInt(4, 0x202)
         configMemory.setInt(8, 0x303)
-        configMemory.setPointer(binaryPathOffset.toLong(), binaryPathMemory)
-        configMemory.setPointer(loadOrderGroupOffset.toLong(), groupMemory)
-        configMemory.setInt(tagIdOffset.toLong(), 0x404)
-        configMemory.setPointer(dependenciesOffset.toLong(), dependenciesMemory)
-        configMemory.setPointer(serviceStartNameOffset.toLong(), serviceAccountMemory)
-        configMemory.setPointer(displayNameOffset.toLong(), displayNameMemory)
+        configMemory.setPointer(offsets.binaryPath.toLong(), binaryPathMemory)
+        configMemory.setPointer(offsets.loadOrderGroup.toLong(), groupMemory)
+        configMemory.setInt(offsets.tagId.toLong(), 0x404)
+        configMemory.setPointer(offsets.dependencies.toLong(), dependenciesMemory)
+        configMemory.setPointer(offsets.serviceStartName.toLong(), serviceAccountMemory)
+        configMemory.setPointer(offsets.displayName.toLong(), displayNameMemory)
         config.read()
 
-        assertEquals(configSize, config.size())
+        assertEquals(offsets.size, config.size())
         assertEquals(0x101, config.serviceType)
         assertEquals(0x202, config.startType)
         assertEquals(0x303, config.errorControl)
