@@ -1,0 +1,138 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppIpv6PreferenceTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `unsupported engine IPv6 preference persists on success and stays unchanged on save failure`() {
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = DesktopEngineOption.OPERA.name,
+                ipv6Enabled = true,
+            ),
+        )
+        val settingsFile = DesktopPaths.current.preferences()
+        val settingsDirectory = settingsFile.parent
+        val displacedDirectory = settingsDirectory.resolveSibling("${settingsDirectory.fileName}.saved")
+        var lastSuccessfulBytes: ByteArray? = null
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
+                settle()
+                openSettings()
+
+                onNodeWithText(
+                    "Выбранный движок не маршрутизирует IPv6 через VPN. " +
+                        "Переключатель сохраняет настройку только для движков с поддержкой IPv6.",
+                ).assertIsDisplayed()
+                scrollTo(onNodeWithTag("desktop-ipv6-toggle"))
+                val toggle = onNodeWithTag("desktop-ipv6-toggle")
+                toggle.assertIsOn().performClick()
+                settle()
+                assertEquals(false, DesktopPreferencesStore().load().ipv6Enabled)
+
+                toggle.performClick()
+                settle()
+                assertEquals(true, DesktopPreferencesStore().load().ipv6Enabled)
+                lastSuccessfulBytes = Files.readAllBytes(settingsFile)
+
+                Files.move(settingsDirectory, displacedDirectory)
+                Files.writeString(settingsDirectory, "blocked preferences directory")
+                try {
+                    toggle.performClick()
+                    settle()
+                    scrollTo(onNodeWithText("Не удалось сохранить настройку IPv6."))
+                    onNodeWithText("Не удалось сохранить настройку IPv6.").assertIsDisplayed()
+                    toggle.assertIsOn()
+                    assertArrayEquals(
+                        requireNotNull(lastSuccessfulBytes),
+                        Files.readAllBytes(displacedDirectory.resolve("preferences.properties")),
+                    )
+                } finally {
+                    Files.delete(settingsDirectory)
+                    Files.move(displacedDirectory, settingsDirectory)
+                }
+            }
+        }
+
+        assertArrayEquals(requireNotNull(lastSuccessfulBytes), Files.readAllBytes(settingsFile))
+        assertEquals(true, DesktopPreferencesStore().load().ipv6Enabled)
+    }
+
+    private fun ComposeUiTest.openSettings() {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun ComposeUiTest.scrollTo(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            node.performScrollTo()
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+}
