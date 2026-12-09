@@ -47,7 +47,7 @@ internal object DesktopWindowsPackageSmoke {
         reportStage("package:broker-health-verified")
         reportStage("package:health-verified")
         reportStage("package:warp-rollback-started")
-        verifyInstalledWarpFailureRollback()
+        verifyInstalledWarpFailureRollback(reportStage)
         reportStage("package:warp-rollback-verified")
         reportStage("package:hev-started")
         verifyInstalledHevTraffic(reportStage)
@@ -118,7 +118,12 @@ internal object DesktopWindowsPackageSmoke {
         reportStage("package:hev-reconnect-verified")
     }
 
-    private fun verifyInstalledWarpFailureRollback() {
+    private fun verifyInstalledWarpFailureRollback(reportStage: (String) -> Unit) {
+        fun reportPhase(phase: InstalledWarpRollbackPhase) {
+            runCatching { reportStage("package:warp-rollback-phase-${phase.stage}") }
+        }
+
+        reportPhase(InstalledWarpRollbackPhase.PROFILE_AND_ROUTE_PLAN)
         val profile = when (val parsed = DesktopWarpProfile.parse(ROLLBACK_PROFILE)) {
             is DesktopWarpProfileResult.Parsed -> parsed.profile
             else -> error("The synthetic Windows WARP rollback profile could not be parsed")
@@ -139,6 +144,7 @@ internal object DesktopWindowsPackageSmoke {
             addAll(routePlan.bypassRoutes)
             addAll(routePlan.warpTelegramRoutes.map { it.destinationPrefix })
         }
+        reportPhase(InstalledWarpRollbackPhase.INITIAL_ROUTE_SNAPSHOT)
         val routesBefore = routeSnapshot(prefixes)
         check(routesBefore.isEmpty()) {
             "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
@@ -178,6 +184,7 @@ internal object DesktopWindowsPackageSmoke {
             }
         }
         try {
+            reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
                 .get(120, TimeUnit.SECONDS)
             check(result == DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
@@ -189,6 +196,7 @@ internal object DesktopWindowsPackageSmoke {
             check(connection.snapshot().diagnosticFailure === injectedFailure) {
                 "The installed WARP connection did not retain the controlled startup failure"
             }
+            reportPhase(InstalledWarpRollbackPhase.ACTIVE_LEASE_ROUTE_SNAPSHOT)
             val routesDuringLease = routeSnapshot(prefixes)
             check(routesDuringLease.any { it.startsWith("$TUNNEL_ROUTE|") }) {
                 "The installed WARP lease did not install its isolated tunnel route"
@@ -196,24 +204,47 @@ internal object DesktopWindowsPackageSmoke {
             check(routesDuringLease != routesBefore) {
                 "The installed WARP lease did not change any route in its isolated route set"
             }
+            reportPhase(InstalledWarpRollbackPhase.STOP_FAILED_START_LEASE)
             check(connection.stopAndClose()) {
                 "The installed WARP connection could not roll back its failed-start lease"
             }
+            reportPhase(InstalledWarpRollbackPhase.STOPPED_STATE_CHECK)
             check(connection.snapshot().state == DesktopWarpConnection.State.STOPPED) {
                 "The installed WARP connection did not return to STOPPED after rollback"
             }
+            reportPhase(InstalledWarpRollbackPhase.RESTORED_ROUTE_SNAPSHOT)
             check(routeSnapshot(prefixes) == routesBefore) {
                 "The installed WARP rollback did not restore its affected route snapshot exactly"
             }
             val tunnelName = requireNotNull(installedTunnelName)
+            reportPhase(InstalledWarpRollbackPhase.TUNNEL_SERVICE_ABSENCE)
             check(!warpTunnelServiceExists(tunnelName)) {
                 "The installed WARP rollback left its AmneziaWG tunnel service registered"
             }
         } finally {
-            if (!connection.stopAndClose()) {
+            val cleanupSucceeded = try {
+                connection.stopAndClose()
+            } catch (failure: Throwable) {
+                reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
+                throw failure
+            }
+            if (!cleanupSucceeded) {
+                reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
                 error("The installed WARP rollback smoke could not complete final lease cleanup")
             }
         }
+    }
+
+    private enum class InstalledWarpRollbackPhase(val stage: String) {
+        PROFILE_AND_ROUTE_PLAN("profile-and-route-plan"),
+        INITIAL_ROUTE_SNAPSHOT("initial-route-snapshot"),
+        START_AND_INJECT_FAILURE("start-and-inject-failure"),
+        ACTIVE_LEASE_ROUTE_SNAPSHOT("active-lease-route-snapshot"),
+        STOP_FAILED_START_LEASE("stop-failed-start-lease"),
+        STOPPED_STATE_CHECK("stopped-state-check"),
+        RESTORED_ROUTE_SNAPSHOT("restored-route-snapshot"),
+        TUNNEL_SERVICE_ABSENCE("tunnel-service-absence"),
+        FINAL_CLEANUP_FAILED("final-cleanup-failed"),
     }
 
     private fun routeSnapshot(prefixes: Set<String>): List<String> {
