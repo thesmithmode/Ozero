@@ -356,6 +356,32 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `version six rejects malformed subscription group field types`() {
+        val password = "correct horse battery staple".toCharArray()
+        val malformedGroups = listOf(
+            subscriptionGroupJson().put("id", 7),
+            subscriptionGroupJson().put("allowInsecureTls", "false"),
+            subscriptionGroupJson().put("autoUpdateDelayMinutes", Int.MAX_VALUE.toLong() + 1L),
+            subscriptionGroupJson().put("lastUpdated", 1.5),
+            subscriptionGroupJson().put("lastRefreshErrorCode", false),
+            subscriptionGroupJson().put("profiles", JSONArray().put("not-an-object")),
+            subscriptionGroupJson().put(
+                "profiles",
+                JSONArray().put(JSONObject().put("id", 7).put("name", "Profile").put("profileJson", "{}")),
+            ),
+            subscriptionGroupJson().put("unsupported", true),
+        )
+
+        malformedGroups.forEach { group ->
+            val document = versionSixDocument(JSONArray()).put("subscriptionGroups", JSONArray().put(group))
+
+            assertThrows(java.io.IOException::class.java) {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            }
+        }
+    }
+
+    @Test
     fun `version five backups preserve URnetwork and remove unavailable desktop engines`() {
         val password = "correct horse battery staple".toCharArray()
         val legacyPreferences = JSONObject()
@@ -491,6 +517,23 @@ class DesktopBackupArchiveTest {
         name: String = "Main",
         config: String = WARP_CONFIG,
     ): JSONObject = JSONObject().put("id", id).put("name", name).put("config", config)
+
+    private fun subscriptionGroupJson(): JSONObject = JSONObject()
+        .put("id", "group-1")
+        .put("name", "Group")
+        .put("url", "https://example.com/subscription")
+        .put("allowInsecureTls", false)
+        .put("autoUpdate", false)
+        .put("autoUpdateDelayMinutes", 360)
+        .put("lastUpdated", 0)
+        .put("lastAttemptAt", 0)
+        .put("lastRefreshErrorCode", JSONObject.NULL)
+        .put("serverCount", 0)
+        .put("bytesUsed", 0)
+        .put("bytesRemaining", 0)
+        .put("expiryDate", 0)
+        .put("userOrder", 0)
+        .put("profiles", JSONArray())
 
     private fun subscriptionGroup(): DesktopSubscriptionGroup {
         val profileJson = """
