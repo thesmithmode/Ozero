@@ -156,18 +156,23 @@ class WindowsAmneziaWarpSessionProvider {
         if (!Files.isRegularFile(icacls)) {
             throw IOException("Windows ACL tools are unavailable.")
         }
-        runCaptured(
-            icacls,
-            directory.toAbsolutePath().toString(),
-            "/reset",
+        val directoryArgument = directory.toAbsolutePath().toString()
+        runtimeAclCommandArguments().forEach { arguments ->
+            runCaptured(icacls, listOf(directoryArgument) + arguments)
+        }
+        requireSecureDirectory(directory)
+    }
+
+    internal fun runtimeAclCommandArguments(): List<List<String>> = listOf(
+        listOf("/reset"),
+        listOf(
             "/inheritance:r",
             "/grant:r",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F",
-        )
-        runCaptured(icacls, directory.toAbsolutePath().toString(), "/verify")
-        requireSecureDirectory(directory)
-    }
+        ),
+        listOf("/verify"),
+    )
 
     private fun serviceRuntimeRoot(create: Boolean): Path {
         val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
@@ -388,9 +393,11 @@ class WindowsAmneziaWarpSessionProvider {
         if (process.exitValue() != 0) throw IOException("AmneziaWG Windows service command failed.")
     }
 
-    private fun runCaptured(executable: Path, vararg arguments: String): String {
+    private fun runCaptured(executable: Path, arguments: List<String>): String {
         return BoundedProcessOutput.run(
-            startProcess = { ProcessBuilder(executable.toString(), *arguments).redirectErrorStream(true).start() },
+            startProcess = {
+                ProcessBuilder(listOf(executable.toString()) + arguments).redirectErrorStream(true).start()
+            },
             timeoutMillis = TimeUnit.SECONDS.toMillis(COMMAND_TIMEOUT_SECONDS),
             maximumOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
         )
