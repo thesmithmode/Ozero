@@ -9,6 +9,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -39,6 +41,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -171,8 +174,17 @@ class OzeroDesktopAppNavigationTest {
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
                 back()
-                onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").performClick()
+                clickDock("Настройки")
+                onAllNodesWithText("WARP").filterToOne(isSelectable())
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
+                back()
+                val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
+                if (DesktopWarpSupport.current().canConnect) {
+                    warpChip.assertIsEnabled()
+                } else {
+                    warpChip.assertIsNotEnabled()
+                }
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("WARP").fetchSemanticsNodes().isNotEmpty())
                 back()
