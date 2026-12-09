@@ -278,6 +278,7 @@ class DesktopSingboxProcessTest {
 
         @Volatile
         private var alive = true
+
         @Volatile
         private var result = 0
 
