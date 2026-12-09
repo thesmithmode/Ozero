@@ -138,6 +138,8 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
@@ -730,6 +732,8 @@ internal fun OzeroDesktopApp(
     var warpRegistrationJob by remember { mutableStateOf<Job?>(null) }
     val warpFirstConnectCancellation = remember { AtomicReference<AtomicBoolean?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
+    var operaServerList by remember { mutableStateOf(OperaDesktopServerListState()) }
+    var operaServerListJob by remember { mutableStateOf<Job?>(null) }
     val desktopDnsSettings = DesktopDnsSettings(
         selectedPresetId = userPreferences.dnsPresetId,
         onPresetSelected = { presetId ->
@@ -802,6 +806,27 @@ internal fun OzeroDesktopApp(
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
     val coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    val checkOperaServers: (String) -> Unit = { regionName ->
+        val region = OperaDesktopRegion.entries.firstOrNull { it.name == regionName }
+        if (region != null) {
+            operaServerListJob?.cancel()
+            operaServerList = OperaDesktopServerListState(region = region.name, loading = true)
+            operaServerListJob = coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val servers = DesktopProxyEngineFactory.listOperaServers(region)
+                    withContext(Dispatchers.Main) {
+                        operaServerList = OperaDesktopServerListState(region = region.name, servers = servers)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main) {
+                        operaServerList = OperaDesktopServerListState(region = region.name, failed = true)
+                    }
+                }
+            }
+        }
+    }
     val cancelDesktopIpMetadataLookup = {
         desktopIpMetadataRequestGeneration.incrementAndGet()
         desktopIpMetadataLookupJob.getAndSet(null)?.cancel()
@@ -4151,8 +4176,10 @@ internal fun OzeroDesktopApp(
                                 region = userPreferences.operaRegion,
                                 selection = userPreferences.operaSelection,
                                 serverAddress = userPreferences.operaServerAddress,
+                                serverList = operaServerList,
                                 autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
                                 saveError = profileSaveError,
+                                onCheckServers = checkOperaServers,
                                 onAutoEnabledChange = { enabled ->
                                     val priority = if (enabled) {
                                         (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
@@ -4172,12 +4199,15 @@ internal fun OzeroDesktopApp(
                                         operaSelection = selection,
                                         operaServerAddress = address,
                                     )
-                                    runCatching { preferencesStore.save(updatedPreferences) }
-                                        .onSuccess {
-                                            userPreferences = updatedPreferences
-                                            profileSaveError = null
-                                        }
-                                        .onFailure { profileSaveError = "Не удалось сохранить настройки Opera Proxy." }
+                                    val save = runCatching { preferencesStore.save(updatedPreferences) }
+                                    if (save.isSuccess) {
+                                        userPreferences = updatedPreferences
+                                        profileSaveError = null
+                                        true
+                                    } else {
+                                        profileSaveError = "Не удалось сохранить настройки Opera Proxy."
+                                        false
+                                    }
                                 },
                             )
                         } else if (settingsDestination == SettingsDestination.Masque) {
