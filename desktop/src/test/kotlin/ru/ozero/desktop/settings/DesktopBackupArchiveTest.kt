@@ -252,6 +252,35 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `backup read and write reject symbolic links without changing their target`() {
+        val target = directory.resolve("private-data.bin")
+        val link = directory.resolve("backup.ozbk")
+        val original = "preserve existing target".toByteArray()
+        val password = "correct horse battery staple".toCharArray()
+        Files.write(target, original)
+        try {
+            Files.createSymbolicLink(link, target.fileName)
+        } catch (_: Exception) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symbolic links are unavailable on this runner")
+        }
+
+        val readFailure = assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.read(link, password)
+        }
+        assertEquals("Backup file is not a regular file", readFailure.message)
+        assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.write(
+                link,
+                DesktopBackupData(DesktopUserPreferences(), emptyList()),
+                password,
+            )
+        }
+
+        assertTrue(Files.isSymbolicLink(link))
+        assertArrayEquals(original, Files.readAllBytes(target))
+    }
+
+    @Test
     fun `encrypt rejects short passwords`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopBackupArchive.encrypt(
