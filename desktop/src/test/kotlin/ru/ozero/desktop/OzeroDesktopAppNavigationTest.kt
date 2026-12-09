@@ -47,11 +47,14 @@ import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
@@ -271,5 +274,61 @@ class OzeroDesktopAppNavigationTest {
             urNetworkConnection.stopAndClose()
         }
         assertTrue(Files.isDirectory(home))
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `manual singbox connect without a profile is blocked with an actionable message`() {
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = "SINGBOX",
+            ),
+        )
+        val connection = SingboxDesktopConnection()
+        val warpConnection = DesktopWarpConnection()
+        val routingPolicyStore = DesktopRoutingPolicyStore()
+        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
+        val byeDpiRuntime = LinuxDesktopVpnRuntime()
+        val fptnConnection = FptnDesktopConnection()
+        val urNetworkConnection = UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+        )
+        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
+        try {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    Box(Modifier.size(460.dp, 800.dp)) {
+                        OzeroDesktopApp(
+                            connection,
+                            warpConnection,
+                            byeDpiRuntime,
+                            fptnConnection,
+                            DesktopTrafficStatsStore(),
+                            autoConnectCoordinator,
+                            urNetworkConnection,
+                            policyRuntime,
+                            routingPolicyStore,
+                            DesktopLogStore(),
+                        )
+                    }
+                }
+                settle()
+                onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+                settle()
+                onNodeWithText("Импортируйте или выберите профиль Sing-box в его настройках.")
+                    .assertIsDisplayed()
+                onNodeWithText("Подробнее").assertIsDisplayed()
+            }
+        } finally {
+            autoConnectCoordinator.close()
+            policyRuntime.stopAndClose()
+            connection.stopAndClose()
+            warpConnection.stopAndClose()
+            byeDpiRuntime.close()
+            fptnConnection.stopAndClose()
+            urNetworkConnection.stopAndClose()
+        }
     }
 }
