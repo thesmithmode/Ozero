@@ -1,0 +1,176 @@
+package ru.ozero.desktop.vpn.routing
+
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+class LinuxRouteConfiguratorBrokerTest {
+    @Test
+    fun `route lease serializes the full helper plan and stops its exact lease`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        val broker = InstalledBroker(process)
+
+        try {
+            val lease = LinuxRouteConfigurator().activate(routePlan())
+            val start = requests(process).single()
+            val payload = requireNotNull(start.optJSONObject("payload"))
+
+            assertEquals("start", start.getString("operation"))
+            assertEquals("routes", payload.getString("mode"))
+            assertEquals(1, payload.getInt("version"))
+            assertEquals("ozero-sbox", payload.getString("interfaceName"))
+            assertEquals(RoutePlan.SINGBOX_TUN_ADDRESSES, jsonValues(payload, "addresses"))
+            assertEquals(RoutePlan.SINGBOX_TUN_MTU, payload.getInt("mtu"))
+            assertEquals(438, payload.getInt("fwmark"))
+            assertEquals(routePlan().tunnelRoutes, jsonValues(payload, "tunnelRoutes"))
+            assertEquals(routePlan().bypassRoutes, jsonValues(payload, "bypassRoutes"))
+            assertEquals(listOf("100.64.0.1", "fd00::53"), jsonValues(payload, "dnsServers"))
+            assertEquals(true, payload.getBoolean("externalTunnel"))
+            assertEquals(listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE), jsonInts(payload, "bridgeRouteTables"))
+            assertEquals(true, payload.getBoolean("consentHandover"))
+
+            lease.close()
+
+            val operations = requests(process)
+            assertEquals(listOf("start", "stop"), operations.map { it.getString("operation") })
+            assertEquals(operations[0].getString("leaseId"), operations[1].getString("leaseId"))
+        } finally {
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `helper tunnel leases serialize mode specific metadata and release idempotently`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        val broker = InstalledBroker(process)
+        val configurator = LinuxRouteConfigurator()
+
+        try {
+            val singboxLease = configurator.createSingboxPolicyTunLease(
+                addresses = RoutePlan.SINGBOX_TUN_ADDRESSES,
+                mtu = RoutePlan.SINGBOX_TUN_MTU,
+                parentLeaseId = "00000000-0000-0000-0000-000000000001",
+            )
+            val urnetworkLease = configurator.createUrnetworkTunLease(
+                addresses = listOf("10.88.0.2/32", "fd88::2/128"),
+                mtu = 1500,
+            )
+            val fptnLease = configurator.createFptnTunLease()
+            val starts = requests(process)
+
+            assertEquals(listOf("start", "start", "start"), starts.map { it.getString("operation") })
+            assertEquals(
+                listOf("singbox-tun", "urnetwork-tun", "fptn-tun"),
+                starts.map { it.getJSONObject("payload").getString("mode") },
+            )
+            assertEquals("ozero-sbox", starts[0].getJSONObject("payload").getString("interfaceName"))
+            assertEquals(
+                "00000000-0000-0000-0000-000000000001",
+                starts[0].getJSONObject("payload").getString("parentLeaseId"),
+            )
+            assertEquals(
+                listOf("10.88.0.2/32", "fd88::2/128"),
+                jsonValues(starts[1].getJSONObject("payload"), "addresses"),
+            )
+            assertEquals(1500, starts[1].getJSONObject("payload").getInt("mtu"))
+            assertEquals("ozero-fptn", starts[2].getJSONObject("payload").getString("interfaceName"))
+            assertEquals("LinuxHelperLease([redacted])", urnetworkLease.toString())
+
+            fptnLease.close()
+            urnetworkLease.close()
+            urnetworkLease.close()
+            singboxLease.close()
+
+            val allRequests = requests(process)
+            assertEquals(
+                listOf("start", "start", "start", "stop", "stop", "stop"),
+                allRequests.map { it.getString("operation") },
+            )
+            assertEquals(
+                starts.map { it.getString("leaseId") },
+                allRequests.drop(3).map { it.getString("leaseId") }.reversed(),
+            )
+        } finally {
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `route start failure retains cleanup lease when both rollback attempts fail`() {
+        assumeLinux()
+        val process = FakeBrokerProcess(startError = "synthetic route activation failure", stopFailureCount = 2)
+        val broker = InstalledBroker(process)
+
+        try {
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                LinuxRouteConfigurator().activate(routePlan())
+            }
+            val pendingCleanup = failure.pendingCleanup
+
+            assertNotNull(pendingCleanup)
+            assertTrue(failure.cause is RouteConfigurationException)
+            assertTrue(failure.cause?.suppressed?.isNotEmpty() == true)
+            assertEquals(listOf("start", "stop", "stop"), requests(process).map { it.getString("operation") })
+            assertEquals(1, requests(process).map { it.getString("leaseId") }.distinct().size)
+
+            pendingCleanup?.close()
+
+            assertEquals(listOf("start", "stop", "stop", "stop"), requests(process).map { it.getString("operation") })
+        } finally {
+            broker.close()
+        }
+    }
+
+    private fun routePlan() = RoutePlan(
+        interfaceName = RoutePlan.SINGBOX_LINUX_INTERFACE,
+        addresses = RoutePlan.SINGBOX_TUN_ADDRESSES,
+        mtu = RoutePlan.SINGBOX_TUN_MTU,
+        fwmark = RoutePlan.MARKED_PROXY_FWMARK,
+        tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+        bypassRoutes = listOf("198.51.100.10/32"),
+        externalTunnel = true,
+        dnsServers = listOf("100.64.0.1", "fd00::53"),
+        bridgeRouteTables = listOf(RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_BASE),
+        consentHandover = true,
+    )
+
+    private fun requests(process: FakeBrokerProcess): List<JSONObject> =
+        process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .map(::JSONObject)
+            .toList()
+
+    private fun jsonValues(payload: JSONObject, field: String): List<String> =
+        payload.getJSONArray(field).let { values -> (0 until values.length()).map(values::getString) }
+
+    private fun jsonInts(payload: JSONObject, field: String): List<Int> =
+        payload.getJSONArray(field).let { values -> (0 until values.length()).map(values::getInt) }
+
+    private fun assumeLinux() = assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+
+    private class InstalledBroker(process: FakeBrokerProcess) : AutoCloseable {
+        private val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        private val registration = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+
+        override fun close() {
+            client.close()
+            registration.close()
+        }
+    }
+}
