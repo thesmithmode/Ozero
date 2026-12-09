@@ -5,6 +5,7 @@ import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -66,6 +67,44 @@ class DesktopTrafficSessionRecorderTest {
         val session = store.load().single()
         assertEquals(120L, session.rxBytes)
         assertEquals(45L, session.txBytes)
+    }
+
+    @Test
+    fun `rejects incomplete and negative counters before creating a session`() {
+        val file = temporaryDirectory.resolve("invalid-traffic.json")
+        val store = DesktopTrafficStatsStore(file)
+        val recorder = DesktopTrafficSessionRecorder(store)
+        val invalidObservations = listOf(
+            observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 1L),
+            observation(DesktopTrafficSessionPhase.ACTIVE).copy(sentBytes = 1L),
+            observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = -1L, sentBytes = 0L),
+            observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 0L, sentBytes = -1L),
+        )
+
+        invalidObservations.forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                recorder.observe(listOf(invalid), now = 2_000L)
+            }
+        }
+
+        assertTrue(Files.notExists(file))
+        assertEquals(emptyList<DesktopTrafficSession>(), store.load())
+    }
+
+    @Test
+    fun `records observed zero counters instead of treating them as unavailable`() {
+        val store = DesktopTrafficStatsStore(temporaryDirectory.resolve("zero-traffic.json"))
+        val recorder = DesktopTrafficSessionRecorder(store)
+        val zeroTraffic = observation(DesktopTrafficSessionPhase.ACTIVE).copy(receivedBytes = 0L, sentBytes = 0L)
+
+        recorder.observe(listOf(zeroTraffic), now = 2_000L)
+        recorder.observe(listOf(observation(DesktopTrafficSessionPhase.STOPPED)), now = 4_000L)
+
+        val session = store.load().single()
+        assertEquals(0L, session.rxBytes)
+        assertEquals(0L, session.txBytes)
+        assertEquals(2_000L, session.startedAt)
+        assertEquals(4_000L, session.endedAt)
     }
 
     @Test

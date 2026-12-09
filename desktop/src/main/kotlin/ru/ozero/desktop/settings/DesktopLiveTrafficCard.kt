@@ -65,48 +65,56 @@ internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modif
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            if (traffic.hasTrafficSample) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "↓ ${formatTrafficSpeed(traffic.rxBps)}  ↑ ${formatTrafficSpeed(traffic.txBps)}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = OzeroDesktopPalette.Text,
+                    )
+                    Text(
+                        text = "Время: ${formatSessionDuration(sessionMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text3,
+                    )
+                }
+                DesktopLiveTrafficChart(history, selectedTf, Modifier.fillMaxWidth().height(96.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DesktopChartTimeframe.entries.forEach { timeframe ->
+                        FilterChip(
+                            selected = selectedTf == timeframe,
+                            onClick = { selectedTf = timeframe },
+                            label = { Text(timeframe.label, style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "↓ ${formatTrafficTotal(traffic.rxBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Aqua,
+                        )
+                        Text(
+                            text = "↑ ${formatTrafficTotal(traffic.txBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OzeroDesktopPalette.Amber,
+                        )
+                    }
+                }
+            } else {
                 Text(
-                    text = "↓ ${formatTrafficSpeed(traffic.rxBps)}  ↑ ${formatTrafficSpeed(traffic.txBps)}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = OzeroDesktopPalette.Text,
-                )
-                Text(
-                    text = "Время: ${formatSessionDuration(sessionMs)}",
+                    text = "Счётчики трафика недоступны",
                     style = MaterialTheme.typography.bodySmall,
-                    color = OzeroDesktopPalette.Text3,
+                    color = OzeroDesktopPalette.Text2,
                 )
-            }
-            DesktopLiveTrafficChart(history, selectedTf, Modifier.fillMaxWidth().height(96.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DesktopChartTimeframe.entries.forEach { timeframe ->
-                    FilterChip(
-                        selected = selectedTf == timeframe,
-                        onClick = { selectedTf = timeframe },
-                        label = { Text(timeframe.label, style = MaterialTheme.typography.labelSmall) },
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "↓ ${formatTrafficTotal(traffic.rxBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroDesktopPalette.Aqua,
-                    )
-                    Text(
-                        text = "↑ ${formatTrafficTotal(traffic.txBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroDesktopPalette.Amber,
-                    )
-                }
             }
         }
     }
