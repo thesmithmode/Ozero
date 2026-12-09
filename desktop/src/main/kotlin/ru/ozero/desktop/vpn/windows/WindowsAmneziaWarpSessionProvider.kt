@@ -152,22 +152,16 @@ class WindowsAmneziaWarpSessionProvider {
         requireSecureDirectory(directory)
         val systemRoot = System.getenv("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val system32 = Path.of(systemRoot, "System32")
-        val whoami = system32.resolve("whoami.exe")
         val icacls = system32.resolve("icacls.exe")
-        if (!Files.isRegularFile(whoami) || !Files.isRegularFile(icacls)) {
+        if (!Files.isRegularFile(icacls)) {
             throw IOException("Windows ACL tools are unavailable.")
         }
-        val sidOutput = runCaptured(whoami, "/user", "/fo", "csv", "/nh")
-        val sid = Regex("S-1-(?:[0-9]+-){2,14}[0-9]+")
-            .find(sidOutput)?.value
-            ?: throw IOException("Could not identify the current Windows user for the runtime ACL.")
         runCaptured(
             icacls,
             directory.toAbsolutePath().toString(),
             "/reset",
             "/inheritance:r",
             "/grant:r",
-            "*$sid:(OI)(CI)F",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F",
         )
