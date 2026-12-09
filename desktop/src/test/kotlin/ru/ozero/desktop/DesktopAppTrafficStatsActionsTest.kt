@@ -6,6 +6,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNode
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -42,10 +46,11 @@ class DesktopAppTrafficStatsActionsTest {
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
     fun `app deletes and clears persisted traffic history from statistics destination`() {
         val store = DesktopTrafficStatsStore()
-        val deletableId = store.startSession("WARP", startedAt = 1_000L)
-        store.finishSession(deletableId, endedAt = 2_000L)
-        val clearableId = store.startSession("BYEDPI", startedAt = 3_000L)
-        store.finishSession(clearableId, endedAt = 4_000L)
+        val now = System.currentTimeMillis()
+        val clearableId = store.startSession("BYEDPI", startedAt = now - 2 * 60 * 60 * 1000L)
+        store.finishSession(clearableId, endedAt = now - 60 * 60 * 1000L)
+        val deletableId = store.startSession("WARP", startedAt = now - 30 * 60 * 1000L)
+        store.finishSession(deletableId, endedAt = now - 29 * 60 * 1000L)
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
@@ -61,19 +66,22 @@ class DesktopAppTrafficStatsActionsTest {
                 settle()
 
                 onNodeWithText("2 сессий").assertIsDisplayed()
-                onAllNodesWithText("×")[0].performClick()
+                scrollTo("История сессий")
+                onNodeWithText("История сессий", substring = true).performClick()
                 settle()
+                onAllNodesWithText("×")[0].performClick()
+                awaitText("1 сессий")
                 org.junit.jupiter.api.Assertions.assertEquals(
                     listOf(clearableId),
                     DesktopTrafficStatsStore().load().map { it.id },
                 )
 
+                scrollTo("История сессий")
                 onNodeWithText("Очистить").performClick()
                 settle()
                 onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
                 onAllNodesWithText("Очистить")[1].performClick()
-                settle()
-                onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
+                awaitText("Нет сохранённых завершённых сессий")
             }
         }
 
@@ -83,5 +91,21 @@ class DesktopAppTrafficStatsActionsTest {
     private fun androidx.compose.ui.test.ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.scrollTo(text: String) {
+        onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
     }
 }
