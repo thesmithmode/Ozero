@@ -2,8 +2,13 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -11,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,6 +26,43 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
+    @Test
+    fun `component filter resets when refreshed entries no longer contain that component`() = runComposeUiTest {
+        var entries by mutableStateOf(
+            listOf(
+                "2026-12-08T10:00:00Z INFO [WARP] connected",
+                "2026-12-08T10:01:00Z ERROR [Desktop] failed",
+            ),
+        )
+        setContent {
+            Box(Modifier.size(700.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopLogsScreen(
+                        entries = entries,
+                        error = null,
+                        actionMessage = null,
+                        logLocation = "logs/app.log",
+                        onRefresh = {},
+                        onClear = {},
+                        onCopy = {},
+                        onExport = {},
+                    )
+                }
+            }
+        }
+
+        onNode(hasText("WARP") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("1 / 2").assertIsDisplayed()
+
+        entries = listOf("2026-12-08T10:02:00Z WARN [Desktop] restarted")
+
+        waitForIdle()
+        onNodeWithText("1 / 1").assertIsDisplayed()
+        onNodeWithText("restarted").assertIsDisplayed()
+        onAllNodesWithText("Нет событий для выбранных фильтров.").assertCountEquals(0)
+    }
+
     @Test
     fun `level filters show Russian labels while selection and exported lines stay unchanged`() =
         runComposeUiTest {
