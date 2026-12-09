@@ -1,5 +1,9 @@
 package ru.ozero.desktop.vpn.windows
 
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.platform.win32.WinCrypt
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -10,6 +14,25 @@ import java.nio.file.Path
 
 class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
+
+    @Test
+    fun `public JNA DPAPI blob has native DWORD and pointer field layout`() {
+        val blob = InspectableDataBlob()
+        val payload = Memory(1)
+        val pointerOffset = if (Native.POINTER_SIZE == 8) 8 else 4
+        blob.cbData = 7
+        blob.pbData = payload
+        blob.write()
+
+        assertEquals(0, blob.offsetOf("cbData"))
+        assertEquals(pointerOffset, blob.offsetOf("pbData"))
+        assertEquals(pointerOffset + Native.POINTER_SIZE, blob.size())
+        assertEquals(7, blob.pointer.getInt(0))
+        assertEquals(
+            Pointer.nativeValue(payload),
+            Pointer.nativeValue(blob.pointer.getPointer(pointerOffset.toLong())),
+        )
+    }
 
     @Test
     fun `runtime ACL reset and fixed SID protection are separate ordered commands`() {
@@ -111,5 +134,9 @@ class WindowsAmneziaWarpSessionProviderTest {
         assertThrows(IllegalArgumentException::class.java) {
             provider.withRoutingTableDisabled("[Peer]\nAllowedIPs = 0.0.0.0/0")
         }
+    }
+
+    private class InspectableDataBlob : WinCrypt.DATA_BLOB() {
+        fun offsetOf(fieldName: String): Int = fieldOffset(fieldName)
     }
 }
