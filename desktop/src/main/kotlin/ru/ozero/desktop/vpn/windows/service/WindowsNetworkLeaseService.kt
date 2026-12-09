@@ -40,6 +40,14 @@ internal fun interface WindowsWarpFlowLeaseBackend {
 
 internal interface WindowsWarpTunnelJournal {
     fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String)
+    fun persistWarpPending(
+        leaseId: UUID,
+        ownerSid: String,
+        tunnelName: String,
+        _onStage: (WindowsWarpStartupStage) -> Unit,
+    ) {
+        persistWarpPending(leaseId, ownerSid, tunnelName)
+    }
     fun markWarpActive(leaseId: UUID)
     fun clearWarp(leaseId: UUID)
     fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend)
@@ -72,6 +80,11 @@ internal enum class WindowsWarpStartupStage(val code: String, val responseCode: 
     FAILED_ROUTE_ACTIVATION_JOURNAL("WARP_START_FAILED_ROUTE_ACTIVATION_JOURNAL", 14),
     FAILED_WARP_ACTIVATION_JOURNAL("WARP_START_FAILED_WARP_ACTIVATION_JOURNAL", 14),
     FAILED_LEASE_PUBLISH("WARP_START_FAILED_LEASE_PUBLISH", 14),
+    PENDING_JOURNAL_TARGET_VALIDATED("WARP_START_PENDING_JOURNAL_TARGET_VALIDATED", 15),
+    PENDING_JOURNAL_TEMP_CREATED("WARP_START_PENDING_JOURNAL_TEMP_CREATED", 16),
+    PENDING_JOURNAL_TEMP_WRITTEN("WARP_START_PENDING_JOURNAL_TEMP_WRITTEN", 17),
+    PENDING_JOURNAL_TEMP_VALIDATED("WARP_START_PENDING_JOURNAL_TEMP_VALIDATED", 18),
+    PENDING_JOURNAL_TEMP_SIZED("WARP_START_PENDING_JOURNAL_TEMP_SIZED", 19),
     FAILURE_CLEANUP_STARTED("WARP_START_FAILURE_CLEANUP_STARTED"),
     FAILURE_CLEANUP_COMPLETE("WARP_START_FAILURE_CLEANUP_COMPLETE"),
     FAILURE_CLEANUP_INCOMPLETE("WARP_START_FAILURE_CLEANUP_INCOMPLETE"),
@@ -245,7 +258,7 @@ internal class WindowsNetworkLeaseService(
         var failureStage = WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
         try {
             report(WindowsWarpStartupStage.PENDING_JOURNAL_STARTED)
-            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName)
+            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName, ::report)
             attempt.warpJournalWritten = true
             report(WindowsWarpStartupStage.PENDING_JOURNALED)
 

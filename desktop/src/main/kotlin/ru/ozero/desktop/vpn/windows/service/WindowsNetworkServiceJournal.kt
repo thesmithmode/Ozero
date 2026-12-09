@@ -83,10 +83,19 @@ internal class WindowsNetworkServiceJournal private constructor(
     }
 
     override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = synchronized(lock) {
+        persistWarpPending(leaseId, ownerSid, tunnelName) {}
+    }
+
+    override fun persistWarpPending(
+        leaseId: UUID,
+        ownerSid: String,
+        tunnelName: String,
+        onStage: (WindowsWarpStartupStage) -> Unit,
+    ) = synchronized(lock) {
         require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid service-owned WARP tunnel identity" }
         require(!Files.exists(warpLeaseFile)) { "Unrecovered Windows WARP tunnel journal already exists" }
-        writeAtomically(warpLeaseFile) { out ->
+        writeAtomically(warpLeaseFile, onStage) { out ->
             out.writeInt(WARP_LEASE_MAGIC)
             out.writeByte(PENDING)
             out.writeUTF(ownerSid)
@@ -363,18 +372,30 @@ internal class WindowsNetworkServiceJournal private constructor(
         return Files.readAllBytes(path)
     }
 
-    private fun writeAtomically(path: Path, writer: (DataOutputStream) -> Unit) {
+    private fun writeAtomically(
+        path: Path,
+        onStage: (WindowsWarpStartupStage) -> Unit = {},
+        writer: (DataOutputStream) -> Unit,
+    ) {
+        fun report(stage: WindowsWarpStartupStage) {
+            runCatching { onStage(stage) }
+        }
         requireProtectedPath(directory)
         require(!Files.isSymbolicLink(directory) && !Files.isSymbolicLink(path)) {
             "Windows service journal must not be a symbolic link"
         }
+        report(WindowsWarpStartupStage.PENDING_JOURNAL_TARGET_VALIDATED)
         val temporary = directory.resolve(".${path.fileName}.${UUID.randomUUID()}.tmp")
         try {
             Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { stream ->
+                report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED)
                 DataOutputStream(stream).use(writer)
             }
+            report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN)
             requireProtectedPath(temporary)
+            report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED)
             require(Files.size(temporary) <= MAX_JOURNAL_BYTES) { "Windows service journal is too large" }
+            report(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)
