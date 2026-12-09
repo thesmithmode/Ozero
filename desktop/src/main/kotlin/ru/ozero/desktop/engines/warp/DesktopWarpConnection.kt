@@ -128,6 +128,10 @@ class DesktopWarpConnection : AutoCloseable {
             startPlatformSession(profile, bypassLan = false, egressOnly = true, consentHandover = consent)
         }
 
+    /** Optional fixed-stage observer used by the installed package smoke. */
+    @Volatile
+    internal var windowsStartupStageReporter: (String) -> Unit = {}
+
     @Volatile
     internal var linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
         ::LinuxWarpTelegramSocketConnector
@@ -435,8 +439,11 @@ class DesktopWarpConnection : AutoCloseable {
         var linuxProvider: LinuxWarpSessionProvider? = null
         return try {
             val linux = currentPlatform() == HostPlatform.LINUX
+            reportWindowsStartupStage("route-plan-build-started")
             val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan, egressOnly)
+            reportWindowsStartupStage("route-plan-built")
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
+            reportWindowsStartupStage("runtime-config-built")
             val active = when (currentPlatform()) {
                 HostPlatform.LINUX -> LinuxWarpSessionProvider().also {
                     linuxProvider = it
@@ -449,6 +456,7 @@ class DesktopWarpConnection : AutoCloseable {
                     configIni = runtimeProfile,
                     bypassLan = bypassLan,
                     egressOnly = egressOnly,
+                    onStage = ::reportWindowsStartupStage,
                 )
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
@@ -477,6 +485,10 @@ class DesktopWarpConnection : AutoCloseable {
                 pendingCleanup = linuxProvider?.takePendingCleanupSession(),
             )
         }
+    }
+
+    private fun reportWindowsStartupStage(stage: String) {
+        runCatching { windowsStartupStageReporter(stage) }
     }
 
     fun disconnect() {
