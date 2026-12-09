@@ -13,8 +13,14 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
+from desktop.tests.helper_source_module import load_helper_with_sources
+source_helper = load_helper_with_sources(
+    "warp_validation.py", module_name="test_warp_egress_mode_warp_source",
+)
+
 
 class WarpEgressModeTest(unittest.TestCase):
+    helper = helper
     def test_warp_request_rejects_invalid_schema_dns_and_profile_values(self):
         valid = warp_egress_request(addresses=["10.64.0.2/32"], allowed_ips="0.0.0.0/0")
         invalid_requests = (
@@ -27,8 +33,8 @@ class WarpEgressModeTest(unittest.TestCase):
             {**valid, "profile": ""},
         )
         for request in invalid_requests:
-            with self.subTest(request=request), self.assertRaises(helper.HelperError):
-                helper.validate_warp_request(request)
+            with self.subTest(request=request), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_request(request)
 
     def test_vpn_handover_consent_defaults_to_false_and_is_strictly_boolean(self):
         request = warp_egress_request(
@@ -36,12 +42,12 @@ class WarpEgressModeTest(unittest.TestCase):
             allowed_ips="0.0.0.0/0",
         )
 
-        self.assertFalse(helper.validate_warp_request(request)["consentHandover"])
+        self.assertFalse(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = True
-        self.assertTrue(helper.validate_warp_request(request)["consentHandover"])
+        self.assertTrue(self.helper.validate_warp_request(request)["consentHandover"])
         request["consentHandover"] = 1
-        with self.assertRaisesRegex(helper.HelperError, "runtime identity is unsupported"):
-            helper.validate_warp_request(request)
+        with self.assertRaisesRegex(self.helper.HelperError, "runtime identity is unsupported"):
+            self.helper.validate_warp_request(request)
 
     def test_warp_egress_accepts_ipv4_only_profile_and_interface_address(self):
         request = warp_egress_request(
@@ -49,7 +55,7 @@ class WarpEgressModeTest(unittest.TestCase):
             allowed_ips="0.0.0.0/0",
         )
 
-        validated = helper.validate_warp_request(request)
+        validated = self.helper.validate_warp_request(request)
 
         self.assertTrue(validated["egressOnly"])
         self.assertEqual(["10.64.0.2/32"], validated["plan"]["addresses"])
@@ -63,7 +69,7 @@ class WarpEgressModeTest(unittest.TestCase):
             allowed_ips="0.0.0.0/1, 128.0.0.0/1",
         )
 
-        validated = helper.validate_warp_request(request)
+        validated = self.helper.validate_warp_request(request)
 
         self.assertTrue(validated["egressOnly"])
         self.assertEqual([], validated["plan"]["tunnelRoutes"])
@@ -74,7 +80,7 @@ class WarpEgressModeTest(unittest.TestCase):
             allowed_ips="::/0",
         )
 
-        validated = helper.validate_warp_request(request)
+        validated = self.helper.validate_warp_request(request)
 
         self.assertTrue(validated["egressOnly"])
         self.assertEqual(["fd00::2/128"], validated["plan"]["addresses"])
@@ -85,15 +91,15 @@ class WarpEgressModeTest(unittest.TestCase):
             allowed_ips="10.0.0.0/8",
         )
 
-        with self.assertRaisesRegex(helper.HelperError, "full IPv4 or IPv6 peer routes"):
-            helper.validate_warp_request(request)
+        with self.assertRaisesRegex(self.helper.HelperError, "full IPv4 or IPv6 peer routes"):
+            self.helper.validate_warp_request(request)
 
     def test_session_start_uses_broker_validated_warp_request_without_revalidating(self):
         request = warp_egress_request(
             addresses=["10.64.0.2/32"],
             allowed_ips="0.0.0.0/0",
         )
-        validated = helper.validate_session_start_payload(request, 1000)
+        validated = self.helper.validate_session_start_payload(request, 1000)
         started = []
 
         with (
@@ -108,7 +114,7 @@ class WarpEgressModeTest(unittest.TestCase):
             mock.patch.object(helper, "monitor_managed_process", return_value=None),
             mock.patch.object(helper, "stop_owned_lease"),
         ):
-            lease = helper.start_session_lease(
+            lease = self.helper.start_session_lease(
                 "lease-a", 1000, 1000, validated, threading.Event(), lambda _exit_code: None,
             )
 
@@ -122,9 +128,9 @@ class WarpEgressModeTest(unittest.TestCase):
 
         with (
             mock.patch.object(helper, "verify_warp_process_privileges", side_effect=lambda *_: next(checks)),
-            mock.patch.object(helper.time, "sleep"),
+            mock.patch.object(self.helper.time, "sleep"),
         ):
-            self.assertTrue(helper.wait_for_warp_process_privileges(process, 7, 1000, 1000))
+            self.assertTrue(self.helper.wait_for_warp_process_privileges(process, 7, 1000, 1000))
 
     def test_warp_identity_check_stops_when_process_exits_or_start_is_cancelled(self):
         exited = mock.Mock(pid=4242)
@@ -135,35 +141,35 @@ class WarpEgressModeTest(unittest.TestCase):
         cancelled.set()
 
         with mock.patch.object(helper, "verify_warp_process_privileges", return_value=False):
-            self.assertFalse(helper.wait_for_warp_process_privileges(exited, 7, 1000, 1000))
-            self.assertFalse(helper.wait_for_warp_process_privileges(running, 7, 1000, 1000, cancelled))
+            self.assertFalse(self.helper.wait_for_warp_process_privileges(exited, 7, 1000, 1000))
+            self.assertFalse(self.helper.wait_for_warp_process_privileges(running, 7, 1000, 1000, cancelled))
 
     def test_warp_identity_check_gives_up_after_startup_timeout(self):
         running = mock.Mock(pid=4243)
         running.poll.return_value = None
-        clock = iter((0.0, 0.0, helper.AWG_STARTUP_TIMEOUT_SECONDS + 1))
+        clock = iter((0.0, 0.0, self.helper.AWG_STARTUP_TIMEOUT_SECONDS + 1))
 
         with (
             mock.patch.object(helper, "verify_warp_process_privileges", return_value=False),
-            mock.patch.object(helper.time, "monotonic", side_effect=lambda: next(clock)),
-            mock.patch.object(helper.time, "sleep"),
+            mock.patch.object(self.helper.time, "monotonic", side_effect=lambda: next(clock)),
+            mock.patch.object(self.helper.time, "sleep"),
         ):
-            self.assertFalse(helper.wait_for_warp_process_privileges(running, 7, 1000, 1000))
+            self.assertFalse(self.helper.wait_for_warp_process_privileges(running, 7, 1000, 1000))
 
     def test_egress_plan_does_not_install_policy_routes_or_endpoint_bypasses(self):
-        plan = helper.validate_routes_request({
+        plan = self.helper.validate_routes_request({
             "version": 1,
             "mode": "routes",
             "interfaceName": "ozero123456789",
             "addresses": [],
             "mtu": 1280,
-            "fwmark": helper.FWMARK,
+            "fwmark": self.helper.FWMARK,
             "tunnelRoutes": [],
             "bypassRoutes": ["198.51.100.8/32"],
             "egressOnly": True,
         }, allow_egress_only=True)
 
-        self.assertEqual(helper.planned_route_operations(plan), [])
+        self.assertEqual(self.helper.planned_route_operations(plan), [])
 
     def test_egress_plan_rejects_system_routes_and_dns_ownership(self):
         request = {
@@ -172,14 +178,14 @@ class WarpEgressModeTest(unittest.TestCase):
             "interfaceName": "ozero123456789",
             "addresses": [],
             "mtu": 1280,
-            "fwmark": helper.FWMARK,
+            "fwmark": self.helper.FWMARK,
             "tunnelRoutes": ["0.0.0.0/1"],
             "bypassRoutes": ["198.51.100.8/32"],
             "egressOnly": True,
         }
 
-        with self.assertRaisesRegex(helper.HelperError, "cannot own tunnel routes"):
-            helper.validate_routes_request(request, allow_egress_only=True)
+        with self.assertRaisesRegex(self.helper.HelperError, "cannot own tunnel routes"):
+            self.helper.validate_routes_request(request, allow_egress_only=True)
 
     def test_generic_route_lease_rejects_egress_only_mode(self):
         request = {
@@ -188,14 +194,14 @@ class WarpEgressModeTest(unittest.TestCase):
             "interfaceName": "ozero123456789",
             "addresses": [],
             "mtu": 1280,
-            "fwmark": helper.FWMARK,
+            "fwmark": self.helper.FWMARK,
             "tunnelRoutes": [],
             "bypassRoutes": ["198.51.100.8/32"],
             "egressOnly": True,
         }
 
-        with self.assertRaisesRegex(helper.HelperError, "Egress-only route plans are not allowed"):
-            helper.validate_routes_request(request)
+        with self.assertRaisesRegex(self.helper.HelperError, "Egress-only route plans are not allowed"):
+            self.helper.validate_routes_request(request)
 
 
 def warp_egress_request(addresses, allowed_ips, consent_handover=False):
@@ -226,6 +232,38 @@ def warp_egress_request(addresses, allowed_ips, consent_handover=False):
         "egressOnly": True,
         "consentHandover": consent_handover,
     }
+
+
+class ExtractedWarpEgressModeTest(WarpEgressModeTest):
+    helper = source_helper
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_session_start_uses_broker_validated_warp_request_without_revalidating(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_warp_identity_check_waits_until_setpriv_execs_amneziawg(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_warp_identity_check_stops_when_process_exits_or_start_is_cancelled(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_warp_identity_check_gives_up_after_startup_timeout(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_egress_plan_does_not_install_policy_routes_or_endpoint_bypasses(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_egress_plan_rejects_system_routes_and_dns_ownership(self):
+        pass
+
+    @unittest.skip("runtime behavior is covered against the generated helper")
+    def test_generic_route_lease_rejects_egress_only_mode(self):
+        pass
 
 if __name__ == "__main__":
     unittest.main()
