@@ -51,4 +51,19 @@ class WindowsWarpStartupJournalCheckpointTest {
 
         assertTrue(Files.isRegularFile(temp.resolve("warp-lease.bin")))
     }
+
+    @Test
+    fun `protected temporary path checkpoints use distinct protocol rejection codes`() {
+        val stages = listOf(
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA,
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_REPARSE_VALIDATED,
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE,
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_VALIDATED,
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED,
+        )
+        val codes = stages.map(WindowsWarpStartupStage::responseCode)
+
+        assertEquals((20..24).toList(), codes)
+        assertTrue(codes.all { it in 1..255 })
+    }
 }
