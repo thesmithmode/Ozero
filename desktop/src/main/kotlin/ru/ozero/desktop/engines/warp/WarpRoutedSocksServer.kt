@@ -581,7 +581,7 @@ internal class WarpRoutedSocksServer(
 
     private fun isRouteActive(): Boolean = !closed.get() && runCatching(routeActive).getOrDefault(false)
 
-    private fun closeResources() {
+    private fun closeResources(retryFailedTargetConnector: Boolean = false) {
         val shouldClose = synchronized(credentials) {
             if (!closed.compareAndSet(false, true)) {
                 false
@@ -600,7 +600,7 @@ internal class WarpRoutedSocksServer(
             throw IOException("WARP target route cannot stop while its child sockets remain open")
         }
         synchronized(connectorCloseLock) {
-            if (!targetConnectorClosed) {
+            if (!targetConnectorClosed && (shouldClose || retryFailedTargetConnector)) {
                 warpTargetSocketConnector?.close()
                 targetConnectorClosed = true
             }
@@ -609,7 +609,7 @@ internal class WarpRoutedSocksServer(
 
     @Synchronized
     override fun close() {
-        closeResources()
+        closeResources(retryFailedTargetConnector = true)
         if (!awaitThread(acceptor)) throw IOException("WARP SOCKS accept loop did not stop")
         if (!workers.awaitTermination(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) {
             throw IOException("WARP SOCKS connections did not stop")
