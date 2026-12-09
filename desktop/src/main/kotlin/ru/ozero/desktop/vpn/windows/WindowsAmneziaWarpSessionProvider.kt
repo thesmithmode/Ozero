@@ -7,6 +7,7 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
+import com.sun.jna.platform.win32.WinCrypt
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -279,12 +280,12 @@ class WindowsAmneziaWarpSessionProvider {
     private fun protectForMachine(plaintext: ByteArray, name: String): ByteArray {
         require(plaintext.isNotEmpty())
         val inputMemory = Memory(plaintext.size.toLong()).apply { write(0, plaintext, 0, plaintext.size) }
-        val input = DataBlob().apply {
+        val input = WinCrypt.DATA_BLOB().apply {
             cbData = plaintext.size
             pbData = inputMemory
             write()
         }
-        val output = DataBlob().apply { write() }
+        val output = WinCrypt.DATA_BLOB().apply { write() }
         var kernel32: NativeLibrary? = null
         try {
             val cryptLibrary = WindowsSystemLibraries.crypt32
@@ -381,13 +382,6 @@ class WindowsAmneziaWarpSessionProvider {
             WindowsAmneziaWarpSessionProvider().recoverServiceTunnel(tunnelName)
             closed = true
         }
-    }
-
-    private class DataBlob : Structure() {
-        @JvmField var cbData: Int = 0
-
-        @JvmField var pbData: Pointer? = null
-        override fun getFieldOrder(): List<String> = listOf("cbData", "pbData")
     }
 
     private companion object {
