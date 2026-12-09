@@ -79,7 +79,6 @@ class DnsPresetsTest {
 
         assertEquals(preset, equalPreset)
         assertEquals(preset.hashCode(), equalPreset.hashCode())
-        assertFalse(preset.equals(null))
         assertFalse(preset.equals("custom"))
         assertNotEquals(preset, preset.copy(id = "other"))
         assertNotEquals(preset, preset.copy(name = "Other"))
@@ -87,5 +86,13 @@ class DnsPresetsTest {
         assertTrue(preset.toString().contains("custom"))
         assertTrue(preset.toString().contains("Custom DNS"))
         assertTrue(preset.toString().contains("192.0.2.1"))
+    }
+
+    @Test
+    @Suppress("EqualsNullCall")
+    fun `dns preset equals returns false for null`() {
+        val preset = DnsPreset("custom", "Custom DNS", listOf("192.0.2.1"))
+
+        assertFalse(preset.equals(null))
     }
 }
