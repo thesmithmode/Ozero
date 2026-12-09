@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
+import ru.ozero.desktop.engines.opera.OperaServerAddress
 
 @Composable
 fun DesktopOperaSettingsScreen(
@@ -36,7 +37,12 @@ fun DesktopOperaSettingsScreen(
 ) {
     var selectedRegion by remember(region) { mutableStateOf(region) }
     var selectedMode by remember(selection) { mutableStateOf(selection) }
-    var addressText by remember(serverAddress) { mutableStateOf(serverAddress.orEmpty()) }
+    val parsedServer = remember(serverAddress) {
+        serverAddress?.let { runCatching { OperaServerAddress.parse(it) }.getOrNull() }
+    }
+    var hostText by remember(serverAddress) { mutableStateOf(parsedServer?.host.orEmpty()) }
+    var ipv4Text by remember(serverAddress) { mutableStateOf(parsedServer?.ipv4.orEmpty()) }
+    var portText by remember(serverAddress) { mutableStateOf(parsedServer?.port?.toString().orEmpty()) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -45,8 +51,8 @@ fun DesktopOperaSettingsScreen(
     ) {
         Text("Opera Proxy", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Выберите регион и алгоритм. Для маршрутизации системного трафика укажите сервер из " +
-                "формата Opera: hostname,IPv4:port. Адрес сервера будет исключён из VPN-маршрута.",
+            "Выберите регион и алгоритм, затем укажите адрес сервера Opera. Адрес сервера будет " +
+                "исключён из VPN-маршрута.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -74,32 +80,53 @@ fun DesktopOperaSettingsScreen(
             }
         }
         OutlinedTextField(
-            value = addressText,
+            value = hostText,
             onValueChange = {
-                addressText = it
+                hostText = it
                 validationError = null
             },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Закреплённый сервер") },
-            placeholder = { Text("hostname,IPv4:port") },
-            supportingText = { Text("Требуется для безопасного обхода VPN-маршрута.") },
+            label = { Text("Имя сервера") },
+            placeholder = { Text("hostname") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = ipv4Text,
+            onValueChange = {
+                ipv4Text = it
+                validationError = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("IPv4-адрес") },
+            placeholder = { Text("192.0.2.1") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = portText,
+            onValueChange = {
+                portText = it
+                validationError = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Порт") },
+            placeholder = { Text("443") },
             singleLine = true,
         )
         (validationError ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = {
-                val address = addressText.trim().takeIf(String::isNotEmpty)
-                val valid = address == null ||
-                    runCatching {
-                        ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(
-                            org.json.JSONObject().put("serverAddress", address).toString(),
-                        )
-                    }.isSuccess
-                if (!valid) {
-                    validationError = "Проверьте формат hostname,IPv4:port и диапазон порта."
+                val fieldsBlank = hostText.isBlank() && ipv4Text.isBlank() && portText.isBlank()
+                val address = if (fieldsBlank) {
+                    null
                 } else {
-                    onSave(selectedRegion, selectedMode, address)
+                    runCatching { OperaServerAddress.fromFields(hostText, ipv4Text, portText) }
+                        .getOrElse {
+                            validationError = "Проверьте сервер, IPv4 и порт (1–65535)."
+                            return@Button
+                        }
+                        .toStoredValue()
                 }
+                onSave(selectedRegion, selectedMode, address)
             },
         ) {
             Text("Сохранить")

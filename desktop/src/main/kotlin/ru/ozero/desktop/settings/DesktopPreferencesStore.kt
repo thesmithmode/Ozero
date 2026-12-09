@@ -18,20 +18,24 @@ import java.util.Properties
 import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
+import ru.ozero.desktop.engines.opera.OperaServerAddress
 import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MAX_LANGUAGE_TAG_LENGTH = 63
-private const val MAX_OPERA_ADDRESS_LENGTH = 512
+private const val MAX_OPERA_ADDRESS_LENGTH = OperaServerAddress.MAX_STORED_LENGTH
 private const val MAX_FPTN_SNI_LENGTH = 253
 internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 private const val MAX_SINGBOX_CHAIN_PROFILES = 8
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+private val FPTN_SERVER_ID = Regex("fptn-[a-f0-9]{64}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
 private val FPTN_SNI = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 private fun isIdentifier(value: String): Boolean =
     value.length <= MAX_IDENTIFIER_LENGTH && IDENTIFIER.matches(value)
+
+private fun isFptnServerId(value: String): Boolean = FPTN_SERVER_ID.matches(value)
 
 private fun isLanguageTag(value: String): Boolean =
     value.length <= MAX_LANGUAGE_TAG_LENGTH && LANGUAGE_TAG.matches(value)
@@ -65,6 +69,7 @@ data class DesktopUserPreferences(
     val operaSelection: String = "FASTEST",
     val operaServerAddress: String? = null,
     val fptnSniDomain: String = DEFAULT_FPTN_SNI_DOMAIN,
+    val fptnServerId: String? = null,
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
@@ -112,6 +117,9 @@ data class DesktopUserPreferences(
         ) { "operaServerAddress must be a valid pinned server entry" }
         require(fptnSniDomain.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(fptnSniDomain)) {
             "fptnSniDomain must be a valid hostname"
+        }
+        require(fptnServerId == null || isFptnServerId(fptnServerId)) {
+            "fptnServerId must be an opaque FPTN server identifier"
         }
     }
 }
@@ -245,6 +253,7 @@ class DesktopPreferencesStore(
             fptnSniDomain = properties.getProperty(KEY_FPTN_SNI_DOMAIN)
                 ?.takeIf { it.length <= MAX_FPTN_SNI_LENGTH && FPTN_SNI.matches(it) }
                 ?: DEFAULT_FPTN_SNI_DOMAIN,
+            fptnServerId = properties.getProperty(KEY_FPTN_SERVER_ID)?.takeIf(::isFptnServerId),
             singboxSortByName = properties.getProperty(KEY_SINGBOX_SORT_BY_NAME) == "true",
             urNetworkTermsAccepted = properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED) == "true",
             colorMode = properties.getProperty(KEY_COLOR_MODE)
@@ -281,6 +290,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_OPERA_SELECTION, preferences.operaSelection)
             preferences.operaServerAddress?.let { setProperty(KEY_OPERA_SERVER_ADDRESS, it) }
             setProperty(KEY_FPTN_SNI_DOMAIN, preferences.fptnSniDomain)
+            preferences.fptnServerId?.let { setProperty(KEY_FPTN_SERVER_ID, it) }
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
@@ -455,6 +465,7 @@ class DesktopPreferencesStore(
             } else {
                 DesktopColorMode.DARK
             }
+        val localFptnServerId = load().fptnServerId
 
         val preferences = try {
             DesktopUserPreferences(
@@ -462,6 +473,7 @@ class DesktopPreferencesStore(
                 lastTabId = properties.getProperty(KEY_LAST_TAB_ID),
                 lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID),
                 selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID),
+                fptnServerId = localFptnServerId,
                 autoConnect = autoConnect,
                 ipv6Enabled = ipv6Enabled,
                 dnsPresetId = properties.getProperty(KEY_DNS_PRESET_ID)
@@ -525,6 +537,7 @@ class DesktopPreferencesStore(
         private const val KEY_OPERA_SELECTION = "operaSelection"
         private const val KEY_OPERA_SERVER_ADDRESS = "operaServerAddress"
         private const val KEY_FPTN_SNI_DOMAIN = "fptnSniDomain"
+        private const val KEY_FPTN_SERVER_ID = "fptnServerId"
         private const val KEY_SINGBOX_SORT_BY_NAME = "singboxSortByName"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_COLOR_MODE = "colorMode"

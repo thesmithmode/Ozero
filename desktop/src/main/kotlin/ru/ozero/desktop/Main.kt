@@ -121,6 +121,7 @@ import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
@@ -179,6 +180,7 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
@@ -622,6 +624,7 @@ internal fun OzeroDesktopApp(
     settingsScrollState: ScrollState = rememberScrollState(),
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
+    val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
     var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -773,7 +776,12 @@ internal fun OzeroDesktopApp(
         mutableStateOf(loadedFptnToken.getOrNull()?.token)
     }
     var selectedFptnServer by remember(fptnTokenStore) {
-        mutableStateOf(loadedFptnToken.getOrNull()?.token?.servers?.firstOrNull())
+        mutableStateOf(
+            FptnDesktopServerSelection.resolve(
+                userPreferences.fptnServerId,
+                loadedFptnToken.getOrNull()?.token?.servers.orEmpty(),
+            ).server,
+        )
     }
     var fptnSni by remember { mutableStateOf(userPreferences.fptnSniDomain) }
     var fptnSniDraft by remember { mutableStateOf(userPreferences.fptnSniDomain) }
@@ -781,6 +789,7 @@ internal fun OzeroDesktopApp(
     var fptnImportError by remember {
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }
+    var fptnServerPreferenceError by remember { mutableStateOf<String?>(null) }
     val byeDpiCapabilities = remember { ByeDpiDesktopSupport.currentCapabilities() }
     LaunchedEffect(warpAutoConfig) {
         while (isActive) {
@@ -1605,6 +1614,11 @@ internal fun OzeroDesktopApp(
                                 }
                                 ?.removePrefix(WARP_PROFILE_ID_PREFIX)
                             var preferences = backup.preferences
+                            val restoredFptnSelection = FptnDesktopServerSelection.resolve(
+                                userPreferences.fptnServerId,
+                                restoredFptnToken?.servers.orEmpty(),
+                            )
+                            preferences = preferences.copy(fptnServerId = restoredFptnSelection.serverId)
                             if (preferences.lastEngineId == WARP_ENGINE_ID &&
                                 backup.warpProfiles.none { it.id == selectedId }
                             ) {
@@ -1682,8 +1696,12 @@ internal fun OzeroDesktopApp(
                                 masqueError = null
                                 fptnRawToken = backup.fptnToken
                                 fptnToken = restoredFptnToken
-                                selectedFptnServer = restoredFptnToken?.servers?.firstOrNull()
+                                selectedFptnServer = FptnDesktopServerSelection.resolve(
+                                    preferences.fptnServerId,
+                                    restoredFptnToken?.servers.orEmpty(),
+                                ).server
                                 fptnImportError = null
+                                fptnServerPreferenceError = null
                                 masterDnsConfig = restoredMasterDnsConfig
                                 masterDnsError = null
                                 byeDpiSettings = backup.byeDpiSettings
@@ -1736,6 +1754,15 @@ internal fun OzeroDesktopApp(
                 if (policyByeDpiActive) nextProxyConnectionSnapshot.diagnosticFailure else byeDpiRuntime.failure
             val nextFptnSnapshot = fptnConnection.snapshot()
             val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
+            val policyTrafficHistory = policyTrafficHistoryGate.observe(
+                engineId = nextProxyConnectionSnapshot.engineId,
+                state = nextProxyConnectionSnapshot.state,
+                routedEngineVerified = routedPolicyEngineIsVerified(
+                    engineId = nextProxyConnectionSnapshot.engineId,
+                    fptnVerified = nextFptnSnapshot.state == DesktopVpnController.State.VERIFIED,
+                    urNetworkVerified = urNetworkSnapshot.state == UrnetworkDesktopConnection.State.VERIFIED,
+                ),
+            )
             if (nextConnectionSnapshot.state != connectionSnapshot.state ||
                 nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage ||
                 nextConnectionSnapshot.diagnosticFailure !== connectionSnapshot.diagnosticFailure
@@ -1843,9 +1870,13 @@ internal fun OzeroDesktopApp(
             val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
             val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
                 when {
-                    nextProxyConnectionSnapshot.state.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
-                        "policy:${nextProxyConnectionSnapshot.engineId}:${RoutePlan.SINGBOX_LINUX_INTERFACE}"
-                    nextByeDpiState.trafficSessionPhase() == DesktopTrafficSessionPhase.ACTIVE ->
+                    policyTrafficHistory.phase == DesktopTrafficSessionPhase.ACTIVE ->
+                        "policy:${policyTrafficHistoryEngineId(policyTrafficHistory.engineId)}:" +
+                            RoutePlan.SINGBOX_LINUX_INTERFACE
+                    standaloneByeDpiTrafficHistoryPhase(
+                        activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
+                        standalonePhase = nextByeDpiState.trafficSessionPhase(),
+                    ) == DesktopTrafficSessionPhase.ACTIVE ->
                         "byedpi:${byeDpiRuntime.selectedEngineId}:${byeDpiRuntime.tunnelInterfaceName}"
                     else -> null
                 }
@@ -1883,7 +1914,7 @@ internal fun OzeroDesktopApp(
                     desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
                 }
             }
-            // WARP exposes counters from its connection; Linux policy TUN counters are sampled separately.
+            // WARP exposes native counters; Linux policy TUN counters cover the whole routing session.
             val liveReceived = nextWarpConnectionSnapshot.receivedBytes
             val liveSent = nextWarpConnectionSnapshot.sentBytes
             if (warpActive && liveReceived != null && liveSent != null) {
@@ -1956,11 +1987,11 @@ internal fun OzeroDesktopApp(
                             ),
                             DesktopTrafficSessionObservation(
                                 sourceId = "proxy",
-                                engineId = nextProxyConnectionSnapshot.engineId ?: "PROXY",
+                                engineId = policyTrafficHistoryEngineId(policyTrafficHistory.engineId),
                                 phase = if (nextProxyConnectionSnapshot.disconnecting) {
                                     DesktopTrafficSessionPhase.STOPPING
                                 } else {
-                                    nextProxyConnectionSnapshot.state.trafficSessionPhase()
+                                    policyTrafficHistory.phase
                                 },
                                 receivedBytes = activeLinuxTraffic?.receivedBytes
                                     ?.takeIf {
@@ -1976,28 +2007,14 @@ internal fun OzeroDesktopApp(
                             DesktopTrafficSessionObservation(
                                 sourceId = "byedpi",
                                 engineId = "BYEDPI",
-                                phase = nextByeDpiState.trafficSessionPhase(),
+                                phase = standaloneByeDpiTrafficHistoryPhase(
+                                    activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
+                                    standalonePhase = nextByeDpiState.trafficSessionPhase(),
+                                ),
                                 receivedBytes = activeLinuxTraffic?.receivedBytes
                                     ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
                                 sentBytes = activeLinuxTraffic?.sentBytes
                                     ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "fptn",
-                                engineId = "FPTN",
-                                phase = nextFptnSnapshot.state.trafficSessionPhase(),
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "urnetwork",
-                                engineId = "URNETWORK",
-                                phase = when (urNetworkSnapshot.state) {
-                                    UrnetworkDesktopConnection.State.STARTING -> DesktopTrafficSessionPhase.STARTING
-                                    UrnetworkDesktopConnection.State.CONNECTED,
-                                    UrnetworkDesktopConnection.State.VERIFIED -> DesktopTrafficSessionPhase.ACTIVE
-                                    UrnetworkDesktopConnection.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
-                                    UrnetworkDesktopConnection.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
-                                    UrnetworkDesktopConnection.State.FAILED -> DesktopTrafficSessionPhase.FAILED
-                                },
                             ),
                         ),
                         now = nowMs,
@@ -2099,8 +2116,12 @@ internal fun OzeroDesktopApp(
                         val storedToken = fptnTokenStore.save(raw.trim())
                         fptnRawToken = storedToken.rawToken
                         fptnToken = storedToken.token
-                        selectedFptnServer = storedToken.token.servers.firstOrNull()
+                        selectedFptnServer = FptnDesktopServerSelection.resolve(
+                            userPreferences.fptnServerId,
+                            storedToken.token.servers,
+                        ).server
                         fptnImportError = null
+                        fptnServerPreferenceError = null
                     }
                     FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
                     FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
@@ -2108,6 +2129,18 @@ internal fun OzeroDesktopApp(
             } catch (failure: Exception) {
                 fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
             }
+        }
+    }
+    val selectFptnServer: (FptnDesktopServer) -> Unit = { server ->
+        if (fptnToken?.servers?.contains(server) == true) {
+            val updated = userPreferences.copy(fptnServerId = FptnDesktopServerSelection.serverId(server))
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    selectedFptnServer = server
+                    fptnServerPreferenceError = null
+                }
+                .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
         }
     }
     val updateFptnSni: (String) -> Unit = { candidate ->
@@ -4002,10 +4035,10 @@ internal fun OzeroDesktopApp(
                                 ),
                                 state = fptnSnapshot.state,
                                 operationPending = fptnSnapshot.operationPending,
-                                failure = fptnSnapshot.errorMessage,
+                                failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
                                 importError = fptnImportError,
                                 onImport = importFptnToken,
-                                onSelectServer = { selectedFptnServer = it },
+                                onSelectServer = selectFptnServer,
                                 onConnect = connectFptn,
                                 onDisconnect = disconnectFptn,
                             )
@@ -5074,6 +5107,7 @@ internal fun DesktopLogsScreen(
         DesktopLogFilterRow(
             listOf(DesktopLogFilter.ALL, "INFO", "WARN", "ERROR"),
             selectedLevel,
+            displayLevelLabels = true,
             onSelect = { selectedLevel = it },
         )
         Card(
@@ -5167,7 +5201,12 @@ internal fun DesktopLogsScreen(
 }
 
 @Composable
-private fun DesktopLogFilterRow(items: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun DesktopLogFilterRow(
+    items: List<String>,
+    selected: String,
+    displayLevelLabels: Boolean = false,
+    onSelect: (String) -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -5184,7 +5223,7 @@ private fun DesktopLogFilterRow(items: List<String>, selected: String, onSelect:
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    item,
+                    if (displayLevelLabels) DesktopLogFilter.levelFilterLabel(item) else item,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) OzeroDesktopPalette.Ink else OzeroDesktopPalette.Text2,
                     fontFamily = FontFamily.Monospace,
