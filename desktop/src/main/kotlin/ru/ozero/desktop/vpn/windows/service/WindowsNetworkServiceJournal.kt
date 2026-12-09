@@ -92,6 +92,10 @@ internal class WindowsNetworkServiceJournal private constructor(
         tunnelName: String,
         onStage: (WindowsWarpStartupStage) -> Unit,
     ) = synchronized(lock) {
+        fun report(stage: WindowsWarpStartupStage) {
+            runCatching { onStage(stage) }
+        }
+        report(WindowsWarpStartupStage.PENDING_JOURNAL_STARTED)
         require(ownerSid.matches(Regex("S-1-(?:[0-9]+-)+[0-9]+"))) { "Invalid Windows owner SID" }
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) { "Invalid service-owned WARP tunnel identity" }
         require(!Files.exists(warpLeaseFile)) { "Unrecovered Windows WARP tunnel journal already exists" }
@@ -103,6 +107,7 @@ internal class WindowsNetworkServiceJournal private constructor(
             out.writeLong(leaseId.leastSignificantBits)
             out.writeUTF(tunnelName)
         }
+        report(WindowsWarpStartupStage.PENDING_JOURNALED)
     }
 
     override fun markWarpActive(leaseId: UUID) = synchronized(lock) {
