@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -63,16 +62,14 @@ class DesktopAppRoutingPolicyEditorTest {
                 setContent { fixture.Content() }
                 settle()
                 openRoutingSettings()
-                onNodeWithText("Блокировать").performScrollTo().performClick()
+                scrollTo(onNodeWithText("Блокировать")).performClick()
                 assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
                 val savedBytes = Files.readAllBytes(policyFile)
 
-                onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
-                onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
-                    .performScrollTo()
-                    .performTextInput("{invalid")
-                onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
-                onNodeWithText("Routing policy JSON is invalid").performScrollTo().assertIsDisplayed()
+                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT)).performClick()
+                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)).performTextInput("{invalid")
+                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
+                scrollTo(onNodeWithText("Routing policy JSON is invalid")).assertIsDisplayed()
                 assertArrayEquals(savedBytes, Files.readAllBytes(policyFile))
             }
         }
@@ -83,7 +80,7 @@ class DesktopAppRoutingPolicyEditorTest {
                 setContent { fixture.Content() }
                 settle()
                 openRoutingSettings()
-                val blockAction = onNodeWithText("Блокировать").performScrollTo().fetchSemanticsNode()
+                val blockAction = scrollTo(onNodeWithText("Блокировать")).fetchSemanticsNode()
                 assertTrue(blockAction.config[SemanticsProperties.Selected])
                 assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
             }
