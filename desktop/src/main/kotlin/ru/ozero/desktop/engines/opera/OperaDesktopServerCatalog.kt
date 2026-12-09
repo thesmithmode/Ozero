@@ -3,7 +3,6 @@ package ru.ozero.desktop.engines.opera
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -17,11 +16,14 @@ data class OperaDesktopServer(
     val host: String,
     val ipAddress: String,
     val port: Int,
-    val latencyMs: Long?,
 ) {
     val address: String get() = "$ipAddress:$port"
     val selection: String get() = "$host,$address"
 }
+
+internal class OperaCatalogCleanupTimeoutException(
+    val runtimeMayStillBeActive: Boolean,
+) : IOException("Opera server listing process did not stop in time")
 
 data class OperaDesktopServerListState(
     val region: String? = null,
@@ -35,85 +37,127 @@ class OperaDesktopServerCatalog(
     private val binary: File,
     private val workDir: File,
     private val timeoutMs: Long = 45_000L,
+    private val processLauncher: (ProcessBuilder) -> Process = ::startParentBoundProcess,
 ) {
     suspend fun list(region: OperaDesktopRegion): List<OperaDesktopServer> =
         runInterruptible(Dispatchers.IO) { listBlocking(region) }
 
     private fun listBlocking(region: OperaDesktopRegion): List<OperaDesktopServer> {
-        check(binary.isFile) { "Opera binary unavailable" }
-        check(workDir.isDirectory || workDir.mkdirs()) { "Opera server check directory unavailable" }
-        val invocationDir = File(workDir, "scan-${System.nanoTime()}").apply {
-            check(mkdirs()) { "Opera server check directory unavailable" }
-        }
+        require(binary.isFile) { "Opera binary unavailable" }
+        val invocationDir = createInvocationDirectory()
         val process = try {
-            val command = listOf(
-                binary.absolutePath,
-                "-list-proxies",
-                "-country", region.name,
-                "-timeout", "10s",
-                "-init-retries", "1",
-                "-verbosity", "60",
-            )
-            ProcessBuilder(parentBoundCommand(command))
-                .directory(invocationDir)
-                .redirectErrorStream(true)
-                .let(::startParentBoundProcess)
+            launch(region, invocationDir)
         } catch (failure: Exception) {
             invocationDir.deleteRecursively()
             throw failure
         }
-
-        val rows = Collections.synchronizedList(mutableListOf<OperaDesktopServer>())
+        val rows = mutableListOf<OperaDesktopServer>()
         val readerFailure = AtomicReference<Throwable?>(null)
-        val reader = Thread({
-            try {
-                readOutput(process, rows)
-            } catch (failure: Throwable) {
-                readerFailure.set(failure)
-                process.destroyForcibly()
-            }
-        }, "opera-desktop-server-catalog-reader").apply {
-            isDaemon = true
-            start()
-        }
-        var restoreInterrupt = false
+        val reader = startReader(process, rows, readerFailure)
         try {
-            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-                throw IOException("Opera server check timed out")
-            }
-            reader.join(1_000L)
-            if (reader.isAlive) throw IOException("Opera server check output did not close")
-            if (process.exitValue() != 0) throw IOException("Opera server check failed")
-            readerFailure.get()?.let { throw IOException("Opera server listing output rejected", it) }
+            awaitListing(process, reader, readerFailure)
         } finally {
-            if (process.isAlive) process.destroyForcibly()
-            reader.interrupt()
-            try {
-                while (process.isAlive) {
-                    try {
-                        process.waitFor()
-                    } catch (_: InterruptedException) {
-                        restoreInterrupt = true
-                        process.destroyForcibly()
-                    }
-                }
-                while (reader.isAlive) {
-                    try {
-                        reader.join()
-                    } catch (_: InterruptedException) {
-                        restoreInterrupt = true
-                        reader.interrupt()
-                    }
-                }
-            } finally {
-                invocationDir.deleteRecursively()
-                if (restoreInterrupt) Thread.currentThread().interrupt()
-            }
+            cleanup(process, reader, invocationDir)
         }
-        return rows.distinctBy { it.selection }.sortedWith(
-            compareBy<OperaDesktopServer>({ it.latencyMs == null }, { it.latencyMs ?: Long.MAX_VALUE }, { it.host }),
+        return rows.distinctBy { it.selection }.sortedBy { it.host }
+    }
+
+    private fun createInvocationDirectory(): File {
+        check(workDir.isDirectory || workDir.mkdirs()) { "Opera server check directory unavailable" }
+        return File(workDir, "scan-${System.nanoTime()}").apply {
+            check(mkdirs()) { "Opera server check directory unavailable" }
+        }
+    }
+
+    private fun launch(region: OperaDesktopRegion, invocationDir: File): Process {
+        val command = listOf(
+            binary.absolutePath,
+            "-list-proxies",
+            "-country", region.name,
+            "-timeout", "10s",
+            "-init-retries", "1",
+            "-verbosity", "60",
         )
+        return ProcessBuilder(parentBoundCommand(command))
+            .directory(invocationDir)
+            .redirectErrorStream(true)
+            .let(processLauncher)
+    }
+
+    private fun startReader(
+        process: Process,
+        rows: MutableList<OperaDesktopServer>,
+        readerFailure: AtomicReference<Throwable?>,
+    ): Thread = Thread({
+        try {
+            readOutput(process, rows)
+        } catch (failure: Throwable) {
+            readerFailure.set(failure)
+            process.destroyForcibly()
+        }
+    }, "opera-desktop-server-catalog-reader").apply {
+        isDaemon = true
+        start()
+    }
+
+    private fun awaitListing(
+        process: Process,
+        reader: Thread,
+        readerFailure: AtomicReference<Throwable?>,
+    ) {
+        check(process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) { "Opera server check timed out" }
+        reader.join(1_000L)
+        check(!reader.isAlive) { "Opera server check output did not close" }
+        readerFailure.get()?.let { throw IOException("Opera server listing output rejected", it) }
+        check(process.exitValue() == 0) { "Opera server check failed" }
+    }
+
+    private fun cleanup(process: Process, reader: Thread, invocationDir: File) {
+        val descendants = runCatching { process.toHandle().descendants().toList() }.getOrDefault(emptyList())
+        descendants.forEach { runCatching { it.destroyForcibly() } }
+        if (process.isAlive) process.destroyForcibly()
+        runCatching { process.outputStream.close() }
+        runCatching { process.inputStream.close() }
+        reader.interrupt()
+
+        val deadline = System.nanoTime() + CLEANUP_TIMEOUT_NANOS
+        var interrupted = false
+        var readerTimedOut = false
+        try {
+            while (process.isAlive || descendants.any { it.isAlive }) {
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0L) {
+                    throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
+                }
+                try {
+                    if (process.isAlive) {
+                        process.waitFor(remainingNanos.coerceAtMost(100_000_000L), TimeUnit.NANOSECONDS)
+                    } else {
+                        Thread.sleep(25L)
+                    }
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    process.destroyForcibly()
+                    descendants.forEach { runCatching { it.destroyForcibly() } }
+                }
+            }
+            while (reader.isAlive) {
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
+                    reader.join(remainingMillis)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    reader.interrupt()
+                }
+            }
+            readerTimedOut = reader.isAlive
+        } finally {
+            if (!process.isAlive && descendants.none { it.isAlive }) invocationDir.deleteRecursively()
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+        if (readerTimedOut) throw OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = false)
     }
 
     private fun readOutput(process: Process, rows: MutableList<OperaDesktopServer>) {
@@ -145,7 +189,9 @@ class OperaDesktopServerCatalog(
                     line.write(byte)
                 }
             }
-            if (line.size() > 0) acceptLine()
+            if (line.size() > 0) {
+                acceptLine()
+            }
         }
     }
 
@@ -154,7 +200,7 @@ class OperaDesktopServerCatalog(
         if (fields.size < 5) return null
         val port = fields[4].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         val ipAddress = fields[3].takeIf { it.isNotBlank() && ADDRESS_HOST.matches(it) } ?: return null
-        val candidate = OperaDesktopServer(fields[0], fields[1], fields[2], ipAddress, port, latencyMs = null)
+        val candidate = OperaDesktopServer(fields[0], fields[1], fields[2], ipAddress, port)
         return candidate.takeIf { runCatching { OperaServerAddress.parse(it.selection) }.isSuccess }
     }
 
@@ -189,6 +235,7 @@ class OperaDesktopServerCatalog(
         const val MAX_OUTPUT_BYTES = 2 * 1024 * 1024
         const val MAX_LINE_BYTES = 16 * 1024
         const val MAX_ROWS = 2_000
+        const val CLEANUP_TIMEOUT_NANOS = 5_000_000_000L
         val ADDRESS_HOST = Regex("^[A-Za-z0-9.-]+$")
     }
 }
