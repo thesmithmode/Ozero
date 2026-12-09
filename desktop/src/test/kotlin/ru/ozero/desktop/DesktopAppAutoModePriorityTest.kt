@@ -1,8 +1,10 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
@@ -10,13 +12,17 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -25,6 +31,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -102,6 +109,59 @@ class DesktopAppAutoModePriorityTest {
         }
     }
 
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `failed auto priority save keeps original order and reports an error`() {
+        val preferencesStore = DesktopPreferencesStore()
+        val originalOrder = listOf(
+            DesktopEngineOption.SINGBOX.name,
+            DesktopEngineOption.BYEDPI.name,
+            DesktopEngineOption.WARP.name,
+        )
+        preferencesStore.save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                engineAutoPriority = originalOrder,
+            ),
+        )
+        val settingsFile = DesktopPaths.current.preferences()
+        val settingsDirectory = settingsFile.parent
+        val displacedDirectory = settingsDirectory.resolveSibling("${settingsDirectory.fileName}.saved")
+        val originalBytes = Files.readAllBytes(settingsFile)
+
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                openAutoMode()
+
+                Files.move(settingsDirectory, displacedDirectory)
+                try {
+                    Files.writeString(settingsDirectory, "blocked preferences directory")
+                    onAllNodesWithContentDescription("Ниже")[0].performClick()
+                    settle()
+                    onNodeWithText("1. Sing-box").assertExists()
+                    onNodeWithText("2. ByeDPI").assertExists()
+                    onNodeWithText("3. WARP").assertExists()
+                    assertArrayEquals(originalBytes, Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)))
+
+                    onNodeWithContentDescription("Назад").performClick()
+                    settle()
+                    val error = onNodeWithText("Не удалось сохранить порядок Auto-режима.")
+                    scrollTo(error)
+                    error.assertIsDisplayed()
+                } finally {
+                    Files.deleteIfExists(settingsDirectory)
+                    Files.move(displacedDirectory, settingsDirectory)
+                }
+            }
+        }
+
+        assertArrayEquals(originalBytes, Files.readAllBytes(settingsFile))
+        assertEquals(originalOrder, preferencesStore.load().engineAutoPriority)
+    }
+
     private fun ComposeUiTest.openAutoMode() {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -114,5 +174,15 @@ class DesktopAppAutoModePriorityTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollTo(node: SemanticsNodeInteraction) {
+        val previousAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = true
+        try {
+            node.performScrollTo()
+        } finally {
+            mainClock.autoAdvance = previousAutoAdvance
+        }
     }
 }
