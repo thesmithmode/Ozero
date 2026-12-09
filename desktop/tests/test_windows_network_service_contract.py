@@ -162,6 +162,20 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('new SecurityIdentifier("S-1-5-11")', limited_token)
         self.assertNotIn("(A;;0xF;;;AU)", installer + updater)
 
+    def test_first_install_rolls_back_only_service_and_package_it_created(self):
+        installer = INSTALLER.read_text(encoding="utf-8")
+        existing_service_check = installer.index("$existing = Get-Service -Name 'OzeroNetworkBroker'")
+        package_creation = installer.index("New-Item -ItemType Directory -Force -Path $installDir")
+        self.assertLess(existing_service_check, package_creation)
+        self.assertIn("if ($existing) { throw 'The Ozero network service already exists without its installation directory.", installer)
+        self.assertIn("$serviceCreated = $false", installer)
+        self.assertLess(installer.index("$serviceCreated = $true"), installer.index("sc.exe sdset OzeroNetworkBroker"))
+        rollback = installer[installer.index("} catch {"):]
+        self.assertLess(rollback.index("if ($serviceCreated)"), rollback.index("sc.exe delete OzeroNetworkBroker"))
+        self.assertLess(rollback.index("sc.exe delete OzeroNetworkBroker"), rollback.index("Remove-Item -LiteralPath $installDir"))
+        self.assertIn("package files were preserved", rollback)
+        self.assertNotIn("Remove-Item -LiteralPath $dataDir", rollback)
+
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
