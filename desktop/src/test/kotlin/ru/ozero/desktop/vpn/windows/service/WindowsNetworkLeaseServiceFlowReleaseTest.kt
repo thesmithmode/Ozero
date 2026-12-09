@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -7,7 +8,6 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
-import java.util.UUID
 
 class WindowsNetworkLeaseServiceFlowReleaseTest {
     private val caller = WindowsPipeCaller("S-1-5-21-71-72-73-1001", 2, 901, local = true)
@@ -104,7 +104,9 @@ class WindowsNetworkLeaseServiceFlowReleaseTest {
             },
             journal = object : WindowsNetworkLeaseJournal {
                 override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) = Unit
+
                 override fun markActive(leaseId: UUID) = Unit
+
                 override fun clear(leaseId: UUID) = Unit
             },
             flowBackend = WindowsWarpFlowLeaseBackend { flow ->
@@ -115,12 +117,15 @@ class WindowsNetworkLeaseServiceFlowReleaseTest {
                 override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
                     events += "warp-pending"
                 }
+
                 override fun markWarpActive(leaseId: UUID) {
                     events += "warp-active"
                 }
+
                 override fun clearWarp(leaseId: UUID) {
                     events += "warp-clear"
                 }
+
                 override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
             },
             warpBackend = object : WindowsWarpTunnelBackend {
