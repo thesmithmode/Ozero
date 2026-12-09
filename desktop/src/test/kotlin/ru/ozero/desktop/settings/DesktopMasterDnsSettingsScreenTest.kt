@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
@@ -58,7 +59,7 @@ class DesktopMasterDnsSettingsScreenTest {
     fun `saving a resolver draft trims entries before enabling connect`() = runComposeUiTest {
         var config by mutableStateOf("server = true")
         var resolvers by mutableStateOf(listOf("1.1.1.1"))
-        var savedDraft: Pair<String, List<String>>? = null
+        val savedDraft = mutableStateOf<Pair<String, List<String>>?>(null)
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(700.dp, 1100.dp)) {
@@ -70,7 +71,7 @@ class DesktopMasterDnsSettingsScreenTest {
                         state = DesktopVpnController.State.STOPPED,
                         operationPending = false,
                         onSave = { nextConfig, nextResolvers ->
-                            savedDraft = nextConfig to nextResolvers
+                            savedDraft.value = nextConfig to nextResolvers
                             config = nextConfig
                             resolvers = nextResolvers
                         },
@@ -89,9 +90,10 @@ class DesktopMasterDnsSettingsScreenTest {
 
         onNodeWithText("Сохраните изменения перед подключением.").assertExists()
         onNodeWithText("Подключить MasterDNS").assertIsNotEnabled()
-        onNodeWithText("Сохранить конфигурацию").performClick()
+        onNodeWithText("Сохранить конфигурацию").performScrollTo().assertIsEnabled().performClick()
+        waitForIdle()
 
-        assertEquals("server = true" to listOf("8.8.8.8", "9.9.9.9"), savedDraft)
+        assertEquals("server = true" to listOf("8.8.8.8", "9.9.9.9"), savedDraft.value)
         onNodeWithText("Сохраните изменения перед подключением.")
             .assertDoesNotExist()
         onNodeWithText("Подключить MasterDNS").assertIsEnabled()
