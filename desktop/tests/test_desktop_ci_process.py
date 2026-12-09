@@ -54,6 +54,9 @@ class DesktopCiProcessTest(unittest.TestCase):
             "linux-deb",
             "windows-routing-smokes",
             "windows-functional-smokes",
+            "windows-tests",
+            "windows-service-package-contract",
+            "windows-package",
             "windows-exe",
         )
         for name in jobs:
