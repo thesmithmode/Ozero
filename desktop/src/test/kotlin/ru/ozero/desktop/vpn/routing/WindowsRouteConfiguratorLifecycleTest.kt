@@ -191,10 +191,14 @@ class WindowsRouteConfiguratorLifecycleTest {
             tunnelRoutes = listOf("0.0.0.0/1", "::/1"),
         )
 
-        assertThrows(RouteConfigurationException::class.java) {
+        val failure = assertThrows(RouteConfigurationException::class.java) {
             configurator.activate(dualStackPlan)
         }
 
+        assertEquals(
+            "Windows tunnel adapter identity changed while taking the route snapshot",
+            failure.message,
+        )
         assertTrue(backend.added.isEmpty())
         assertTrue(backend.removed.isEmpty())
     }
