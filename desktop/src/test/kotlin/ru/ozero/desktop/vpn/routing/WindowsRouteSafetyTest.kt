@@ -25,6 +25,25 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `overlapping out of order route intervals still prove complete family coverage`() {
+        assertTrue(
+            isFullTunnel(
+                "128.0.0.0/1",
+                "64.0.0.0/2",
+                "32.0.0.0/3",
+                "0.0.0.0/2",
+            ),
+        )
+        assertTrue(isFullTunnel("c000::/2", "4000::/2", "8000::/1", "::/2", "6000::/3"))
+    }
+
+    @Test
+    fun `small uncovered interval prevents full tunnel classification`() {
+        assertFalse(isFullTunnel("0.0.0.0/2", "64.0.0.0/3", "128.0.0.0/1"))
+        assertFalse(isFullTunnel("::/2", "4000::/3", "8000::/1"))
+    }
+
+    @Test
     fun `partial or incomplete tunnel routes do not claim full tunnel`() {
         assertFalse(isFullTunnel("10.0.0.0/8"))
         assertFalse(isFullTunnel("0.0.0.0/1"))
