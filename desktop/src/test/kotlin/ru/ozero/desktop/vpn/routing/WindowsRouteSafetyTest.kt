@@ -51,6 +51,29 @@ class WindowsRouteSafetyTest {
     }
 
     @Test
+    fun `one complete address family keeps the egress guard active when the other family is partial`() {
+        val ipv4Complete = routePlan(
+            "0.0.0.0/1", "128.0.0.0/1", "2001:db8::/32",
+        )
+        val ipv6Complete = routePlan(
+            "10.0.0.0/8", "::/1", "8000::/1",
+        )
+
+        assertTrue(WindowsRouteSafety.isFullIPv4Tunnel(ipv4Complete))
+        assertTrue(WindowsRouteSafety.isFullTunnel(ipv4Complete))
+        assertFalse(WindowsRouteSafety.isFullIPv4Tunnel(ipv6Complete))
+        assertTrue(WindowsRouteSafety.isFullTunnel(ipv6Complete))
+    }
+
+    @Test
+    fun `complementary routes across families do not combine into a full tunnel`() {
+        val plan = routePlan("0.0.0.0/1", "8000::/1")
+
+        assertFalse(WindowsRouteSafety.isFullIPv4Tunnel(plan))
+        assertFalse(WindowsRouteSafety.isFullTunnel(plan))
+    }
+
+    @Test
     fun `egress-only WARP plan has no system routes`() {
         val plan = RoutePlan(
             interfaceName = "ozero123456789",
@@ -219,11 +242,13 @@ class WindowsRouteSafetyTest {
     }
 
     private fun isFullTunnel(vararg routes: String): Boolean = WindowsRouteSafety.isFullTunnel(
-        RoutePlan(
-            interfaceName = "ozero123456789",
-            tunnelRoutes = routes.toList(),
-            bypassRoutes = listOf("198.51.100.2/32"),
-            fwmark = null,
-        ),
+        routePlan(*routes),
+    )
+
+    private fun routePlan(vararg routes: String): RoutePlan = RoutePlan(
+        interfaceName = "ozero123456789",
+        tunnelRoutes = routes.toList(),
+        bypassRoutes = listOf("198.51.100.2/32"),
+        fwmark = null,
     )
 }
