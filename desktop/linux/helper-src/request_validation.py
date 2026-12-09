@@ -1,0 +1,266 @@
+def parse_address(value):
+    if not isinstance(value, str) or len(value) > 64 or "%" in value or value != value.strip():
+        raise HelperError("Route plan contains an invalid address")
+    try:
+        address = ipaddress.ip_interface(value)
+    except ValueError:
+        raise HelperError("Route plan contains an invalid address") from None
+    if address.ip.is_unspecified or address.ip.is_multicast:
+        raise HelperError("Route plan contains an invalid address")
+    return address
+
+
+def parse_network(value, host_only=False):
+    if not isinstance(value, str) or len(value) > 64 or "%" in value or value != value.strip():
+        raise HelperError("Route plan contains an invalid route")
+    try:
+        network = ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        raise HelperError("Route plan contains an invalid route") from None
+    if network.network_address.is_multicast:
+        raise HelperError("Route plan contains an invalid route")
+    if host_only and (
+        network.prefixlen != network.max_prefixlen
+        or network.network_address.is_unspecified
+    ):
+        raise HelperError("Bypass routes must be single IP addresses")
+    return network
+
+
+def require_list(value, minimum, maximum, message):
+    if not isinstance(value, list) or len(value) < minimum or len(value) > maximum:
+        raise HelperError(message)
+    return value
+
+
+def validate_interface_name(value):
+    if (
+        not isinstance(value, str)
+        or len(value) > 15
+        or re.fullmatch(r"(?i:ozero)[A-Za-z0-9_.-]{0,10}", value) is None
+    ):
+        raise HelperError("The Ozero interface name is invalid")
+    return value
+
+
+def validate_routes_request(value, allow_egress_only=False):
+    fields = {
+        "version",
+        "mode",
+        "interfaceName",
+        "addresses",
+        "mtu",
+        "fwmark",
+        "tunnelRoutes",
+        "bypassRoutes",
+    }
+    optional_fields = {
+        "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
+    }
+    if (
+        not isinstance(value, dict)
+        or not fields.issubset(value)
+        or not set(value).issubset(fields | optional_fields)
+    ):
+        raise HelperError("Route plan schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "routes":
+        raise HelperError("Route plan version or mode is unsupported")
+    interface_name = validate_interface_name(value["interfaceName"])
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("Route plan MTU is invalid")
+    if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
+        raise HelperError("Route plan fwmark is unsupported")
+    external_tunnel = value.get("externalTunnel", False)
+    if (
+        type(external_tunnel) is not bool
+        or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet", POLICY_TUN_INTERFACE})
+    ):
+        raise HelperError("Route plan external tunnel is invalid")
+
+    raw_bridge_tables = require_list(
+        value.get("bridgeRouteTables", []),
+        0,
+        BRIDGE_TABLE_INDEX_COUNT,
+        "Route plan Bridge tables are invalid",
+    )
+    bridge_tables = []
+    for raw_table in raw_bridge_tables:
+        if type(raw_table) is not int or raw_table != BRIDGE_TABLE_INDEX_BASE or raw_table in bridge_tables:
+            raise HelperError("Route plan Bridge tables are invalid")
+        bridge_tables.append(raw_table)
+    if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
+        raise HelperError("Bridge route tables require the helper-owned sing-box TUN")
+
+    raw_dns_servers = require_list(
+        value.get("dnsServers", []),
+        0,
+        8,
+        "Route plan DNS servers are invalid",
+    )
+    dns_servers = []
+    for raw in raw_dns_servers:
+        if not external_tunnel or not isinstance(raw, str) or raw != raw.strip() or "%" in raw:
+            raise HelperError("Route plan DNS servers are invalid")
+        try:
+            canonical = ipaddress.ip_address(raw).compressed
+        except ValueError:
+            raise HelperError("Route plan DNS servers are invalid") from None
+        if canonical in dns_servers:
+            raise HelperError("Route plan DNS servers contain duplicates")
+        dns_servers.append(canonical)
+
+    bypass_lan = value.get("bypassLan", False)
+    if type(bypass_lan) is not bool:
+        raise HelperError("Route plan LAN bypass setting is invalid")
+    egress_only = value.get("egressOnly", False)
+    if type(egress_only) is not bool:
+        raise HelperError("Route plan egress-only setting is invalid")
+    consent_handover = value.get("consentHandover", False)
+    if type(consent_handover) is not bool:
+        raise HelperError("Route plan VPN handover consent is invalid")
+    if egress_only and not allow_egress_only:
+        raise HelperError("Egress-only route plans are not allowed for this operation")
+
+    raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
+    addresses = []
+    seen_addresses = set()
+    for raw in raw_addresses:
+        address = parse_address(raw)
+        canonical = address.with_prefixlen
+        if canonical in seen_addresses:
+            raise HelperError("Route plan contains duplicate addresses")
+        seen_addresses.add(canonical)
+        addresses.append(canonical)
+
+    raw_tunnel_routes = require_list(
+        value["tunnelRoutes"],
+        0 if egress_only else 1,
+        MAX_ROUTES,
+        "Route plan tunnel routes are invalid",
+    )
+    tunnel_routes = []
+    seen_tunnel_routes = set()
+    for raw in raw_tunnel_routes:
+        route = parse_network(raw)
+        canonical = route.with_prefixlen
+        if canonical in seen_tunnel_routes:
+            raise HelperError("Route plan contains duplicate tunnel routes")
+        seen_tunnel_routes.add(canonical)
+        tunnel_routes.append(canonical)
+
+    if bypass_lan:
+        expected_public_routes = set(LAN_PUBLIC_IPV4)
+        if "2000::/3" in tunnel_routes:
+            expected_public_routes.add("2000::/3")
+        if set(tunnel_routes) != expected_public_routes:
+            raise HelperError("LAN bypass requires the validated public-unicast route set")
+    if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers") or bridge_tables):
+        raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, DNS, or Bridge tables")
+
+    # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
+    raw_bypass_routes = require_list(
+        value["bypassRoutes"],
+        0,
+        MAX_BYPASS_ROUTES,
+        "Route plan bypass routes are invalid",
+    )
+    bypass_routes = []
+    seen_bypass_routes = set()
+    for raw in raw_bypass_routes:
+        route = parse_network(raw, host_only=True)
+        canonical = route.with_prefixlen
+        if canonical in seen_bypass_routes:
+            raise HelperError("Route plan contains duplicate bypass routes")
+        seen_bypass_routes.add(canonical)
+        bypass_routes.append(canonical)
+
+    return {
+        "version": PLAN_VERSION,
+        "mode": "routes",
+        "interfaceName": interface_name,
+        "addresses": addresses,
+        "mtu": mtu,
+        "fwmark": FWMARK,
+        "tunnelRoutes": tunnel_routes,
+        "bypassRoutes": bypass_routes,
+        "bypassLan": bypass_lan,
+        "externalTunnel": external_tunnel,
+        "egressOnly": egress_only,
+        "consentHandover": consent_handover,
+        "dnsServers": dns_servers,
+        "bridgeRouteTables": bridge_tables,
+    }
+
+
+def validate_fptn_tun_request(value):
+    if not isinstance(value, dict) or set(value) != {"version", "mode", "interfaceName"}:
+        raise HelperError("FPTN TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "fptn-tun":
+        raise HelperError("FPTN TUN request version or mode is unsupported")
+    if value["interfaceName"] != "ozero-fptn":
+        raise HelperError("The FPTN TUN interface name is invalid")
+    return {"version": PLAN_VERSION, "mode": "fptn-tun", "interfaceName": "ozero-fptn"}
+
+
+def validate_urnetwork_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise HelperError("URnetwork TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "urnetwork-tun":
+        raise HelperError("URnetwork TUN request version or mode is unsupported")
+    if value["interfaceName"] != "ozero-urnet":
+        raise HelperError("The URnetwork TUN interface name is invalid")
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("The URnetwork TUN MTU is invalid")
+    addresses = require_list(value["addresses"], 1, MAX_ADDRESSES, "The URnetwork TUN addresses are invalid")
+    canonical = []
+    for raw in addresses:
+        address = parse_address(raw).with_prefixlen
+        if address in canonical:
+            raise HelperError("The URnetwork TUN addresses contain duplicates")
+        canonical.append(address)
+    return {
+        "version": PLAN_VERSION,
+        "mode": "urnetwork-tun",
+        "interfaceName": "ozero-urnet",
+        "addresses": canonical,
+        "mtu": mtu,
+    }
+
+
+def validate_singbox_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    optional_fields = {"parentLeaseId"}
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
+        raise HelperError("sing-box TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
+        raise HelperError("sing-box TUN request version or mode is unsupported")
+    if value["interfaceName"] != POLICY_TUN_INTERFACE:
+        raise HelperError("The sing-box TUN interface name is invalid")
+    if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
+        raise HelperError("The sing-box TUN MTU is invalid")
+    addresses = require_list(value["addresses"], 1, 2, "The sing-box TUN addresses are invalid")
+    canonical = []
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_interface(raw).with_prefixlen
+        except (ValueError, TypeError):
+            raise HelperError("The sing-box TUN addresses are invalid") from None
+        if address in canonical:
+            raise HelperError("The sing-box TUN addresses contain duplicates")
+        canonical.append(address)
+    if canonical not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES):
+        raise HelperError("The sing-box TUN addresses are unsupported")
+    parent_lease_id = value.get("parentLeaseId")
+    if parent_lease_id is not None:
+        parent_lease_id = validate_uuid(parent_lease_id)
+    return {
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": POLICY_TUN_INTERFACE,
+        "addresses": canonical,
+        "mtu": POLICY_TUN_MTU,
+        "parentLeaseId": parent_lease_id,
+    }
