@@ -13,6 +13,11 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
+from desktop.tests.helper_source_module import load_helper_with_sources
+source_helper = load_helper_with_sources(
+    "request_validation.py", module_name="test_helper_remaining_validation_and_startup_request_source",
+)
+
 
 LEASE_ID = "01234567-89ab-cdef-0123-456789abcdef"
 
@@ -33,16 +38,17 @@ def route_plan(**overrides):
 
 
 class HelperRemainingValidationTest(unittest.TestCase):
+    helper = helper
     def test_route_request_accepts_external_dns_and_owned_bridge_tables(self):
-        normalized = helper.validate_routes_request(route_plan(
-            interfaceName=helper.POLICY_TUN_INTERFACE,
+        normalized = self.helper.validate_routes_request(route_plan(
+            interfaceName=self.helper.POLICY_TUN_INTERFACE,
             externalTunnel=True,
             dnsServers=["2001:4860:4860::8888", "9.9.9.9"],
-            bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE],
+            bridgeRouteTables=[self.helper.BRIDGE_TABLE_INDEX_BASE],
             consentHandover=True,
         ))
         self.assertEqual(["2001:4860:4860::8888", "9.9.9.9"], normalized["dnsServers"])
-        self.assertEqual([helper.BRIDGE_TABLE_INDEX_BASE], normalized["bridgeRouteTables"])
+        self.assertEqual([self.helper.BRIDGE_TABLE_INDEX_BASE], normalized["bridgeRouteTables"])
         self.assertTrue(normalized["consentHandover"])
 
     def test_route_request_rejects_schema_flags_and_bridge_table_errors(self):
@@ -55,12 +61,12 @@ class HelperRemainingValidationTest(unittest.TestCase):
             (route_plan(externalTunnel="yes"), "external tunnel is invalid"),
             (route_plan(interfaceName="ozero0", externalTunnel=True), "external tunnel is invalid"),
             (route_plan(bridgeRouteTables=[True]), "Bridge tables are invalid"),
-            (route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE] * 2), "Bridge tables are invalid"),
-            (route_plan(bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE]), "Bridge route tables require"),
+            (route_plan(bridgeRouteTables=[self.helper.BRIDGE_TABLE_INDEX_BASE] * 2), "Bridge tables are invalid"),
+            (route_plan(bridgeRouteTables=[self.helper.BRIDGE_TABLE_INDEX_BASE]), "Bridge route tables require"),
         )
         for value, message in invalid:
-            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
-                helper.validate_routes_request(value)
+            with self.subTest(message=message), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.validate_routes_request(value)
 
     def test_route_request_rejects_invalid_dns_and_repeated_addresses_or_routes(self):
         invalid = (
@@ -77,14 +83,14 @@ class HelperRemainingValidationTest(unittest.TestCase):
             (route_plan(bypassRoutes=["192.0.2.1/32", "192.0.2.1/32"]), "duplicate bypass routes"),
         )
         for value, message in invalid:
-            with self.subTest(message=message), self.assertRaisesRegex(helper.HelperError, message):
-                helper.validate_routes_request(value)
+            with self.subTest(message=message), self.assertRaisesRegex(self.helper.HelperError, message):
+                self.helper.validate_routes_request(value)
 
     def test_route_request_enforces_egress_only_and_lan_bypass_route_sets(self):
         valid_egress = route_plan(egressOnly=True, tunnelRoutes=[])
-        self.assertTrue(helper.validate_routes_request(valid_egress, allow_egress_only=True)["egressOnly"])
-        with self.assertRaisesRegex(helper.HelperError, "not allowed"):
-            helper.validate_routes_request(valid_egress)
+        self.assertTrue(self.helper.validate_routes_request(valid_egress, allow_egress_only=True)["egressOnly"])
+        with self.assertRaisesRegex(self.helper.HelperError, "not allowed"):
+            self.helper.validate_routes_request(valid_egress)
         for value in (
             route_plan(egressOnly=True, tunnelRoutes=["0.0.0.0/0"]),
             route_plan(
@@ -93,56 +99,77 @@ class HelperRemainingValidationTest(unittest.TestCase):
             ),
             route_plan(
                 egressOnly=True, tunnelRoutes=[], externalTunnel=True,
-                interfaceName=helper.POLICY_TUN_INTERFACE,
-                bridgeRouteTables=[helper.BRIDGE_TABLE_INDEX_BASE],
+                interfaceName=self.helper.POLICY_TUN_INTERFACE,
+                bridgeRouteTables=[self.helper.BRIDGE_TABLE_INDEX_BASE],
             ),
         ):
-            with self.assertRaisesRegex(helper.HelperError, "Egress-only route plans"):
-                helper.validate_routes_request(value, allow_egress_only=True)
+            with self.assertRaisesRegex(self.helper.HelperError, "Egress-only route plans"):
+                self.helper.validate_routes_request(value, allow_egress_only=True)
 
-        lan_routes = sorted(helper.LAN_PUBLIC_IPV4)
-        self.assertTrue(helper.validate_routes_request(route_plan(tunnelRoutes=lan_routes, bypassLan=True))["bypassLan"])
-        self.assertTrue(helper.validate_routes_request(
+        lan_routes = sorted(self.helper.LAN_PUBLIC_IPV4)
+        self.assertTrue(self.helper.validate_routes_request(route_plan(tunnelRoutes=lan_routes, bypassLan=True))["bypassLan"])
+        self.assertTrue(self.helper.validate_routes_request(
             route_plan(tunnelRoutes=lan_routes + ["2000::/3"], bypassLan=True),
         )["bypassLan"])
-        with self.assertRaisesRegex(helper.HelperError, "validated public-unicast"):
-            helper.validate_routes_request(route_plan(tunnelRoutes=["0.0.0.0/0"], bypassLan=True))
+        with self.assertRaisesRegex(self.helper.HelperError, "validated public-unicast"):
+            self.helper.validate_routes_request(route_plan(tunnelRoutes=["0.0.0.0/0"], bypassLan=True))
+
+    def test_shared_address_and_network_parsers_reject_invalid_values(self):
+        for value in (None, "", "10.0.0.1%eth0", "0.0.0.0/0", "224.0.0.1/32", "invalid"):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.parse_address(value)
+        for value in (None, "", "10.0.0.0/8%eth0", "224.0.0.0/24", "invalid"):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.parse_network(value)
+        for value in ("198.51.100.0/24", "0.0.0.0/32"):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.parse_network(value, host_only=True)
+        for value in (None, [], ["value", "too many"]):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.require_list(value, 1, 1, "list is invalid")
+        for value in ("eth0", "ozero" + "x" * 11):
+            with self.subTest(value=value), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_interface_name(value)
 
     def test_state_validators_accept_supported_tun_lease_shapes_and_reject_corruption(self):
         fptn = {
-            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "version": self.helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
             "mode": "fptn-tun", "phase": "active", "interfaceName": "ozero-fptn",
         }
-        self.assertEqual("active", helper.validate_fptn_tun_state(fptn, LEASE_ID)["phase"])
+        self.assertEqual("active", self.helper.validate_fptn_tun_state(fptn, LEASE_ID)["phase"])
         for key, value in (("version", True), ("uuid", "wrong"), ("uid", 0), ("phase", "unknown")):
             broken = dict(fptn, **{key: value})
-            with self.subTest(key=key), self.assertRaisesRegex(helper.HelperError, "FPTN TUN lease state"):
-                helper.validate_fptn_tun_state(broken, LEASE_ID)
+            with self.subTest(key=key), self.assertRaisesRegex(self.helper.HelperError, "FPTN TUN lease state"):
+                self.helper.validate_fptn_tun_state(broken, LEASE_ID)
 
         urnet = {
-            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "version": self.helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
             "mode": "urnetwork-tun", "phase": "stopping", "interfaceName": "ozero-urnet",
             "addresses": ["100.64.0.1/32"], "mtu": 1400,
         }
-        self.assertEqual(["100.64.0.1/32"], helper.validate_urnetwork_tun_state(urnet, LEASE_ID)["addresses"])
-        with self.assertRaisesRegex(helper.HelperError, "URnetwork TUN lease state"):
-            helper.validate_urnetwork_tun_state(dict(urnet, uid=0), LEASE_ID)
+        self.assertEqual(["100.64.0.1/32"], self.helper.validate_urnetwork_tun_state(urnet, LEASE_ID)["addresses"])
+        with self.assertRaisesRegex(self.helper.HelperError, "URnetwork TUN lease state"):
+            self.helper.validate_urnetwork_tun_state(dict(urnet, uid=0), LEASE_ID)
 
         singbox = {
-            "version": helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
-            "mode": "singbox-tun", "phase": "starting", "interfaceName": helper.POLICY_TUN_INTERFACE,
-            "addresses": helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": helper.POLICY_TUN_MTU,
+            "version": self.helper.STATE_VERSION, "uuid": LEASE_ID, "uid": 1000,
+            "mode": "singbox-tun", "phase": "starting", "interfaceName": self.helper.POLICY_TUN_INTERFACE,
+            "addresses": self.helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": self.helper.POLICY_TUN_MTU,
             "parentUuid": None,
         }
-        self.assertIsNone(helper.validate_singbox_tun_state(singbox, LEASE_ID)["parentUuid"])
+        self.assertIsNone(self.helper.validate_singbox_tun_state(singbox, LEASE_ID)["parentUuid"])
         parent_id = "11111111-1111-4111-8111-111111111111"
-        self.assertEqual(parent_id, helper.validate_singbox_tun_state(
+        self.assertEqual(parent_id, self.helper.validate_singbox_tun_state(
             dict(singbox, parentUuid=parent_id), LEASE_ID,
         )["parentUuid"])
         for broken in (dict(singbox, phase="unknown"), dict(singbox, uid=0), dict(singbox, parentUuid="bad")):
-            with self.assertRaises(helper.HelperError):
-                helper.validate_singbox_tun_state(broken, LEASE_ID)
+            with self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_tun_state(broken, LEASE_ID)
 
+
+
+class ExtractedHelperRemainingValidationTest(HelperRemainingValidationTest):
+    helper = source_helper
 
 class HelperRemainingStartupTest(unittest.TestCase):
     def test_create_warp_tun_attaches_the_requested_name_and_closes_on_failure(self):
