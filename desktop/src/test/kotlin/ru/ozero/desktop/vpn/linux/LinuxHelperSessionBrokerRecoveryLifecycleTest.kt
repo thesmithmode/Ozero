@@ -1,0 +1,81 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+class LinuxHelperSessionBrokerRecoveryLifecycleTest {
+    @Test
+    fun `unexpected helper exit preserves all leases until replacement cleanup before new starts`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val firstLeaseId = uuid()
+        val secondLeaseId = uuid()
+        val crashedProcess = FakeBrokerProcess()
+        val crashedClient = LinuxHelperSessionBrokerClient(
+            launchBroker = { crashedProcess },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            onBrokerFailure = registry::brokerFailed,
+        )
+        val replacementProcess = FakeBrokerProcess(stopFailureCount = 1)
+        val replacementClient = LinuxHelperSessionBrokerClient(
+            launchBroker = { replacementProcess },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+
+        try {
+            val firstLease = crashedClient.start(firstLeaseId, JSONObject().put("mode", "hev"))
+            registry.track(firstLeaseId)
+            val secondLease = crashedClient.start(secondLeaseId, JSONObject().put("mode", "warp"))
+            registry.track(secondLeaseId)
+            crashedProcess.destroy()
+
+            assertThrows(ExecutionException::class.java) { firstLease.exitSignal.get(2, TimeUnit.SECONDS) }
+            assertThrows(ExecutionException::class.java) { secondLease.exitSignal.get(2, TimeUnit.SECONDS) }
+            assertEquals(listOf(secondLeaseId, firstLeaseId), registry.orphanedInCleanupOrder())
+
+            assertThrows(LinuxHelperBrokerException::class.java) {
+                registry.recoverOrphaned { replacementClient.stopOrphanedLease(it) }
+            }
+            assertEquals(listOf(secondLeaseId, firstLeaseId), registry.orphanedInCleanupOrder())
+
+            registry.recoverOrphaned { replacementClient.stopOrphanedLease(it) }
+            assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
+
+            val requestsBeforeNewStart = replacementProcess.requests()
+            assertEquals(listOf("stop", "stop", "stop"), requestsBeforeNewStart.map { it.getString("operation") })
+
+            replacementClient.start(uuid(), JSONObject().put("mode", "hev")).stop()
+
+            val allRequests = replacementProcess.requests()
+            assertEquals(
+                listOf("stop", "stop", "stop", "start", "stop"),
+                allRequests.map { it.getString("operation") },
+            )
+            assertEquals(
+                listOf(secondLeaseId, secondLeaseId, firstLeaseId),
+                allRequests.take(3).map { it.getString("leaseId") },
+            )
+        } finally {
+            runCatching { crashedClient.close() }
+            replacementClient.close()
+        }
+    }
+
+    private fun uuid(): String = UUID.randomUUID().toString()
+
+    private fun FakeBrokerProcess.requests(): List<JSONObject> = requestBytes.toByteArray()
+        .toString(Charsets.UTF_8)
+        .lineSequence()
+        .filter(String::isNotBlank)
+        .map(::JSONObject)
+        .toList()
+}
