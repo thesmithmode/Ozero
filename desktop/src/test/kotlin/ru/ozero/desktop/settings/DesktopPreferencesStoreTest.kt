@@ -297,6 +297,21 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun preferencesLoadRejectsDirectoryWithoutChangingItsContents() {
+        val settingsDirectory = temporaryDirectory.resolve("settings.properties")
+        Files.createDirectory(settingsDirectory)
+        val sentinel = settingsDirectory.resolve("preserve-me")
+        Files.writeString(sentinel, "existing-data")
+
+        val failure = assertThrows(IOException::class.java) {
+            DesktopPreferencesStore(settingsDirectory).load()
+        }
+
+        assertEquals("Desktop preferences path is not a regular file", failure.message)
+        assertEquals("existing-data", Files.readString(sentinel))
+    }
+
+    @Test
     fun oversizedPreferencesFileIsRejected() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         Files.write(settingsFile, ByteArray(MAX_FILE_SIZE_BYTES + 1) { 'x'.code.toByte() })
