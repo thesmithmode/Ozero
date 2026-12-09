@@ -1,0 +1,9 @@
+allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        filter {
+            excludeTestsMatching('ru.ozero.desktop.settings.WarpProfileSettingsScreenTest')
+            excludeTestsMatching('ru.ozero.desktop.DesktopHomeErrorCardTest')
+            excludeTestsMatching('ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest')
+        }
+    }
+}

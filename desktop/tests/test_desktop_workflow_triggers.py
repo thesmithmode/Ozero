@@ -54,6 +54,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "linux-deb:",
             "windows-routing-smokes:",
             "windows-functional-smokes:",
+            "windows-tests:",
+            "windows-service-package-contract:",
+            "windows-package:",
             "windows-exe:",
         ):
             with self.subTest(job=required_job):
@@ -118,7 +121,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         linux_package = job_block(workflow, "linux-deb")
         windows_routing = job_block(workflow, "windows-routing-smokes")
         windows_functional = job_block(workflow, "windows-functional-smokes")
-        windows_package = job_block(workflow, "windows-exe")
+        windows_package = job_block(workflow, "windows-package")
 
         for step, command in (
             (
@@ -231,6 +234,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "linux-deb",
             "windows-routing-smokes",
             "windows-functional-smokes",
+            "windows-tests",
+            "windows-service-package-contract",
+            "windows-package",
             "windows-exe",
         ):
             with self.subTest(job=job):
@@ -253,6 +259,39 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
         self.assertNotIn("needs: desktop-linux-helper-tests", linux_native)
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
+
+    def test_windows_desktop_tests_are_exhaustively_sharded_and_package_smoke_is_independent(self):
+        workflow = ".github/workflows/desktop.yml"
+        tests = job_block(workflow, "windows-tests")
+        package = job_block(workflow, "windows-package")
+        contract = job_block(workflow, "windows-service-package-contract")
+        required = job_block(workflow, "windows-exe")
+
+        self.assertIn("fail-fast: false", tests)
+        for class_name in (
+            "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
+            "ru.ozero.desktop.DesktopHomeErrorCardTest",
+            "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
+        ):
+            with self.subTest(test_class=class_name):
+                self.assertIn(class_name, tests)
+        self.assertIn("--init-script', '.github/scripts/windows-test-remainder.init.gradle", tests)
+        remainder = (REPOSITORY_ROOT / ".github/scripts/windows-test-remainder.init.gradle").read_text()
+        for class_name in (
+            "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
+            "ru.ozero.desktop.DesktopHomeErrorCardTest",
+            "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
+        ):
+            self.assertIn(f"excludeTestsMatching('{class_name}')", remainder)
+
+        self.assertIn("needs: [native-windows]", package)
+        self.assertNotIn("windows-tests", package)
+        self.assertIn("packageDistributionForCurrentOS", package)
+        self.assertNotIn(" test packageDistributionForCurrentOS", package)
+        self.assertIn("needs: [windows-tests, windows-service-package-contract, windows-package]", required)
+        self.assertIn("always() && !cancelled()", required)
+        self.assertIn("python -m unittest desktop.tests.test_windows_network_service_contract -v", contract)
+        self.assertNotIn("needs:", contract)
 
 
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
