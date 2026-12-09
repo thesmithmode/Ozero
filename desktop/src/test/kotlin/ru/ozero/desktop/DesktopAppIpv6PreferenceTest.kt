@@ -77,10 +77,12 @@ class DesktopAppIpv6PreferenceTest {
                 settle()
                 openSettings()
 
-                onNodeWithText(
+                val warning = onNodeWithText(
                     "Выбранный движок не маршрутизирует IPv6 через VPN. " +
                         "Переключатель сохраняет настройку только для движков с поддержкой IPv6.",
-                ).assertIsDisplayed()
+                )
+                scrollTo(warning)
+                warning.assertIsDisplayed()
                 scrollTo(onNodeWithTag("desktop-ipv6-toggle"))
                 val toggle = onNodeWithTag("desktop-ipv6-toggle")
                 toggle.assertIsOn().performClick()
@@ -93,8 +95,8 @@ class DesktopAppIpv6PreferenceTest {
                 lastSuccessfulBytes = Files.readAllBytes(settingsFile)
 
                 Files.move(settingsDirectory, displacedDirectory)
-                Files.writeString(settingsDirectory, "blocked preferences directory")
                 try {
+                    Files.writeString(settingsDirectory, "blocked preferences directory")
                     toggle.performClick()
                     settle()
                     scrollTo(onNodeWithText("Не удалось сохранить настройку IPv6."))
@@ -102,10 +104,10 @@ class DesktopAppIpv6PreferenceTest {
                     toggle.assertIsOn()
                     assertArrayEquals(
                         requireNotNull(lastSuccessfulBytes),
-                        Files.readAllBytes(displacedDirectory.resolve("preferences.properties")),
+                        Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),
                     )
                 } finally {
-                    Files.delete(settingsDirectory)
+                    Files.deleteIfExists(settingsDirectory)
                     Files.move(displacedDirectory, settingsDirectory)
                 }
             }
