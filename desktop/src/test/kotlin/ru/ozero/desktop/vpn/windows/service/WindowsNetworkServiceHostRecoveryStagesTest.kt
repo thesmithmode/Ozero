@@ -1,0 +1,120 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
+import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
+
+class WindowsNetworkServiceHostRecoveryStagesTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `host retries later recovery stages without opening clients or clearing earlier journals`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val ownerSid = "S-1-5-21-1-2-3-1001"
+        val warpLeaseId = UUID.randomUUID()
+        val routeLeaseId = UUID.randomUUID()
+        val routePlan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+        )
+        val previousDns = WindowsDnsSnapshot(listOf("9.9.9.9"), listOf("2001:4860:4860::8888"))
+        journal.persistWarpPending(warpLeaseId, ownerSid, "ozero123456789")
+        journal.persistPending(routeLeaseId, ownerSid, routePlan)
+        journal.recordBeforeMutation(17, previousDns)
+        val events = mutableListOf<String>()
+        var tunnelRecoveryAttempts = 0
+        var networkRecoveryAttempts = 0
+        var clientsAccepted = false
+        var currentDns = WindowsDnsSnapshot(emptyList(), emptyList())
+        val dnsBackend = object : WindowsDnsBackend {
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = currentDns
+            override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
+                events += "dns-restored"
+                currentDns = WindowsDnsSnapshot(ipv4, ipv6)
+            }
+        }
+        val warpBackend = object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ): RoutePlan = error("not used")
+
+            override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
+
+            override fun recover(tunnelName: String) {
+                tunnelRecoveryAttempts++
+                events += "warp-recovery-$tunnelRecoveryAttempts"
+                if (tunnelRecoveryAttempts == 1) error("tunnel cleanup is still pending")
+            }
+        }
+        val leases = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = error("not used")
+            },
+            journal = journal,
+            warpJournal = journal,
+            warpBackend = warpBackend,
+        )
+        var failureCount = 0
+        val startupRecovery = WindowsNetworkServiceStartupRecovery(retryDelay = {})
+
+        startupRecovery.recover(
+            recover = {
+                leases.recoverBeforeAcceptingClients(
+                    recoverHevProcesses = { events += "hev-recovery" },
+                    recoverWarpTunnel = { journal.recoverWarpTunnel(warpBackend) },
+                    recoverNetworkState = {
+                        networkRecoveryAttempts++
+                        events += "network-recovery-$networkRecoveryAttempts"
+                        if (networkRecoveryAttempts == 1) error("network recovery is temporarily unavailable")
+                        journal.recover(dnsBackend)
+                    },
+                )
+            },
+            onFailure = {
+                failureCount++
+                events += "recovery-failed-$failureCount"
+                assertFalse(clientsAccepted)
+                assertTrue(Files.exists(temp.resolve("network-lease.bin")))
+                assertTrue(Files.exists(temp.resolve("dns-recovery.bin")))
+                assertEquals(failureCount == 1, Files.exists(temp.resolve("warp-lease.bin")))
+            },
+        )
+        clientsAccepted = true
+
+        assertEquals(
+            listOf(
+                "hev-recovery",
+                "warp-recovery-1",
+                "recovery-failed-1",
+                "hev-recovery",
+                "warp-recovery-2",
+                "network-recovery-1",
+                "recovery-failed-2",
+                "hev-recovery",
+                "network-recovery-2",
+                "dns-restored",
+            ),
+            events,
+        )
+        assertTrue(clientsAccepted)
+        assertFalse(Files.exists(temp.resolve("warp-lease.bin")))
+        assertFalse(Files.exists(temp.resolve("network-lease.bin")))
+        assertFalse(Files.exists(temp.resolve("dns-recovery.bin")))
+        assertEquals(previousDns, currentDns)
+    }
+}
