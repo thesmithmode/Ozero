@@ -202,7 +202,6 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
-import ru.ozero.desktop.settings.loadDesktopSubscriptionPresets
 import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
@@ -650,14 +649,7 @@ internal fun OzeroDesktopApp(
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
     val subscriptionStore = remember { DesktopSubscriptionStore() }
     val loadedSubscriptionGroups = remember(subscriptionStore) {
-        runCatching { subscriptionStore.load() }.mapCatching { groups ->
-            runCatching {
-                subscriptionStore.addMissingPresets(groups, loadDesktopSubscriptionPresets())
-            }.getOrElse { failure ->
-                DesktopApplicationExceptionLogging.recordCaught("sing-box", "Add built-in subscriptions", failure)
-                groups
-            }
-        }.onFailure { failure ->
+        runCatching { subscriptionStore.load() }.onFailure { failure ->
             DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
         }
     }
