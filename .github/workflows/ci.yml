@@ -301,6 +301,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Download native binaries
         run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-byedpi:downloadBinaries --stacktrace
@@ -454,6 +457,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
@@ -889,6 +895,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
@@ -1028,6 +1037,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1119,6 +1131,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1210,6 +1225,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
@@ -1483,6 +1501,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
 
       - name: Cache Singbox libs
         uses: actions/cache@v6
