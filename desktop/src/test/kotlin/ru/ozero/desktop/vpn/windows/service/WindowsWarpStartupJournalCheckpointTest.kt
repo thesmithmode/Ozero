@@ -2,7 +2,6 @@ package ru.ozero.desktop.vpn.windows.service
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -65,17 +64,20 @@ class WindowsWarpStartupJournalCheckpointTest {
             WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_VALIDATED,
             WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED,
             WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED,
+            WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_READ,
         )
         val codes = stages.map(WindowsWarpStartupStage::responseCode)
 
-        assertEquals(listOf(20, 21, 22, 23, 24, 25), codes)
+        assertEquals(listOf(20, 21, 22, 23, 24, 25, 26), codes)
         assertTrue(codes.all { it in 1..255 })
     }
 
     @Test
     fun `fresh journal owner assignment accepts only direct regular files and LocalSystem`() {
         val file = Files.createTempFile(temp, ".journal.", ".tmp")
-        val systemOwner = UserPrincipal { "NT AUTHORITY\\SYSTEM" }
+        val systemOwner = SidPrincipal("localized System account", LOCAL_SYSTEM_SID)
+        val expectedSystemOwner = SidPrincipal("NT AUTHORITY\\SYSTEM", LOCAL_SYSTEM_SID)
+        val spoofOwner = SidPrincipal("NT AUTHORITY\\SYSTEM-backup", "S-1-5-21-1-2-3-1001")
         var assignedPath: Path? = null
         var assignedOwner: UserPrincipal? = null
         val order = mutableListOf<String>()
@@ -84,6 +86,7 @@ class WindowsWarpStartupJournalCheckpointTest {
             file,
             temp,
             systemOwner,
+            expectedSystemOwner,
             { path ->
                 assertEquals(file, path)
                 order += "reparse"
@@ -95,7 +98,7 @@ class WindowsWarpStartupJournalCheckpointTest {
         }
 
         assertEquals(file, assignedPath)
-        assertSame(systemOwner, assignedOwner)
+        assertEquals(expectedSystemOwner, assignedOwner)
         assertEquals(listOf("reparse", "owner"), order)
 
         var assigned = false
@@ -104,6 +107,7 @@ class WindowsWarpStartupJournalCheckpointTest {
                 file,
                 temp.resolve("nested"),
                 systemOwner,
+                expectedSystemOwner,
                 {},
             ) { _, _ -> assigned = true }
         }
@@ -111,7 +115,8 @@ class WindowsWarpStartupJournalCheckpointTest {
             assignFreshWindowsJournalFileOwner(
                 file,
                 temp,
-                UserPrincipal { "NT AUTHORITY\\SYSTEM-backup" },
+                spoofOwner,
+                expectedSystemOwner,
                 {},
             ) { _, _ -> assigned = true }
         }
@@ -119,10 +124,20 @@ class WindowsWarpStartupJournalCheckpointTest {
             assignFreshWindowsJournalFileOwner(
                 file,
                 temp,
-                UserPrincipal { "BUILTIN\\Administrators" },
+                SidPrincipal("localized Administrators", LOCAL_ADMINISTRATORS_SID),
+                expectedSystemOwner,
                 {},
             ) { _, _ -> assigned = true }
         }
+        assertFalse(sameWindowsPrincipal(spoofOwner, expectedSystemOwner))
         assertFalse(assigned)
+    }
+
+    private class SidPrincipal(private val accountName: String, private val sid: String) : UserPrincipal {
+        override fun getName(): String = accountName
+
+        override fun equals(other: Any?): Boolean = other is SidPrincipal && sid == other.sid
+
+        override fun hashCode(): Int = sid.hashCode()
     }
 }
