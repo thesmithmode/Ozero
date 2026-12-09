@@ -546,7 +546,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
-        self.assertIn("verifyInstalledWarpFailureRollback()", smoke)
+        self.assertIn("verifyInstalledWarpFailureRollback(reportStage)", smoke)
+        self.assertIn("private fun verifyInstalledWarpFailureRollback(reportStage: (String) -> Unit)", smoke)
         self.assertIn("val productionStartup = connection.startupOutcomeProvider", smoke)
         self.assertIn("productionStartup(runtimeProfile, bypassLan)", smoke)
         self.assertIn("pendingCleanup = outcome.session", smoke)
