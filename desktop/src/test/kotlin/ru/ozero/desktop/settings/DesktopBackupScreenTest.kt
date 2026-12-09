@@ -2,10 +2,18 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -16,6 +24,44 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopBackupScreenTest {
+    @Test
+    fun `busy backup actions unlock after a failed operation for retry`() = runComposeUiTest {
+        var busy by mutableStateOf(true)
+        var message by mutableStateOf<String?>(null)
+        val actions = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 1000.dp)) {
+                    DesktopBackupScreen(
+                        message = message,
+                        busy = busy,
+                        onExport = { actions += "export" },
+                        onImport = { actions += "import" },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Обработка резервной копии…").assertIsDisplayed().assertIsNotEnabled()
+        onNodeWithText("Импортировать настройки из зашифрованной копии").assertIsNotEnabled()
+        runOnIdle { assertEquals(emptyList<String>(), actions) }
+
+        busy = false
+        message = "Не удалось открыть копию. Проверьте пароль и повторите попытку."
+        waitForIdle()
+
+        onNodeWithText("Не удалось открыть копию. Проверьте пароль и повторите попытку.")
+            .assertIsDisplayed()
+        onNodeWithText("Экспортировать настройки в зашифрованную копию")
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("Импортировать настройки из зашифрованной копии")
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+
+        runOnIdle { assertEquals(listOf("export", "import"), actions) }
+    }
+
     @Test
     fun `backup screen describes its complete desktop scope and explicit actions`() = runComposeUiTest {
         var exports = 0
