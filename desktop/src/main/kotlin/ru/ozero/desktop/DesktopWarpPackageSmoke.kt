@@ -5,6 +5,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 
 internal object DesktopWarpPackageSmoke {
@@ -90,12 +91,22 @@ internal object DesktopWarpPackageSmoke {
         reportStage: (String) -> Unit,
     ) {
         val connection = DesktopWarpConnection()
+        connection.windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") }
         try {
             reportStage("package:warp-installed-connect-started")
-            val result = connection.connectEgressOnly(profile, "Installed IPv4-only WARP smoke")
-                .get(WINDOWS_RUNTIME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val result = try {
+                connection.connectEgressOnly(profile, "Installed IPv4-only WARP smoke")
+                    .get(WINDOWS_RUNTIME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (failure: Throwable) {
+                reportStage("package:warp-installed-connect-threw-${safeFailureKind(failure)}")
+                throw failure
+            }
+            reportStage("package:warp-installed-result-${result.stageCode()}")
+            if (result != DesktopWarpConnection.StartupAttemptResult.Active) {
+                reportStage("package:warp-installed-failure-${safeFailureKind(connection.snapshot().diagnosticFailure)}")
+            }
             check(result == DesktopWarpConnection.StartupAttemptResult.Active) {
-                "Installed Windows WARP runtime rejected the generated IPv4-only profile: $result"
+                "Installed Windows WARP runtime rejected the generated IPv4-only profile"
             }
             reportStage("package:warp-installed-connect-verified")
             check(connection.snapshot().state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED) {
@@ -118,6 +129,25 @@ internal object DesktopWarpPackageSmoke {
             )
             reportStage("package:warp-installed-cleanup-verified")
         }
+    }
+
+    private fun DesktopWarpConnection.StartupAttemptResult.stageCode(): String = when (this) {
+        DesktopWarpConnection.StartupAttemptResult.Active -> "ACTIVE"
+        DesktopWarpConnection.StartupAttemptResult.Cancelled -> "CANCELLED"
+        DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> "FAILED_CLEANUP_COMPLETE"
+        DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> "FAILED_CLEANUP_PENDING"
+        DesktopWarpConnection.StartupAttemptResult.NotStarted -> "NOT_STARTED"
+    }
+
+    private fun safeFailureKind(failure: Throwable?): String = when (failure) {
+        null -> "NONE"
+        is RouteConfigurationException -> "ROUTE_CONFIGURATION"
+        is SecurityException -> "SECURITY"
+        is IllegalArgumentException -> "ILLEGAL_ARGUMENT"
+        is java.io.IOException -> "IO"
+        is UnsupportedOperationException -> "UNSUPPORTED"
+        is LinkageError -> "NATIVE_LINKAGE"
+        else -> "OTHER"
     }
 
     private fun stopAndCloseOrRetry(connection: DesktopWarpConnection, failureMessage: String) {
