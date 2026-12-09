@@ -28,6 +28,7 @@ function Get-SafeSmokeStages {
         'broker-health-check-started', 'broker-health-check-failed', 'broker-health-verified'
     )
     $packagePatterns = @(
+        '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
         '^warp-installed-connect-threw-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
         '^warp-installed-result-(ACTIVE|CANCELLED|FAILED_CLEANUP_COMPLETE|FAILED_CLEANUP_PENDING|NOT_STARTED)$',
         '^warp-installed-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
