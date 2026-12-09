@@ -276,7 +276,7 @@ internal object WindowsNetworkServiceHost {
                     if (healthRequest) trace("request-handler-entered")
                     var warpFailureCode = 0
                     fun failureCode(genericCode: Int) =
-                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..14) {
+                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..19) {
                             warpFailureCode
                         } else {
                             genericCode
@@ -296,7 +296,14 @@ internal object WindowsNetworkServiceHost {
                                 request.bypassLan,
                                 request.egressOnly,
                                 onStartupStage = { stage ->
-                                    if (stage.responseCode != 0) warpFailureCode = stage.responseCode
+                                    val hasPendingJournalCheckpoint = warpFailureCode > 14
+                                    val isPendingJournalFailure =
+                                        stage == WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
+                                    if (stage.responseCode != 0 &&
+                                        !(isPendingJournalFailure && hasPendingJournalCheckpoint)
+                                    ) {
+                                        warpFailureCode = stage.responseCode
+                                    }
                                 },
                             ).also { tunnelInterfaceName = it }
                             is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
