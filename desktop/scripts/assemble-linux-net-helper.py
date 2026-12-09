@@ -33,7 +33,7 @@ def assemble():
         raise ValueError("Linux helper template must contain exactly one protocol marker")
     if not protocol.endswith(b"\n") or protocol.endswith(b"\n\n"):
         raise ValueError("Linux helper protocol source must end with one newline")
-    return core.replace(MARKER, protocol + b"\n", 1)
+    return core.replace(MARKER, protocol + b"\n\n", 1)
 
 
 def main(argv=None):
