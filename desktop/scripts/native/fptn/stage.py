@@ -30,6 +30,7 @@ DEPENDENCY_PINS = PINS["dependencies"]
 
 BUILD_COMMAND_TIMEOUT_SECONDS = 2 * 60 * 60
 MAX_CONAN_SOURCE_ARCHIVE_SIZE = 16 * 1024 * 1024
+MAX_CONAN_DEPENDENCY_CACHE_SIZE = 1536 * 1024 * 1024
 CONAN_SOURCE_DOWNLOAD_ATTEMPTS = 3
 
 
@@ -39,6 +40,7 @@ def run(
     env: dict[str, str] | None = None,
     cwd: Path | None = None,
     capture_output: bool = False,
+    capture_stderr: bool = False,
 ) -> str:
     command_name = Path(args[0]).name if args else "unknown command"
     try:
@@ -47,8 +49,8 @@ def run(
             cwd=cwd,
             env=env,
             check=True,
-            stdout=subprocess.PIPE if capture_output else None,
-            stderr=subprocess.STDOUT,
+            stdout=subprocess.PIPE if capture_output or capture_stderr else None,
+            stderr=subprocess.PIPE if capture_stderr else subprocess.STDOUT,
             text=True,
             timeout=BUILD_COMMAND_TIMEOUT_SECONDS,
         )
@@ -57,7 +59,9 @@ def run(
             f"{command_name} exceeded the {BUILD_COMMAND_TIMEOUT_SECONDS}-second command timeout"
         ) from None
     except subprocess.CalledProcessError as failure:
-        output = failure.stdout or ""
+        output = "\n".join(
+            part for part in (failure.stdout, failure.stderr) if part
+        )
         lines = output.splitlines()
         diagnostic_markers = (
             "CMake Error",
@@ -245,6 +249,140 @@ def conan_build_profile_args(target: str) -> list[str]:
     if target == "windows-x86_64":
         return ["-s:b", "compiler.cppstd=17"]
     return []
+
+
+def conan_cache_manifest_path(archive_path: Path) -> Path:
+    return archive_path.with_suffix(archive_path.suffix + ".manifest.json")
+
+
+def conan_package_count(listing: str) -> int:
+    try:
+        data = json.loads(listing)
+    except (TypeError, json.JSONDecodeError):
+        return 0
+    package_count = 0
+    for origin in data.values() if isinstance(data, dict) else ():
+        if not isinstance(origin, dict):
+            continue
+        for recipe in origin.values():
+            revisions = recipe.get("revisions", {}) if isinstance(recipe, dict) else {}
+            if not isinstance(revisions, dict):
+                continue
+            for recipe_revision in revisions.values():
+                packages = recipe_revision.get("packages", {}) if isinstance(recipe_revision, dict) else {}
+                if isinstance(packages, dict):
+                    package_count += sum(
+                        1
+                        for package in packages.values()
+                        if isinstance(package, dict) and package.get("revisions")
+                    )
+    return package_count
+
+
+def verify_conan_cache_archive(archive_path: Path) -> bool:
+    manifest_path = conan_cache_manifest_path(archive_path)
+    try:
+        if archive_path.is_symlink() or manifest_path.is_symlink():
+            return False
+        if not archive_path.is_file() or not manifest_path.is_file():
+            return False
+        archive_size = archive_path.stat().st_size
+        if not 0 < archive_size <= MAX_CONAN_DEPENDENCY_CACHE_SIZE:
+            return False
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(manifest, dict)
+        and manifest.get("version") == 1
+        and manifest.get("size") == archive_size
+        and manifest.get("sha256") == sha256(archive_path)
+    )
+
+
+def discard_conan_cache_archive(archive_path: Path) -> None:
+    archive_path.unlink(missing_ok=True)
+    conan_cache_manifest_path(archive_path).unlink(missing_ok=True)
+
+
+def write_conan_cache_manifest(archive_path: Path) -> bool:
+    try:
+        archive_size = archive_path.stat().st_size
+        if not 0 < archive_size <= MAX_CONAN_DEPENDENCY_CACHE_SIZE:
+            return False
+        manifest = {
+            "version": 1,
+            "size": archive_size,
+            "sha256": sha256(archive_path),
+        }
+        manifest_path = conan_cache_manifest_path(archive_path)
+        temporary_manifest = manifest_path.with_name(f"{manifest_path.name}.{uuid.uuid4().hex}.tmp")
+        temporary_manifest.write_text(
+            json.dumps(manifest, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary_manifest.replace(manifest_path)
+        return True
+    except OSError:
+        return False
+
+
+def restore_conan_dependency_cache(archive_path: Path, conan_home: Path, env: dict[str, str]) -> bool:
+    if not verify_conan_cache_archive(archive_path):
+        discard_conan_cache_archive(archive_path)
+        return False
+    restore_env = env.copy()
+    restore_env["CONAN_HOME"] = str(conan_home)
+    try:
+        run(["conan", "cache", "restore", str(archive_path)], env=restore_env)
+        run(["conan", "cache", "check-integrity", "*"], env=restore_env)
+        listing = run(
+            ["conan", "list", "*:*#*", "--format=json"],
+            env=restore_env,
+            capture_output=True,
+            capture_stderr=True,
+        )
+        if conan_package_count(listing) == 0:
+            raise RuntimeError("Restored Conan dependency cache contains no binary packages")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        shutil.rmtree(conan_home, ignore_errors=True)
+        print("FPTN Conan dependency cache rejected; continuing with a clean cache")
+        return False
+    print("FPTN Conan dependency cache restored and verified")
+    return True
+
+
+def save_conan_dependency_cache(archive_path: Path, env: dict[str, str]) -> bool:
+    temporary_archive = archive_path.with_name(f"{archive_path.stem}.{uuid.uuid4().hex}.tgz")
+    try:
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        listing = run(
+            ["conan", "list", "*:*#*", "--format=json"],
+            env=env,
+            capture_output=True,
+            capture_stderr=True,
+        )
+        if conan_package_count(listing) == 0:
+            print("FPTN Conan dependency cache skipped because no packages were found")
+            return False
+        run(
+            ["conan", "cache", "save", "*:*", "--no-source", "--file", str(temporary_archive)],
+            env=env,
+        )
+        if not write_conan_cache_manifest(temporary_archive):
+            temporary_archive.unlink(missing_ok=True)
+            print("FPTN Conan dependency cache skipped because it exceeded the size limit")
+            return False
+        temporary_archive.replace(archive_path)
+        manifest_path = conan_cache_manifest_path(temporary_archive)
+        manifest_path.replace(conan_cache_manifest_path(archive_path))
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        temporary_archive.unlink(missing_ok=True)
+        conan_cache_manifest_path(temporary_archive).unlink(missing_ok=True)
+        print("FPTN Conan dependency cache could not be saved; build result is unaffected")
+        return False
+    print("FPTN Conan dependency cache saved")
+    return True
 
 
 def conan_recipe_source_pin(conandata: Path, version: str) -> tuple[str, str]:
@@ -718,7 +856,12 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build(target: str, output: Path) -> None:
+def build(
+    target: str,
+    output: Path,
+    conan_cache_archive: Path | None = None,
+    save_conan_cache: bool = False,
+) -> None:
     if target not in ("linux-x86_64", "windows-x86_64"):
         raise RuntimeError("Only x64 Linux and Windows targets are supported")
     host_system = platform.system().lower()
@@ -754,6 +897,7 @@ def build(target: str, output: Path) -> None:
         env["FPTN_VERSION"] = "0.0.0"
         env["OZERO_FPTN_BORINGSSL_SOURCE"] = str(dependencies["boringssl"])
         env["OZERO_FPTN_YAFF_SOURCE"] = str(dependencies["yaff"])
+        env["CONAN_HOME"] = str(workspace / "c")
 
         run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
              f"conan=={PINS['conan']['version']}",
@@ -761,6 +905,12 @@ def build(target: str, output: Path) -> None:
         if target.startswith("linux"):
             run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                  "ninja==1.13.0"], env=env)
+        if conan_cache_archive is not None and restore_conan_dependency_cache(
+            conan_cache_archive,
+            workspace / "r",
+            env,
+        ):
+            env["CONAN_HOME"] = str(workspace / "r")
         run(["conan", "profile", "detect", "--force"], env=env)
         stage_pinned_conan_recipes(workspace / "conan-center-index", env)
         conan_source_cache = workspace / "conan-source-cache"
@@ -788,6 +938,9 @@ def build(target: str, output: Path) -> None:
             ],
             env=env,
         )
+        run(["conan", "cache", "check-integrity", "*"], env=env)
+        if save_conan_cache and conan_cache_archive is not None:
+            save_conan_dependency_cache(conan_cache_archive, env)
 
         cmake_build = workspace / "cmake-build"
         configure = [
@@ -913,9 +1066,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--conan-cache", type=Path)
+    parser.add_argument("--save-conan-cache", action="store_true")
     args = parser.parse_args()
     try:
-        build(args.target, args.output.resolve())
+        build(
+            args.target,
+            args.output.resolve(),
+            args.conan_cache.resolve() if args.conan_cache else None,
+            args.save_conan_cache,
+        )
     except Exception as error:  # CI logs should never include config or credentials.
         print(f"FPTN host runtime staging failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 1

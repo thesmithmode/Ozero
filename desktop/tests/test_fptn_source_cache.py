@@ -2,6 +2,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import tempfile
 import unittest
 import urllib.error
@@ -33,6 +34,123 @@ class FptnSourceCacheTest(unittest.TestCase):
 
     def test_linux_build_profile_keeps_existing_settings(self):
         self.assertEqual(stage.conan_build_profile_args("linux-x86_64"), [])
+
+    def test_conan_package_count_requires_binary_revisions(self):
+        listing = {
+            "Local Cache": {
+                "fmt/12.1.0": {
+                    "revisions": {
+                        "recipe-revision": {
+                            "packages": {
+                                "package-id": {"revisions": {"package-revision": {}}},
+                                "empty-package": {"revisions": {}},
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.assertEqual(stage.conan_package_count(json.dumps(listing)), 1)
+        self.assertEqual(stage.conan_package_count("{}"), 0)
+        self.assertEqual(stage.conan_package_count("not-json"), 0)
+
+    def test_command_capture_keeps_json_stdout_separate_from_status_stderr(self):
+        result = stage.subprocess.CompletedProcess(
+            args=["conan", "list"],
+            returncode=0,
+            stdout='{"Local Cache": {}}',
+            stderr="Found 0 packages",
+        )
+        with mock.patch.object(stage.subprocess, "run", return_value=result):
+            output = stage.run(
+                ["conan", "list"],
+                capture_output=True,
+                capture_stderr=True,
+            )
+
+        self.assertEqual(output, '{"Local Cache": {}}')
+
+    def test_conan_cache_manifest_detects_archive_corruption(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "conan-cache.tgz"
+            archive.write_bytes(b"valid cache")
+            self.assertTrue(stage.write_conan_cache_manifest(archive))
+            self.assertTrue(stage.verify_conan_cache_archive(archive))
+
+            archive.write_bytes(b"corrupt cache")
+            self.assertFalse(stage.verify_conan_cache_archive(archive))
+
+    def test_conan_cache_archive_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.tgz"
+            archive = root / "conan-cache.tgz"
+            source.write_bytes(b"valid cache")
+            archive.symlink_to(source)
+
+            self.assertFalse(stage.verify_conan_cache_archive(archive))
+
+    def test_cache_restore_checks_integrity_and_rejects_empty_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "conan-cache.tgz"
+            home = root / "conan-home"
+            archive.write_bytes(b"valid cache")
+            stage.write_conan_cache_manifest(archive)
+            listing = json.dumps({"Local Cache": {}})
+            with mock.patch.object(stage, "run", side_effect=["", "", listing]) as run:
+                self.assertFalse(
+                    stage.restore_conan_dependency_cache(archive, home, {})
+                )
+
+            self.assertEqual(run.call_args_list[0].args[0][1:3], ["cache", "restore"])
+            self.assertEqual(run.call_args_list[1].args[0][1:3], ["cache", "check-integrity"])
+            self.assertEqual(run.call_args_list[2].args[0][1:3], ["list", "*:*#*"])
+            self.assertFalse(home.exists())
+
+    def test_cache_save_uses_binary_package_pattern_and_skips_empty_listings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "conan-cache.tgz"
+            with mock.patch.object(stage, "run", return_value='{"Local Cache": {}}') as run:
+                self.assertFalse(stage.save_conan_dependency_cache(archive, {}))
+
+            self.assertEqual(run.call_args.args[0], ["conan", "list", "*:*#*", "--format=json"])
+            self.assertFalse(archive.exists())
+
+    def test_cache_save_archives_a_nonempty_package_list(self):
+        listing = {
+            "Local Cache": {
+                "fmt/12.1.0": {
+                    "revisions": {
+                        "recipe-revision": {
+                            "packages": {
+                                "package-id": {"revisions": {"package-revision": {}}}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "conan-cache.tgz"
+
+            def conan_run(args, **kwargs):
+                if args[1] == "list":
+                    return json.dumps(listing)
+                if args[1:3] == ["cache", "save"]:
+                    Path(args[-1]).write_bytes(b"valid archive")
+                return ""
+
+            with mock.patch.object(stage, "run", side_effect=conan_run) as run:
+                self.assertTrue(stage.save_conan_dependency_cache(archive, {}))
+
+            self.assertTrue(stage.verify_conan_cache_archive(archive))
+            self.assertEqual(
+                run.call_args_list[1].args[0][2:5],
+                ["save", "*:*", "--no-source"],
+            )
 
     def test_pinned_cci_recipes_are_exported_after_source_pin_validation(self):
         cci_commit = "a" * 40
