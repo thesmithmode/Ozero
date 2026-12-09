@@ -14,17 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -49,7 +44,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -64,7 +58,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -191,11 +184,9 @@ import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
-import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
-import ru.ozero.desktop.settings.DesktopLogFilter
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
@@ -5069,167 +5060,6 @@ private fun SettingsDestinationPage(
     ) {
         Text(destination.title, style = MaterialTheme.typography.titleMedium)
         InfoCard(message)
-    }
-}
-
-@Composable
-internal fun DesktopLogsScreen(
-    modifier: Modifier = Modifier,
-    entries: List<String>,
-    error: String?,
-    actionMessage: String?,
-    logLocation: String,
-    onRefresh: () -> Unit,
-    onClear: () -> Unit,
-    onCopy: (String) -> Unit,
-    onExport: (String) -> Unit,
-) {
-    var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
-    var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
-    var showClearConfirmation by remember { mutableStateOf(false) }
-    val components = remember(entries) { DesktopLogFilter.components(entries) }
-    if (selectedComponent !in components) selectedComponent = DesktopLogFilter.ALL
-    val filteredEntries = remember(entries, selectedComponent, selectedLevel) {
-        DesktopLogFilter.filter(entries, selectedComponent, selectedLevel)
-    }
-    val listState = rememberLazyListState()
-    LaunchedEffect(filteredEntries.size) {
-        if (filteredEntries.isNotEmpty()) listState.animateScrollToItem(filteredEntries.lastIndex)
-    }
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("События VPN и ошибки подключения. Содержимое профилей не записывается.")
-        Text("Файл: $logLocation", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
-        error?.let { InfoCard(it) }
-        DesktopLogFilterRow(components, selectedComponent, onSelect = { selectedComponent = it })
-        DesktopLogFilterRow(
-            listOf(DesktopLogFilter.ALL, "INFO", "WARN", "ERROR"),
-            selectedLevel,
-            displayLevelLabels = true,
-            onSelect = { selectedLevel = it },
-        )
-        Card(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
-            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-        ) {
-            if (filteredEntries.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Нет событий для выбранных фильтров.", color = OzeroDesktopPalette.Text3)
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    itemsIndexed(filteredEntries, key = { index, item ->
-                        "${item.timestamp}-$index-${item.component}"
-                    }) { _, entry ->
-                        DesktopLogEntryRow(
-                            timestamp = entry.timestamp,
-                            component = entry.component,
-                            level = entry.level,
-                            message = entry.message,
-                        )
-                    }
-                }
-            }
-        }
-        Text(
-            "${filteredEntries.size} / ${entries.size}",
-            color = OzeroDesktopPalette.Text3,
-            fontSize = 11.sp,
-        )
-        OutlinedButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Обновить") }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
-                },
-                enabled = filteredEntries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) { Text("Копировать") }
-            TextButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    val content = filteredEntries.joinToString(
-                        separator = "\n",
-                        postfix = "\n",
-                    ) { it.source }
-                    onExport(DesktopLogExport.sanitize(content))
-                },
-                enabled = filteredEntries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) { Text("Экспорт .log") }
-            TextButton(
-                modifier = Modifier.weight(1f),
-                onClick = { showClearConfirmation = true },
-                enabled = entries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) {
-                Text("Очистить", color = OzeroDesktopPalette.StateDanger)
-            }
-        }
-        actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
-    }
-    if (showClearConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmation = false },
-            title = { Text("Очистить журнал?") },
-            text = { Text("Все сохранённые записи журнала будут удалены.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearConfirmation = false
-                    onClear()
-                }) { Text("Очистить журнал") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirmation = false }) { Text("Отмена") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun DesktopLogFilterRow(
-    items: List<String>,
-    selected: String,
-    displayLevelLabels: Boolean = false,
-    onSelect: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items.forEach { item ->
-            val shape = RoundedCornerShape(8.dp)
-            val active = item == selected
-            Box(
-                modifier = Modifier
-                    .clip(shape)
-                    .background(if (active) OzeroDesktopPalette.StateConnected else Color.Transparent, shape)
-                    .then(if (active) Modifier else Modifier.border(1.dp, OzeroDesktopPalette.GlassEdge, shape))
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    if (displayLevelLabels) DesktopLogFilter.levelFilterLabel(item) else item,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (active) OzeroDesktopPalette.Ink else OzeroDesktopPalette.Text2,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
     }
 }
 
