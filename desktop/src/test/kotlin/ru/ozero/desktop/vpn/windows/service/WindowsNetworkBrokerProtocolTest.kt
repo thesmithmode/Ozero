@@ -215,6 +215,24 @@ class WindowsNetworkBrokerProtocolTest {
     }
 
     @Test
+    fun `successful HEV health responses preserve running and exited process states`() {
+        val request = WindowsNetworkBrokerProtocol.Request.Health(UUID.randomUUID(), UUID.randomUUID())
+
+        listOf(null, 0, 23).forEach { processExitCode ->
+            val response = WindowsNetworkBrokerProtocol.Response(
+                requestId = request.requestId,
+                ok = true,
+                processExitCode = processExitCode,
+            )
+
+            val decoded = WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.encode(response))
+
+            assertEquals(response, decoded)
+            assertEquals(request.requestId, decoded.requestId)
+        }
+    }
+
+    @Test
     fun `HEV start protocol contains typed tunnel endpoint and route data only`() {
         val request = WindowsNetworkBrokerProtocol.Request.StartHev(
             requestId = UUID.randomUUID(),
