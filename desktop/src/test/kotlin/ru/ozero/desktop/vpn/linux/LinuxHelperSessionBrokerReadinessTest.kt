@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -106,6 +107,26 @@ class LinuxHelperSessionBrokerReadinessTest {
 
             assertEquals(3, process.requestCount.get())
             assertEquals(0, lease.exitSignal.get())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `timed out lease stop remains retryable while broker stays available`() {
+        val process = FakeBrokerProcess(stopTimeoutCount = 1)
+        val client = newClient(process)
+        val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+
+        try {
+            assertThrows(LinuxHelperBrokerException::class.java) { lease.stop(timeoutMillis = 25) }
+
+            assertFalse(lease.exitSignal.isDone)
+            assertEquals(2, process.requestCount.get())
+            lease.stop(timeoutMillis = 2_000)
+
+            assertEquals(3, process.requestCount.get())
+            assertEquals(0, lease.exitSignal.get(2, TimeUnit.SECONDS))
         } finally {
             client.close()
         }

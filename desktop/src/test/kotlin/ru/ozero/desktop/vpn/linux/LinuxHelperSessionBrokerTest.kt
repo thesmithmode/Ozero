@@ -965,6 +965,7 @@ class LinuxHelperSessionBrokerTest {
         private val startError: String? = null,
         private val startErrorCode: String? = null,
         stopFailureCount: Int = 0,
+        stopTimeoutCount: Int = 0,
         private val startErrorParams: JSONObject = JSONObject(),
         private val authorizationDelayMillis: Long = 0,
         private val sendAuthorized: Boolean = true,
@@ -980,6 +981,7 @@ class LinuxHelperSessionBrokerTest {
         private val exited = CountDownLatch(1)
         private val pendingLine = StringBuilder()
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
+        private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
@@ -1054,6 +1056,13 @@ class LinuxHelperSessionBrokerTest {
                     response.put("error_code", code).put("error_params", startErrorParams)
                 }
                 send(response)
+                return
+            }
+            if (request.optString("operation") == "stop" &&
+                stopTimeoutsRemaining.getAndUpdate {
+                    it.coerceAtLeast(0) - 1
+                } > 0
+            ) {
                 return
             }
             if (request.optString("operation") == "stop" &&
