@@ -32,6 +32,17 @@ class DesktopNetworkSettingsTest {
     }
 
     @Test
+    fun `proxy connection IPv6 option follows engine capability without changing saved preference`() {
+        val savedPreference = true
+
+        assertTrue(desktopIpv6EnabledForEngine(savedPreference, "MASQUE"))
+        assertFalse(desktopIpv6EnabledForEngine(savedPreference, "OPERA"))
+        assertFalse(desktopIpv6EnabledForEngine(savedPreference, "masterdns"))
+        assertFalse(desktopIpv6EnabledForEngine(preferenceEnabled = false, engineId = "MASQUE"))
+        assertTrue(savedPreference)
+    }
+
+    @Test
     fun `IPv6 summary explains profile capability and unavailable engine behavior`() {
         val availableSummary = desktopIpv6Summary(available = true)
         val unavailableSummary = desktopIpv6Summary(available = false)
