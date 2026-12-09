@@ -481,6 +481,8 @@ namespace Ozero.Ci
 if ($null -eq ('Ozero.Ci.RestrictedTokenProcess' -as [type])) {
     Add-Type -TypeDefinition $source -Language CSharp
 }
+. (Join-Path $PSScriptRoot 'Get-SafeSmokeStages.ps1')
+
 $localAppData = $env:LOCALAPPDATA
 if ([string]::IsNullOrWhiteSpace($localAppData)) {
     throw 'The limited-token smoke requires the interactive user profile.'
@@ -519,17 +521,22 @@ try {
             throw 'The limited-token Ozero smoke process tree did not terminate after taskkill.'
         }
         [Ozero.Ci.RestrictedTokenProcess]::RecordStage('deadline-expired')
-        $stages = 'no stage marker'
         $stagePath = $env:OZERO_WINDOWS_HEALTHCHECK_STAGE
-        if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Leaf)) {
-            $stages = (Get-Content -LiteralPath $stagePath -Raw).Trim()
+        $stages = 'stage summary unavailable'
+        if ($stagePath) {
+            try { $stages = Get-SafeSmokeStages -Path $stagePath } catch { }
         }
         $timeoutMessage = "The limited-token Ozero smoke ($ArgumentList) exceeded its " +
             "$TimeoutSeconds-second deadline. Stages: $stages"
         throw $timeoutMessage
     }
     if ($process.ExitCode -ne 0) {
-        throw "The limited-token Ozero smoke exited with code $($process.ExitCode)."
+        $stagePath = $env:OZERO_WINDOWS_HEALTHCHECK_STAGE
+        $stages = 'stage summary unavailable'
+        if ($stagePath) {
+            try { $stages = Get-SafeSmokeStages -Path $stagePath } catch { }
+        }
+        throw "The limited-token Ozero smoke exited with code $($process.ExitCode). Stages: $stages"
     }
 }
 finally {

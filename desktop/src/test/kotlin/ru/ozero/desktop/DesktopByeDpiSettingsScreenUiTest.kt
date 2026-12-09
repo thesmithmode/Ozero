@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +21,34 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsScreenUiTest {
+    @Test
+    fun `unavailable ByeDPI explains the limitation and blocks connect`() = runComposeUiTest {
+        val connectCalls = AtomicInteger()
+        val reason = "ByeDPI full-tunnel use is unavailable on Windows"
+        setContent {
+            OzeroDesktopTheme {
+                ByeDpiDesktopSettingsScreen(
+                    available = false,
+                    unavailableReason = reason,
+                    state = DesktopVpnController.State.STOPPED,
+                    failure = null,
+                    operationPending = false,
+                    settings = DesktopByeDpiSettings(),
+                    settingsError = null,
+                    settingsEditable = false,
+                    onSaveSettings = {},
+                    onConnect = { connectCalls.incrementAndGet() },
+                    onDisconnect = {},
+                )
+            }
+        }
+
+        onNodeWithText(reason).assertIsDisplayed()
+        onNodeWithText("Отключено").assertIsDisplayed()
+        onNodeWithText("Подключить ByeDPI").assertIsNotEnabled()
+        assertEquals(0, connectCalls.get())
+    }
+
     @Test
     fun `clean Linux setup can start standalone ByeDPI`() = runComposeUiTest {
         val actions = AtomicInteger()

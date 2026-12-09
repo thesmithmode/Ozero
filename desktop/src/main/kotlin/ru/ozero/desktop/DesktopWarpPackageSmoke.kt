@@ -46,6 +46,7 @@ internal object DesktopWarpPackageSmoke {
         safeReportStage("package:warp-egress-plan-verified")
 
         if (!linux) {
+            safeReportStage("package:generated-warp-runtime-started")
             verifyWindowsConnectionRoutePlan(runtimeProfile, safeReportStage)
             verifyInstalledWindowsRuntime(runtimeProfile, safeReportStage)
         }
@@ -129,14 +130,17 @@ internal object DesktopWarpPackageSmoke {
             check(target.interfaceName.startsWith("ozero")) {
                 "Installed Windows WARP runtime returned an invalid tunnel interface identity"
             }
+            reportStage("package:generated-warp-runtime-active")
             reportStage("package:warp-installed-egress-verified")
         } finally {
+            reportStage("package:generated-warp-runtime-stop-started")
             stopAndCloseOrRetry(
                 connection,
                 "Installed Windows WARP runtime could not clean up the package smoke tunnel",
                 reportStage,
                 "warp-installed",
             )
+            reportStage("package:generated-warp-runtime-stop-completed")
             reportStage("package:warp-installed-cleanup-verified")
         }
     }
