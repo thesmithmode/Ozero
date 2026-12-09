@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -167,5 +168,69 @@ class DesktopOperaSettingsScreenTest {
             .assertIsDisplayed()
         onNodeWithText("Автовыбор").performClick()
         onNodeWithText("vpn.example").assertIsDisplayed()
+    }
+
+    @Test
+    fun `catalog loading blocks duplicate refresh only for the loading region`() = runComposeUiTest {
+        val requestedRegions = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = null,
+                        serverList = OperaDesktopServerListState(region = "EU", loading = true),
+                        autoEnabled = false,
+                        saveError = null,
+                        onAutoEnabledChange = {},
+                        onCheckServers = requestedRegions::add,
+                        onSave = { _, _, _ -> true },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Проверяем серверы…").assertIsNotEnabled()
+        onNodeWithText("Проверяем серверы выбранного региона…").assertIsDisplayed()
+        onNodeWithText("Америка").performClick()
+        onNodeWithText("Загрузить список серверов").assertIsDisplayed()
+        onNodeWithText("Загрузить список серверов").performClick()
+
+        assertEquals(listOf("AM"), requestedRegions)
+    }
+
+    @Test
+    fun `empty catalog keeps manual fallback and successful auto selection clears its draft`() = runComposeUiTest {
+        val savedAddresses = mutableListOf<String?>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = "vpn.example,198.51.100.8:443",
+                        serverList = OperaDesktopServerListState(region = "EU"),
+                        autoEnabled = false,
+                        saveError = null,
+                        onAutoEnabledChange = {},
+                        onCheckServers = {},
+                        onSave = { _, _, address ->
+                            savedAddresses += address
+                            true
+                        },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("В этом регионе серверы не найдены.").assertIsDisplayed()
+        onNodeWithText("Имя сервера").assertIsDisplayed()
+        onNodeWithText("Автовыбор").performClick()
+
+        assertEquals(listOf(null), savedAddresses)
+        onNodeWithText("vpn.example").assertDoesNotExist()
+        onNodeWithText("198.51.100.8").assertDoesNotExist()
+        onNodeWithText("443").assertDoesNotExist()
     }
 }
