@@ -22,5 +22,3 @@ def parse_json_bytes(data, size_limit):
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise HelperError("JSON input is invalid") from None
-
-
