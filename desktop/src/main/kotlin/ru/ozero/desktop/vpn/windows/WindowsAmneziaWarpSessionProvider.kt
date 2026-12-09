@@ -58,7 +58,8 @@ internal object WindowsAmneziaWarpServiceIdentity {
 
     fun supports(name: String): Boolean {
         val separator = name.indexOf('\$')
-        return separator > 0 && name.indexOf('\$', separator + 1) == -1 &&
+        return separator > 0 &&
+            name.indexOf('\$', separator + 1) == -1 &&
             name.substring(0, separator) in setOf("AmneziaWGTunnel", "WireGuardTunnel") &&
             name.substring(separator + 1).matches(Regex("ozero[A-Za-z0-9]{9}"))
     }
