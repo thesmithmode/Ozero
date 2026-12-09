@@ -274,6 +274,13 @@ internal object WindowsNetworkServiceHost {
                     val healthRequest = request is WindowsNetworkBrokerProtocol.Request.Health
                     if (healthRequest) trace("health-request-decoded")
                     if (healthRequest) trace("request-handler-entered")
+                    var warpFailureCode = 0
+                    fun failureCode(genericCode: Int) =
+                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..14) {
+                            warpFailureCode
+                        } else {
+                            genericCode
+                        }
                     val response = try {
                         var tunnelInterfaceName: String? = null
                         var processExitCode: Int? = null
@@ -288,6 +295,9 @@ internal object WindowsNetworkServiceHost {
                                 request.configIni,
                                 request.bypassLan,
                                 request.egressOnly,
+                                onStartupStage = { stage ->
+                                    if (stage.responseCode != 0) warpFailureCode = stage.responseCode
+                                },
                             ).also { tunnelInterfaceName = it }
                             is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
                                 authenticatedCaller,
@@ -330,14 +340,26 @@ internal object WindowsNetworkServiceHost {
                         )
                     } catch (_: SecurityException) {
                         if (healthRequest) trace("request-handler-failed")
-                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
+                        WindowsNetworkBrokerProtocol.Response(
+                            request.requestId,
+                            ok = false,
+                            errorCode = failureCode(2),
+                        )
                     } catch (_: IllegalArgumentException) {
                         if (healthRequest) trace("request-handler-failed")
-                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 2)
+                        WindowsNetworkBrokerProtocol.Response(
+                            request.requestId,
+                            ok = false,
+                            errorCode = failureCode(2),
+                        )
                     } catch (failure: Throwable) {
                         if (healthRequest) trace("request-handler-failed")
                         runCatching { journal.recordFailure("REQUEST", failure) }
-                        WindowsNetworkBrokerProtocol.Response(request.requestId, ok = false, errorCode = 1)
+                        WindowsNetworkBrokerProtocol.Response(
+                            request.requestId,
+                            ok = false,
+                            errorCode = failureCode(1),
+                        )
                     }
                     if (healthRequest) trace("request-handler-complete")
                     if (healthRequest) trace("response-write-entered")

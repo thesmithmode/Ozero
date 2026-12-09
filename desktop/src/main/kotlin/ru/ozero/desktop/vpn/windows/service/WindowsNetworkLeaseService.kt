@@ -47,7 +47,7 @@ internal interface WindowsWarpTunnelJournal {
     fun recordWarpStartupStage(stage: WindowsWarpStartupStage) = Unit
 }
 
-internal enum class WindowsWarpStartupStage(val code: String) {
+internal enum class WindowsWarpStartupStage(val code: String, val responseCode: Int = 0) {
     PLAN_VALIDATION_STARTED("WARP_START_PLAN_VALIDATION_STARTED"),
     PLAN_VALIDATED("WARP_START_PLAN_VALIDATED"),
     PENDING_JOURNAL_STARTED("WARP_START_PENDING_JOURNAL_STARTED"),
@@ -64,14 +64,14 @@ internal enum class WindowsWarpStartupStage(val code: String) {
     WARP_ACTIVATION_JOURNALED("WARP_START_WARP_ACTIVATION_JOURNALED"),
     LEASE_PUBLISH_STARTED("WARP_START_LEASE_PUBLISH_STARTED"),
     LEASE_PUBLISHED("WARP_START_LEASE_PUBLISHED"),
-    FAILED_PLAN_VALIDATION("WARP_START_FAILED_PLAN_VALIDATION"),
-    FAILED_PENDING_JOURNAL("WARP_START_FAILED_PENDING_JOURNAL"),
-    FAILED_TUNNEL_INSTALL("WARP_START_FAILED_TUNNEL_INSTALL"),
-    FAILED_ROUTE_JOURNAL("WARP_START_FAILED_ROUTE_JOURNAL"),
-    FAILED_ROUTE_INSTALL("WARP_START_FAILED_ROUTE_INSTALL"),
-    FAILED_ROUTE_ACTIVATION_JOURNAL("WARP_START_FAILED_ROUTE_ACTIVATION_JOURNAL"),
-    FAILED_WARP_ACTIVATION_JOURNAL("WARP_START_FAILED_WARP_ACTIVATION_JOURNAL"),
-    FAILED_LEASE_PUBLISH("WARP_START_FAILED_LEASE_PUBLISH"),
+    FAILED_PLAN_VALIDATION("WARP_START_FAILED_PLAN_VALIDATION", 10),
+    FAILED_PENDING_JOURNAL("WARP_START_FAILED_PENDING_JOURNAL", 11),
+    FAILED_TUNNEL_INSTALL("WARP_START_FAILED_TUNNEL_INSTALL", 12),
+    FAILED_ROUTE_JOURNAL("WARP_START_FAILED_ROUTE_JOURNAL", 13),
+    FAILED_ROUTE_INSTALL("WARP_START_FAILED_ROUTE_INSTALL", 13),
+    FAILED_ROUTE_ACTIVATION_JOURNAL("WARP_START_FAILED_ROUTE_ACTIVATION_JOURNAL", 14),
+    FAILED_WARP_ACTIVATION_JOURNAL("WARP_START_FAILED_WARP_ACTIVATION_JOURNAL", 14),
+    FAILED_LEASE_PUBLISH("WARP_START_FAILED_LEASE_PUBLISH", 14),
     FAILURE_CLEANUP_STARTED("WARP_START_FAILURE_CLEANUP_STARTED"),
     FAILURE_CLEANUP_COMPLETE("WARP_START_FAILURE_CLEANUP_COMPLETE"),
     FAILURE_CLEANUP_INCOMPLETE("WARP_START_FAILURE_CLEANUP_INCOMPLETE"),
@@ -208,6 +208,7 @@ internal class WindowsNetworkLeaseService(
         configIni: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
+        onStartupStage: (WindowsWarpStartupStage) -> Unit = {},
     ): String {
         caller.requireInteractiveLocal()
         require(!egressOnly || !bypassLan) { "WARP egress mode cannot bypass LAN" }
@@ -217,6 +218,7 @@ internal class WindowsNetworkLeaseService(
         val tunnelName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
         runCatching(tunnelJournal::beginWarpStartupTrace)
         fun report(stage: WindowsWarpStartupStage) {
+            runCatching { onStartupStage(stage) }
             runCatching { tunnelJournal.recordWarpStartupStage(stage) }
         }
 
