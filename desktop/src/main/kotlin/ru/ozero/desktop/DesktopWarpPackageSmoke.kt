@@ -103,7 +103,8 @@ internal object DesktopWarpPackageSmoke {
             }
             reportStage("package:warp-installed-result-${result.stageCode()}")
             if (result != DesktopWarpConnection.StartupAttemptResult.Active) {
-                reportStage("package:warp-installed-failure-${safeFailureKind(connection.snapshot().diagnosticFailure)}")
+                val failureKind = safeFailureKind(connection.snapshot().diagnosticFailure)
+                reportStage("package:warp-installed-failure-$failureKind")
             }
             check(result == DesktopWarpConnection.StartupAttemptResult.Active) {
                 "Installed Windows WARP runtime rejected the generated IPv4-only profile"
