@@ -61,7 +61,10 @@ fun FptnDesktopSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("FPTN", style = MaterialTheme.typography.headlineSmall)
-        Text("Токен разбирается в памяти и не сохраняется на диск.", color = OzeroDesktopPalette.Text2)
+        Text(
+            "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
+            color = OzeroDesktopPalette.Text2,
+        )
         Button(onClick = onImport, enabled = state == DesktopVpnController.State.STOPPED && !operationPending) {
             Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
         }

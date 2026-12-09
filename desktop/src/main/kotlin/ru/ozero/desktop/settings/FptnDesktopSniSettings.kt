@@ -22,6 +22,13 @@ internal object DesktopFptnSniSettings {
     private const val MAX_DOMAIN_LENGTH = 253
     private val labelPattern = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
+    fun restoredEditorState(preferences: DesktopUserPreferences): FptnSniEditorUiState =
+        FptnSniEditorUiState(
+            saved = preferences.fptnSniDomain,
+            draft = preferences.fptnSniDomain,
+            error = null,
+        )
+
     fun validate(candidate: String): String? {
         val domain = candidate.trim()
         if (domain.isEmpty() || domain.length > MAX_DOMAIN_LENGTH) return null

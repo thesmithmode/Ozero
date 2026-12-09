@@ -93,6 +93,8 @@ class FptnDesktopSettingsScreenTest {
         }
 
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
+        onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
+            .assertExists()
         onNodeWithText("Импортировать токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
         onNodeWithText("SNI-домен").assertDoesNotExist()
