@@ -7,17 +7,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -45,11 +48,11 @@ class FptnDesktopSettingsScreenTest {
                 error = null,
             ),
         )
-        val events = mutableListOf<String>()
+        val events = CopyOnWriteArrayList<String>()
 
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(700.dp, 1100.dp)) {
+                Box(Modifier.size(460.dp, 560.dp)) {
                     FptnDesktopSettingsScreen(
                         servers = servers,
                         selectedServer = selectedServer,
@@ -93,35 +96,45 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Импортировать токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
         onNodeWithText("SNI-домен").assertDoesNotExist()
-        onNodeWithText("Импортировать токен").performClick()
+        onNodeWithText("Импортировать токен").performScrollTo().assertIsDisplayed().performClick()
+        waitForIdle()
 
-        assertEquals(listOf("import"), events)
+        runOnIdle { assertEquals(listOf("import"), events.toList()) }
         onNodeWithText("Заменить токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
-        onNodeWithText("Primary server").performClick()
-        assertEquals(server, selectedServer)
+        onNodeWithText("Primary server").performScrollTo().assertIsDisplayed().performClick()
+        waitForIdle()
+        runOnIdle { assertEquals(server, selectedServer) }
         onNodeWithText("Подключить FPTN").assertIsEnabled()
 
         onNode(hasSetTextAction() and hasText(DEFAULT_FPTN_SNI_DOMAIN))
-            .performTextReplacement("custom.example")
-        onNodeWithText("Сохранить SNI").assertIsEnabled().performClick()
+            .performScrollTo().performTextReplacement("custom.example")
+        onNodeWithText("Сохранить SNI").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        waitForIdle()
         onNodeWithText("Сохранённое значение: custom.example").assertExists()
         onNodeWithText("Сохранить SNI").assertIsNotEnabled()
-        onNodeWithText("По умолчанию").assertIsEnabled().performClick()
-        assertEquals(DEFAULT_FPTN_SNI_DOMAIN, sniState.saved)
+        onNodeWithText("По умолчанию").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        waitForIdle()
+        onNodeWithText("Сохранённое значение: $DEFAULT_FPTN_SNI_DOMAIN").assertExists()
         onNodeWithText("По умолчанию").assertIsNotEnabled()
 
-        onNodeWithText("Подключить FPTN").performClick()
-        assertEquals("connect", events.last())
+        onNodeWithText("Подключить FPTN").performScrollTo().assertIsDisplayed().performClick()
+        waitForIdle()
+        runOnIdle { assertEquals("connect", events.last()) }
         state = DesktopVpnController.State.VERIFIED
+        waitForIdle()
         onNodeWithText("Заменить токен").assertIsNotEnabled()
-        onNodeWithText("Отключить FPTN").assertIsEnabled().performClick()
-        assertEquals("disconnect", events.last())
-        assertEquals(
-            listOf("import", "select:Primary server", "save-sni", "reset-sni", "connect", "disconnect"),
-            events,
-        )
+        onNodeWithText("Отключить FPTN").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        waitForIdle()
+        runOnIdle {
+            assertEquals("disconnect", events.last())
+            assertEquals(
+                listOf("import", "select:Primary server", "save-sni", "reset-sni", "connect", "disconnect"),
+                events.toList(),
+            )
+        }
         operationPending = true
+        waitForIdle()
         onNodeWithText("Подождите…").assertIsNotEnabled()
         onNodeWithText("Сохранить SNI").assertIsNotEnabled()
     }
