@@ -287,7 +287,10 @@ internal object DesktopWindowsPackageSmoke {
         val process = try {
             processBuilder.startPowerShell("route snapshot")
         } catch (failure: IOException) {
-            reportStage?.let { runCatching { it("package:warp-rollback-route-query-launch-failed") } }
+            val failureCode = windowsProcessLaunchFailureCode(failure)
+            reportStage?.let {
+                runCatching { it("package:warp-rollback-route-query-launch-failed-$failureCode") }
+            }
             throw failure
         }
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-started") } }
