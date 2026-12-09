@@ -197,7 +197,7 @@ class WindowsAmneziaWarpSessionProvider {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "The official AmneziaWG service provider can run only on Windows."
         }
-        require(tunnelName.matches(Regex("ozero[A-Za-z0-9]{9}"))) {
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
             "The service-owned WARP tunnel name is invalid."
         }
         require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
@@ -537,7 +537,7 @@ class WindowsAmneziaWarpSessionProvider {
         val runtimeRoot = serviceRuntimeRoot.toAbsolutePath().normalize()
         val tunnelDirectory = root.toAbsolutePath().normalize()
         val tunnelName = tunnelDirectory.fileName.toString()
-        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+        require(tunnelName.matches(Regex("ozero[A-Za-z0-9]{9}"))) {
             "The Windows WARP cleanup directory identity is invalid."
         }
         require(tunnelDirectory.parent == runtimeRoot) {
