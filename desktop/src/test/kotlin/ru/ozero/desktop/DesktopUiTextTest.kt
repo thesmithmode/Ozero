@@ -22,6 +22,11 @@ class DesktopUiTextTest {
             "Для DNS в WARP необходимы systemd-resolved и /usr/bin/resolvectl.",
             DesktopUiText.warpLinuxDnsPrerequisite,
         )
+        assertEquals(
+            "В пакете Ozero отсутствуют необходимые файлы среды выполнения AmneziaWG для Linux x64.",
+            DesktopUiText.warpLinuxRuntimePrerequisite,
+        )
+        assertEquals("Устройство Linux TUN недоступно.", DesktopUiText.warpLinuxTunPrerequisite)
     }
 
     @Test

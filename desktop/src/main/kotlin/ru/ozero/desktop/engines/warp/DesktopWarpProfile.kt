@@ -112,7 +112,7 @@ object DesktopWarpSupport {
             !hasResource("/native/warp/linux-x86_64/awg") ||
             !hasResource("/native/warp/linux-x86_64/source-manifest.json")
         ) {
-            add("Pinned AmneziaWG Linux x64 runtime resources are missing")
+            add(DesktopUiText.warpLinuxRuntimePrerequisite)
         }
         if (!Files.isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
             !Files.isExecutable(Path.of("/usr/bin/pkexec"))
@@ -122,7 +122,7 @@ object DesktopWarpSupport {
         if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
             add(DesktopUiText.warpLinuxDnsPrerequisite)
         }
-        if (!Files.exists(Path.of("/dev/net/tun"))) add("The Linux TUN device is unavailable")
+        if (!Files.exists(Path.of("/dev/net/tun"))) add(DesktopUiText.warpLinuxTunPrerequisite)
     }
 
     private fun windowsRequirements(): List<String> = buildList {
