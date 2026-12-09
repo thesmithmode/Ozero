@@ -197,6 +197,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("fun recoverServiceTunnel", provider)
         self.assertNotIn("fun start(configIni", provider)
         self.assertNotIn("requireAdministrator", provider)
+        self.assertIn("WinCrypt.DATA_BLOB()", provider)
+        self.assertNotIn("private class DataBlob", provider)
         self.assertIn("secureServiceDirectory(appRoot, create)", provider)
         self.assertIn("secureServiceDirectory(root, create)", provider)
         self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
