@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,19 +10,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.DesktopUiText
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopServer
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
 import ru.ozero.desktop.engines.opera.OperaServerAddress
 
@@ -30,10 +37,12 @@ fun DesktopOperaSettingsScreen(
     region: String,
     selection: String,
     serverAddress: String?,
+    serverList: OperaDesktopServerListState,
     autoEnabled: Boolean,
     saveError: String?,
     onAutoEnabledChange: (Boolean) -> Unit,
-    onSave: (region: String, selection: String, serverAddress: String?) -> Unit,
+    onCheckServers: (region: String) -> Unit,
+    onSave: (region: String, selection: String, serverAddress: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     var selectedRegion by remember(region) { mutableStateOf(region) }
@@ -80,6 +89,21 @@ fun DesktopOperaSettingsScreen(
                 )
             }
         }
+        OperaServerCatalogControls(
+            region = selectedRegion,
+            serverAddress = serverAddress,
+            serverList = serverList,
+            onCheckServers = onCheckServers,
+            onSelectAddress = { address -> onSave(selectedRegion, selectedMode, address) },
+            onAutoSelect = {
+                if (onSave(selectedRegion, selectedMode, null)) {
+                    hostText = ""
+                    ipv4Text = ""
+                    portText = ""
+                    validationError = null
+                }
+            },
+        )
         OutlinedTextField(
             value = hostText,
             onValueChange = {
@@ -131,6 +155,76 @@ fun DesktopOperaSettingsScreen(
             },
         ) {
             Text("Сохранить")
+        }
+    }
+}
+
+@Composable
+private fun OperaServerCatalogControls(
+    region: String,
+    serverAddress: String?,
+    serverList: OperaDesktopServerListState,
+    onCheckServers: (region: String) -> Unit,
+    onSelectAddress: (address: String?) -> Unit,
+    onAutoSelect: () -> Unit,
+) {
+    val loadingSelectedRegion = serverList.loading && serverList.region == region
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onCheckServers(region) }, enabled = !loadingSelectedRegion) {
+            Text(if (loadingSelectedRegion) "Проверяем серверы…" else "Загрузить список серверов")
+        }
+        OutlinedButton(onClick = onAutoSelect) { Text("Автовыбор") }
+    }
+    Text("Загрузка списка не измеряет задержку серверов.", style = MaterialTheme.typography.bodySmall)
+    OperaServerCatalogResults(
+        region = region,
+        serverAddress = serverAddress,
+        state = serverList,
+        onSelectAddress = onSelectAddress,
+    )
+}
+
+@Composable
+private fun OperaServerCatalogResults(
+    region: String,
+    serverAddress: String?,
+    state: OperaDesktopServerListState,
+    onSelectAddress: (address: String?) -> Unit,
+) {
+    when {
+        state.loading && state.region == region -> Text("Проверяем серверы выбранного региона…")
+        state.region == region && state.failed -> Text(
+            "Не удалось получить список серверов. Можно сохранить адрес вручную или повторить проверку.",
+            color = MaterialTheme.colorScheme.error,
+        )
+        state.region == region && state.servers.isEmpty() -> Text("В этом регионе серверы не найдены.")
+        state.region == region -> OperaServerRows(serverAddress, state.servers, onSelectAddress)
+    }
+}
+
+@Composable
+private fun OperaServerRows(
+    serverAddress: String?,
+    servers: List<OperaDesktopServer>,
+    onSelectAddress: (address: String?) -> Unit,
+) {
+    servers.groupBy { it.countryName.ifBlank { it.countryCode } }.toSortedMap().forEach { (country, countryServers) ->
+        Text("$country (${countryServers.size})", style = MaterialTheme.typography.titleSmall)
+        countryServers.forEach { server ->
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onSelectAddress(server.selection) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = serverAddress == server.selection,
+                    onClick = { onSelectAddress(server.selection) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(server.host)
+                    Text(server.address, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            HorizontalDivider()
         }
     }
 }
