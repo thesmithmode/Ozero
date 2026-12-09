@@ -14,4 +14,13 @@ internal object DesktopUiText {
 
     val warpLinuxDnsPrerequisite: String
         get() = messages.getString("warp.linux.dns.prerequisite")
+
+    val operaSettingsTitle: String
+        get() = messages.getString("opera.settings.title")
+
+    val operaAutoModeLabel: String
+        get() = messages.getString("opera.auto.mode.label")
+
+    val operaHostPlaceholder: String
+        get() = messages.getString("opera.host.placeholder")
 }
