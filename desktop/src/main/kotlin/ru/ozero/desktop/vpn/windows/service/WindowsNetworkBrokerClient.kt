@@ -116,25 +116,34 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
         configIni: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
+        onStage: (String) -> Unit = {},
     ): WindowsWarpBrokerSession {
+        onStage("broker-pipe-open-started")
         val connection = PipeConnection.open()
+        onStage("broker-pipe-open-completed")
         val leaseId = UUID.randomUUID()
         try {
+            onStage("broker-start-request-started")
             val response = connection.exchange(
                 WindowsNetworkBrokerProtocol.Request.StartWarp(
                     UUID.randomUUID(), leaseId, configIni, bypassLan, egressOnly,
                 ),
+                onStage,
             )
+            onStage("broker-start-response-accepted")
             val interfaceName = requireNotNull(response.tunnelInterfaceName) {
                 "Windows network service did not return the WARP tunnel identity"
             }
             val lease = BrokerLease(this, connection, leaseId, warpEgressOnly = egressOnly)
+            onStage("broker-lease-publication-started")
             synchronized(this) {
                 check(activeLease == null) { "A Windows network service lease is already connected" }
                 activeLease = lease
             }
+            onStage("broker-lease-published")
             return WindowsWarpBrokerSession(interfaceName, lease)
         } catch (failure: Throwable) {
+            onStage("broker-start-client-failed")
             connection.close()
             throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
         }
@@ -402,6 +411,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             }
             onStage("response-correlated")
             if (!response.ok) {
+                onStage("response-rejected-code-${response.errorCode}")
                 throw RouteConfigurationException("Windows network service rejected request (${response.errorCode})")
             }
             return response
