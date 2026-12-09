@@ -607,7 +607,8 @@ internal fun OzeroDesktopApp(
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
-    var selectedTab by remember { mutableStateOf(DesktopTab.Home) }
+    val navigationState = remember { DesktopAppNavigationState() }
+    var selectedTab by navigationState.selectedTabState
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
         mutableStateOf(
@@ -640,8 +641,7 @@ internal fun OzeroDesktopApp(
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
     var colorModeSaveError by remember { mutableStateOf<String?>(null) }
-    var settingsSource by remember { mutableStateOf(DesktopTab.Settings) }
-    var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
+    var settingsDestination by navigationState.settingsDestinationState
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
     var handoverPrompt by remember { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
@@ -3543,14 +3543,7 @@ internal fun OzeroDesktopApp(
                             } else {
                                 selectedTab.screenTitle
                             },
-                            onBack = {
-                                if (selectedTab == DesktopTab.Settings && settingsDestination != null) {
-                                    settingsDestination = null
-                                    selectedTab = settingsSource
-                                } else {
-                                    selectedTab = DesktopTab.Home
-                                }
-                            },
+                            onBack = navigationState::back,
                         )
                     }
                     when (selectedTab) {
@@ -3785,11 +3778,7 @@ internal fun OzeroDesktopApp(
                                         DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
                                         else -> null
                                     }
-                                    if (destination != null) {
-                                        settingsSource = DesktopTab.Home
-                                        settingsDestination = destination
-                                        selectedTab = DesktopTab.Settings
-                                    }
+                                    if (destination != null) navigationState.openHomeDestination(destination)
                                 },
                             ),
                         )
@@ -3964,18 +3953,9 @@ internal fun OzeroDesktopApp(
                                     ),
                                 ),
                                 preferencesError = profileSaveError,
-                                onOpenServers = {
-                                    selectedTab = DesktopTab.Servers
-                                    settingsDestination = null
-                                },
-                                onOpenSplitTunnel = {
-                                    selectedTab = DesktopTab.SplitTunnel
-                                    settingsDestination = null
-                                },
-                                onNavigate = {
-                                    settingsSource = DesktopTab.Settings
-                                    settingsDestination = it
-                                },
+                                onOpenServers = { navigationState.openTab(DesktopTab.Servers) },
+                                onOpenSplitTunnel = { navigationState.openTab(DesktopTab.SplitTunnel) },
+                                onNavigate = navigationState::openSettingsDestination,
                             )
                         } else if (settingsDestination == SettingsDestination.Singbox) {
                             SingboxProfileSettingsScreen(
@@ -4327,12 +4307,7 @@ internal fun OzeroDesktopApp(
                         DesktopDock(
                             mode = appMode,
                             selectedTab = selectedTab,
-                            onSelected = {
-                                val target = desktopNavigationTarget(it, userPreferences.manualEngineId)
-                                settingsSource = selectedTab
-                                selectedTab = target.first
-                                settingsDestination = target.second
-                            },
+                            onSelected = { navigationState.selectDockTab(it, userPreferences.manualEngineId) },
                         )
                         Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
