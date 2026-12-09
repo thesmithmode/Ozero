@@ -45,6 +45,16 @@ class SingboxProfileSettingsScreenTest {
          "uuid":"00000000-0000-4000-8000-000000000000"}]}
     """.trimIndent()
 
+    private fun profileJsonWithServers(servers: List<String>): String {
+        val outbounds = servers.joinToString(",") { server ->
+            """{"type":"vless","server":"$server","server_port":443,"uuid":"00000000-0000-4000-8000-000000000000"}"""
+        }
+        return """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[$outbounds]}
+        """.trimIndent()
+    }
+
     private data class Model(
         val profile: SingboxDesktopProfile? = null,
         val profileId: String? = null,
@@ -181,6 +191,45 @@ class SingboxProfileSettingsScreenTest {
 
         onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
         onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertDoesNotExist()
+    }
+
+    @Test
+    fun `cached subscription profile keeps its origin and route summary after refresh failure`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val sourceJson = profileJsonWithServers((1..6).map { "node-$it.example" })
+        val profile = SingboxDesktopProfile.parse(sourceJson)
+        val subscriptionProfile = DesktopSubscriptionProfile("cached-profile", "Cached profile", sourceJson)
+        val cachedSource = group(
+            id = "cached-source",
+            name = "Cached source",
+            order = 0,
+            errorCode = "timeout",
+            profiles = listOf(subscriptionProfile),
+            lastAttemptAt = 1_700_000_120_000,
+        )
+
+        render(
+            Model(
+                profile = profile,
+                profileId = subscriptionProfile.id,
+                savedProfileId = subscriptionProfile.id,
+                snapshot = stopped,
+                subscriptions = listOf(cachedSource),
+            ),
+            events,
+        )
+
+        onNodeWithText("Сервер из подписки").assertIsDisplayed()
+        onNodeWithText("Данные этого сервера хранятся в приватном файле подписок.")
+            .assertExists()
+        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        onNodeWithText("Серверов маршрута: 6").assertExists()
+        (1..5).forEach { onNodeWithText("node-$it.example").assertExists() }
+        onNodeWithText("И ещё 1").assertExists()
+        onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+            .assertExists()
+        onNodeWithText("Истекло время ожидания ответа подписки.").assertExists()
+        assertTrue(events.isEmpty(), events.toString())
     }
 
     @Test
