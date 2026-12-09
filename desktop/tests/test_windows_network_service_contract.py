@@ -202,6 +202,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("secureServiceDirectory(appRoot, create)", provider)
         self.assertIn("secureServiceDirectory(root, create)", provider)
         self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
+        self.assertIn("FILE_ATTRIBUTE_READONLY", provider)
+        self.assertIn("ERROR_SHARING_VIOLATION", provider)
+        self.assertIn("requireSecureDirectory(ancestor)", provider)
+        delete_tree = provider[provider.index("private fun deleteTree"):provider.index("private fun assertTunnelUnregistered")]
+        self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
+        self.assertNotIn("restrictDirectoryAcl", delete_tree)
         self.assertIn('"/reset"', provider)
         runtime_acl_start = provider.index("private fun restrictDirectoryAcl")
         runtime_acl_end = provider.index("private fun serviceRuntimeRoot")

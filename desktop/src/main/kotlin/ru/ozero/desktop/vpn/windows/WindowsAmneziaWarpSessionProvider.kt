@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows
 
 import com.sun.jna.Function
+import com.sun.jna.LastErrorException
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
@@ -14,8 +15,180 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+
+internal enum class WindowsWarpRuntimeFileRole {
+    EXECUTABLE,
+    SUPPORT_DLL,
+    ENCRYPTED_CONFIG,
+    DIRECTORY,
+    OTHER,
+}
+
+internal data class WindowsWarpRuntimeDeleteTarget(
+    val role: WindowsWarpRuntimeFileRole,
+    val isDirectory: Boolean,
+    val isReadOnly: Boolean,
+)
+
+internal data class WindowsWarpRuntimeDeleteResult(val deleted: Boolean, val errorCode: Int = 0)
+
+private const val INVALID_FILE_ATTRIBUTES = -1
+private const val FILE_ATTRIBUTE_READONLY = 0x1
+private const val FILE_ATTRIBUTE_DIRECTORY = 0x10
+private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+private fun serviceRuntimeRootPath(): Path {
+    val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
+        .toAbsolutePath().normalize()
+    val appRoot = programData.resolve("Ozero")
+    val root = appRoot.resolve("WarpRuntime").normalize()
+    require(root.startsWith(programData) && root.parent == appRoot) {
+        "The Windows WARP service runtime escaped ProgramData."
+    }
+    return root
+}
+
+/** Retries only transient Win32 deletion failures while every caller revalidates the protected service state. */
+internal object WindowsWarpRuntimeFileDeletion {
+    const val ERROR_FILE_NOT_FOUND = 2
+    const val ERROR_PATH_NOT_FOUND = 3
+    const val ERROR_ACCESS_DENIED = 5
+    const val ERROR_SHARING_VIOLATION = 32
+    const val ERROR_LOCK_VIOLATION = 33
+    private const val MAX_ATTEMPTS = 6
+    private val retryBudgetNanos = TimeUnit.MILLISECONDS.toNanos(1_500)
+    private val retryDelayNanos = TimeUnit.MILLISECONDS.toNanos(100)
+    private val missingCodes = setOf(ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND)
+    private val transientFileDeleteCodes = setOf(ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION)
+
+    fun delete(
+        assertTunnelUnregistered: () -> Unit,
+        inspect: () -> WindowsWarpRuntimeDeleteTarget?,
+        delete: (WindowsWarpRuntimeDeleteTarget) -> WindowsWarpRuntimeDeleteResult,
+        retryStartedAtNanos: Long? = null,
+        nowNanos: () -> Long = System::nanoTime,
+        sleepNanos: (Long) -> Unit = ::sleep,
+    ) {
+        val startedAt = retryStartedAtNanos ?: nowNanos()
+        repeat(MAX_ATTEMPTS) { attemptNumber ->
+            assertTunnelUnregistered()
+            val target = inspect() ?: return
+            val result = delete(target)
+            if (result.deleted || result.errorCode in missingCodes) return
+            val transient = result.errorCode in transientFileDeleteCodes
+            if (!transient || target.isDirectory || target.isReadOnly) {
+                throw deletionFailure(target, result.errorCode)
+            }
+            val remainingNanos = retryBudgetNanos - (nowNanos() - startedAt)
+            if (remainingNanos <= 0 || attemptNumber == MAX_ATTEMPTS - 1) {
+                throw deletionFailure(target, result.errorCode)
+            }
+            sleepNanos(minOf(retryDelayNanos, remainingNanos))
+        }
+    }
+
+    fun role(fileName: String?, isDirectory: Boolean): WindowsWarpRuntimeFileRole = when {
+        isDirectory -> WindowsWarpRuntimeFileRole.DIRECTORY
+        fileName == "amneziawg.exe" -> WindowsWarpRuntimeFileRole.EXECUTABLE
+        fileName == "wintun.dll" -> WindowsWarpRuntimeFileRole.SUPPORT_DLL
+        fileName?.endsWith(".conf.dpapi", ignoreCase = true) == true ->
+            WindowsWarpRuntimeFileRole.ENCRYPTED_CONFIG
+        else -> WindowsWarpRuntimeFileRole.OTHER
+    }
+
+    private fun deletionFailure(target: WindowsWarpRuntimeDeleteTarget, errorCode: Int) =
+        IOException(
+            "Service WARP runtime cleanup failed role=${target.role.name} " +
+                "readonly=${target.isReadOnly} win32Error=$errorCode",
+        )
+
+    private fun sleep(nanos: Long) {
+        val millis = TimeUnit.NANOSECONDS.toMillis(nanos)
+        val remainder = (nanos - TimeUnit.MILLISECONDS.toNanos(millis)).toInt()
+        try {
+            Thread.sleep(millis, remainder)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("WARP runtime cleanup retry was interrupted.", failure)
+        }
+    }
+}
+
+private class WindowsWarpRuntimeTreeCleaner(
+    private val runtimeRoot: Path,
+    private val tunnelDirectory: Path,
+    private val assertTunnelUnregistered: () -> Unit,
+    private val requireSecureDirectory: (Path) -> Unit,
+) {
+    fun delete() {
+        assertTunnelUnregistered()
+        val retryStartedAtNanos = System.nanoTime()
+        Files.walk(tunnelDirectory).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { path ->
+                val normalized = path.toAbsolutePath().normalize()
+                require(normalized == tunnelDirectory || normalized.startsWith(tunnelDirectory)) {
+                    "The Windows WARP cleanup path escaped its service directory."
+                }
+                WindowsWarpRuntimeFileDeletion.delete(
+                    assertTunnelUnregistered = assertTunnelUnregistered,
+                    inspect = { inspect(normalized) },
+                    delete = { target -> deleteEntry(normalized, target) },
+                    retryStartedAtNanos = retryStartedAtNanos,
+                )
+            }
+        }
+    }
+
+    private fun inspect(path: Path): WindowsWarpRuntimeDeleteTarget? {
+        requireSecureDirectory(runtimeRoot)
+        if (!Files.exists(tunnelDirectory, LinkOption.NOFOLLOW_LINKS)) return null
+        requireSecureDirectory(tunnelDirectory)
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        var ancestor = path.parent
+        while (ancestor != null && ancestor.startsWith(tunnelDirectory)) {
+            requireSecureDirectory(ancestor)
+            if (ancestor == tunnelDirectory) break
+            ancestor = ancestor.parent
+        }
+        val fileAttributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        require(!fileAttributes.isSymbolicLink && !fileAttributes.isOther) {
+            "The Windows WARP runtime contains an unsafe filesystem entry."
+        }
+        val attributes = WindowsSystemLibraries.kernel32
+            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(WString(path.toString())))
+        require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+            "The Windows WARP runtime contains an unavailable or reparse entry."
+        }
+        val isDirectory = attributes and FILE_ATTRIBUTE_DIRECTORY != 0
+        require(isDirectory == fileAttributes.isDirectory && (isDirectory || fileAttributes.isRegularFile)) {
+            "The Windows WARP runtime entry has an unexpected filesystem type."
+        }
+        return WindowsWarpRuntimeDeleteTarget(
+            role = WindowsWarpRuntimeFileDeletion.role(path.fileName?.toString(), isDirectory),
+            isDirectory = isDirectory,
+            isReadOnly = !isDirectory && attributes and FILE_ATTRIBUTE_READONLY != 0,
+        )
+    }
+
+    private fun deleteEntry(path: Path, target: WindowsWarpRuntimeDeleteTarget): WindowsWarpRuntimeDeleteResult {
+        val functionName = if (target.isDirectory) "RemoveDirectoryW" else "DeleteFileW"
+        val function = WindowsSystemLibraries.kernel32.getFunction(
+            functionName,
+            Function.ALT_CONVENTION or Function.THROW_LAST_ERROR,
+        )
+        return try {
+            Native.setLastError(0)
+            val deleted = function.invokeInt(arrayOf(WString(path.toString()))) != 0
+            WindowsWarpRuntimeDeleteResult(deleted, if (deleted) 0 else Native.getLastError())
+        } catch (failure: LastErrorException) {
+            WindowsWarpRuntimeDeleteResult(false, failure.errorCode)
+        }
+    }
+}
 
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
 class WindowsAmneziaWarpSessionProvider {
@@ -76,7 +249,7 @@ class WindowsAmneziaWarpSessionProvider {
                     throw IOException("AmneziaWG installation failed and service cleanup remains pending.", failure)
                 }
             }
-            runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+            runCatching { deleteTree(directory, root) }.onFailure(failure::addSuppressed)
             if (failure is IOException || failure is IllegalArgumentException) throw failure
             throw IOException("The official AmneziaWG Windows tunnel service could not be started.", failure)
         }
@@ -124,7 +297,7 @@ class WindowsAmneziaWarpSessionProvider {
             require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
                 "The Windows WARP runtime directory is unsafe."
             }
-            deleteTree(directory)
+            deleteTree(directory, root)
         }
     }
 
@@ -176,13 +349,9 @@ class WindowsAmneziaWarpSessionProvider {
     )
 
     private fun serviceRuntimeRoot(create: Boolean): Path {
-        val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
-            .toAbsolutePath().normalize()
-        val appRoot = programData.resolve("Ozero")
-        val root = appRoot.resolve("WarpRuntime").normalize()
-        require(root.startsWith(programData) && root.parent == appRoot) {
-            "The Windows WARP service runtime escaped ProgramData."
-        }
+        val root = serviceRuntimeRootPath()
+        val appRoot = root.parent
+        val programData = appRoot.parent
         requireSecureDirectory(programData)
         secureServiceDirectory(appRoot, create)
         secureServiceDirectory(root, create)
@@ -364,10 +533,30 @@ class WindowsAmneziaWarpSessionProvider {
         )
     }
 
-    private fun deleteTree(root: Path) {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
-        Files.walk(root).use { paths ->
-            paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+    private fun deleteTree(root: Path, serviceRuntimeRoot: Path) {
+        val runtimeRoot = serviceRuntimeRoot.toAbsolutePath().normalize()
+        val tunnelDirectory = root.toAbsolutePath().normalize()
+        val tunnelName = tunnelDirectory.fileName.toString()
+        require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
+            "The Windows WARP cleanup directory identity is invalid."
+        }
+        require(tunnelDirectory.parent == runtimeRoot) {
+            "The Windows WARP cleanup directory escaped its fixed service directory."
+        }
+        if (!Files.exists(tunnelDirectory, LinkOption.NOFOLLOW_LINKS)) return
+        requireSecureDirectory(runtimeRoot)
+        requireSecureDirectory(tunnelDirectory)
+        WindowsWarpRuntimeTreeCleaner(
+            runtimeRoot,
+            tunnelDirectory,
+            assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) },
+            requireSecureDirectory = ::requireSecureDirectory,
+        ).delete()
+    }
+
+    private fun assertTunnelUnregistered(tunnelName: String) {
+        check(tunnelServiceNames(tunnelName).all { queryWindowsServiceBinaryPath(it) == null }) {
+            "AmneziaWG tunnel service must be unregistered before runtime cleanup."
         }
     }
 
@@ -399,8 +588,6 @@ class WindowsAmneziaWarpSessionProvider {
         const val CRYPTPROTECT_LOCAL_MACHINE = 0x4
         const val CRYPTPROTECT_UI_FORBIDDEN = 0x1
         const val COMMAND_TIMEOUT_SECONDS = 60L
-        const val INVALID_FILE_ATTRIBUTES = -1
-        const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
         const val SC_MANAGER_CONNECT = 0x0001
         const val SERVICE_QUERY_CONFIG = 0x0001
         const val ERROR_SERVICE_DOES_NOT_EXIST = 1060
@@ -409,7 +596,10 @@ class WindowsAmneziaWarpSessionProvider {
         fun runCommand(executable: Path, directory: Path, vararg arguments: String) =
             WindowsAmneziaWarpSessionProvider().runCommand(executable, directory, *arguments)
 
-        fun deleteTree(path: Path) = WindowsAmneziaWarpSessionProvider().deleteTree(path)
+        fun deleteTree(path: Path) {
+            val provider = WindowsAmneziaWarpSessionProvider()
+            provider.deleteTree(path, serviceRuntimeRootPath())
+        }
     }
 
     private class ServiceConfig(memory: Memory) : Structure(memory) {
