@@ -15,7 +15,7 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.MASQUE.name,
 )
 
-/** TGWSS remains disabled until the desktop connection runtime owns its standalone routing lifecycle. */
+/** TGWSS remains unselectable until the desktop runtime owns its standalone routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (
         DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY +
