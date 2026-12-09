@@ -32,30 +32,46 @@ $installDir = Join-Path $env:ProgramFiles 'Ozero'
 $serviceExe = Join-Path $installDir 'Ozero.exe'
 $dataDir = Join-Path $env:ProgramData 'Ozero\NetworkService'
 if (Test-Path -LiteralPath $installDir) { throw 'Ozero is already installed. Use update-network-service.ps1.' }
-New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $installDir -Recurse -Force
-Set-OzeroInstallAcl -InstallDirectory $installDir
-Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
-Set-OzeroServiceDataAcl -DataDirectory $dataDir
-
 $existing = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
-if ($existing) {
-    Stop-OzeroService -Name 'OzeroNetworkBroker'
-    & sc.exe config OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem | Out-Null
-} else {
+if ($existing) { throw 'The Ozero network service already exists without its installation directory. Preserve it and resolve it before installing.' }
+
+$installDirectoryCreated = $false
+$serviceCreated = $false
+try {
+    New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    $installDirectoryCreated = $true
+    Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $installDir -Recurse -Force
+    Set-OzeroInstallAcl -InstallDirectory $installDir
+    Test-OzeroPackage -Root $installDir -ExpectedManifestSha256 $ExpectedPackageManifestSha256 -ExpectedThumbprint $ExpectedThumbprint
+
     & sc.exe create OzeroNetworkBroker binPath= "`"$serviceExe`" --windows-network-service" start= auto obj= LocalSystem DisplayName= 'Ozero Network Broker' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
+    $serviceCreated = $true
+    & sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
+    & sc.exe description OzeroNetworkBroker 'Owns Ozero network routes, DNS leases, and WFP recovery.' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not set the Ozero service description.' }
+    & sc.exe failure OzeroNetworkBroker reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
+    Set-OzeroServiceDataAcl -DataDirectory $dataDir
+    & sc.exe start OzeroNetworkBroker | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not start Ozero network service.' }
+    Wait-OzeroServiceTransition `
+        -Name 'OzeroNetworkBroker' `
+        -ExpectedStatus 'Running' `
+        -TimeoutSeconds 60 `
+        -ExpectedImagePath $serviceExe | Out-Null
+} catch {
+    $installFailure = $_
+    if ($serviceCreated) {
+        Stop-OzeroService -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
+        & sc.exe delete OzeroNetworkBroker | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installation failed and the newly created service could not be removed; package files were preserved at '$installDir'. Original error: $($installFailure.Exception.Message)"
+        }
+    }
+    if ($installDirectoryCreated) {
+        Remove-Item -LiteralPath $installDir -Recurse -Force
+    }
+    throw $installFailure
 }
-if ($LASTEXITCODE -ne 0) { throw 'Could not register the Ozero network service.' }
-& sc.exe sdset OzeroNetworkBroker 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x5;;;AU)' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not restrict service control to LocalSystem and Administrators.' }
-& sc.exe description OzeroNetworkBroker 'Owns Ozero network routes, DNS leases, and WFP recovery.' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not set the Ozero service description.' }
-& sc.exe failure OzeroNetworkBroker reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic network-state recovery after a service crash.' }
-& sc.exe start OzeroNetworkBroker | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not start Ozero network service.' }
-Wait-OzeroServiceTransition `
-    -Name 'OzeroNetworkBroker' `
-    -ExpectedStatus 'Running' `
-    -TimeoutSeconds 60 `
-    -ExpectedImagePath $serviceExe | Out-Null
