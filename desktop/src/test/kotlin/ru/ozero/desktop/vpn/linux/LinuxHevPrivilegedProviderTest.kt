@@ -1,0 +1,197 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.IOException
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.forwarder.HevPrivilegedStartRequest
+import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
+import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+
+class LinuxHevPrivilegedProviderTest {
+    @Test
+    fun `provider serializes its bounded request and exposes the lease lifecycle`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+        val broker = InstalledBroker(process)
+        val provider = LinuxHevPrivilegedProvider()
+        var leaseId: String? = null
+        var handle: HevProcessHandle? = null
+
+        try {
+            val activeHandle = provider.start(validRequest())
+            handle = activeHandle
+            val startRequest = requests(process).single()
+            val startedLeaseId = startRequest.getString("leaseId")
+            leaseId = startedLeaseId
+            val payload = requireNotNull(startRequest.optJSONObject("payload"))
+            val runtime = HevRuntimeResolver.current()
+
+            assertEquals("start", startRequest.getString("operation"))
+            assertEquals(1, payload.getInt("version"))
+            assertEquals("hev", payload.getString("mode"))
+            assertEquals(runtime.version, payload.getString("runtimeVersion"))
+            assertEquals(HevRuntimePlatform.LINUX_X86_64.name, payload.getString("runtimePlatform"))
+            assertEquals(runtime.executableSha256, payload.getString("runtimeSha256"))
+            assertEquals("127.0.0.1", payload.getString("socksHost"))
+            assertEquals(1080, payload.getInt("socksPort"))
+            assertEquals("ozero", payload.getString("interfaceName"))
+            assertEquals("198.18.0.1", payload.getString("ipv4Address"))
+            assertEquals("fc00::1", payload.getString("ipv6Address"))
+            assertEquals(1500, payload.getInt("mtu"))
+            assertEquals("udp", payload.getString("udpMode"))
+            assertEquals(438, payload.getInt("fwmark"))
+            assertEquals("proxy-user", payload.getString("socksUsername"))
+            assertEquals("proxy-password", payload.getString("socksPassword"))
+            assertTrue(activeHandle.isAlive())
+            assertFalse(activeHandle.awaitExit(1))
+            assertFalse(provider.cancelPendingStart())
+
+            process.send(
+                JSONObject()
+                    .put("event", "exit")
+                    .put("leaseId", startedLeaseId)
+                    .put("exitCode", 23),
+            )
+
+            assertTrue(activeHandle.awaitExit(2_000))
+            assertFalse(activeHandle.isAlive())
+            assertEquals(23, activeHandle.exitCodeOrNull())
+            activeHandle.close()
+            activeHandle.close()
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            runCatching { handle?.close() }
+            clearBrokerLease(leaseId)
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `provider rejects mismatched packaged runtime before launching a broker`() {
+        assumeLinuxX64()
+        val launches = intArrayOf(0)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches[0]++
+                LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+            },
+            expectedUid = { 1000L },
+        )
+        val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        val runtime = HevRuntimeResolver.current()
+        val mismatchedHash = if (runtime.executableSha256.startsWith("0")) "1" else "0"
+        val invalidRequest = validRequest().copy(
+            runtime = runtime.copy(executableSha256 = mismatchedHash.repeat(64)),
+        )
+
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                LinuxHevPrivilegedProvider().start(invalidRequest)
+            }
+            assertEquals(0, launches[0])
+        } finally {
+            client.close()
+            installed.close()
+        }
+    }
+
+    @Test
+    fun `invalid readiness response is stopped before provider start returns`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
+            startResultOverride = JSONObject().put("ready", "READY WITH EXTRA DATA"),
+        )
+        val broker = InstalledBroker(process)
+        var leaseId: String? = null
+
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                LinuxHevPrivilegedProvider().start(validRequest())
+            }
+            val requests = requests(process)
+            leaseId = requests.first().getString("leaseId")
+
+            assertTrue(failure.message.orEmpty().contains("invalid readiness response"))
+            assertEquals(listOf("start", "stop"), requests.map { it.getString("operation") })
+            LinuxHelperSessionBroker.stop(requireNotNull(leaseId))
+            assertEquals(2, process.requestCount.get())
+        } finally {
+            clearBrokerLease(leaseId)
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `failed lease close remains retryable until helper confirms stop`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(stopFailureCount = 1)
+        val broker = InstalledBroker(process)
+        var leaseId: String? = null
+        var handle: HevProcessHandle? = null
+
+        try {
+            val activeHandle = LinuxHevPrivilegedProvider().start(validRequest())
+            handle = activeHandle
+            leaseId = requests(process).single().getString("leaseId")
+
+            assertThrows(IOException::class.java) { activeHandle.close() }
+            assertTrue(activeHandle.isAlive())
+            assertEquals(2, process.requestCount.get())
+            activeHandle.close()
+
+            assertFalse(activeHandle.isAlive())
+            assertEquals(3, process.requestCount.get())
+        } finally {
+            runCatching { handle?.close() }
+            clearBrokerLease(leaseId)
+            broker.close()
+        }
+    }
+
+    private fun validRequest() = HevPrivilegedStartRequest(
+        runtime = HevRuntimeResolver.current(),
+        proxyEndpoint = ru.ozero.desktop.vpn.forwarder.SocksEndpoint("127.0.0.1", 1080),
+        tunnel = HevSocksTunnelConfig(),
+        socketMark = 438,
+        socksCredentials = SocksCredentials("proxy-user", "proxy-password"),
+    )
+
+    private fun requests(process: LinuxHelperSessionBrokerTest.FakeBrokerProcess): List<JSONObject> =
+        process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .map(::JSONObject)
+            .toList()
+
+    private fun clearBrokerLease(leaseId: String?) {
+        leaseId?.let { runCatching { LinuxHelperSessionBroker.stop(it) } }
+    }
+
+    private fun assumeLinuxX64() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assumeTrue(System.getProperty("os.arch") in setOf("amd64", "x86_64"))
+    }
+
+    private class InstalledBroker(process: LinuxHelperSessionBrokerTest.FakeBrokerProcess) : AutoCloseable {
+        private val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        private val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+
+        override fun close() {
+            client.close()
+            installed.close()
+        }
+    }
+}
