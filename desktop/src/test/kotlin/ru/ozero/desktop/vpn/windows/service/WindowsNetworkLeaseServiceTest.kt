@@ -1214,5 +1214,4 @@ class WindowsNetworkLeaseServiceTest {
         assertThrows(IllegalStateException::class.java) { service.start(caller, UUID.randomUUID(), plan) }
         assertEquals(listOf("persist"), events)
     }
-
 }
