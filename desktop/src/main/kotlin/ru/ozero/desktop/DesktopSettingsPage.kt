@@ -24,21 +24,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopKillSwitchInfo
-
-internal data class DesktopSettingsAppearance(
-    val appMode: DesktopAppMode,
-    val onAppModeSelected: (DesktopAppMode) -> Unit,
-    val colorMode: DesktopColorMode,
-    val colorModeSaveError: String?,
-    val onColorModeSelected: (DesktopColorMode) -> Unit,
-)
 
 @Composable
 internal fun SettingsPage(
