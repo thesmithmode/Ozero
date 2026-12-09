@@ -9,19 +9,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.DesktopUiText
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
 import ru.ozero.desktop.engines.opera.OperaServerAddress
 
@@ -30,10 +35,12 @@ fun DesktopOperaSettingsScreen(
     region: String,
     selection: String,
     serverAddress: String?,
+    serverList: OperaDesktopServerListState,
     autoEnabled: Boolean,
     saveError: String?,
     onAutoEnabledChange: (Boolean) -> Unit,
-    onSave: (region: String, selection: String, serverAddress: String?) -> Unit,
+    onCheckServers: (region: String) -> Unit,
+    onSave: (region: String, selection: String, serverAddress: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     var selectedRegion by remember(region) { mutableStateOf(region) }
@@ -78,6 +85,58 @@ fun DesktopOperaSettingsScreen(
                     onClick = { selectedMode = option.name },
                     label = { Text(option.displayNameRu()) },
                 )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val loadingSelectedRegion = serverList.loading && serverList.region == selectedRegion
+            OutlinedButton(onClick = { onCheckServers(selectedRegion) }, enabled = !loadingSelectedRegion) {
+                Text(if (loadingSelectedRegion) "Проверяем серверы…" else "Загрузить список серверов")
+            }
+            OutlinedButton(
+                onClick = {
+                    if (onSave(selectedRegion, selectedMode, null)) {
+                        hostText = ""
+                        ipv4Text = ""
+                        portText = ""
+                        validationError = null
+                    }
+                },
+            ) {
+                Text("Автовыбор")
+            }
+        }
+        when {
+            serverList.loading && serverList.region == selectedRegion -> Text("Проверяем серверы выбранного региона…")
+            serverList.region == selectedRegion && serverList.failed -> Text(
+                "Не удалось получить список серверов. Можно сохранить адрес вручную или повторить проверку.",
+                color = MaterialTheme.colorScheme.error,
+            )
+            serverList.region == selectedRegion && serverList.servers.isEmpty() -> Text("В этом регионе серверы не найдены.")
+            serverList.region == selectedRegion -> {
+                val countries = serverList.servers.groupBy { it.countryName.ifBlank { it.countryCode } }
+                countries.toSortedMap().forEach { (country, servers) ->
+                    Text("$country (${servers.size})", style = MaterialTheme.typography.titleSmall)
+                    servers.forEach { server ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = serverAddress == server.selection,
+                                onClick = { onSave(selectedRegion, selectedMode, server.selection) },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(server.host)
+                                Text(server.address, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                server.latencyMs?.let { "$it мс" } ?: "Скорость не проверялась",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                }
             }
         }
         OutlinedTextField(

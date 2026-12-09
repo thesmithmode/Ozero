@@ -15,6 +15,9 @@ import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapter
 import ru.ozero.desktop.engines.opera.OperaDesktopEngine
+import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopServer
+import ru.ozero.desktop.engines.opera.OperaDesktopServerCatalog
 
 /** Creates supported proxy adapters from the verified runtimes staged into desktop packages. */
 object DesktopProxyEngineFactory {
@@ -25,6 +28,20 @@ object DesktopProxyEngineFactory {
     private const val MAX_RUNTIME_BYTES = 256L * 1024 * 1024
 
     fun supportedEngineIds(): Set<String> = setOf(MASQUE_ID, MASTER_DNS_ID, OPERA_ID)
+
+    /** Lists Opera servers from the same pinned runtime used by the desktop engine. */
+    suspend fun listOperaServers(region: OperaDesktopRegion): List<OperaDesktopServer> {
+        val target = target(OPERA_ID)
+        val workspace = createPrivateDirectory()
+        try {
+            val binary = workspace.resolve(target.fileName)
+            copyResource(target.resource, binary)
+            setPermissions(binary, PRIVATE_EXECUTABLE_PERMISSIONS)
+            return OperaDesktopServerCatalog(binary.toFile(), workspace.resolve("catalog").toFile()).list(region)
+        } finally {
+            deleteTree(workspace)
+        }
+    }
 
     /** Registration is only permitted after the desktop user explicitly accepts Cloudflare terms. */
     fun registerMasque(acceptedTerms: Boolean): MasqueProfile {
