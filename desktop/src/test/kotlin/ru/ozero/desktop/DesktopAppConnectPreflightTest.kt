@@ -1,0 +1,108 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopAppConnectPreflightTest {
+    @TempDir
+    lateinit var home: Path
+
+    private var originalHome: String? = null
+
+    @BeforeEach
+    fun isolateUserHome() {
+        listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA").forEach {
+            assumeTrue(System.getenv(it).isNullOrBlank(), "$it must be unset for an isolated app test")
+        }
+        originalHome = System.getProperty("user.home")
+        System.setProperty("user.home", home.toString())
+    }
+
+    @AfterEach
+    fun restoreUserHome() {
+        originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `corrupt policy blocks configured singbox before tunnel startup`() {
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val profileJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
+             "uuid":"00000000-0000-4000-8000-000000000000"}]}
+        """.trimIndent()
+        val profile = DesktopSubscriptionProfile(
+            id = DesktopSubscriptionStore.profileId(groupId, profileJson),
+            name = "Cached primary",
+            profileJson = profileJson,
+        )
+        DesktopSubscriptionStore().save(
+            listOf(
+                DesktopSubscriptionGroup(
+                    id = groupId,
+                    name = "Cached local source",
+                    url = "http://127.0.0.1:1/subscription",
+                    autoUpdate = false,
+                    lastUpdated = 1,
+                    serverCount = 1,
+                    profiles = listOf(profile),
+                ),
+            ),
+        )
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                lastEngineId = "SINGBOX",
+                manualEngineId = "SINGBOX",
+                selectedServerId = "sb-${profile.id}",
+            ),
+        )
+        val policyFile = home.resolve(".config/ozero/desktop/routing-policy.json")
+        Files.createDirectories(policyFile.parent)
+        val corruptPolicy = "{invalid routing policy".toByteArray()
+        Files.write(policyFile, corruptPolicy)
+        val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
+
+        DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                mainClock.advanceTimeBy(600)
+                waitForIdle()
+                onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithText(
+                        "Исправьте ошибки правил маршрутизации перед подключением.",
+                        substring = true,
+                    ).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+        }
+
+        assertArrayEquals(corruptPolicy, Files.readAllBytes(policyFile))
+        assertEquals(profile, DesktopSubscriptionStore().load().single().profiles.single())
+    }
+}
