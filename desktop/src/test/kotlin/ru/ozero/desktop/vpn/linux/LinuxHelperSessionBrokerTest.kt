@@ -973,6 +973,7 @@ class LinuxHelperSessionBrokerTest {
         private val startResultOverride: JSONObject? = null,
         private val authorizationEventOverride: JSONObject? = null,
         private val readyEventOverride: JSONObject? = null,
+        private val responseOverride: ((JSONObject) -> JSONObject)? = null,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -1047,6 +1048,10 @@ class LinuxHelperSessionBrokerTest {
             requestCount.incrementAndGet()
             requestSeen.countDown()
             val request = JSONObject(line)
+            responseOverride?.let { override ->
+                send(override(request))
+                return
+            }
             if (request.optString("operation") == "start" && startError != null) {
                 val response = JSONObject()
                     .put("requestId", request.getString("requestId"))

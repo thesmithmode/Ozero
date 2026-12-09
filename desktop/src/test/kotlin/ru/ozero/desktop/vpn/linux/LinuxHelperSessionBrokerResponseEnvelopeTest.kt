@@ -1,0 +1,91 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+class LinuxHelperSessionBrokerResponseEnvelopeTest {
+    @Test
+    fun `malformed helper response envelopes fail pending start without unsafe retry IPC`() {
+        val malformedResponses = listOf(
+            InvalidResponse("invalid request identity") { _ ->
+                JSONObject().put("requestId", "invalid").put("ok", true).put("result", JSONObject())
+            },
+            InvalidResponse("response has no status") { requestId ->
+                JSONObject().put("requestId", requestId).put("ok", "yes").put("result", JSONObject())
+            },
+            InvalidResponse("invalid error response") { requestId ->
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", false)
+                    .put("error", "safe error")
+                    .put("unexpected", "private response data")
+            },
+            InvalidResponse("invalid error response") { requestId ->
+                JSONObject().put("requestId", requestId).put("ok", false).put("error", 42)
+            },
+            InvalidResponse("invalid error parameters") { requestId ->
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", false)
+                    .put("error", "safe error")
+                    .put("error_code", "HELPER_FAILED")
+                    .put("error_params", JSONArray())
+            },
+            InvalidResponse("unsupported error code") { requestId ->
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", false)
+                    .put("error", "safe error")
+                    .put("error_code", "UNRECOGNIZED_ERROR")
+                    .put("error_params", JSONObject())
+            },
+            InvalidResponse("invalid operation result") { requestId ->
+                JSONObject().put("requestId", requestId).put("ok", true).put("result", "not-an-object")
+            },
+            InvalidResponse("invalid operation result") { requestId ->
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", true)
+                    .put("result", JSONObject())
+                    .put("unexpected", "private response data")
+            },
+        )
+
+        malformedResponses.forEach { malformed ->
+            val process = FakeBrokerProcess(responseOverride = { request ->
+                malformed.create(request.getString("requestId"))
+            })
+            val client = LinuxHelperSessionBrokerClient(
+                launchBroker = { process },
+                expectedUid = { 1000L },
+                startupTimeoutMillis = 2_000,
+                defaultRequestTimeoutMillis = 2_000,
+                shutdownTimeoutMillis = 100,
+            )
+
+            try {
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
+                }
+
+                assertTrue(failure.message.orEmpty().contains(malformed.expectedMessage))
+                assertFalse(failure.message.orEmpty().contains("private response data"))
+                assertEquals(1, process.requestCount.get())
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    private data class InvalidResponse(
+        val expectedMessage: String,
+        val create: (String) -> JSONObject,
+    )
+}
