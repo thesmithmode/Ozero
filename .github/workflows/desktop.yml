@@ -1706,6 +1706,51 @@ jobs:
             }
             $smokeResultPath = Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'
             Remove-Item -LiteralPath $smokeResultPath -Force -ErrorAction SilentlyContinue
+            $routeObserverDirectory = Join-Path $env:ProgramData ('Ozero-RouteObserver-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $routeObserverDirectory | Out-Null
+            $routeRequestDirectory = Join-Path $routeObserverDirectory 'requests'
+            $routeResponseDirectory = Join-Path $routeObserverDirectory 'responses'
+            New-Item -ItemType Directory -Path $routeRequestDirectory, $routeResponseDirectory | Out-Null
+            $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $administratorsSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+            $systemSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+            $inheritance = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+            $propagation = [Security.AccessControl.PropagationFlags]::None
+            $allow = [Security.AccessControl.AccessControlType]::Allow
+            function New-RouteObserverDirectoryAcl {
+              param(
+                [Security.AccessControl.FileSystemRights] $RunnerRights,
+                [Security.AccessControl.InheritanceFlags] $RunnerInheritance = [Security.AccessControl.InheritanceFlags]::None,
+                [Security.AccessControl.FileSystemRights] $RunnerFileRights = [Security.AccessControl.FileSystemRights]::None
+              )
+              $acl = [Security.AccessControl.DirectorySecurity]::new()
+              $acl.SetAccessRuleProtection($true, $false)
+              $acl.SetOwner($administratorsSid)
+              $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($systemSid, 'FullControl', $inheritance, $propagation, $allow))
+              $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($administratorsSid, 'FullControl', $inheritance, $propagation, $allow))
+              $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($runnerSid, $RunnerRights, $RunnerInheritance, $propagation, $allow))
+              if ($RunnerFileRights -ne [Security.AccessControl.FileSystemRights]::None) {
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($runnerSid, $RunnerFileRights, [Security.AccessControl.InheritanceFlags]::ObjectInherit, [Security.AccessControl.PropagationFlags]::InheritOnly, $allow))
+              }
+              return $acl
+            }
+            $observerAcl = New-RouteObserverDirectoryAcl -RunnerRights ([Security.AccessControl.FileSystemRights]::ReadAndExecute)
+            Set-Acl -LiteralPath $routeObserverDirectory -AclObject $observerAcl
+            $requestAcl = New-RouteObserverDirectoryAcl `
+              -RunnerRights ([Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [Security.AccessControl.FileSystemRights]::CreateFiles) `
+              -RunnerFileRights ([Security.AccessControl.FileSystemRights]::Modify)
+            Set-Acl -LiteralPath $routeRequestDirectory -AclObject $requestAcl
+            $responseAcl = New-RouteObserverDirectoryAcl `
+              -RunnerRights ([Security.AccessControl.FileSystemRights]::ReadAndExecute) `
+              -RunnerInheritance $inheritance `
+              -RunnerFileRights ([Security.AccessControl.FileSystemRights]::ReadAndExecute)
+            Set-Acl -LiteralPath $routeResponseDirectory -AclObject $responseAcl
+            $env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY = $routeObserverDirectory
+            $routeObserverScript = Join-Path $env:GITHUB_WORKSPACE 'desktop/tests/Invoke-WindowsRouteObserver.ps1'
+            $routeObserverJob = Start-Job -ArgumentList $routeObserverScript, $routeObserverDirectory -ScriptBlock {
+              param($scriptPath, $directory)
+              & $scriptPath -Directory $directory
+            }
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
             $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
             try {
@@ -1714,6 +1759,11 @@ jobs:
                 -TimeoutSeconds 300
             } finally {
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
+              Remove-Item Env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY -ErrorAction SilentlyContinue
+              if ($routeObserverJob) {
+                Stop-Job -Job $routeObserverJob -ErrorAction SilentlyContinue
+                Remove-Job -Job $routeObserverJob -Force -ErrorAction SilentlyContinue
+              }
             }
             if (-not (Test-Path -LiteralPath $smokeResultPath -PathType Leaf)) {
               throw 'Installed Windows application did not complete its IPv4-only WARP smoke.'
@@ -1777,6 +1827,10 @@ jobs:
                 Remove-Item -LiteralPath $healthcheckStagePath -Force -ErrorAction SilentlyContinue
               }
               Remove-Item -LiteralPath (Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt') -Force -ErrorAction SilentlyContinue
+              Remove-Item Env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY -ErrorAction SilentlyContinue
+              if ($routeObserverDirectory) {
+                Remove-Item -LiteralPath $routeObserverDirectory -Recurse -Force -ErrorAction SilentlyContinue
+              }
               Remove-Item Env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT -ErrorAction SilentlyContinue
               Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
             }
