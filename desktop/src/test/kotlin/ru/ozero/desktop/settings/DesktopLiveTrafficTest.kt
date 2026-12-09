@@ -11,6 +11,7 @@ class DesktopLiveTrafficTest {
         val first = history.record(1_000, 0, 0)
         assertEquals(0.0, first.rxBps)
         assertEquals(1_000L, first.sessionStartMs)
+        assertTrue(first.hasTrafficSample)
         val second = history.record(2_000, 2_048, 1_024)
         assertEquals(2_048.0, second.rxBps)
         assertEquals(1_024.0, second.txBps)
