@@ -37,7 +37,12 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     contents = "0" * 64 if relative_path.endswith(".sha256") else "package-metadata-test\n"
                     target.write_text(contents)
-                shutil.copytree(PACKAGING.parents[1] / "linux", desktop / "linux")
+                source_desktop = PACKAGING.parents[1]
+                shutil.copytree(source_desktop / "linux", desktop / "linux")
+                shutil.copy2(
+                    source_desktop / "scripts/assemble-linux-net-helper.py",
+                    desktop / "scripts/assemble-linux-net-helper.py",
+                )
 
                 files = directory / "input"
                 metadata = files / "DEBIAN"
@@ -73,6 +78,18 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     check=True,
                     capture_output=True,
                 )
+                assembled_package = package.read_bytes()
+                protocol_source = desktop / "linux/helper-src/protocol.py"
+                protocol_source.write_bytes(protocol_source.read_bytes() + b"# stale source\n")
+                stale_repack = subprocess.run(
+                    ["bash", str(scripts / "repack-linux-deb.sh")],
+                    env={**os.environ, "RUNNER_TEMP": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(0, stale_repack.returncode)
+                self.assertIn("generated Linux helper is stale", stale_repack.stderr)
+                self.assertEqual(assembled_package, package.read_bytes())
                 depends = self.package_entries(package, "Depends")
                 recommends = self.package_entries(package, "Recommends")
                 with tempfile.TemporaryDirectory() as extracted_directory:

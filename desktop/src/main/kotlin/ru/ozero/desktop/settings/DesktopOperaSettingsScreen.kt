@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.DesktopUiText
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
 import ru.ozero.desktop.engines.opera.OperaServerAddress
@@ -49,14 +50,14 @@ fun DesktopOperaSettingsScreen(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Opera Proxy", style = MaterialTheme.typography.titleLarge)
+        Text(DesktopUiText.operaSettingsTitle, style = MaterialTheme.typography.titleLarge)
         Text(
             "Выберите регион и алгоритм, затем укажите адрес сервера Opera. Адрес сервера будет " +
                 "исключён из VPN-маршрута.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Использовать в Auto-режиме")
+            Text(DesktopUiText.operaAutoModeLabel)
             Switch(checked = autoEnabled, onCheckedChange = onAutoEnabledChange)
         }
         Text("Регион", style = MaterialTheme.typography.titleMedium)
@@ -87,7 +88,7 @@ fun DesktopOperaSettingsScreen(
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Имя сервера") },
-            placeholder = { Text("hostname") },
+            placeholder = { Text(DesktopUiText.operaHostPlaceholder) },
             singleLine = true,
         )
         OutlinedTextField(

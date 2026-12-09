@@ -195,38 +195,79 @@ fun DesktopByeDpiSettingsEditor(
     var args by remember(settings) { mutableStateOf(settings.args) }
     var hostsText by remember(settings) { mutableStateOf(settings.hosts.joinToString("\n")) }
     var mode by remember(settings) { mutableStateOf(settings.hostsMode) }
+    var commandLineMode by remember(settings) {
+        mutableStateOf(settings.args != DesktopByeDpiSettings.DEFAULT_ARGS)
+    }
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     Column(
-        modifier.fillMaxWidth().selectableGroup().padding(16.dp),
+        modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
-        Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
-        OutlinedTextField(args, {
-            args = it
-        }, Modifier.fillMaxWidth(), label = { Text("Параметры") }, enabled = enabled, singleLine = true)
-        Text("Фильтр hosts")
-        DesktopByeDpiHostsMode.entries.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = mode == option,
+        Text("Режим настройки")
+        Column(Modifier.selectableGroup()) {
+            listOf(false to "Простой", true to "Командная строка").forEach { (isCommandLine, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = commandLineMode == isCommandLine,
+                            enabled = enabled,
+                            role = Role.RadioButton,
+                            onClick = {
+                                commandLineMode = isCommandLine
+                                validationError = null
+                            },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = commandLineMode == isCommandLine,
+                        onClick = null,
                         enabled = enabled,
-                        role = Role.RadioButton,
-                        onClick = { mode = option },
                     )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = mode == option, onClick = null, enabled = enabled)
-                Text(
-                    when (option) {
-                        DesktopByeDpiHostsMode.DISABLED -> "Выключен"
-                        DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
-                        DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
-                    }
-                )
+                    Text(label)
+                }
+            }
+        }
+        if (commandLineMode) {
+            Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
+            OutlinedTextField(
+                args,
+                { args = it },
+                Modifier.fillMaxWidth(),
+                label = { Text("Параметры") },
+                enabled = enabled,
+                singleLine = true,
+            )
+        } else {
+            Text("Простой режим сохраняет текущие аргументы без изменений.")
+        }
+        Text("Фильтр hosts")
+        Column(Modifier.selectableGroup()) {
+            DesktopByeDpiHostsMode.entries.forEach { option ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = mode == option,
+                            enabled = enabled,
+                            role = Role.RadioButton,
+                            onClick = { mode = option },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = mode == option, onClick = null, enabled = enabled)
+                    Text(
+                        when (option) {
+                            DesktopByeDpiHostsMode.DISABLED -> "Выключен"
+                            DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
+                            DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
+                        }
+                    )
+                }
             }
         }
         OutlinedTextField(
@@ -238,7 +279,7 @@ fun DesktopByeDpiSettingsEditor(
             runCatching {
                 val candidate =
                     DesktopByeDpiSettings(
-                        args.trim(),
+                        if (commandLineMode) args.trim() else settings.args,
                         mode,
                         hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
                     )
