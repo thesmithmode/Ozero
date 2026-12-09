@@ -16,6 +16,21 @@ class WindowsAmneziaWarpSessionProviderTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
 
     @Test
+    fun `service identity matches pinned AmneziaWG tunnel service naming`() {
+        val tunnelName = "ozero123456789"
+
+        assertEquals(
+            listOf("AmneziaWGTunnel\$$tunnelName", "WireGuardTunnel\$$tunnelName"),
+            WindowsAmneziaWarpServiceIdentity.names(tunnelName),
+        )
+        assertTrue(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$$tunnelName"))
+        assertTrue(WindowsAmneziaWarpServiceIdentity.supports("WireGuardTunnel\$$tunnelName"))
+        assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWG\$$tunnelName"))
+        assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$extra\$$tunnelName"))
+        assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$another-service"))
+    }
+
+    @Test
     fun `public JNA DPAPI blob has native DWORD and pointer field layout`() {
         val blob = InspectableDataBlob()
         val payload = Memory(1)

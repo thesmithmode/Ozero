@@ -12,6 +12,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 
@@ -270,7 +271,8 @@ internal object DesktopWindowsPackageSmoke {
             "-Command",
             serviceQuery,
         ).redirectErrorStream(true).apply {
-            environment()["OZERO_WARP_SERVICE_NAMES"] = "AmneziaWG\$$tunnelName;WireGuardTunnel\$$tunnelName"
+            environment()["OZERO_WARP_SERVICE_NAMES"] =
+                WindowsAmneziaWarpServiceIdentity.names(tunnelName).joinToString(";")
         }.start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
