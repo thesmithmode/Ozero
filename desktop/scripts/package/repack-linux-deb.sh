@@ -11,6 +11,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../../.." && pwd)"
 deb_dir="$repo_root/desktop/build/compose/binaries/main/deb"
 helper_source="$repo_root/desktop/linux/ozero-net-helper"
+helper_assembler="$repo_root/desktop/scripts/assemble-linux-net-helper.py"
 hev_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel"
 hev_sha256_source="$repo_root/desktop/src/main/resources/native/linux-x86_64/hev-runtime.sha256"
 awg_go_source="$repo_root/desktop/src/main/resources/native/warp/linux-x86_64/amneziawg-go"
@@ -27,11 +28,12 @@ policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
 [[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
-for source in "$helper_source" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
+for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
   "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
+python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
 [[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
 for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
