@@ -169,8 +169,11 @@ class LinuxRouteConfiguratorBrokerTest {
         private val registration = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
 
         override fun close() {
-            client.close()
-            registration.close()
+            try {
+                client.close()
+            } finally {
+                registration.close()
+            }
         }
     }
 }
