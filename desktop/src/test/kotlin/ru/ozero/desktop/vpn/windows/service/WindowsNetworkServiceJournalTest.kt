@@ -123,6 +123,30 @@ class WindowsNetworkServiceJournalTest {
     }
 
     @Test
+    fun `WARP recovery validates the full journal before calling backend`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        journal.persistWarpPending(UUID.randomUUID(), "S-1-5-21-1-2-3-1001", "ozero123456789")
+        val file = temp.resolve("warp-lease.bin")
+        Files.write(file, Files.readAllBytes(file) + byteArrayOf(0))
+        var recovered = false
+        val backend = warpBackend { recovered = true }
+
+        assertThrows(IllegalArgumentException::class.java) { journal.recoverWarpTunnel(backend) }
+        assertFalse(recovered)
+        assertTrue(Files.exists(file))
+    }
+
+    @Test
+    fun `WARP journal cleanup is idempotent when recovery already removed the record`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val leaseId = UUID.randomUUID()
+        journal.clearWarp(leaseId)
+        journal.recoverWarpTunnel(warpBackend { error("No journal should be recovered") })
+
+        assertFalse(Files.exists(temp.resolve("warp-lease.bin")))
+    }
+
+    @Test
     fun `lease intent is durable and only cleared after recovery`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val id = UUID.randomUUID()
@@ -175,4 +199,67 @@ class WindowsNetworkServiceJournalTest {
         assertThrows(IllegalStateException::class.java) { journal.recover(backend) }
         assertTrue(temp.resolve("dns-recovery.bin").toFile().exists())
     }
+
+    @Test
+    fun `DNS journal is retained for mismatched restore identity and then clears idempotently`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        journal.recordBeforeMutation(8, WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()))
+        val file = temp.resolve("dns-recovery.bin")
+
+        assertThrows(IllegalArgumentException::class.java) { journal.clearAfterRestore(9) }
+        assertTrue(Files.exists(file))
+        journal.clearAfterRestore(8)
+        journal.clearAfterRestore(8)
+
+        assertFalse(Files.exists(file))
+    }
+
+    @Test
+    fun `lease activation rejects trailing journal bytes without replacing recovery state`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val leaseId = UUID.randomUUID()
+        journal.persistPending(leaseId, "S-1-5-21-1-2-3-1001", plan())
+        val file = temp.resolve("network-lease.bin")
+        val corrupted = Files.readAllBytes(file) + byteArrayOf(1)
+        Files.write(file, corrupted)
+
+        assertThrows(IllegalArgumentException::class.java) { journal.markActive(leaseId) }
+
+        assertTrue(Files.readAllBytes(file).contentEquals(corrupted))
+    }
+
+    @Test
+    fun `WARP observer failures do not interrupt pending write or leave temporary files`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val leaseId = UUID.randomUUID()
+
+        journal.persistWarpPending(leaseId, "S-1-5-21-1-2-3-1001", "ozero123456789") {
+            error("observer failure")
+        }
+
+        assertTrue(Files.exists(temp.resolve("warp-lease.bin")))
+        Files.list(temp).use { files ->
+            assertTrue(files.noneMatch { it.fileName.toString().endsWith(".tmp") })
+        }
+    }
+
+    private fun warpBackend(onRecover: (String) -> Unit) = object : WindowsWarpTunnelBackend {
+        override fun validateAndBuildPlan(
+            configIni: String,
+            tunnelName: String,
+            bypassLan: Boolean,
+            egressOnly: Boolean,
+        ): RoutePlan = error("not used")
+
+        override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
+
+        override fun recover(tunnelName: String) = onRecover(tunnelName)
+    }
+
+    private fun plan() = RoutePlan(
+        interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+        fwmark = null,
+        tunnelRoutes = listOf("0.0.0.0/0"),
+        bypassRoutes = listOf("198.51.100.8/32"),
+    )
 }
