@@ -1556,16 +1556,22 @@ internal fun OzeroDesktopApp(
         }
     }
     val importDesktopBackup = {
-        val vpnIsActive = connectionSnapshot.operationPending ||
-            connectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-            warpConnectionSnapshot.operationPending ||
-            warpConnectionSnapshot.sessionPresent ||
-            proxyConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-            byeDpiOperationPending ||
-            byeDpiState != DesktopVpnController.State.STOPPED ||
-            fptnSnapshot.operationPending ||
-            fptnSnapshot.state != DesktopVpnController.State.STOPPED
+        val vpnIsActive = desktopBackupImportBlocked(
+            vpnStates = listOf(
+                connectionSnapshot.state,
+                proxyConnectionSnapshot.state,
+                byeDpiState,
+                fptnSnapshot.state,
+            ),
+            operationPending = connectionSnapshot.operationPending ||
+                warpConnectionSnapshot.operationPending ||
+                proxyConnectionSnapshot.operationPending ||
+                byeDpiOperationPending ||
+                fptnSnapshot.operationPending,
+            warpSessionPresent = warpConnectionSnapshot.sessionPresent,
+            urNetworkState = urNetworkSnapshot.state,
+            urNetworkCleanupPending = urNetworkSnapshot.cleanupPending,
+        )
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
         } else {

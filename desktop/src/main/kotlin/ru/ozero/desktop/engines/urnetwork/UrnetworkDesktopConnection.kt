@@ -11,7 +11,12 @@ internal class UrnetworkDesktopConnection(
     enum class State { STOPPED, STARTING, CONNECTED, VERIFIED, STOPPING, FAILED }
     enum class ConnectResult { CONNECTED, CANCELLED }
 
-    data class Snapshot(val state: State, val failure: String?, val diagnosticFailure: Throwable? = null)
+    data class Snapshot(
+        val state: State,
+        val failure: String?,
+        val diagnosticFailure: Throwable? = null,
+        val cleanupPending: Boolean = false,
+    )
 
     private val state = AtomicReference(State.STOPPED)
 
@@ -126,7 +131,12 @@ internal class UrnetworkDesktopConnection(
             UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
         }
         val visibleState = if (verified && targetState == State.CONNECTED) State.VERIFIED else targetState
-        return Snapshot(visibleState, failureMessage, diagnosticFailure)
+        return Snapshot(
+            state = visibleState,
+            failure = failureMessage,
+            diagnosticFailure = diagnosticFailure,
+            cleanupPending = session != null || egress != null || pendingStartupCleanup != null,
+        )
     }
 
     @Synchronized
