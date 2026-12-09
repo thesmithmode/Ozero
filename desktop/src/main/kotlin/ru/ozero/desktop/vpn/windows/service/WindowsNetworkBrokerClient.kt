@@ -120,7 +120,9 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
     ): WindowsWarpBrokerSession {
         val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         reportStage("broker-pipe-open-started")
-        val connection = PipeConnection.open()
+        val connection = PipeConnection.open { stage ->
+            reportStage(safePipeOpenStage(stage))
+        }
         reportStage("broker-pipe-open-completed")
         val leaseId = UUID.randomUUID()
         try {
@@ -147,6 +149,50 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
             reportStage("broker-start-client-failed")
             connection.close()
             throw RouteConfigurationException("Windows network service could not start the WARP tunnel", failure)
+        }
+    }
+
+    private fun safePipeOpenStage(stage: String): String = when {
+        stage == "wait-pipe-entered" -> "broker-pipe-wait-started"
+        stage.startsWith("wait-pipe-returned ") ->
+            stage.safeWin32Result("wait-pipe-returned", "broker-pipe-wait")
+        stage == "create-pipe-handle-entered" -> "broker-pipe-handle-create-started"
+        stage.startsWith("create-pipe-handle-returned ") ->
+            stage.safeWin32Result("create-pipe-handle-returned", "broker-pipe-handle-create")
+        stage == "service-identity-check-entered" -> "broker-service-identity-check-started"
+        stage.startsWith("service-identity-pid ") ->
+            stage.safeWin32Result("service-identity-pid", "broker-service-pid-query")
+        stage.startsWith("service-identity-scm-open ") ->
+            stage.safeWin32Result("service-identity-scm-open", "broker-scm-open")
+        stage.startsWith("service-identity-scm-service-open ") ->
+            stage.safeWin32Result("service-identity-scm-service-open", "broker-scm-service-open")
+        stage.startsWith("service-identity-scm-status ") ->
+            stage.safeWin32Result("service-identity-scm-status", "broker-scm-service-status")
+        stage.startsWith("service-identity-scm-config-size ") ->
+            stage.safeWin32Code("broker-scm-config-size")
+        stage.startsWith("service-identity-scm-config ") ->
+            stage.safeWin32Result("service-identity-scm-config", "broker-scm-config")
+        stage == "service-identity-program-files-present=true" -> "broker-program-files-present"
+        stage == "service-identity-program-files-present=false" -> "broker-program-files-missing"
+        stage.startsWith("service-identity-scm-matches=true ") -> "broker-service-identity-matched"
+        stage.startsWith("service-identity-scm-matches=false ") -> "broker-service-identity-rejected"
+        stage == "service-identity-verified" -> "broker-service-identity-verified"
+        else -> "broker-pipe-open-stage-unclassified"
+    }
+
+    private fun String.safeWin32Result(prefix: String, stageCode: String): String {
+        val result = Regex("^${Regex.escape(prefix)} succeeded=(true|false) ").find(this)?.groupValues?.get(1)
+            ?: return "$stageCode-result-unavailable"
+        if (result == "true") return "$stageCode-succeeded"
+        return safeWin32Code("$stageCode-failed")
+    }
+
+    private fun String.safeWin32Code(stageCode: String): String {
+        val errorCode = Regex("win32Error=(\\d+)$").find(this)?.groupValues?.get(1)?.toLongOrNull()
+        return if (errorCode != null && errorCode in 0..MAX_WIN32_ERROR_CODE) {
+            "$stageCode-win32-$errorCode"
+        } else {
+            "$stageCode-win32-unknown"
         }
     }
 
@@ -371,6 +417,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     companion object {
         val shared = WindowsNetworkBrokerClient()
+        private const val MAX_WIN32_ERROR_CODE = 0xFFFF_FFFFL
 
         internal fun isTrustedServiceIdentity(
             pipeServerPid: Int,
@@ -446,8 +493,10 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
                     WString(PIPE), GENERIC_READ or GENERIC_WRITE, 0, Pointer.NULL,
                     OPEN_EXISTING, 0, Pointer.NULL,
                 )
-                onStage("create-pipe-handle-returned")
-                check(handle != null && Pointer.nativeValue(handle) != -1L) {
+                val opened = handle != null && Pointer.nativeValue(handle) != -1L
+                val openError = if (opened) 0 else Native.getLastError()
+                onStage("create-pipe-handle-returned succeeded=$opened win32Error=$openError")
+                check(opened) {
                     "Could not connect to installed Ozero network service"
                 }
                 try {
