@@ -616,6 +616,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)', smoke)
         self.assertIn('resolve("WindowsPowerShell").resolve("v1.0").resolve("powershell.exe")', smoke)
         self.assertIn('startPowerShell("route snapshot")', smoke)
+        self.assertIn('package:warp-rollback-route-query-launch-started', smoke)
+        self.assertIn('package:warp-rollback-route-query-launch-failed', smoke)
+        self.assertIn('package:warp-rollback-route-query-process-started', smoke)
+        self.assertIn('package:warp-rollback-route-query-process-exited', smoke)
+        self.assertIn('package:warp-rollback-route-query-output-read', smoke)
+        self.assertIn('package:warp-rollback-route-query-output-read-failed', smoke)
         self.assertIn('startPowerShell("service snapshot")', smoke)
         self.assertNotIn('"powershell.exe",', smoke)
 

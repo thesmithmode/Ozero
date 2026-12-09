@@ -151,7 +151,7 @@ internal object DesktopWindowsPackageSmoke {
             addAll(routePlan.warpTelegramRoutes.map { it.destinationPrefix })
         }
         reportPhase(InstalledWarpRollbackPhase.INITIAL_ROUTE_SNAPSHOT)
-        val routesBefore = routeSnapshot(prefixes)
+        val routesBefore = routeSnapshot(prefixes, reportStage)
         check(routesBefore.isEmpty()) {
             "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
         }
@@ -250,7 +250,10 @@ internal object DesktopWindowsPackageSmoke {
         FINAL_CLEANUP_FAILED("final-cleanup-failed"),
     }
 
-    private fun routeSnapshot(prefixes: Set<String>): List<String> {
+    private fun routeSnapshot(
+        prefixes: Set<String>,
+        reportStage: ((String) -> Unit)? = null,
+    ): List<String> {
         require(prefixes.isNotEmpty()) { "The installed WARP rollback smoke has no routes to snapshot" }
         val routeQuery = """
             ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
@@ -269,8 +272,10 @@ internal object DesktopWindowsPackageSmoke {
             }
             ${'$'}rows | Sort-Object
         """.trimIndent()
-        val process = ProcessBuilder(
-            powershellExecutable.toString(),
+        val executable = powershellExecutable
+        reportStage?.let { runCatching { it("package:warp-rollback-route-query-launch-started") } }
+        val processBuilder = ProcessBuilder(
+            executable.toString(),
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
@@ -278,12 +283,26 @@ internal object DesktopWindowsPackageSmoke {
             routeQuery,
         ).redirectErrorStream(true).apply {
             environment()["OZERO_ROUTE_PREFIXES"] = prefixes.sorted().joinToString(";")
-        }.startPowerShell("route snapshot")
+        }
+        val process = try {
+            processBuilder.startPowerShell("route snapshot")
+        } catch (failure: IOException) {
+            reportStage?.let { runCatching { it("package:warp-rollback-route-query-launch-failed") } }
+            throw failure
+        }
+        reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-started") } }
         if (!process.waitFor(20, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("The installed WARP rollback route snapshot timed out")
         }
-        val output = process.inputStream.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }
+        reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-exited") } }
+        val output = try {
+            process.inputStream.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }
+        } catch (failure: IOException) {
+            reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read-failed") } }
+            throw IOException("Could not read Windows PowerShell route snapshot output", failure)
+        }
+        reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read") } }
         check(process.exitValue() == 0) { "The installed WARP rollback route snapshot failed" }
         return output
     }
