@@ -9,9 +9,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_DIRECTORY = REPO_ROOT / "desktop" / "linux" / "helper-src"
 CORE_NAME = "core.template"
 PROTOCOL_NAME = "protocol.py"
+LEASE_STATE_NAME = "lease_state.py"
 OUTPUT = REPO_ROOT / "desktop" / "linux" / "ozero-net-helper"
-MARKER = b"@@OZERO_HELPER_PROTOCOL@@\n"
-EXPECTED_INPUTS = {CORE_NAME, PROTOCOL_NAME}
+PROTOCOL_MARKER = b"@@OZERO_HELPER_PROTOCOL@@\n"
+LEASE_STATE_MARKER = b"@@OZERO_HELPER_LEASE_STATE@@\n"
+EXPECTED_INPUTS = {CORE_NAME, PROTOCOL_NAME, LEASE_STATE_NAME}
 
 
 def assemble():
@@ -25,15 +27,22 @@ def assemble():
         raise ValueError("Linux helper source directory has missing or unexpected inputs")
     core_path = SOURCE_DIRECTORY / CORE_NAME
     protocol_path = SOURCE_DIRECTORY / PROTOCOL_NAME
-    if any(path.is_symlink() or not path.is_file() for path in (core_path, protocol_path)):
+    lease_state_path = SOURCE_DIRECTORY / LEASE_STATE_NAME
+    if any(path.is_symlink() or not path.is_file() for path in (core_path, protocol_path, lease_state_path)):
         raise ValueError("Linux helper assembly inputs must be regular files")
     core = core_path.read_bytes()
     protocol = protocol_path.read_bytes()
-    if core.count(MARKER) != 1:
+    lease_state = lease_state_path.read_bytes()
+    if core.count(PROTOCOL_MARKER) != 1:
         raise ValueError("Linux helper template must contain exactly one protocol marker")
+    if core.count(LEASE_STATE_MARKER) != 1:
+        raise ValueError("Linux helper template must contain exactly one lease-state marker")
     if not protocol.endswith(b"\n") or protocol.endswith(b"\n\n"):
         raise ValueError("Linux helper protocol source must end with one newline")
-    return core.replace(MARKER, protocol + b"\n\n", 1)
+    if not lease_state.endswith(b"\n") or lease_state.endswith(b"\n\n"):
+        raise ValueError("Linux helper lease-state source must end with one newline")
+    assembled = core.replace(PROTOCOL_MARKER, protocol + b"\n\n", 1)
+    return assembled.replace(LEASE_STATE_MARKER, lease_state + b"\n\n", 1)
 
 
 def main(argv=None):
