@@ -7,13 +7,24 @@ from unittest import mock
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+LEASE_STATE_PATH = Path(__file__).resolve().parents[1] / "linux" / "helper-src" / "lease_state.py"
 loader = importlib.machinery.SourceFileLoader("ozero_net_helper_state_validation", str(HELPER_PATH))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
+source_loader = importlib.machinery.SourceFileLoader(
+    "ozero_net_helper_state_validation_source", str(HELPER_PATH),
+)
+source_spec = importlib.util.spec_from_loader(source_loader.name, source_loader)
+source_helper = importlib.util.module_from_spec(source_spec)
+source_loader.exec_module(source_helper)
+lease_state_source = LEASE_STATE_PATH.read_text(encoding="utf-8")
+exec(compile(lease_state_source, str(LEASE_STATE_PATH), "exec"), vars(source_helper))
+
 
 class HelperStateValidationTest(unittest.TestCase):
+    helper = helper
     lease_id = "12345678-1234-1234-1234-123456789abc"
     interface_name = "ozero123456789"
 
@@ -29,21 +40,21 @@ class HelperStateValidationTest(unittest.TestCase):
             "tgwss-warp-egress": "validate_tgwss_underlay_state",
         }
         for mode, validator in validators.items():
-            with self.subTest(mode=mode), mock.patch.object(helper, validator, return_value=mode) as validate:
-                self.assertEqual(mode, helper.validate_state({"mode": mode}, self.lease_id))
+            with self.subTest(mode=mode), mock.patch.object(self.helper, validator, return_value=mode) as validate:
+                self.assertEqual(mode, self.helper.validate_state({"mode": mode}, self.lease_id))
                 validate.assert_called_once_with({"mode": mode}, self.lease_id)
         for value in (None, [], {"mode": "unknown"}):
-            with self.subTest(value=value), self.assertRaisesRegex(helper.HelperError, "state is invalid"):
-                helper.validate_state(value, self.lease_id)
+            with self.subTest(value=value), self.assertRaisesRegex(self.helper.HelperError, "state is invalid"):
+                self.helper.validate_state(value, self.lease_id)
 
     def test_validates_starting_and_active_warp_lease_states(self):
         plan = self.warp_plan()
         state = self.warp_state(plan)
-        validated = helper.validate_warp_state(state, self.lease_id)
+        validated = self.helper.validate_warp_state(state, self.lease_id)
         self.assertEqual(["1.1.1.1"], validated["dnsServers"])
         self.assertEqual([], validated["handoffConnections"])
 
-        operations = helper.planned_route_operations(helper.validate_routes_request(plan, allow_egress_only=True))
+        operations = self.helper.planned_route_operations(self.helper.validate_routes_request(plan, allow_egress_only=True))
         active = dict(
             state,
             phase="active",
@@ -53,7 +64,7 @@ class HelperStateValidationTest(unittest.TestCase):
             applied=operations,
             handoffConnections=[{"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"}],
         )
-        active_result = helper.validate_warp_state(active, self.lease_id)
+        active_result = self.helper.validate_warp_state(active, self.lease_id)
         self.assertEqual("active", active_result["phase"])
         self.assertEqual("tun0", active_result["handoffConnections"][0]["device"])
 
@@ -62,7 +73,7 @@ class HelperStateValidationTest(unittest.TestCase):
         invalid_states = (
             dict(state, extra=True),
             dict(state, version=True),
-            dict(state, version=helper.STATE_VERSION + 1),
+            dict(state, version=self.helper.STATE_VERSION + 1),
             dict(state, uuid="87654321-4321-4321-4321-cba987654321"),
             dict(state, uid=True),
             dict(state, uid=0),
@@ -84,12 +95,12 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(state, handoffConnections=[{"uuid": "bad", "type": "vpn", "device": "tun0"}]),
         )
         for invalid in invalid_states:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_warp_state(invalid, self.lease_id)
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_warp_state(invalid, self.lease_id)
 
     def test_validates_and_rejects_bydpi_lease_lifecycle_identities(self):
         state = {
-            "version": helper.STATE_VERSION,
+            "version": self.helper.STATE_VERSION,
             "uuid": self.lease_id,
             "uid": 1000,
             "mode": "byedpi",
@@ -98,9 +109,9 @@ class HelperStateValidationTest(unittest.TestCase):
             "pid": None,
             "startTicks": None,
         }
-        self.assertEqual(state, helper.validate_bydpi_state(state, self.lease_id))
+        self.assertEqual(state, self.helper.validate_bydpi_state(state, self.lease_id))
         active = dict(state, phase="active", pid=4242, startTicks=25)
-        self.assertEqual(active, helper.validate_bydpi_state(active, self.lease_id))
+        self.assertEqual(active, self.helper.validate_bydpi_state(active, self.lease_id))
 
         invalid_states = (
             dict(state, extra=True),
@@ -119,12 +130,12 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(state, phase="active"),
         )
         for invalid in invalid_states:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_bydpi_state(invalid, self.lease_id)
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_bydpi_state(invalid, self.lease_id)
 
     def test_hev_state_validates_file_identity_and_process_lifecycle(self):
         state = {
-            "version": helper.STATE_VERSION,
+            "version": self.helper.STATE_VERSION,
             "uuid": self.lease_id,
             "uid": 1000,
             "mode": "hev",
@@ -134,14 +145,14 @@ class HelperStateValidationTest(unittest.TestCase):
             "pid": None,
             "startTicks": None,
         }
-        self.assertEqual(state, helper.validate_hev_state(state, self.lease_id))
+        self.assertEqual(state, self.helper.validate_hev_state(state, self.lease_id))
         active = dict(state, phase="active", pid=4242, startTicks=25)
-        self.assertEqual(active, helper.validate_hev_state(active, self.lease_id))
+        self.assertEqual(active, self.helper.validate_hev_state(active, self.lease_id))
 
         invalid_states = (
             {**state, "extra": True},
             dict(state, version=True),
-            dict(state, version=helper.STATE_VERSION + 1),
+            dict(state, version=self.helper.STATE_VERSION + 1),
             dict(state, uuid="87654321-4321-4321-4321-cba987654321"),
             dict(state, uid=True),
             dict(state, uid=0),
@@ -157,13 +168,13 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(state, phase="active"),
         )
         for invalid in invalid_states:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_hev_state(invalid, self.lease_id)
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_hev_state(invalid, self.lease_id)
 
     def test_tgwss_underlay_state_requires_valid_identity_progress_and_active_routes(self):
-        operations = helper.planned_tgwss_route_operations(self.interface_name)
+        operations = self.helper.planned_tgwss_route_operations(self.interface_name)
         state = {
-            "version": helper.STATE_VERSION,
+            "version": self.helper.STATE_VERSION,
             "uuid": self.lease_id,
             "uid": 1000,
             "mode": "tgwss-warp-egress",
@@ -174,9 +185,9 @@ class HelperStateValidationTest(unittest.TestCase):
             "startTicks": None,
             "applied": [],
         }
-        self.assertEqual(state, helper.validate_tgwss_underlay_state(state, self.lease_id))
+        self.assertEqual(state, self.helper.validate_tgwss_underlay_state(state, self.lease_id))
         active = dict(state, phase="active", pid=4242, startTicks=0, applied=operations)
-        self.assertEqual(active, helper.validate_tgwss_underlay_state(active, self.lease_id))
+        self.assertEqual(active, self.helper.validate_tgwss_underlay_state(active, self.lease_id))
 
         invalid_states = (
             {**state, "unexpected": True},
@@ -199,15 +210,15 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(active, applied=[]),
         )
         for invalid in invalid_states:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_tgwss_underlay_state(invalid, self.lease_id)
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_tgwss_underlay_state(invalid, self.lease_id)
 
     def test_route_lease_state_accepts_legacy_shape_and_rejects_invalid_journal_progress(self):
-        plan = helper.validate_routes_request(self.warp_plan())
+        plan = self.helper.validate_routes_request(self.warp_plan())
         tunnel_uuid = "87654321-4321-4321-4321-cba987654321"
-        expected = helper.planned_route_operations(plan)
+        expected = self.helper.planned_route_operations(plan)
         state = {
-            "version": helper.STATE_VERSION,
+            "version": self.helper.STATE_VERSION,
             "uuid": self.lease_id,
             "uid": 1000,
             "tunnelUuid": tunnel_uuid,
@@ -216,14 +227,14 @@ class HelperStateValidationTest(unittest.TestCase):
             "plan": plan,
             "applied": [],
         }
-        self.assertEqual([], helper.validate_route_state(state, self.lease_id)["handoffConnections"])
+        self.assertEqual([], self.helper.validate_route_state(state, self.lease_id)["handoffConnections"])
         active = dict(state, phase="active", applied=expected,
                       handoffConnections=[{"uuid": tunnel_uuid, "type": "vpn", "device": "tun0"}])
-        self.assertEqual("tun0", helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
+        self.assertEqual("tun0", self.helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
 
         legacy = dict(state, hevUuid=state["tunnelUuid"])
         del legacy["tunnelUuid"]
-        self.assertEqual(tunnel_uuid, helper.validate_route_state(legacy, self.lease_id)["tunnelUuid"])
+        self.assertEqual(tunnel_uuid, self.helper.validate_route_state(legacy, self.lease_id)["tunnelUuid"])
 
         invalid_states = (
             None,
@@ -241,24 +252,98 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(state, handoffConnections=[{"uuid": "bad", "type": "vpn", "device": "tun0"}]),
         )
         for invalid in invalid_states:
-            with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
-                helper.validate_route_state(invalid, self.lease_id)
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_route_state(invalid, self.lease_id)
+
+    def test_planned_route_operations_covers_empty_full_lan_and_dns_plans(self):
+        self.assertEqual([], self.helper.planned_route_operations({"egressOnly": True}))
+        plan = {
+            "bridgeRouteTables": [20300],
+            "tunnelRoutes": ["0.0.0.0/1"],
+            "bypassRoutes": ["192.0.2.0/24"],
+            "bypassLan": True,
+            "dnsServers": ["1.1.1.1"],
+        }
+        operations = self.helper.planned_route_operations(plan)
+        self.assertEqual("bridge_route_table", operations[0]["kind"])
+        self.assertIn({"kind": "dns", "servers": ["1.1.1.1"]}, operations)
+        self.assertGreater(sum(item["kind"] == "bypass_rule" for item in operations), 1)
+
+    def test_handoff_validation_covers_systemd_and_networkmanager_records(self):
+        connection = {"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"}
+        self.assertEqual([connection], self.helper.validate_handoff_connections([connection]))
+        self.assertEqual([], self.helper.validate_handoff_connections([]))
+        with mock.patch.object(self.helper, "validate_systemd_vpn_handoff", return_value={"unit": "ok"}) as validate:
+            self.assertEqual([{"unit": "ok"}], self.helper.validate_handoff_connections([{"unit": "test"}]))
+            validate.assert_called_once()
+        for invalid in (None, [{}], [dict(connection), dict(connection)], [{"unit": "a"}, {"unit": "b"}]):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_handoff_connections(invalid)
+
+    def test_fptn_tun_state_validation_accepts_owned_shape_and_rejects_bad_fields(self):
+        state = {
+            "version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+            "mode": "fptn-tun", "phase": "active", "interfaceName": "ozero-fptn",
+        }
+        self.assertEqual(state, self.helper.validate_fptn_tun_state(state, self.lease_id))
+        for invalid in (
+            dict(state, extra=True), dict(state, version=True), dict(state, uuid="bad"),
+            dict(state, uid=True), dict(state, uid=0), dict(state, mode="warp"),
+            dict(state, phase="failed"), dict(state, interfaceName="eth0"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_fptn_tun_state(invalid, self.lease_id)
+
+    def test_urnetwork_tun_state_validates_plan_and_identity(self):
+        state = {
+            "version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+            "mode": "urnetwork-tun", "phase": "stopping", "interfaceName": "ozero-urnet",
+            "addresses": ["100.64.0.1/32"], "mtu": 1400,
+        }
+        self.assertEqual(state, self.helper.validate_urnetwork_tun_state(state, self.lease_id))
+        for invalid in (
+            dict(state, extra=True), dict(state, version=True), dict(state, uuid="bad"),
+            dict(state, uid=True), dict(state, uid=0), dict(state, mode="warp"),
+            dict(state, phase="failed"), dict(state, interfaceName="eth0"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_urnetwork_tun_state(invalid, self.lease_id)
+
+    def test_singbox_tun_state_validates_parent_identity_and_plan(self):
+        state = {
+            "version": self.helper.STATE_VERSION, "uuid": self.lease_id, "uid": 1000,
+            "mode": "singbox-tun", "phase": "starting", "interfaceName": self.helper.POLICY_TUN_INTERFACE,
+            "addresses": self.helper.POLICY_TUN_IPV4_ADDRESSES, "mtu": self.helper.POLICY_TUN_MTU,
+            "parentUuid": None,
+        }
+        self.assertIsNone(self.helper.validate_singbox_tun_state(state, self.lease_id)["parentUuid"])
+        parent_uuid = "87654321-4321-4321-4321-cba987654321"
+        self.assertEqual(parent_uuid, self.helper.validate_singbox_tun_state(
+            dict(state, parentUuid=parent_uuid), self.lease_id,
+        )["parentUuid"])
+        for invalid in (
+            dict(state, extra=True), dict(state, version=True), dict(state, uuid="bad"),
+            dict(state, uid=True), dict(state, uid=0), dict(state, mode="warp"),
+            dict(state, phase="failed"), dict(state, parentUuid="bad"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
+                self.helper.validate_singbox_tun_state(invalid, self.lease_id)
 
     def warp_plan(self):
         return {
-            "version": helper.PLAN_VERSION,
+            "version": self.helper.PLAN_VERSION,
             "mode": "routes",
             "interfaceName": self.interface_name,
             "addresses": ["10.64.0.2/32"],
             "mtu": 1280,
-            "fwmark": helper.FWMARK,
+            "fwmark": self.helper.FWMARK,
             "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1"],
             "bypassRoutes": ["198.51.100.8/32"],
         }
 
     def warp_state(self, plan):
         return {
-            "version": helper.STATE_VERSION,
+            "version": self.helper.STATE_VERSION,
             "uuid": self.lease_id,
             "uid": 1000,
             "mode": "warp",
@@ -272,6 +357,10 @@ class HelperStateValidationTest(unittest.TestCase):
             "dnsApplied": False,
             "applied": [],
         }
+
+
+class ExtractedHelperStateValidationTest(HelperStateValidationTest):
+    helper = source_helper
 
 
 if __name__ == "__main__":
