@@ -31,6 +31,45 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `connection diagnostics map known failure states and fall back consistently`() {
+        val generic = "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
+        val cases = listOf(
+            "route conflict" to "Обнаружен конфликт сетевых маршрутов. Отключите другой VPN и повторите подключение.",
+            "route overlap" to "Обнаружен конфликт сетевых маршрутов. Отключите другой VPN и повторите подключение.",
+            "MASQUE startup failed" to "Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале.",
+            "ByeDPI unavailable" to
+                "Не удалось запустить ByeDPI. Проверьте журнал и убедитесь, что системные зависимости доступны.",
+            "HEV startup failed" to
+                "Не удалось запустить ByeDPI. Проверьте журнал и убедитесь, что системные зависимости доступны.",
+            "sing-box unavailable" to
+                "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале.",
+            "singbox unavailable" to
+                "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале.",
+            "MasterDNS unavailable" to "Не удалось запустить MasterDNS. Подробности доступны в журнале.",
+            "FPTN unavailable" to "Не удалось запустить FPTN. Подробности доступны в журнале.",
+            "Opera unavailable" to "Не удалось запустить Opera. Подробности доступны в журнале.",
+            "dependency missing" to
+                "Необходимый системный компонент недоступен. Установите его и повторите попытку.",
+            "component not installed" to
+                "Необходимый системный компонент недоступен. Установите его и повторите попытку.",
+            "request timeout" to
+                "Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку.",
+            "request timed out" to
+                "Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку.",
+            "connection cancelled" to "Подключение отменено.",
+            "system interrupted" to "Подключение отменено.",
+            "Ошибка подключения" to "Ошибка подключения",
+        )
+
+        cases.forEach { (message, expected) ->
+            assertEquals(expected, DesktopConnectionDiagnostics.sanitizeMessage(message, "Generic fallback"))
+        }
+        assertEquals(generic, DesktopConnectionDiagnostics.sanitizeMessage(null, "Generic fallback"))
+        assertEquals(generic, DesktopConnectionDiagnostics.sanitizeMessage(" ", "Generic fallback"))
+        assertEquals(generic, DesktopConnectionDiagnostics.sanitizeMessage("unmatched error", "Generic fallback"))
+    }
+
+    @Test
     fun `append stores bounded sanitized events and clear removes log files`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
