@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.util.Locale
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +37,10 @@ internal fun desktopIpv6Available(manualEngineId: String?): Boolean = manualEngi
         DesktopEngineOption.URNETWORK.name,
         DesktopEngineOption.WARP.name,
     )
+
+/** Preserve the preference, but only pass it to proxy runtimes whose UI capability allows IPv6. */
+internal fun desktopIpv6EnabledForEngine(preferenceEnabled: Boolean, engineId: String): Boolean =
+    preferenceEnabled && desktopIpv6Available(engineId.uppercase(Locale.ROOT))
 
 internal fun desktopIpv6Summary(available: Boolean): String = if (available) {
     "IPv6 трафик маршрутизируется через VPN только если выбранный движок и его профиль поддерживают IPv6. " +
