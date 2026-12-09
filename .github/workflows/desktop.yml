@@ -57,11 +57,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py' \
+          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' \
             -m unittest discover -s desktop/tests -p 'test_*.py' 2>&1 \
             | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
       - name: Enforce root helper coverage
-        run: python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py' --fail-under=95
+        run: python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
       - name: Summarize desktop network helper test failures
         if: always()
         run: |
