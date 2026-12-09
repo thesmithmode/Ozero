@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -90,6 +91,56 @@ class WindowsTelegramUnderlayRelayTest {
     }
 
     @Test
+    fun `helper closed event releases its exact permit and ignores unknown lease ids`() {
+        val fixture = Fixture(temp)
+        val permitClosed = AtomicInteger()
+        val closeCompleted = CountDownLatch(1)
+        val session = fixture.session {
+            AutoCloseable {
+                permitClosed.incrementAndGet()
+                closeCompleted.countDown()
+            }
+        }
+        fixture.commands.poll(2, TimeUnit.SECONDS)
+        fixture.helper.emit("FLOW 41 12 192.168.10.20 50123 149.154.175.50 443")
+        assertEquals("ALLOW 41", fixture.commands.poll(2, TimeUnit.SECONDS))
+
+        fixture.helper.emit("CLOSED 41")
+        assertTrue(closeCompleted.await(2, TimeUnit.SECONDS))
+        fixture.helper.emit("CLOSED 999")
+        session.close()
+
+        assertEquals(1, permitClosed.get())
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+    }
+
+    @Test
+    fun `helper closed event retries failed permit cleanup before session shutdown`() {
+        val fixture = Fixture(temp)
+        val closeAttempts = AtomicInteger()
+        val cleanupCompleted = CountDownLatch(1)
+        val session = fixture.session {
+            AutoCloseable {
+                if (closeAttempts.incrementAndGet() == 1) {
+                    throw IOException("transient flow permit cleanup failure")
+                }
+                cleanupCompleted.countDown()
+            }
+        }
+        fixture.commands.poll(2, TimeUnit.SECONDS)
+        fixture.helper.emit("FLOW 42 12 192.168.10.20 50124 149.154.175.50 443")
+        assertEquals("ALLOW 42", fixture.commands.poll(2, TimeUnit.SECONDS))
+
+        fixture.helper.emit("CLOSED 42")
+        assertTrue(cleanupCompleted.await(2, TimeUnit.SECONDS))
+        session.close()
+
+        assertEquals(2, closeAttempts.get())
+        assertFalse(fixture.helper.isAlive)
+        assertFalse(Files.exists(fixture.runtimeDirectory))
+    }
+
+    @Test
     fun `invalid readiness metadata fails initialization and still removes runtime directory`() {
         val runtimeDirectory = Files.createDirectory(temp.resolve("runtime"))
         val helper = FakeHelper("READY 0 invalid-token")
@@ -115,15 +166,21 @@ class WindowsTelegramUnderlayRelayTest {
         val installed = AtomicInteger()
         val closed = AtomicInteger()
 
-        fun session() = WindowsTelegramUnderlayRelay.Session(
-            helper,
-            runtimeDirectory,
-            interfaceIndex = 12,
-        ) {
-            if (failPermit) error("simulated flow permit install failure")
-            installed.incrementAndGet()
-            AutoCloseable { closed.incrementAndGet() }
-        }.also { it.initialize() }
+        fun session(permit: ((WindowsEgressGuard.UnderlayFlow) -> AutoCloseable)? = null) =
+            WindowsTelegramUnderlayRelay.Session(
+                helper,
+                runtimeDirectory,
+                interfaceIndex = 12,
+                installFlowPermit = { flow ->
+                    if (permit != null) {
+                        permit(flow)
+                    } else {
+                        if (failPermit) error("simulated flow permit install failure")
+                        installed.incrementAndGet()
+                        AutoCloseable { closed.incrementAndGet() }
+                    }
+                },
+            ).also { it.initialize() }
     }
 
     private class FakeHelper(private val readyFrame: String = defaultReadyFrame()) : Process() {
