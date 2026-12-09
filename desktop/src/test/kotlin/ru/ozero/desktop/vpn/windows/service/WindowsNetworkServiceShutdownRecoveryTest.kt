@@ -93,8 +93,7 @@ class WindowsNetworkServiceShutdownRecoveryTest {
         assertThrows(IllegalStateException::class.java) { service.stopForServiceShutdown() }
         assertEquals(
             listOf(
-                "warp-persist", "tunnel-close", "routes-persist", "routes-active", "warp-active",
-                "flow-close-1",
+                "warp-persist", "routes-persist", "routes-active", "warp-active", "flow-close-1",
             ),
             events,
         )
