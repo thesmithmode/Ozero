@@ -39,7 +39,12 @@ def upgraded_package(package_file, destination):
     lines[version_indexes[0]] = "Version: " + next_version
     control_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     output = destination / "ozero-upgrade.deb"
-    subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(root), str(output)], check=True, timeout=120)
+    # The fixture changes only Version; skip release-grade compression.
+    subprocess.run(
+        ["dpkg-deb", "--build", "--root-owner-group", "-Zgzip", "-z1", str(root), str(output)],
+        check=True,
+        timeout=120,
+    )
     if package_version(output) != next_version:
         raise RuntimeError("Debian upgrade package has an unexpected version")
     return output, next_version
