@@ -7,12 +7,14 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.windows.service.DefinitiveWindowsBrokerStopRejection
 
 internal object DesktopWarpPackageSmoke {
     suspend fun verifyGeneratedIpv4OnlyProfile(
         linux: Boolean,
         reportStage: (String) -> Unit = {},
     ) {
+        val safeReportStage: (String) -> Unit = { stage -> runCatching { reportStage(stage) } }
         val registration = DesktopWarpAutoConfig(
             transport = GeneratedProfileTransport,
             mirrors = listOf("https://package-smoke.example/api/warp"),
@@ -23,10 +25,10 @@ internal object DesktopWarpPackageSmoke {
         val registered = registration.getOrElse { failure ->
             throw IllegalStateException("Packaged IPv4-only WARP registration failed", failure)
         }
-        reportStage("package:warp-registration-verified")
+        safeReportStage("package:warp-registration-verified")
         val config = registered.profile.config
         check(config.interfaceAddressV6.isBlank()) { "The generated WARP smoke profile must be IPv4-only" }
-        reportStage("package:warp-profile-verified")
+        safeReportStage("package:warp-profile-verified")
         val runtimeProfile = registered.profile.withConfig(
             config.copy(peerEndpoint = "198.51.100.1:2408"),
         )
@@ -41,11 +43,11 @@ internal object DesktopWarpPackageSmoke {
         check(plan.tunnelRoutes.isEmpty())
         check(plan.bypassRoutes == listOf("198.51.100.1/32"))
         check(plan.fwmark == (if (linux) 438 else null))
-        reportStage("package:warp-egress-plan-verified")
+        safeReportStage("package:warp-egress-plan-verified")
 
         if (!linux) {
-            verifyWindowsConnectionRoutePlan(runtimeProfile, reportStage)
-            verifyInstalledWindowsRuntime(runtimeProfile, reportStage)
+            verifyWindowsConnectionRoutePlan(runtimeProfile, safeReportStage)
+            verifyInstalledWindowsRuntime(runtimeProfile, safeReportStage)
         }
     }
 
@@ -81,7 +83,12 @@ internal object DesktopWarpPackageSmoke {
             }
             reportStage("package:warp-synthetic-session-verified")
         } finally {
-            stopAndCloseOrRetry(connection, "Windows WARP connection path could not release its test session")
+            stopAndCloseOrRetry(
+                connection,
+                "Windows WARP connection path could not release its test session",
+                reportStage,
+                "warp-synthetic",
+            )
             reportStage("package:warp-synthetic-cleanup-verified")
         }
     }
@@ -127,6 +134,8 @@ internal object DesktopWarpPackageSmoke {
             stopAndCloseOrRetry(
                 connection,
                 "Installed Windows WARP runtime could not clean up the package smoke tunnel",
+                reportStage,
+                "warp-installed",
             )
             reportStage("package:warp-installed-cleanup-verified")
         }
@@ -152,9 +161,29 @@ internal object DesktopWarpPackageSmoke {
         else -> "OTHER"
     }
 
-    private fun stopAndCloseOrRetry(connection: DesktopWarpConnection, failureMessage: String) {
-        val stopped = runCatching { connection.stopAndClose() }.getOrDefault(false) ||
-            runCatching { connection.stopAndClose() }.getOrDefault(false)
+    private fun stopAndCloseOrRetry(
+        connection: DesktopWarpConnection,
+        failureMessage: String,
+        reportStage: (String) -> Unit,
+        stagePrefix: String,
+    ) {
+        reportStage("package:$stagePrefix-cleanup-attempt-1-started")
+        val firstStop = runCatching { connection.stopAndClose() }.getOrDefault(false)
+        reportStage("package:$stagePrefix-cleanup-attempt-1-${if (firstStop) "succeeded" else "failed"}")
+        val firstStopFailure = connection.snapshot().diagnosticFailure
+        if (!firstStop &&
+            firstStopFailure?.cause !is DefinitiveWindowsBrokerStopRejection
+        ) {
+            check(false) { failureMessage }
+        }
+        val stopped = if (firstStop) {
+            true
+        } else {
+            reportStage("package:$stagePrefix-cleanup-attempt-2-started")
+            val secondStop = runCatching { connection.stopAndClose() }.getOrDefault(false)
+            reportStage("package:$stagePrefix-cleanup-attempt-2-${if (secondStop) "succeeded" else "failed"}")
+            secondStop
+        }
         check(stopped) { failureMessage }
     }
 
