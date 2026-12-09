@@ -6,7 +6,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
-import java.nio.file.StandardOpenOption.WRITE
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -272,42 +271,18 @@ internal object DesktopWindowsPackageSmoke {
             }
             ${'$'}rows | Sort-Object
         """.trimIndent()
-        val executable = powershellExecutable
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-launch-started") } }
-        val processBuilder = ProcessBuilder(
-            executable.toString(),
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            routeQuery,
-        ).redirectErrorStream(true).apply {
-            environment()["OZERO_ROUTE_PREFIXES"] = prefixes.sorted().joinToString(";")
-        }
-        val process = try {
-            processBuilder.startPowerShell("route snapshot")
-        } catch (failure: IOException) {
-            val failureCode = windowsProcessLaunchFailureCode(failure)
-            reportStage?.let {
-                runCatching { it("package:warp-rollback-route-query-launch-failed-$failureCode") }
-            }
-            throw failure
-        }
-        reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-started") } }
-        if (!process.waitFor(20, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("The installed WARP rollback route snapshot timed out")
-        }
-        reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-exited") } }
-        val output = try {
-            process.inputStream.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }
-        } catch (failure: IOException) {
-            reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read-failed") } }
-            throw IOException("Could not read Windows PowerShell route snapshot output", failure)
-        }
-        reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read") } }
-        check(process.exitValue() == 0) { "The installed WARP rollback route snapshot failed" }
-        return output
+        val output = runPowerShellSnapshot(
+            operation = "route snapshot",
+            query = routeQuery,
+            environmentVariables = mapOf("OZERO_ROUTE_PREFIXES" to prefixes.sorted().joinToString(";")),
+            timeoutSeconds = 20,
+            reportStage = reportStage,
+            outputReadFailureMessage = "Could not read Windows PowerShell route snapshot output",
+            snapshotFailureMessage = "The installed WARP rollback route snapshot failed",
+            timeoutMessage = "The installed WARP rollback route snapshot timed out",
+        )
+        return output.lineSequence().filter { it.isNotBlank() }.toList()
     }
 
     private fun warpTunnelServiceExists(tunnelName: String): Boolean {
@@ -319,23 +294,18 @@ internal object DesktopWindowsPackageSmoke {
             Get-Service -Name ${'$'}serviceNames -ErrorAction SilentlyContinue |
                 Select-Object -ExpandProperty Name
         """.trimIndent()
-        val process = ProcessBuilder(
-            powershellExecutable.toString(),
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            serviceQuery,
-        ).redirectErrorStream(true).apply {
-            environment()["OZERO_WARP_SERVICE_NAMES"] =
-                WindowsAmneziaWarpServiceIdentity.names(tunnelName).joinToString(";")
-        }.startPowerShell("service snapshot")
-        if (!process.waitFor(15, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("The installed WARP service snapshot timed out")
-        }
-        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-        check(process.exitValue() == 0) { "The installed WARP service snapshot failed" }
+        val output = runPowerShellSnapshot(
+            operation = "service snapshot",
+            query = serviceQuery,
+            environmentVariables = mapOf(
+                "OZERO_WARP_SERVICE_NAMES" to
+                    WindowsAmneziaWarpServiceIdentity.names(tunnelName).joinToString(";"),
+            ),
+            timeoutSeconds = 15,
+            outputReadFailureMessage = "Could not read Windows PowerShell service snapshot output",
+            snapshotFailureMessage = "The installed WARP service snapshot failed",
+            timeoutMessage = "The installed WARP service snapshot timed out",
+        ).trim()
         return output.isNotEmpty()
     }
 
@@ -355,10 +325,106 @@ internal object DesktopWindowsPackageSmoke {
         return executable
     }
 
-    private fun ProcessBuilder.startPowerShell(operation: String) = try {
-        start()
-    } catch (failure: IOException) {
-        throw IOException("Could not start Windows PowerShell for the installed WARP $operation", failure)
+    private fun runPowerShellSnapshot(
+        operation: String,
+        query: String,
+        environmentVariables: Map<String, String>,
+        timeoutSeconds: Long,
+        reportStage: ((String) -> Unit)? = null,
+        outputReadFailureMessage: String,
+        snapshotFailureMessage: String,
+        timeoutMessage: String,
+    ): String {
+        val tempDirectory = localUserTempDirectory()
+        val tempFiles = mutableListOf<Path>()
+        var process: Process? = null
+        var failure: Throwable? = null
+        try {
+            val stdinFile = Files.createTempFile(tempDirectory, "ozero-warp-$operation-", ".stdin")
+            tempFiles.add(stdinFile)
+            val outputFile = Files.createTempFile(tempDirectory, "ozero-warp-$operation-", ".output")
+            tempFiles.add(outputFile)
+            val processBuilder = ProcessBuilder(
+                powershellExecutable.toString(),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                query,
+            ).redirectInput(stdinFile.toFile())
+                .redirectOutput(outputFile.toFile())
+                .redirectErrorStream(true)
+                .apply { environmentVariables.forEach { (name, value) -> environment()[name] = value } }
+            process = try {
+                processBuilder.start()
+            } catch (launchFailure: IOException) {
+                val wrappedFailure = IOException(
+                    "Could not start Windows PowerShell for the installed WARP $operation",
+                    launchFailure,
+                )
+                if (operation == "route snapshot") {
+                    val failureCode = windowsProcessLaunchFailureCode(wrappedFailure)
+                    reportStage?.let {
+                        runCatching { it("package:warp-rollback-route-query-launch-failed-$failureCode") }
+                    }
+                }
+                throw wrappedFailure
+            }
+            reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-started") } }
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                    error("Windows PowerShell did not exit after termination was requested")
+                }
+                error(timeoutMessage)
+            }
+            reportStage?.let { runCatching { it("package:warp-rollback-route-query-process-exited") } }
+            val output = try {
+                Files.newInputStream(outputFile).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (readFailure: IOException) {
+                reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read-failed") } }
+                throw IOException(outputReadFailureMessage, readFailure)
+            }
+            reportStage?.let { runCatching { it("package:warp-rollback-route-query-output-read") } }
+            check(process.exitValue() == 0) { snapshotFailureMessage }
+            return output
+        } catch (caught: Throwable) {
+            failure = caught
+            throw caught
+        } finally {
+            var cleanupFailure: IOException? = null
+            process?.takeIf { it.isAlive }?.let { running ->
+                running.destroyForcibly()
+                if (!running.waitFor(5, TimeUnit.SECONDS)) {
+                    cleanupFailure = IOException("Windows PowerShell did not stop during snapshot cleanup")
+                }
+            }
+            tempFiles.asReversed().forEach { path ->
+                try {
+                    Files.deleteIfExists(path)
+                } catch (deleteFailure: IOException) {
+                    if (cleanupFailure == null) {
+                        cleanupFailure = IOException("Could not remove Windows PowerShell snapshot temporary files")
+                    }
+                    cleanupFailure?.addSuppressed(deleteFailure)
+                }
+            }
+            cleanupFailure?.let { cleanup ->
+                if (failure != null) failure?.addSuppressed(cleanup) else throw cleanup
+            }
+        }
+    }
+
+    private fun localUserTempDirectory(): Path {
+        val localAppData = System.getenv("LOCALAPPDATA")
+            ?.let { Path.of(it).toAbsolutePath().normalize() }
+            ?: error("The Windows package smoke user directory is not configured")
+        val tempDirectory = localAppData.resolve("Temp")
+        check(Files.isDirectory(tempDirectory)) { "The Windows package smoke user temp directory is unavailable" }
+        check(tempDirectory.toRealPath().startsWith(localAppData.toRealPath())) {
+            "The Windows package smoke temp directory is outside the local user data directory"
+        }
+        return tempDirectory
     }
 
     private const val TUNNEL_ROUTE = "192.0.2.77/32"
