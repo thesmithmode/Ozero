@@ -40,9 +40,63 @@ internal fun interface WindowsWarpFlowLeaseBackend {
 
 internal interface WindowsWarpTunnelJournal {
     fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String)
+    fun persistWarpPending(
+        leaseId: UUID,
+        ownerSid: String,
+        tunnelName: String,
+        onStage: (WindowsWarpStartupStage) -> Unit,
+    ) {
+        runCatching { onStage(WindowsWarpStartupStage.PENDING_JOURNAL_STARTED) }
+        persistWarpPending(leaseId, ownerSid, tunnelName)
+        runCatching { onStage(WindowsWarpStartupStage.PENDING_JOURNALED) }
+    }
     fun markWarpActive(leaseId: UUID)
     fun clearWarp(leaseId: UUID)
     fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend)
+    fun beginWarpStartupTrace() = Unit
+    fun recordWarpStartupStage(stage: WindowsWarpStartupStage) = Unit
+}
+
+internal enum class WindowsWarpStartupStage(val code: String, val responseCode: Int = 0) {
+    PLAN_VALIDATION_STARTED("WARP_START_PLAN_VALIDATION_STARTED"),
+    PLAN_VALIDATED("WARP_START_PLAN_VALIDATED"),
+    PENDING_JOURNAL_STARTED("WARP_START_PENDING_JOURNAL_STARTED"),
+    PENDING_JOURNALED("WARP_START_PENDING_JOURNALED"),
+    TUNNEL_INSTALL_STARTED("WARP_START_TUNNEL_INSTALL_STARTED"),
+    TUNNEL_INSTALLED("WARP_START_TUNNEL_INSTALLED"),
+    ROUTE_JOURNAL_STARTED("WARP_START_ROUTE_JOURNAL_STARTED"),
+    ROUTE_JOURNALED("WARP_START_ROUTE_JOURNALED"),
+    ROUTE_INSTALL_STARTED("WARP_START_ROUTE_INSTALL_STARTED"),
+    ROUTE_INSTALLED("WARP_START_ROUTE_INSTALLED"),
+    ROUTE_ACTIVATION_JOURNAL_STARTED("WARP_START_ROUTE_ACTIVATION_JOURNAL_STARTED"),
+    ROUTE_ACTIVATION_JOURNALED("WARP_START_ROUTE_ACTIVATION_JOURNALED"),
+    WARP_ACTIVATION_JOURNAL_STARTED("WARP_START_WARP_ACTIVATION_JOURNAL_STARTED"),
+    WARP_ACTIVATION_JOURNALED("WARP_START_WARP_ACTIVATION_JOURNALED"),
+    LEASE_PUBLISH_STARTED("WARP_START_LEASE_PUBLISH_STARTED"),
+    LEASE_PUBLISHED("WARP_START_LEASE_PUBLISHED"),
+    FAILED_PLAN_VALIDATION("WARP_START_FAILED_PLAN_VALIDATION", 10),
+    FAILED_PENDING_JOURNAL("WARP_START_FAILED_PENDING_JOURNAL", 11),
+    FAILED_TUNNEL_INSTALL("WARP_START_FAILED_TUNNEL_INSTALL", 12),
+    FAILED_ROUTE_JOURNAL("WARP_START_FAILED_ROUTE_JOURNAL", 13),
+    FAILED_ROUTE_INSTALL("WARP_START_FAILED_ROUTE_INSTALL", 13),
+    FAILED_ROUTE_ACTIVATION_JOURNAL("WARP_START_FAILED_ROUTE_ACTIVATION_JOURNAL", 14),
+    FAILED_WARP_ACTIVATION_JOURNAL("WARP_START_FAILED_WARP_ACTIVATION_JOURNAL", 14),
+    FAILED_LEASE_PUBLISH("WARP_START_FAILED_LEASE_PUBLISH", 14),
+    PENDING_JOURNAL_TARGET_VALIDATED("WARP_START_PENDING_JOURNAL_TARGET_VALIDATED", 15),
+    PENDING_JOURNAL_TEMP_CREATED("WARP_START_PENDING_JOURNAL_TEMP_CREATED", 16),
+    PENDING_JOURNAL_TEMP_WRITTEN("WARP_START_PENDING_JOURNAL_TEMP_WRITTEN", 17),
+    PENDING_JOURNAL_TEMP_VALIDATED("WARP_START_PENDING_JOURNAL_TEMP_VALIDATED", 18),
+    PENDING_JOURNAL_TEMP_SIZED("WARP_START_PENDING_JOURNAL_TEMP_SIZED", 19),
+    PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA("WARP_START_PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA", 20),
+    PENDING_JOURNAL_TEMP_REPARSE_VALIDATED("WARP_START_PENDING_JOURNAL_TEMP_REPARSE_VALIDATED", 21),
+    PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE("WARP_START_PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE", 22),
+    PENDING_JOURNAL_TEMP_OWNER_VALIDATED("WARP_START_PENDING_JOURNAL_TEMP_OWNER_VALIDATED", 23),
+    PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED("WARP_START_PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED", 24),
+    PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED("WARP_START_PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED", 25),
+    PENDING_JOURNAL_TEMP_OWNER_READ("WARP_START_PENDING_JOURNAL_TEMP_OWNER_READ", 26),
+    FAILURE_CLEANUP_STARTED("WARP_START_FAILURE_CLEANUP_STARTED"),
+    FAILURE_CLEANUP_COMPLETE("WARP_START_FAILURE_CLEANUP_COMPLETE"),
+    FAILURE_CLEANUP_INCOMPLETE("WARP_START_FAILURE_CLEANUP_INCOMPLETE"),
 }
 
 internal interface WindowsWarpTunnelBackend {
@@ -100,6 +154,18 @@ internal class WindowsNetworkLeaseService(
         val plan: RoutePlan,
         var resource: AutoCloseable?,
         var ready: Boolean = true,
+    )
+    private data class WarpStartAttempt(
+        val caller: WindowsPipeCaller,
+        val leaseId: UUID,
+        val plan: RoutePlan,
+        val tunnelName: String,
+        val backend: WindowsWarpTunnelBackend,
+        val tunnelJournal: WindowsWarpTunnelJournal,
+        var tunnel: AutoCloseable? = null,
+        var routes: AutoCloseable? = null,
+        var routeJournalWritten: Boolean = false,
+        var warpJournalWritten: Boolean = false,
     )
 
     private var current: Lease? = null
@@ -164,6 +230,7 @@ internal class WindowsNetworkLeaseService(
         configIni: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
+        onStartupStage: (WindowsWarpStartupStage) -> Unit = {},
     ): String {
         caller.requireInteractiveLocal()
         require(!egressOnly || !bypassLan) { "WARP egress mode cannot bypass LAN" }
@@ -171,33 +238,68 @@ internal class WindowsNetworkLeaseService(
         val tunnelJournal = checkNotNull(warpJournal) { "Windows WARP service journal is unavailable" }
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         val tunnelName = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9)
-        val plan = backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly)
-        require(
-            plan.interfaceName == tunnelName &&
-                plan.fwmark == null &&
-                plan.egressOnly == egressOnly &&
-                plan.bypassLan == bypassLan,
-        ) {
-            "Windows WARP backend returned a plan outside its service-owned tunnel identity"
+        runCatching(tunnelJournal::beginWarpStartupTrace)
+        fun report(stage: WindowsWarpStartupStage) {
+            runCatching { onStartupStage(stage) }
+            runCatching { tunnelJournal.recordWarpStartupStage(stage) }
         }
-        mutationInProgress = true
-        var tunnel: AutoCloseable? = null
-        var routes: AutoCloseable? = null
-        var routeJournalWritten = false
-        var warpJournalWritten = false
-        try {
-            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName)
-            warpJournalWritten = true
-            tunnel = backend.install(configIni, tunnelName)
-            if (!egressOnly) {
-                journal.persistPending(leaseId, caller.userSid, plan)
-                routeJournalWritten = true
-                routes = configurator.activate(plan)
-                journal.markActive(leaseId)
+
+        report(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
+        val plan = try {
+            backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly).also { validatedPlan ->
+                require(
+                    validatedPlan.interfaceName == tunnelName &&
+                        validatedPlan.fwmark == null &&
+                        validatedPlan.egressOnly == egressOnly &&
+                        validatedPlan.bypassLan == bypassLan,
+                ) {
+                    "Windows WARP backend returned a plan outside its service-owned tunnel identity"
+                }
             }
+        } catch (failure: Throwable) {
+            report(WindowsWarpStartupStage.FAILED_PLAN_VALIDATION)
+            throw failure
+        }
+        report(WindowsWarpStartupStage.PLAN_VALIDATED)
+
+        mutationInProgress = true
+        val attempt = WarpStartAttempt(caller, leaseId, plan, tunnelName, backend, tunnelJournal)
+        var failureStage = WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
+        try {
+            tunnelJournal.persistWarpPending(leaseId, caller.userSid, tunnelName, ::report)
+            attempt.warpJournalWritten = true
+
+            failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
+            report(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
+            attempt.tunnel = backend.install(configIni, tunnelName)
+            report(WindowsWarpStartupStage.TUNNEL_INSTALLED)
+            if (!egressOnly) {
+                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_JOURNAL
+                report(WindowsWarpStartupStage.ROUTE_JOURNAL_STARTED)
+                journal.persistPending(leaseId, caller.userSid, plan)
+                attempt.routeJournalWritten = true
+                report(WindowsWarpStartupStage.ROUTE_JOURNALED)
+
+                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_INSTALL
+                report(WindowsWarpStartupStage.ROUTE_INSTALL_STARTED)
+                attempt.routes = configurator.activate(plan)
+                report(WindowsWarpStartupStage.ROUTE_INSTALLED)
+
+                failureStage = WindowsWarpStartupStage.FAILED_ROUTE_ACTIVATION_JOURNAL
+                report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNAL_STARTED)
+                journal.markActive(leaseId)
+                report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNALED)
+            }
+
+            failureStage = WindowsWarpStartupStage.FAILED_WARP_ACTIVATION_JOURNAL
+            report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNAL_STARTED)
             tunnelJournal.markWarpActive(leaseId)
-            val activeTunnel = checkNotNull(tunnel)
-            val activeRoutes = routes
+            report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNALED)
+
+            failureStage = WindowsWarpStartupStage.FAILED_LEASE_PUBLISH
+            report(WindowsWarpStartupStage.LEASE_PUBLISH_STARTED)
+            val activeTunnel = checkNotNull(attempt.tunnel)
+            val activeRoutes = attempt.routes
             val resource = AutoCloseable {
                 activeTunnel.close()
                 activeRoutes?.close()
@@ -206,63 +308,82 @@ internal class WindowsNetworkLeaseService(
                 leaseId, caller, plan, resource,
                 warp = true,
                 warpEgressOnly = egressOnly,
-                networkJournaled = routeJournalWritten,
+                networkJournaled = attempt.routeJournalWritten,
                 warpTunnelName = tunnelName,
             )
-            tunnel = null
-            routes = null
+            attempt.tunnel = null
+            attempt.routes = null
+            report(WindowsWarpStartupStage.LEASE_PUBLISHED)
             return tunnelName
         } catch (failure: Throwable) {
-            var cleanupComplete = true
-            val routeResource = routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
-            var tunnelStopped = false
-            if (tunnel != null) {
-                runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
-                    cleanupComplete = false
-                    failure.addSuppressed(it)
-                }
-            } else if (warpJournalWritten) {
-                runCatching { backend.recover(tunnelName) }.onSuccess { tunnelStopped = true }.onFailure {
-                    cleanupComplete = false
-                    failure.addSuppressed(it)
-                }
-            }
-            if (routeResource != null && tunnelStopped) {
-                runCatching(routeResource::close).onFailure {
-                    cleanupComplete = false
-                    failure.addSuppressed(it)
-                }
-            }
-            if (cleanupComplete && warpJournalWritten) {
-                runCatching { tunnelJournal.clearWarp(leaseId) }.onFailure {
-                    cleanupComplete = false
-                    failure.addSuppressed(it)
-                }
-            }
-            if (cleanupComplete && routeJournalWritten) {
-                runCatching { journal.clear(leaseId) }.onFailure {
-                    cleanupComplete = false
-                    failure.addSuppressed(it)
-                }
-            }
-            if (!cleanupComplete) {
-                val retainedTunnel = tunnel
-                val retainedRoute = routeResource
-                current = Lease(
-                    leaseId,
-                    caller,
-                    plan,
-                    AutoCloseable {
-                        if (retainedTunnel != null) retainedTunnel.close() else backend.recover(tunnelName)
-                        retainedRoute?.close()
-                    },
-                    warp = true,
-                )
-            }
+            report(failureStage)
+            report(WindowsWarpStartupStage.FAILURE_CLEANUP_STARTED)
+            val cleanupComplete = cleanupFailedWarpStart(attempt, failure)
+            report(
+                if (cleanupComplete) {
+                    WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE
+                } else {
+                    WindowsWarpStartupStage.FAILURE_CLEANUP_INCOMPLETE
+                },
+            )
             throw failure
         } finally {
             mutationInProgress = false
         }
+    }
+
+    private fun cleanupFailedWarpStart(attempt: WarpStartAttempt, failure: Throwable): Boolean {
+        var cleanupComplete = true
+        val routeResource = attempt.routes ?: (failure as? RouteConfigurationException)?.pendingCleanup
+        var tunnelStopped = false
+        val tunnel = attempt.tunnel
+        if (tunnel != null) {
+            runCatching(tunnel::close).onSuccess { tunnelStopped = true }.onFailure {
+                cleanupComplete = false
+                failure.addSuppressed(it)
+            }
+        } else if (attempt.warpJournalWritten) {
+            runCatching { attempt.backend.recover(attempt.tunnelName) }.onSuccess { tunnelStopped = true }.onFailure {
+                cleanupComplete = false
+                failure.addSuppressed(it)
+            }
+        }
+        if (routeResource != null && tunnelStopped) {
+            runCatching(routeResource::close).onFailure {
+                cleanupComplete = false
+                failure.addSuppressed(it)
+            }
+        }
+        if (cleanupComplete && attempt.warpJournalWritten) {
+            runCatching { attempt.tunnelJournal.clearWarp(attempt.leaseId) }.onFailure {
+                cleanupComplete = false
+                failure.addSuppressed(it)
+            }
+        }
+        if (cleanupComplete && attempt.routeJournalWritten) {
+            runCatching { journal.clear(attempt.leaseId) }.onFailure {
+                cleanupComplete = false
+                failure.addSuppressed(it)
+            }
+        }
+        if (!cleanupComplete) {
+            val retainedTunnel = attempt.tunnel
+            current = Lease(
+                attempt.leaseId,
+                attempt.caller,
+                attempt.plan,
+                AutoCloseable {
+                    if (retainedTunnel != null) {
+                        retainedTunnel.close()
+                    } else {
+                        attempt.backend.recover(attempt.tunnelName)
+                    }
+                    routeResource?.close()
+                },
+                warp = true,
+            )
+        }
+        return cleanupComplete
     }
 
     @Synchronized
@@ -493,7 +614,8 @@ internal class WindowsNetworkLeaseService(
             // Stop service-owned tunnel processes while persistent WFP protections still cover their routes.
             recoverWarpTunnel()
             recoverNetworkState()
-            journalRecoveryCompleted()
+            // The journal implementation may clear stale records only after backend recovery succeeds.
+            (journal as? WindowsRecoverableNetworkLeaseJournal)?.clearRecovered()
         } finally {
             mutationInProgress = false
         }
@@ -607,11 +729,6 @@ internal class WindowsNetworkLeaseService(
         journal.clear(attachment.id)
         lease.policyAttachment = null
         lease.networkJournaled = false
-    }
-
-    private fun journalRecoveryCompleted() {
-        // The journal implementation may clear stale records only after backend recovery succeeds.
-        (journal as? WindowsRecoverableNetworkLeaseJournal)?.clearRecovered()
     }
 }
 

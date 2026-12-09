@@ -8,7 +8,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.io.EOFException
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
@@ -296,11 +295,16 @@ internal object WindowsNetworkBrokerProtocol {
     }
 
     fun readFrame(input: DataInputStream): ByteArray {
-        val length = try {
-            input.readInt()
-        } catch (e: EOFException) {
-            throw e
-        }
+        return readFrameBody(input, readFrameLength(input))
+    }
+
+    fun readFrameLength(input: DataInputStream): Int {
+        val length = input.readInt()
+        require(length in 1..MAX_FRAME_BYTES) { "Invalid broker frame length" }
+        return length
+    }
+
+    fun readFrameBody(input: DataInputStream, length: Int): ByteArray {
         require(length in 1..MAX_FRAME_BYTES) { "Invalid broker frame length" }
         return ByteArray(length).also(input::readFully)
     }

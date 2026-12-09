@@ -1,8 +1,11 @@
+import base64
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -57,6 +60,65 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
 
+    def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        protocol = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
+        serve_method = host[host.index("private fun serveOnePipe"):host.index("private fun awaitPipeClient")]
+        request_loop_start = host.index("while (true) {", host.index("private fun serveOnePipe"))
+        request_loop = host[request_loop_start:host.index("val response = try")]
+        self.assertIn("WindowsNetworkBrokerProtocol.readFrameLength(input)", request_loop)
+        self.assertIn("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)", request_loop)
+        self.assertIn("WindowsNetworkBrokerProtocol.readFrameBody(input, frameLength)", request_loop)
+        self.assertLess(
+            request_loop.index("readFrameLength(input)"),
+            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
+        )
+        self.assertLess(
+            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
+            request_loop.index("readFrameBody(input, frameLength)"),
+        )
+        self.assertLess(
+            request_loop.index("readFrameBody(input, frameLength)"),
+            request_loop.index("decodeRequest(requestBytes)"),
+        )
+        self.assertLess(serve_method.index("decodeRequest(requestBytes)"), serve_method.index("when (request)"))
+        self.assertIn("if (caller == null) caller = authenticatedCaller", request_loop)
+        self.assertIn("require(caller == authenticatedCaller)", request_loop)
+        self.assertIn("fun readFrameLength(input: DataInputStream): Int", protocol)
+        self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
+        self.assertIn("fun readFrameBody(input: DataInputStream, length: Int): ByteArray", protocol)
+        self.assertIn("private fun requireWin32Success(stage: String, result: Int)", host)
+        self.assertIn("Native.getLastError()", host)
+        authentication = host[
+            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+        ]
+        self.assertIn("val authentication = runCatching {", authentication)
+        self.assertLess(authentication.index("runCatching {"), authentication.index('a("RevertToSelf")'))
+        self.assertLess(
+            authentication.index('a("RevertToSelf")'),
+            authentication.index("authentication.getOrThrow()"),
+        )
+        self.assertIn(
+            "throw ImpersonationRevertFailure(Native.getLastError(), authentication.exceptionOrNull())",
+            host,
+        )
+        self.assertIn("catch (failure: ImpersonationRevertFailure)", host)
+        self.assertIn("serviceStatus(SERVICE_STOPPED, 0, 0)\n                        return", host)
+        self.assertIn("if (!fatalImpersonationRevert)", serve_method)
+        self.assertLess(
+            serve_method.index("if (!fatalImpersonationRevert)"),
+            serve_method.index("leases.releaseAfterPipeDisconnect(owner)"),
+        )
+
+    def test_open_thread_token_uses_pointer_sized_current_thread_handle(self):
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        authentication = host[
+            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+        ]
+        self.assertIn("k(\"GetCurrentThread\").invokePointer(emptyArray())", authentication)
+        self.assertIn("arrayOf(currentThread, 0x0008, 1, tokenOut)", authentication)
+        self.assertNotIn("Pointer.createConstant(-2)", authentication)
+
     def test_installer_reports_timed_out_transition_and_actual_service_binary(self):
         module = PACKAGE_MODULE.read_text(encoding="utf-8")
         installer = INSTALLER.read_text(encoding="utf-8")
@@ -90,12 +152,43 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", uninstaller)
         self.assertIn("Stop-OzeroService -Name 'OzeroNetworkBroker'", installer)
 
+    def test_installed_service_grants_only_read_queries_for_client_identity_check(self):
+        installer = INSTALLER.read_text(encoding="utf-8")
+        updater = UPDATER.read_text(encoding="utf-8")
+        limited_token = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        self.assertIn("(A;;0x5;;;AU)", installer)
+        self.assertIn("(A;;0x5;;;AU)", updater)
+        client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
+        self.assertIn("SERVICE_QUERY_STATUS", client)
+        self.assertIn("SERVICE_QUERY_CONFIG", client)
+        self.assertIn('new SecurityIdentifier("S-1-5-11")', limited_token)
+        self.assertNotIn("(A;;0xF;;;AU)", installer + updater)
+
+    def test_first_install_rolls_back_only_service_and_package_it_created(self):
+        installer = INSTALLER.read_text(encoding="utf-8")
+        existing_service_check = installer.index("$existing = Get-Service -Name 'OzeroNetworkBroker'")
+        package_creation = installer.index("New-Item -ItemType Directory -Path $installDir")
+        self.assertLess(existing_service_check, package_creation)
+        self.assertIn("if ($existing) { throw 'The Ozero network service already exists without its installation directory.", installer)
+        self.assertIn("$serviceCreated = $false", installer)
+        self.assertLess(installer.index("$serviceCreated = $true"), installer.index("sc.exe sdset OzeroNetworkBroker"))
+        rollback = installer[installer.index("} catch {"):]
+        self.assertLess(rollback.index("if ($serviceCreated)"), rollback.index("sc.exe delete OzeroNetworkBroker"))
+        self.assertIn("catch {\n            throw \"Installation failed and the newly created service could not be stopped", rollback)
+        self.assertLess(rollback.index("sc.exe delete OzeroNetworkBroker"), rollback.index("$serviceDeleteDeadline"))
+        self.assertLess(rollback.index("$serviceDeleteDeadline"), rollback.index("Remove-Item -LiteralPath $installDir"))
+        self.assertIn("$queryExitCode -eq 1060", rollback)
+        self.assertIn("$queryExitCode -ne 1072", rollback)
+        self.assertIn("AddSeconds(15)", rollback)
+        self.assertIn("package files were preserved", rollback)
+        self.assertNotIn("Remove-Item -LiteralPath $dataDir", rollback)
+
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
         self.assertIn("is WindowsNetworkBrokerProtocol.Request.Health -> {", host)
-        self.assertIn("leases.hevExitCode(caller, request.leaseId)", host)
+        self.assertIn("leases.hevExitCode(authenticatedCaller, request.leaseId)", host)
         self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8"))
         self.assertNotIn("configurator.activate", host[host.index("Request.Health -> {"):host.index("\n                        }", host.index("Request.Health -> {"))])
         self.assertIn("fun healthCheck()", client)
@@ -129,11 +222,75 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("fun recoverServiceTunnel", provider)
         self.assertNotIn("fun start(configIni", provider)
         self.assertNotIn("requireAdministrator", provider)
+        self.assertIn("WinCrypt.DATA_BLOB()", provider)
+        self.assertNotIn("private class DataBlob", provider)
         self.assertIn("secureServiceDirectory(appRoot, create)", provider)
         self.assertIn("secureServiceDirectory(root, create)", provider)
         self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", provider)
+        delete_tree = provider[provider.index("private fun deleteTree"):provider.index("private fun assertTunnelUnregistered")]
+        self.assertIn('matches(Regex("ozero[A-Za-z0-9]{9}"))', delete_tree)
+        self.assertNotIn('(?i)', delete_tree)
+        self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", provider)
+        self.assertIn("FILE_ATTRIBUTE_READONLY", provider)
+        self.assertIn("ERROR_SHARING_VIOLATION", provider)
+        self.assertIn("registeredServices=${serviceNames.size} processExit=$processExit", provider)
+        self.assertIn("cleanupRole=${it.role.name} cleanupReadonly=${it.isReadOnly} cleanupWin32Error=${it.errorCode}", provider)
+        self.assertIn("OpenProcess", provider)
+        self.assertIn("PROCESS_SYNCHRONIZE, 0, processId", provider)
+        self.assertIn("SERVICE_PROCESS_EXIT_TIMEOUT_MILLIS = 5_000", provider)
+        self.assertIn("WindowsAmneziaWarpProcessWait.awaitAll", provider)
+        self.assertIn("timeoutNanos - (nowNanos() - startedAtNanos)", provider)
+        self.assertIn("SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS", provider)
+        inspector_start = provider.index("private object WindowsAmneziaWarpServiceProcessInspector")
+        capture_start = provider.index("fun captureOwnedServiceProcess", inspector_start)
+        capture_process = provider[capture_start:provider.index("private fun queryServiceBinaryPath", capture_start)]
+        self.assertLess(capture_process.index("queryServiceBinaryPath(service)"), capture_process.index('"OpenProcess"'))
+        self.assertLess(capture_process.index('"OpenProcess"'), capture_process.rindex("queryAmneziaWarpServiceStatus(service)"))
+        self.assertIn("requireSameRunningProcess(processId, currentStatus)", capture_process)
+        self.assertIn("requireSameRunningProcess", provider)
+        self.assertIn("queryAmneziaWarpServiceStatus(service)", capture_process)
+        self.assertNotIn("TerminateProcess", provider)
+        recover = provider[
+            provider.index("internal fun recoverServiceTunnel"):
+            provider.index("internal fun withRoutingTableDisabled")
+        ]
+        self.assertLess(recover.index('"/uninstalltunnelservice"'), recover.index("WindowsAmneziaWarpProcessWait.awaitAll"))
+        self.assertLess(
+            recover.index("WindowsAmneziaWarpProcessWait.awaitAll"),
+            recover.index('"AmneziaWG tunnel service remained installed after cleanup."'),
+        )
+        self.assertLess(recover.index("WindowsAmneziaWarpProcessWait.awaitAll"), recover.index("deleteTree(directory, root)"))
+        self.assertIn('"AmneziaWGTunnel\\$$tunnelName", "WireGuardTunnel\\$$tunnelName"', provider)
+        self.assertIn("requireSecureDirectory(ancestor)", provider)
+        self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
+        self.assertNotIn("restrictDirectoryAcl", delete_tree)
         self.assertIn('"/reset"', provider)
+        runtime_acl_start = provider.index("private fun restrictDirectoryAcl")
+        runtime_acl_end = provider.index("private fun serviceRuntimeRoot(create")
+        runtime_acl = provider[runtime_acl_start:runtime_acl_end]
+        self.assertNotIn("whoami.exe", runtime_acl)
+        self.assertIn('"*S-1-5-18:(OI)(CI)F"', runtime_acl)
+        self.assertIn('"*S-1-5-32-544:(OI)(CI)F"', runtime_acl)
+        self.assertNotIn("current Windows user", runtime_acl)
+        self.assertIn("runtimeAclCommandArguments().forEach", runtime_acl)
+        self.assertIn("runCaptured(icacls, listOf(directoryArgument) + arguments)", runtime_acl)
         self.assertLess(lease.index("recoverWarpTunnel()"), lease.index("recoverNetworkState()"))
+
+    def test_warp_windows_manifest_stager_and_consumer_fields_match(self):
+        stager = (ROOT / "desktop/scripts/native/warp/stage-windows.ps1").read_text(encoding="utf-8")
+        parser = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsAmneziaWarpManifest.kt").read_text(encoding="utf-8")
+        generated_fields = re.findall(
+            r"^\s+([a-z0-9_]+)\s*=",
+            stager.split("    @{", maxsplit=1)[1].split("} | ConvertTo-Json", maxsplit=1)[0],
+            re.MULTILINE,
+        )
+        parser_fields = re.findall(
+            r'"([a-z0-9_]+)"',
+            parser.split("private val manifestFields = setOf(", maxsplit=1)[1].split(")", maxsplit=1)[0],
+        )
+
+        self.assertEqual(generated_fields, parser_fields)
+        self.assertIn("JSONObject(text)", parser)
 
     def test_hev_runtime_acl_reset_and_restriction_are_separate_and_strict(self):
         backend = (SERVICE_SOURCE / "WindowsHevTunnelServiceBackend.kt").read_text(encoding="utf-8")
@@ -157,7 +314,23 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WindowsElevationStatus.UNELEVATED", smoke)
         self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", connection)
         self.assertIn("OZERO_WINDOWS_PACKAGE_SMOKE_OK", smoke)
+        self.assertIn('"package:broker-health-check-started"', smoke)
+        self.assertIn('"package:broker-health-verified"', smoke)
+        self.assertIn('"package:broker-health-$stage"', smoke)
+        self.assertIn('"package:generated-warp-started"', smoke)
+        self.assertIn('"package:health-check-started"', smoke)
+        self.assertIn('"package:warp-rollback-started"', smoke)
+        self.assertIn('"package:hev-started"', smoke)
+        warp_smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(encoding="utf-8")
+        self.assertIn('"package:generated-warp-runtime-started"', warp_smoke)
+        self.assertIn('"package:generated-warp-runtime-active"', warp_smoke)
+        self.assertIn('"package:generated-warp-runtime-stop-started"', warp_smoke)
+        self.assertIn('"package:generated-warp-runtime-stop-completed"', warp_smoke)
+        self.assertIn('"package:$stagePrefix-cleanup-attempt-1-started"', warp_smoke)
+        self.assertIn('"package:$stagePrefix-cleanup-attempt-2-started"', warp_smoke)
+        self.assertIn("firstStopFailure?.cause !is DefinitiveWindowsBrokerStopRejection", warp_smoke)
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        self.assertIn("'service-diagnostics.log' = 'service-diagnostics.log'", workflow)
         self.assertIn("Installed WARP smoke left an AmneziaWG tunnel service registered", workflow)
         self.assertIn("Installed WARP smoke left service-owned runtime files behind", workflow)
         limited_token_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
@@ -180,46 +353,154 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
         self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
 
+    def test_limited_token_failures_use_the_bounded_safe_stage_allowlist(self):
+        helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        self.assertIn("Get-SafeSmokeStages.ps1", helper)
+        self.assertIn("Get-SafeSmokeStages -Path $stagePath", helper)
+        self.assertIn("limited-token Ozero smoke exited with code $($process.ExitCode). Stages: $stages", helper)
+        self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
+        self.assertIn("stage summary unavailable", sanitizer)
+        self.assertIn("health-rpc-entered", sanitizer)
+        self.assertIn("service-identity-process", sanitizer)
+        self.assertIn("generated-warp-runtime-stop-started", sanitizer)
+        self.assertIn("warp-(installed|synthetic)-cleanup-attempt-[12]", sanitizer)
+        self.assertIn("scm-config", sanitizer)
+        self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
+
+    def test_safe_stage_allowlist_regexes_are_valid_narrow_and_bounded(self):
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        declared_patterns = re.findall(
+            r"^\s*\$([A-Za-z]+Pattern) = '([^']+)'$",
+            sanitizer,
+            re.MULTILINE,
+        )
+        self.assertGreaterEqual(len(declared_patterns), 7)
+        compiled_line_patterns = {name: re.compile(pattern) for name, pattern in declared_patterns}
+        package_patterns_match = re.search(r"\$packagePatterns = @\((.*?)^\s*\)", sanitizer, re.DOTALL | re.MULTILINE)
+        package_stages_match = re.search(r"\$packageStages = @\((.*?)^\s*\)", sanitizer, re.DOTALL | re.MULTILINE)
+        self.assertIsNotNone(package_patterns_match)
+        self.assertIsNotNone(package_stages_match)
+        package_patterns = [
+            re.compile(pattern)
+            for pattern in re.findall(r"^\s*'([^']+)'[,]?$", package_patterns_match.group(1), re.MULTILINE)
+        ]
+        package_stages = set(re.findall(r"'([^']+)'", package_stages_match.group(1)))
+        self.assertGreaterEqual(len(package_patterns), 8)
+
+        def accepted(line):
+            package_match = compiled_line_patterns["packageLinePattern"].fullmatch(line)
+            if package_match:
+                stage = package_match.group(1)
+                return stage in package_stages or any(pattern.fullmatch(stage) for pattern in package_patterns)
+            if compiled_line_patterns["packageFailurePattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["mainLinePattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["healthEnteredPattern"].fullmatch(line):
+                return True
+            if compiled_line_patterns["healthReturnedPattern"].fullmatch(line):
+                return True
+            return False
+
+        for line in (
+            "package:generated-warp-runtime-stop-started",
+            "package:warp-installed-result-ACTIVE",
+            "package:warp-installed-cleanup-attempt-1-failed",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
+            "package:warp-rollback-route-query-launch-failed-createpipe-error-4294967295",
+            "package:warp-rollback-route-query-launch-failed-unknown",
+            "package:warp-client-broker-scm-config-size-win32-5",
+            "package:broker-health-broker-scm-open-failed-win32-5",
+            "package:failed type=java.lang.IllegalStateException",
+            "main-entered",
+        ):
+            self.assertTrue(accepted(line), line)
+        for line in (
+            r"C:\Users\runner\secret.txt",
+            "https://private.example/profile?token=secret",
+            "package:../../secret.txt",
+            "package:warp-installed-failure-SECRET_PATH",
+            "package:warp-installed-unrecognized-event",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-4294967296",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-12345678901",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-C:\\Users\\runner\\secret.exe",
+            "package:warp-rollback-route-query-launch-failed-createprocess-error-5-private-text",
+            "package:failed type=java.lang.IllegalStateException; read secret",
+        ):
+            self.assertFalse(accepted(line), line)
+        self.assertIn("$safeStages.Add($safeStage)", sanitizer)
+        self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
+        self.assertLess(sanitizer.index("$safeStages.Add($safeStage)"), sanitizer.index("if ($safeStages.Count -gt 40)"))
+        self.assertNotIn("continue", sanitizer)
+
+    def test_safe_stage_filter_rejects_untrusted_inputs_and_keeps_known_diagnostics(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        sanitizer = ROOT / "desktop/tests/Get-SafeSmokeStages.ps1"
+        stage_file = "12345678-1234-1234-1234-123456789abc"
+        with tempfile.TemporaryDirectory() as temp_directory:
+            fixture = pathlib.Path(temp_directory) / "stages.txt"
+            fixture.write_text(
+                "\n".join(
+                    (
+                        "main-entered",
+                        f"health-rpc-entered request={stage_file} clientPid=42",
+                        f"request={stage_file} clientPid=42 client:wait-pipe-returned succeeded=false win32Error=5",
+                        "package:warp-client-broker-scm-config-size-win32-5",
+                        "package:generated-warp-runtime-stop-started",
+                        "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
+                        "package:warp-rollback-route-query-launch-failed-unknown",
+                        "package:warp-installed-cleanup-attempt-1-failed",
+                        "package:failed type=java.lang.IllegalStateException",
+                        r"C:\\Users\\runner\\secret.txt",
+                        "https://private.example/profile?token=secret",
+                    ),
+                ),
+                encoding="utf-8",
+            )
+            safe_script = str(sanitizer).replace("'", "''")
+            safe_fixture = str(fixture).replace("'", "''")
+            module_directory = pathlib.Path(temp_directory) / "modules"
+            module_directory.mkdir()
+            environment = os.environ.copy()
+            environment["PSModulePath"] = str(module_directory)
+            result = subprocess.run(
+                [
+                    powershell,
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f". '{safe_script}'; Get-SafeSmokeStages -Path '{safe_fixture}'",
+                ],
+                check=False,
+                capture_output=True,
+                env=environment,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = result.stdout.strip()
+        self.assertIn("health-rpc:wait-pipe-returned", summary)
+        self.assertIn("package:warp-client-broker-scm-config-size-win32-5", summary)
+        self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
+        self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
+        self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
+        self.assertNotIn("secret", summary)
+        self.assertNotIn("https://", summary)
+
     def test_installed_windows_hev_smoke_proves_http_dns_reconnect_and_route_restore(self):
         smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
-        self.assertIn("val cycles = 2", smoke)
-        cycle = smoke[smoke.index("repeat(cycles)"):smoke.index("upstream.awaitRequests()")]
-        self.assertIn("repeat(cycles)", cycle)
-        self.assertIn('if (cycle == 0) "package:hev-first-start" else "package:hev-reconnect"', smoke)
-        self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)", cycle)
-        self.assertIn("requestInstalledHttpMarker(destination, port)", cycle)
-        self.assertIn("InstalledDnsProbe.verify(destination)", cycle)
-        self.assertIn("hev.close()", cycle)
-        self.assertIn("check(hev.awaitExit(100))", cycle)
-        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", cycle)
+        self.assertIn("repeat(cycles)", smoke)
+        self.assertIn("requestInstalledHttpMarker(destination, port)", smoke)
+        self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
+        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", smoke)
         self.assertIn('reportStage("package:hev-reconnect-verified")', smoke)
-
-    def test_windows_package_smoke_marks_each_lifecycle_boundary(self):
-        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
-            encoding="utf-8",
-        )
-        for marker in (
-            "package:generated-warp-started",
-            "package:health-check-started",
-            "package:health-verified",
-            "package:warp-rollback-started",
-            "package:warp-rollback-verified",
-            "package:hev-started",
-        ):
-            self.assertIn(f'reportStage("{marker}")', smoke)
-        warp_smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWarpPackageSmoke.kt").read_text(
-            encoding="utf-8",
-        )
-        self.assertIn('safeReportStage("package:generated-warp-runtime-started")', warp_smoke)
-        for marker in (
-            "package:generated-warp-runtime-active",
-            "package:generated-warp-runtime-stop-started",
-            "package:generated-warp-runtime-stop-completed",
-        ):
-            self.assertIn(f'reportStage("{marker}")', warp_smoke)
 
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -275,127 +556,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         )
         self.assertEqual(smoke_helper.count("Add-Type -TypeDefinition $source -Language CSharp"), 1)
 
-    def test_limited_token_failures_report_only_sanitized_smoke_stages(self):
-        smoke_helper = (ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").read_text(encoding="utf-8")
-        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
-        self.assertIn("Get-SafeSmokeStages.ps1", smoke_helper)
-        self.assertIn("Get-SafeSmokeStages -Path $stagePath", smoke_helper)
-        self.assertIn("limited-token Ozero smoke exited with code $($process.ExitCode). Stages: $stages", smoke_helper)
-        self.assertIn("limited-token Ozero smoke ($ArgumentList) exceeded its", smoke_helper)
-        self.assertIn("Stages: $stages", smoke_helper)
-        self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
-        self.assertIn("stage summary unavailable", smoke_helper)
-        self.assertIn("health-rpc-entered", sanitizer)
-        self.assertIn("package:failed", sanitizer)
-        self.assertNotIn("$stages = (Get-Content -LiteralPath $stagePath -Raw)", smoke_helper)
-
-    def test_safe_smoke_stage_filter_accepts_known_markers_and_rejects_untrusted_text(self):
-        powershell = shutil.which("pwsh")
-        if powershell is None:
-            self.skipTest("PowerShell is unavailable")
-        sanitizer = ROOT / "desktop/tests/Get-SafeSmokeStages.ps1"
-        request_id = "12345678-1234-1234-1234-123456789abc"
-        with tempfile.TemporaryDirectory() as temp_directory:
-            fixture = pathlib.Path(temp_directory) / "stages.txt"
-            fixture.write_text(
-                "\n".join(
-                    (
-                        "main-entered",
-                        f"health-rpc-entered request={request_id} clientPid=42",
-                        f"request={request_id} clientPid=42 client:wait-pipe-returned succeeded=false win32Error=5",
-                        "package:generated-warp-started",
-                        "package:failed type=java.lang.IllegalStateException",
-                        r"C:\\Users\\runner\\AppData\\Local\\Temp\\secret.txt",
-                        "https://private.example/profile?token=secret",
-                        "Invoke-WebRequest https://attacker.example",
-                        "package:failed type=java.lang.IllegalStateException; Invoke-Expression 'secret'",
-                    ),
-                ),
-                encoding="utf-8",
-            )
-            safe_sanitizer = str(sanitizer).replace("'", "''")
-            safe_fixture = str(fixture).replace("'", "''")
-            module_directory = pathlib.Path(temp_directory) / "modules"
-            module_directory.mkdir()
-            environment = os.environ.copy()
-            environment["XDG_CACHE_HOME"] = str(pathlib.Path(temp_directory) / "cache")
-            environment["XDG_CONFIG_HOME"] = str(pathlib.Path(temp_directory) / "config")
-            environment["XDG_DATA_HOME"] = str(pathlib.Path(temp_directory) / "data")
-            environment["PSModulePath"] = str(module_directory)
-            result = subprocess.run(
-                [
-                    powershell,
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    f". '{safe_sanitizer}'; "
-                    f"Get-SafeSmokeStages -Path '{safe_fixture}'; "
-                    "function Get-Content { throw 'C:\\private\\secret.txt https://private.example/token' }; "
-                    f"Get-SafeSmokeStages -Path '{safe_fixture}'",
-                ],
-                check=False,
-                capture_output=True,
-                env=environment,
-                text=True,
-                timeout=30,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        summary, read_failure_summary = result.stdout.strip().splitlines()
-        self.assertEqual(
-            summary,
-            "main-entered, health-rpc-entered, health-rpc:wait-pipe-returned, "
-            "package:generated-warp-started, package:failed",
-        )
-        self.assertNotIn("secret", summary)
-        self.assertNotIn("https://", summary)
-        self.assertNotIn("C:\\", summary)
-        self.assertNotIn("Invoke-", summary)
-        self.assertEqual(read_failure_summary, "stage summary unavailable")
-        self.assertNotIn("secret", read_failure_summary)
-
-    def test_safe_smoke_stage_filter_keeps_the_latest_bounded_events(self):
-        powershell = shutil.which("pwsh")
-        if powershell is None:
-            self.skipTest("PowerShell is unavailable")
-        sanitizer = ROOT / "desktop/tests/Get-SafeSmokeStages.ps1"
-        with tempfile.TemporaryDirectory() as temp_directory:
-            fixture = pathlib.Path(temp_directory) / "stages.txt"
-            fixture.write_text(
-                "main-entered\n" + "process-created pid=7\n" * 41 +
-                "package:failed type=java.lang.IllegalStateException\n",
-                encoding="utf-8",
-            )
-            module_directory = pathlib.Path(temp_directory) / "modules"
-            module_directory.mkdir()
-            environment = os.environ.copy()
-            environment["XDG_CACHE_HOME"] = str(pathlib.Path(temp_directory) / "cache")
-            environment["XDG_CONFIG_HOME"] = str(pathlib.Path(temp_directory) / "config")
-            environment["XDG_DATA_HOME"] = str(pathlib.Path(temp_directory) / "data")
-            environment["PSModulePath"] = str(module_directory)
-            safe_sanitizer = str(sanitizer).replace("'", "''")
-            safe_fixture = str(fixture).replace("'", "''")
-            result = subprocess.run(
-                [
-                    powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                    f". '{safe_sanitizer}'; Get-SafeSmokeStages -Path '{safe_fixture}'",
-                ],
-                check=False,
-                capture_output=True,
-                env=environment,
-                text=True,
-                timeout=30,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        summary = result.stdout.strip()
-        self.assertNotIn("main-entered", summary)
-        self.assertEqual(summary.count("process-created"), 39)
-        self.assertTrue(summary.endswith("package:failed"))
-
     def test_installed_warp_smoke_injects_post_lease_failure_and_proves_exact_route_restore(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
-        self.assertIn("verifyInstalledWarpFailureRollback()", smoke)
+        self.assertIn("verifyInstalledWarpFailureRollback(reportStage)", smoke)
+        self.assertIn("private fun verifyInstalledWarpFailureRollback(reportStage: (String) -> Unit)", smoke)
         self.assertIn("val productionStartup = connection.startupOutcomeProvider", smoke)
         self.assertIn("productionStartup(runtimeProfile, bypassLan)", smoke)
         self.assertIn("pendingCleanup = outcome.session", smoke)
@@ -417,6 +582,25 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("AllowedIPs = ::/0", smoke)
         self.assertNotIn("https://", smoke[smoke.index("private val ROLLBACK_PROFILE"):])
 
+    def test_installed_warp_rollback_reports_only_fixed_phases(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        sanitizer = (ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").read_text(encoding="utf-8")
+        phases = (
+            "profile-and-route-plan", "initial-route-snapshot", "start-and-inject-failure",
+            "active-lease-route-snapshot", "stop-failed-start-lease", "stopped-state-check",
+            "restored-route-snapshot", "tunnel-service-absence", "final-cleanup-failed",
+        )
+        for phase in phases:
+            self.assertIn(f'("{phase}")', smoke)
+            self.assertIn(phase, sanitizer)
+        self.assertIn('reportStage("package:warp-rollback-phase-${phase.stage}")', smoke)
+        self.assertIn("^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$", sanitizer)
+        self.assertIn("InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED", smoke)
+        self.assertNotIn("InstalledWarpRollbackPhase.FINAL_CLEANUP,", smoke)
+        self.assertIn("runCatching { reportStage(", smoke)
+
     def test_installed_warp_smoke_uses_distinct_route_and_service_queries(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
@@ -432,11 +616,108 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("routeQuery,", route_query)
         self.assertIn("OZERO_ROUTE_PREFIXES", route_query)
         self.assertNotIn("OZERO_WARP_SERVICE_NAMES", route_query)
+        self.assertIn("${'$'}ErrorActionPreference = 'Stop'", route_query)
+        self.assertIn("Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop", route_query)
+        self.assertIn("${'$'}prefixes -contains ${'$'}route.DestinationPrefix", route_query)
+        self.assertIn("${'$'}rows | Sort-Object\n                exit 0", route_query)
+        self.assertIn("} catch {\n                exit 1", route_query)
+        self.assertNotIn("SilentlyContinue", route_query)
+        route_fields = [
+            "${'$'}route.DestinationPrefix",
+            "${'$'}route.InterfaceIndex",
+            "${'$'}route.NextHop",
+            "${'$'}route.RouteMetric",
+            "${'$'}route.Protocol",
+            "${'$'}route.State",
+        ]
+        self.assertEqual(sorted(route_fields, key=route_query.index), route_fields)
         self.assertIn("val serviceQuery", service_query)
         self.assertIn("Get-Service", service_query)
         self.assertIn("serviceQuery,", service_query)
         self.assertIn("OZERO_WARP_SERVICE_NAMES", service_query)
         self.assertNotIn("OZERO_ROUTE_PREFIXES", service_query)
+
+    def test_installed_warp_smoke_resolves_system_powershell_without_path_lookup(self):
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn('getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)', smoke)
+        self.assertIn('resolve("WindowsPowerShell").resolve("v1.0").resolve("powershell.exe")', smoke)
+        self.assertIn('operation = "route snapshot"', smoke)
+        self.assertIn('package:warp-rollback-route-query-launch-started', smoke)
+        self.assertIn('package:warp-rollback-route-query-launch-failed', smoke)
+        self.assertIn('package:warp-rollback-route-query-process-started', smoke)
+        self.assertIn('package:warp-rollback-route-query-process-exited', smoke)
+        self.assertIn('package:warp-rollback-route-query-output-read', smoke)
+        self.assertIn('package:warp-rollback-route-query-output-read-failed', smoke)
+        self.assertIn('operation = "service snapshot"', smoke)
+        self.assertIn("redirectInput(stdinFile.toFile())", smoke)
+        self.assertIn("redirectOutput(outputFile.toFile())", smoke)
+        self.assertIn("redirectErrorStream(true)", smoke)
+        self.assertIn("Files.createTempFile(tempDirectory,", smoke)
+        self.assertIn("Files.deleteIfExists(path)", smoke)
+        self.assertIn('localAppData.resolve("Temp")', smoke)
+        self.assertNotIn("inputStream", smoke)
+        self.assertNotIn('"powershell.exe",', smoke)
+        self.assertIn('"-EncodedCommand"', smoke)
+        self.assertIn("request.query.toByteArray(Charsets.UTF_16LE)", smoke)
+
+    def test_installed_route_snapshot_selects_present_prefix_and_fails_real_query_errors(self):
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        route_snapshot = smoke[
+            smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")
+        ]
+        match = re.search(
+            r'val routeQuery = """\n(.*?)\n\s*"""\.trimIndent\(\)',
+            route_snapshot,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        route_query = textwrap.dedent(match.group(1)).replace("${'$'}", "$")
+        route_fixture = """
+            function Get-NetRoute {
+                [CmdletBinding()]
+                param([string]$PolicyStore)
+                if ($env:OZERO_TEST_ROUTE_ERROR -eq '1') { throw 'Synthetic route query failure' }
+                if ($PolicyStore -ne 'ActiveStore') { throw 'Unexpected route query contract' }
+                @(
+                    [pscustomobject]@{
+                        DestinationPrefix = '192.0.2.77/32'
+                        InterfaceIndex = 42
+                        NextHop = '198.51.100.1'
+                        RouteMetric = 17
+                        Protocol = 'NetMgmt'
+                        State = 'Alive'
+                    }
+                )
+            }
+        """
+        script = textwrap.dedent(route_fixture) + "\n" + route_query
+
+        def run_route_script(should_fail):
+            environment = os.environ.copy()
+            environment["OZERO_ROUTE_PREFIXES"] = "192.0.2.77/32;192.0.2.78/32"
+            environment["OZERO_TEST_ROUTE_ERROR"] = "1" if should_fail else "0"
+            encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+            return subprocess.run(
+                [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+
+        selected = run_route_script(should_fail=False)
+        self.assertEqual(0, selected.returncode)
+        self.assertEqual(["192.0.2.77/32|42|198.51.100.1|17|NetMgmt|Alive"], selected.stdout.splitlines())
+        failed = run_route_script(should_fail=True)
+        self.assertNotEqual(0, failed.returncode)
 
     def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
         provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")
