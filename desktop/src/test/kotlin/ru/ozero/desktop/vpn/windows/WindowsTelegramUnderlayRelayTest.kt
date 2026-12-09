@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
@@ -10,6 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,6 +20,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+
+private fun defaultReadyFrame(): String {
+    val token = ByteArray(32) { 7 }
+    val encodedToken = Base64.getUrlEncoder().withoutPadding().encodeToString(token)
+    return "READY 43210 $encodedToken"
+}
 
 class WindowsTelegramUnderlayRelayTest {
     @TempDir
@@ -80,6 +88,25 @@ class WindowsTelegramUnderlayRelayTest {
         assertFalse(Files.exists(fixture.runtimeDirectory))
     }
 
+    @Test
+    fun `invalid readiness metadata fails initialization and still removes runtime directory`() {
+        val runtimeDirectory = Files.createDirectory(temp.resolve("runtime"))
+        val helper = FakeHelper("READY 0 invalid-token")
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            runtimeDirectory,
+            interfaceIndex = 12,
+            installFlowPermit = { error("No flow permit is expected before readiness") },
+        )
+
+        val failure = assertThrows(ExecutionException::class.java) { session.initialize() }
+
+        assertTrue(failure.cause is IOException)
+        session.close()
+
+        assertFalse(Files.exists(runtimeDirectory))
+    }
+
     private class Fixture(parent: Path, private val failPermit: Boolean = false) {
         val runtimeDirectory = Files.createDirectory(parent.resolve("runtime"))
         val helper = FakeHelper()
@@ -98,7 +125,7 @@ class WindowsTelegramUnderlayRelayTest {
         }.also { it.initialize() }
     }
 
-    private class FakeHelper : Process() {
+    private class FakeHelper(private val readyFrame: String = defaultReadyFrame()) : Process() {
         private val controlInput = PipedInputStream()
         private val controlOutput = PipedOutputStream(controlInput)
         private val commandBuffer = ByteArrayOutputStream()
@@ -113,9 +140,7 @@ class WindowsTelegramUnderlayRelayTest {
                     commandBuffer.reset()
                     commands.offer(line)
                     if (line.startsWith("{")) {
-                        val token = ByteArray(32) { 7 }
-                        val encodedToken = Base64.getUrlEncoder().withoutPadding().encodeToString(token)
-                        val ready = "READY 43210 $encodedToken\n"
+                        val ready = "$readyFrame\n"
                         controlOutput.write(ready.toByteArray(StandardCharsets.US_ASCII))
                         controlOutput.flush()
                     }
