@@ -243,6 +243,48 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun unsupportedStoredValuesFallBackWithoutDiscardingKnownPreferences() {
+        val settingsFile = temporaryDirectory.resolve("unsupported-preferences.properties")
+        Files.writeString(
+            settingsFile,
+            """languageTag=not_a_tag
+                lastTabId=not a tab
+                lastEngineId=unknown engine
+                selectedServerId=not a server
+                autoConnect=true
+                splitTunnelMode=UNKNOWN
+                ipv6Enabled=true
+                dnsPresetId=unknown
+                manualEngineId=UNKNOWN
+                singboxChainProfileIds=profile-one,profile-one
+                engineAutoPriority=WARP,WARP
+                desktopProxyChainEnabled=yes
+                operaRegion=AF
+                operaSelection=UNKNOWN
+                operaServerAddress=not-an-address
+                fptnSniDomain=not a host
+                fptnServerId=not-an-id
+                singboxSortByName=true
+                urNetworkTermsAccepted=true
+                colorMode=UNKNOWN
+                appMode=UNKNOWN
+            """.trimIndent(),
+        )
+
+        val loaded = DesktopPreferencesStore(settingsFile).load()
+
+        assertEquals(
+            DesktopUserPreferences(
+                autoConnect = true,
+                ipv6Enabled = true,
+                singboxSortByName = true,
+                urNetworkTermsAccepted = true,
+            ),
+            loaded,
+        )
+    }
+
+    @Test
     fun oversizedPreferencesFileIsRejected() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         Files.write(settingsFile, ByteArray(MAX_FILE_SIZE_BYTES + 1) { 'x'.code.toByte() })
