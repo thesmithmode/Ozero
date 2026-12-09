@@ -1,9 +1,11 @@
+import base64
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -615,20 +617,18 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("OZERO_ROUTE_PREFIXES", route_query)
         self.assertNotIn("OZERO_WARP_SERVICE_NAMES", route_query)
         self.assertIn("${'$'}ErrorActionPreference = 'Stop'", route_query)
-        self.assertIn(
-            "Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction Stop",
-            route_query,
-        )
+        self.assertIn("Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop", route_query)
+        self.assertIn("${'$'}prefixes -contains ${'$'}route.DestinationPrefix", route_query)
         self.assertIn("${'$'}rows | Sort-Object\n                exit 0", route_query)
         self.assertIn("} catch {\n                exit 1", route_query)
         self.assertNotIn("SilentlyContinue", route_query)
         route_fields = [
-            "${'$'}_.DestinationPrefix",
-            "${'$'}_.InterfaceIndex",
-            "${'$'}_.NextHop",
-            "${'$'}_.RouteMetric",
-            "${'$'}_.Protocol",
-            "${'$'}_.State",
+            "${'$'}route.DestinationPrefix",
+            "${'$'}route.InterfaceIndex",
+            "${'$'}route.NextHop",
+            "${'$'}route.RouteMetric",
+            "${'$'}route.Protocol",
+            "${'$'}route.State",
         ]
         self.assertEqual(sorted(route_fields, key=route_query.index), route_fields)
         self.assertIn("val serviceQuery", service_query)
@@ -659,6 +659,65 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('localAppData.resolve("Temp")', smoke)
         self.assertNotIn("inputStream", smoke)
         self.assertNotIn('"powershell.exe",', smoke)
+        self.assertIn('"-EncodedCommand"', smoke)
+        self.assertIn("request.query.toByteArray(Charsets.UTF_16LE)", smoke)
+
+    def test_installed_route_snapshot_selects_present_prefix_and_fails_real_query_errors(self):
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
+            encoding="utf-8",
+        )
+        route_snapshot = smoke[
+            smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")
+        ]
+        match = re.search(
+            r'val routeQuery = """\n(.*?)\n\s*"""\.trimIndent\(\)',
+            route_snapshot,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        route_query = textwrap.dedent(match.group(1)).replace("${'$'}", "$")
+        route_fixture = """
+            function Get-NetRoute {
+                [CmdletBinding()]
+                param([string]$PolicyStore)
+                if ($env:OZERO_TEST_ROUTE_ERROR -eq '1') { throw 'Synthetic route query failure' }
+                if ($PolicyStore -ne 'ActiveStore') { throw 'Unexpected route query contract' }
+                @(
+                    [pscustomobject]@{
+                        DestinationPrefix = '192.0.2.77/32'
+                        InterfaceIndex = 42
+                        NextHop = '198.51.100.1'
+                        RouteMetric = 17
+                        Protocol = 'NetMgmt'
+                        State = 'Alive'
+                    }
+                )
+            }
+        """
+        script = textwrap.dedent(route_fixture) + "\n" + route_query
+
+        def run_route_script(should_fail):
+            environment = os.environ.copy()
+            environment["OZERO_ROUTE_PREFIXES"] = "192.0.2.77/32;192.0.2.78/32"
+            environment["OZERO_TEST_ROUTE_ERROR"] = "1" if should_fail else "0"
+            encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+            return subprocess.run(
+                [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+
+        selected = run_route_script(should_fail=False)
+        self.assertEqual(0, selected.returncode)
+        self.assertEqual(["192.0.2.77/32|42|198.51.100.1|17|NetMgmt|Alive"], selected.stdout.splitlines())
+        failed = run_route_script(should_fail=True)
+        self.assertNotEqual(0, failed.returncode)
 
     def test_windows_hev_runtime_is_service_owned_and_ui_has_no_native_launch_path(self):
         provider = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsHevPrivilegedProvider.kt").read_text(encoding="utf-8")

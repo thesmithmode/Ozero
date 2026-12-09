@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -259,18 +260,18 @@ internal object DesktopWindowsPackageSmoke {
             ${'$'}ErrorActionPreference = 'Stop'
             try {
                 ${'$'}prefixes = ${'$'}env:OZERO_ROUTE_PREFIXES -split ';' | Where-Object { ${'$'}_ }
-                ${'$'}rows = foreach (${'$'}prefix in ${'$'}prefixes) {
-                    Get-NetRoute -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction Stop |
-                        ForEach-Object {
-                            @(
-                                ${'$'}_.DestinationPrefix
-                                ${'$'}_.InterfaceIndex
-                                ${'$'}_.NextHop
-                                ${'$'}_.RouteMetric
-                                ${'$'}_.Protocol
-                                ${'$'}_.State
-                            ) -join '|'
-                        }
+                ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop)
+                ${'$'}rows = foreach (${'$'}route in ${'$'}routes) {
+                    if (${'$'}prefixes -contains ${'$'}route.DestinationPrefix) {
+                        @(
+                            ${'$'}route.DestinationPrefix
+                            ${'$'}route.InterfaceIndex
+                            ${'$'}route.NextHop
+                            ${'$'}route.RouteMetric
+                            ${'$'}route.Protocol
+                            ${'$'}route.State
+                        ) -join '|'
+                    }
                 }
                 ${'$'}rows | Sort-Object
                 exit 0
@@ -362,8 +363,8 @@ internal object DesktopWindowsPackageSmoke {
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
-                "-Command",
-                request.query,
+                "-EncodedCommand",
+                Base64.getEncoder().encodeToString(request.query.toByteArray(Charsets.UTF_16LE)),
             ).redirectInput(stdinFile.toFile())
                 .redirectOutput(outputFile.toFile())
                 .redirectErrorStream(true)
