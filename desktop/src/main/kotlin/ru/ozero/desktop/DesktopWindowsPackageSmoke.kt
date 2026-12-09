@@ -32,7 +32,15 @@ internal object DesktopWindowsPackageSmoke {
             )
         }
         reportStage("package:warp-runtime-verified")
-        WindowsNetworkBrokerClient.shared.healthCheck()
+        reportStage("package:broker-health-check-started")
+        try {
+            WindowsNetworkBrokerClient.shared.healthCheck(UUID.randomUUID()) { stage ->
+                runCatching { reportStage("package:broker-health-$stage") }
+            }
+        } catch (failure: Throwable) {
+            reportStage("package:broker-health-check-failed")
+            throw failure
+        }
         reportStage("package:broker-health-verified")
         reportStage("package:health-verified")
         verifyInstalledWarpFailureRollback()
