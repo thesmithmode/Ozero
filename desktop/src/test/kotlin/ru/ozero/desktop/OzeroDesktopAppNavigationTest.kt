@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -106,6 +107,50 @@ class OzeroDesktopAppNavigationTest {
     private fun ComposeUiTest.back() {
         onNode(hasContentDescription("Назад")).performClick()
         settle()
+    }
+
+    private fun withApp(content: ComposeUiTest.() -> Unit) {
+        val connection = SingboxDesktopConnection()
+        val warpConnection = DesktopWarpConnection()
+        val routingPolicyStore = DesktopRoutingPolicyStore()
+        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
+        val byeDpiRuntime = LinuxDesktopVpnRuntime()
+        val fptnConnection = FptnDesktopConnection()
+        val urNetworkConnection = UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+        )
+        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
+        try {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    Box(Modifier.size(460.dp, 800.dp)) {
+                        OzeroDesktopApp(
+                            connection,
+                            warpConnection,
+                            byeDpiRuntime,
+                            fptnConnection,
+                            DesktopTrafficStatsStore(),
+                            autoConnectCoordinator,
+                            urNetworkConnection,
+                            policyRuntime,
+                            routingPolicyStore,
+                            DesktopLogStore(),
+                        )
+                    }
+                }
+                settle()
+                content()
+            }
+        } finally {
+            autoConnectCoordinator.close()
+            policyRuntime.stopAndClose()
+            connection.stopAndClose()
+            warpConnection.stopAndClose()
+            byeDpiRuntime.close()
+            fptnConnection.stopAndClose()
+            urNetworkConnection.stopAndClose()
+        }
     }
 
     private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
@@ -285,50 +330,62 @@ class OzeroDesktopAppNavigationTest {
                 manualEngineId = "SINGBOX",
             ),
         )
-        val connection = SingboxDesktopConnection()
-        val warpConnection = DesktopWarpConnection()
-        val routingPolicyStore = DesktopRoutingPolicyStore()
-        val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
-        val byeDpiRuntime = LinuxDesktopVpnRuntime()
-        val fptnConnection = FptnDesktopConnection()
-        val urNetworkConnection = UrnetworkDesktopConnection(
-            UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+        withApp {
+            onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+            settle()
+            val setupMessage = "Импортируйте или выберите профиль Sing-box в его настройках."
+            onNodeWithText("Подробнее").assertIsDisplayed().performClick()
+            onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(setupMessage)
+            onNodeWithText("Закрыть").performClick()
+            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+            settle()
+            onNodeWithText("Sing-box").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `manual FPTN connect without a token is blocked with its setup guidance`() {
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = "FPTN",
+            ),
         )
-        val autoConnectCoordinator = DesktopAutoConnectCoordinator()
-        try {
-            runComposeUiTest {
-                mainClock.autoAdvance = false
-                setContent {
-                    Box(Modifier.size(460.dp, 800.dp)) {
-                        OzeroDesktopApp(
-                            connection,
-                            warpConnection,
-                            byeDpiRuntime,
-                            fptnConnection,
-                            DesktopTrafficStatsStore(),
-                            autoConnectCoordinator,
-                            urNetworkConnection,
-                            policyRuntime,
-                            routingPolicyStore,
-                            DesktopLogStore(),
-                        )
-                    }
-                }
-                settle()
-                onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-                settle()
-                onNodeWithText("Импортируйте или выберите профиль Sing-box в его настройках.")
-                    .assertIsDisplayed()
-                onNodeWithText("Подробнее").assertIsDisplayed()
-            }
-        } finally {
-            autoConnectCoordinator.close()
-            policyRuntime.stopAndClose()
-            connection.stopAndClose()
-            warpConnection.stopAndClose()
-            byeDpiRuntime.close()
-            fptnConnection.stopAndClose()
-            urNetworkConnection.stopAndClose()
+
+        withApp {
+            onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+            settle()
+            onNodeWithText("Подробнее").assertIsDisplayed().performClick()
+            onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(
+                "Импортируйте токен FPTN и выберите сервер в настройках движка.",
+            )
+            onNodeWithText("Закрыть").performClick()
+            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+            settle()
+            onNodeWithText("FPTN").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `app mode change persists when the root is reopened`() {
+        withApp {
+            clickDock("Настройки")
+            onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            back()
+            clickDock("Настройки")
+            assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
+        }
+
+        assertEquals(DesktopAppMode.EXPERT, DesktopPreferencesStore().load().appMode)
+
+        withApp {
+            clickDock("Настройки")
+            assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
+            assertTrue(onAllNodesWithText("Экспертный").fetchSemanticsNodes().isNotEmpty())
         }
     }
 }
