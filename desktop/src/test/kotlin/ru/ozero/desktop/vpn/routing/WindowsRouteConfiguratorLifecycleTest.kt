@@ -177,6 +177,55 @@ class WindowsRouteConfiguratorLifecycleTest {
         assertTrue(backend.removed.isEmpty())
     }
 
+    @Test
+    fun `dual stack bypass startup rejects an ambiguous tunnel adapter snapshot before route mutation`() {
+        val backend = FakeBackend(
+            upstreamsByAddress = mapOf(
+                "203.0.113.8" to UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+                "2001:db8::8" to UpstreamRoute(8, 3, "2001:db8::1", "::/0", true),
+            ),
+        )
+        val configurator = configurator(backend)
+        val dualStackPlan = plan().copy(
+            bypassRoutes = listOf("203.0.113.8/32", "2001:db8::8/128"),
+            tunnelRoutes = listOf("0.0.0.0/1", "::/1"),
+        )
+
+        assertThrows(RouteConfigurationException::class.java) {
+            configurator.activate(dualStackPlan)
+        }
+
+        assertTrue(backend.added.isEmpty())
+        assertTrue(backend.removed.isEmpty())
+    }
+
+    @Test
+    fun `dual stack bypass startup leases exact v4 and v6 upstream routes`() {
+        val backend = FakeBackend(
+            upstreamsByAddress = mapOf(
+                "203.0.113.8" to UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+                "2001:db8::8" to UpstreamRoute(7, 3, "2001:db8::1", "::/0", true),
+            ),
+        )
+        val configurator = configurator(backend)
+        val dualStackPlan = plan().copy(
+            bypassRoutes = listOf("203.0.113.8/32", "2001:db8::8/128"),
+            tunnelRoutes = listOf("0.0.0.0/1", "::/1"),
+        )
+
+        val lease = configurator.activate(dualStackPlan)
+
+        assertEquals(
+            listOf("203.0.113.8/32" to 2, "2001:db8::8/128" to 3),
+            backend.added.take(2).map { it.destinationPrefix to it.interfaceIndex },
+        )
+        lease.close()
+        assertEquals(
+            backend.added.map { it.destinationPrefix }.reversed(),
+            backend.removed.map { it.destinationPrefix },
+        )
+    }
+
     private fun configurator(backend: FakeBackend) = WindowsRouteConfigurator(
         isWindows = { true },
         backendFactory = { backend },
@@ -193,6 +242,7 @@ class WindowsRouteConfiguratorLifecycleTest {
     private class FakeBackend(
         private val existing: List<RouteEntry> = emptyList(),
         private val upstream: UpstreamRoute = UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
+        private val upstreamsByAddress: Map<String, UpstreamRoute> = emptyMap(),
         private val bridgeAdapters: Map<String, String> = emptyMap(),
         private val failAddPrefix: String? = null,
         private val failRemoveOnceFor: String? = null,
@@ -202,6 +252,7 @@ class WindowsRouteConfiguratorLifecycleTest {
         private var removeFailureAvailable = failRemoveOnceFor != null
 
         override fun findRoute(interfaceName: String, address: String): UpstreamRoute {
+            upstreamsByAddress[address]?.let { return it }
             val ownedWarpRoute = if (
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(address, 443) != null
             ) {
