@@ -1,6 +1,8 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 from pathlib import Path
 import signal
 import unittest
@@ -336,13 +338,36 @@ class HelperMainLifecycleTest(unittest.TestCase):
         broker.run.assert_called_once_with()
 
     def test_main_sanitizes_expected_and_unexpected_errors(self):
-        for failure in (helper.HelperError("private"), ValueError("private"), RuntimeError("private")):
+        for failure in (
+            helper.HelperError("token=private"),
+            ValueError("token=private"),
+            RuntimeError("token=private"),
+        ):
             with self.subTest(failure=type(failure).__name__), \
                     mock.patch.object(helper, "validate_caller_identity", side_effect=failure):
                 result, _, error = self.call_main(["helper", "session"])
             self.assertEqual(1, result)
             self.assertIn("could not be started", error)
             self.assertNotIn("private", error)
+
+    def test_main_logs_sanitized_startup_cause_and_stack(self):
+        error = io.StringIO()
+        failure = RuntimeError("token=private-value path=/home/private-user/config.json")
+        with mock.patch.object(helper, "validate_caller_identity", side_effect=failure), \
+                contextlib.redirect_stderr(error):
+            result = helper.main(["helper", "session"])
+
+        self.assertEqual(1, result)
+        records = [json.loads(line) for line in error.getvalue().splitlines() if line.startswith("{")]
+        self.assertEqual(1, len(records))
+        self.assertEqual("diagnostic", records[0]["event"])
+        self.assertEqual("request", records[0]["operation"])
+        self.assertEqual("RuntimeError", records[0]["type"])
+        self.assertIn("[redacted]", records[0]["message"])
+        self.assertTrue(records[0]["stack"])
+        self.assertNotIn("private-value", error.getvalue())
+        self.assertNotIn("/home/private-user", error.getvalue())
+        self.assertIn("The network helper session could not be started", error.getvalue())
 
 
 if __name__ == "__main__":
