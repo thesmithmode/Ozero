@@ -198,18 +198,11 @@ internal object DesktopWindowsPackageSmoke {
             reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
                 .get(120, TimeUnit.SECONDS)
-            if (result != DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
-                throw IllegalStateException(
-                    "The installed WARP connection did not expose the injected post-lease failure: $result",
-                    connection.snapshot().diagnosticFailure,
-                )
-            }
-            if (!failureInjectedAfterLease) {
-                throw IllegalStateException(
-                    "The controlled WARP error was not injected after the installed service lease began",
-                    connection.snapshot().diagnosticFailure,
-                )
-            }
+            requireInstalledWarpRollbackLease(
+                result,
+                failureInjectedAfterLease,
+                connection.snapshot().diagnosticFailure,
+            )
             check(connection.snapshot().diagnosticFailure === injectedFailure) {
                 "The installed WARP connection did not retain the controlled startup failure"
             }
@@ -246,6 +239,25 @@ internal object DesktopWindowsPackageSmoke {
                 reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
                 error("The installed WARP rollback smoke could not complete final lease cleanup")
             }
+        }
+    }
+
+    private fun requireInstalledWarpRollbackLease(
+        result: DesktopWarpConnection.StartupAttemptResult,
+        failureInjectedAfterLease: Boolean,
+        diagnosticFailure: Throwable?,
+    ) {
+        if (result != DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
+            throw IllegalStateException(
+                "The installed WARP connection did not expose the injected post-lease failure: $result",
+                diagnosticFailure,
+            )
+        }
+        if (!failureInjectedAfterLease) {
+            throw IllegalStateException(
+                "The controlled WARP error was not injected after the installed service lease began",
+                diagnosticFailure,
+            )
         }
     }
 
