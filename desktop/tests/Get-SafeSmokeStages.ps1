@@ -34,9 +34,9 @@ function Get-SafeSmokeStages {
         'hev-upstream-client-accepted', 'hev-upstream-socks-methods-received',
         'hev-upstream-socks-no-auth-response-sent', 'hev-upstream-client-idle-timeout',
         'hev-upstream-client-idle-closed', 'hev-upstream-socks-command-connect',
-        'hev-upstream-socks-command-udp-associate', 'hev-upstream-socks-command-other',
-        'hev-upstream-client-failed',
-        'hev-upstream-socks-connect-received', 'hev-upstream-socks-connect-accepted',
+        'hev-upstream-socks-command-unsupported', 'hev-upstream-socks-command-rejected',
+        'hev-upstream-socks-connect-received', 'hev-upstream-socks-connect-destination-verified',
+        'hev-upstream-socks-connect-reply-sent', 'hev-upstream-socks-connect-accepted',
         'hev-upstream-http-request-received', 'hev-upstream-http-response-sent',
         'hev-upstream-dns-response-sent'
     )
@@ -46,6 +46,7 @@ function Get-SafeSmokeStages {
         '^warp-rollback-route-query-(launch-started|launch-failed|process-started|process-exited|output-read|output-read-failed)$',
         '^warp-rollback-route-query-launch-failed-(createprocess|createpipe)-error-(?:0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|40[0-9]{8}|41[0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[01][0-9]{2}|42949672[0-8][0-9]|429496729[0-5])$',
         '^warp-rollback-route-query-launch-failed-unknown$',
+        '^hev-upstream-client-failed-[A-Za-z0-9]{1,64}$',
         '^warp-installed-connect-threw-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
         '^warp-installed-result-(ACTIVE|CANCELLED|FAILED_CLEANUP_COMPLETE|FAILED_CLEANUP_PENDING|NOT_STARTED)$',
         '^warp-installed-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',

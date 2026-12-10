@@ -84,16 +84,17 @@ internal class ControlledSocksUpstream(
                 report("client-idle-closed")
                 return
             }
-            report(
-                when (header.getOrNull(1)?.toInt()?.and(0xff)) {
-                    1 -> "socks-command-connect"
-                    3 -> "socks-command-udp-associate"
-                    else -> "socks-command-other"
-                },
-            )
-            check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
-                "sing-box did not issue a SOCKS CONNECT request"
+            check(header[0].toInt() == 5 && header[2].toInt() == 0) {
+                "The controlled SOCKS upstream received an invalid request header"
             }
+            if (header[1].toInt() != 1) {
+                report("socks-command-unsupported")
+                output.write(byteArrayOf(5, 7, 0, 1, 127, 0, 0, 1, 0, 0))
+                output.flush()
+                report("socks-command-rejected")
+                return
+            }
+            report("socks-command-connect")
             val hostBytes = when (header[3].toInt()) {
                 1 -> readExact(input, 4)
                 3 -> error("The numeric SOCKS fixture does not accept domain destinations")
@@ -122,7 +123,10 @@ internal class ControlledSocksUpstream(
                     "The installed VPN issued an unexpected HTTP request"
                 }
             }
+            report("socks-connect-destination-verified")
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+            output.flush()
+            report("socks-connect-reply-sent")
             report("socks-connect-accepted")
             if (port == InstalledDnsProbe.PORT) {
                 check(readExact(input, InstalledDnsProbe.query.size).contentEquals(InstalledDnsProbe.query)) {
@@ -151,7 +155,10 @@ internal class ControlledSocksUpstream(
             }
             completeIfAllRequestsServed()
         } catch (failure: Throwable) {
-            report("client-failed")
+            val failureType = failure.javaClass.simpleName
+                .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
+                ?: "Unknown"
+            report("client-failed-$failureType")
             requests.completeExceptionally(failure)
         } finally {
             activeClients.remove(client)
