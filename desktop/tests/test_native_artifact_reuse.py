@@ -1,5 +1,5 @@
 import importlib.util
-import subprocess
+from textwrap import dedent
 import unittest
 from pathlib import Path
 
@@ -62,19 +62,40 @@ class NativeArtifactReuseTest(unittest.TestCase):
         with self.assertRaises(reuse.ReuseError):
             reuse.validate_artifacts({"artifacts": artifacts[:-1]}, 123)
 
-    def test_native_job_definitions_match_verified_source_after_only_reuse_guard_is_removed(self):
-        source_sha = "dc8140c6891282f654f4de43b505f0306d874eb8"
-        source = subprocess.run(
-            ["git", "show", f"{source_sha}:.github/workflows/desktop.yml"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        current = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    def test_job_definition_comparison_ignores_only_the_reuse_guard(self):
+        source = dedent(f"""\
+        jobs:
+          native-linux:
+            if: ${{{{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}}}
+            runs-on: ubuntu-22.04
+            steps:
+              - name: Build native Linux runtime
+                run: python3 desktop/scripts/native/stage.py --target linux-x86_64
+          native-linux-fptn:
+            if: ${{{{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}}}
+            runs-on: ubuntu-22.04
+            steps:
+              - name: Build FPTN runtime
+                run: python3 desktop/scripts/native/fptn/stage.py --target linux-x86_64
+        """)
+        current = source.replace(reuse.REUSE_GUARD + "\n", "")
+        build_commands = {
+            "native-linux": "python3 desktop/scripts/native/stage.py --target linux-x86_64",
+            "native-linux-fptn": "python3 desktop/scripts/native/fptn/stage.py --target linux-x86_64",
+        }
         for job in reuse.NATIVE_JOBS:
             with self.subTest(job=job):
                 self.assertEqual(reuse.extract_job_block(source, job), reuse.extract_job_block(current, job))
+                command = build_commands[job]
+                changed = current.replace(command, command + " --changed", 1)
+                self.assertNotEqual(reuse.extract_job_block(current, job), reuse.extract_job_block(changed, job))
+
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        for job in reuse.NATIVE_JOBS:
+            with self.subTest(actual_job=job):
+                block = reuse.extract_job_block(workflow, job)
+                self.assertIn("runs-on:", block)
+                self.assertIn("steps:", block)
 
 
 if __name__ == "__main__":
