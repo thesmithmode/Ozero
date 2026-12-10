@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       source-run-id:
-        description: Successful Desktop packages run ID on PC
+        description: Successful Desktop packages run ID on PC or deb-build tag
         required: true
         type: string
 
@@ -63,12 +63,12 @@ jobs:
             .repository.full_name == $repository and
             (.path == ".github/workflows/desktop.yml" or
               (.path | startswith(".github/workflows/desktop.yml@"))) and
-            .head_branch == "PC" and
+            (.head_branch == "PC" or (.head_branch | startswith("deb-build/"))) and
             .event == "push" and
             .status == "completed" and
             .head_repository.full_name == $repository
           ' <<<"$run_json" >/dev/null || {
-            echo '::error::Source run must be a completed push of this repository PC branch using desktop.yml.'
+            echo '::error::Source run must be a completed same-repository push from PC or a deb-build/* tag using desktop.yml.'
             exit 1
           }
 
