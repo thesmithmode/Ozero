@@ -135,6 +135,7 @@ class WindowsRouteConfiguratorLifecycleTest {
                 "203.0.113.8" to UpstreamRoute(7, 2, "192.0.2.1", "0.0.0.0/0", true),
                 endpoint to UpstreamRoute(7, 12, "0.0.0.0", "$endpoint/32", false),
             ),
+            bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-warp|Up|False"),
         )
         var guardRequest: WindowsEgressGuardRequest? = null
         var guardClosed = false
@@ -185,11 +186,11 @@ class WindowsRouteConfiguratorLifecycleTest {
 
         assertTrue(failure.message.orEmpty().contains("Could not prove bypass endpoint 203.0.113.8"))
         assertEquals(
-            listOf("198.18.0.0/15", "203.0.113.8/32"),
+            listOf("203.0.113.8/32", "198.18.0.0/15"),
             backend.added.map { it.destinationPrefix },
         )
         assertEquals(
-            listOf("203.0.113.8/32", "198.18.0.0/15"),
+            listOf("198.18.0.0/15", "203.0.113.8/32"),
             backend.removed.map { it.destinationPrefix },
         )
     }

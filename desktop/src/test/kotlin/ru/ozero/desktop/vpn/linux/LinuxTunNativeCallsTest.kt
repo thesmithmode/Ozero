@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class LinuxTunNativeCallsTest {
@@ -43,6 +44,7 @@ class LinuxTunNativeCallsTest {
             }
         }
         val calls = nativeCalls(library)
+        val request = ByteArray(40).also { "ozero0".toByteArray().copyInto(it) }
 
         assertEquals(
             9,
@@ -50,7 +52,7 @@ class LinuxTunNativeCallsTest {
         )
         assertEquals(
             "tun42",
-            invoke(calls, "attach", Int::class.javaPrimitiveType, ByteArray::class.java, 9, ByteArray(40)),
+            invoke(calls, "attach", Int::class.javaPrimitiveType, ByteArray::class.java, 9, request),
         )
         val packet = ByteArray(2)
         assertEquals(
@@ -167,6 +169,8 @@ class LinuxTunNativeCallsTest {
 
     @Test
     fun `native calls loader resolves the required JNA methods on the runtime classpath`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+
         val type = Class.forName("ru.ozero.desktop.vpn.linux.NativeCalls")
         val companion = Class.forName("ru.ozero.desktop.vpn.linux.NativeCalls\$Companion")
         val method = companion.getDeclaredMethod("load")
@@ -236,7 +240,11 @@ class LinuxTunNativeCallsTest {
         val arguments = signatureAndArguments.drop(signature.size).toTypedArray()
         val method = instance.javaClass.getDeclaredMethod(name, *signature)
         method.isAccessible = true
-        return method.invoke(instance, *arguments)
+        return try {
+            method.invoke(instance, *arguments)
+        } catch (failure: java.lang.reflect.InvocationTargetException) {
+            throw failure.targetException
+        }
     }
 
     class TestNativeLibrary(private val action: (String, Array<Any>) -> Int) {
