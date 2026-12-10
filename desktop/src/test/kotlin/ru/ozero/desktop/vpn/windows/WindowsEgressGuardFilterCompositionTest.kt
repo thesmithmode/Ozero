@@ -46,10 +46,14 @@ class WindowsEgressGuardFilterCompositionTest {
             "1.1.1.1" to 2,
             "2606:4700:4700::1111" to 5,
         ).forEach { (address, interfaceIndex) ->
-            val endpointFilters = filters.filter { it.label.contains("upstream $address on interface $interfaceIndex") }
+            val endpointFilters = filters.filter {
+                it.label.startsWith("permit upstream") &&
+                    it.label.contains("${address} on interface $interfaceIndex")
+            }
             assertEquals(2, endpointFilters.size)
             assertTrue(endpointFilters.all { it.action == WindowsEgressGuard.FWP_ACTION_PERMIT })
             assertTrue(endpointFilters.all { interfaceLuid(it) == interfaceIndex + 1_000L })
+            assertTrue(endpointFilters.all { hasRemoteAddress(it, address) })
         }
 
         listOf("149.154.175.50", "91.108.4.1").forEach { address ->
@@ -76,7 +80,8 @@ class WindowsEgressGuardFilterCompositionTest {
     private fun hasRemoteAddress(filter: WindowsEgressGuard.FilterSpec, address: String): Boolean {
         val expected = InetAddress.getByName(address).address
         val condition = filter.conditions.single { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION }
-        val actual = condition.value.pointer!!.getByteArray(0L, expected.size)
+        val addressMask = condition.value.pointer!!.getPointer(0L)
+        val actual = addressMask.getByteArray(0L, expected.size)
         return expected.contentEquals(actual)
     }
 

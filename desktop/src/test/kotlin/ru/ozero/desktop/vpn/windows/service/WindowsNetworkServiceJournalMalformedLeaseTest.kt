@@ -177,7 +177,7 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
         fwmark = null,
         tunnelRoutes = listOf("0.0.0.0/0"),
-        bypassRoutes = emptyList(),
+        bypassRoutes = listOf("198.51.100.8/32"),
     )
 
     private companion object {

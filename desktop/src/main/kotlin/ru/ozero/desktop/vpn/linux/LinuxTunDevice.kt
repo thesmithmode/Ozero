@@ -223,8 +223,8 @@ private class NativeCalls private constructor(
     override fun close(descriptor: Int): Int = call("close", descriptor)
 
     private fun call(functionName: String, vararg arguments: Any): Int {
-        val function = getFunction.invoke(library, functionName, lastErrorEnabled)
         return try {
+            val function = getFunction.invoke(library, functionName, lastErrorEnabled)
             invokeInt.invoke(function, arguments as Any) as Int
         } catch (failure: InvocationTargetException) {
             val cause = failure.targetException

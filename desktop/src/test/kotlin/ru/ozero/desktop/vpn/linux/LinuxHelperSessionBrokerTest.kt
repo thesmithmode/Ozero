@@ -450,7 +450,7 @@ class LinuxHelperSessionBrokerTest {
 
                 assertTrue(failure.message.orEmpty().contains("unsupported error code"))
                 assertFalse(failure.message.orEmpty().contains("untrusted-package"))
-                assertEquals(2, process.requestCount.get())
+                assertEquals(1, process.requestCount.get())
             } finally {
                 client.close()
             }

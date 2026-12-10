@@ -119,10 +119,10 @@ class WindowsHevTunnelServiceBackendTest {
         wintunRingCapacityBytes = 1_048_576,
         startupGraceMillis = 100,
         routePlan = RoutePlan(
-            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            interfaceName = "ozeroTest",
             fwmark = null,
             tunnelRoutes = listOf("0.0.0.0/0"),
-            bypassRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.8/32"),
         ),
     )
 

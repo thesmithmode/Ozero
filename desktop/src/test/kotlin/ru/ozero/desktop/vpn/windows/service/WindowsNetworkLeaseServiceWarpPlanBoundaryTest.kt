@@ -61,7 +61,10 @@ class WindowsNetworkLeaseServiceWarpPlanBoundaryTest {
             warpJournal(events),
             backend(
                 onValidate = { tunnelName, bypassLan, egressOnly -> plan(tunnelName, bypassLan, egressOnly) },
-                onInstall = { _, _ -> AutoCloseable { events += "tunnel-close" } },
+                onInstall = { _, _ ->
+                    events += "tunnel-install"
+                    AutoCloseable { events += "tunnel-close" }
+                },
             ),
         )
         val name = service.startWarp(

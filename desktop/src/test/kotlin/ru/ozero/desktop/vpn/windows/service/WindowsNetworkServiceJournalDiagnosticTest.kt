@@ -16,8 +16,12 @@ class WindowsNetworkServiceJournalDiagnosticTest {
     @Test
     fun `failure rendering redacts credentials and URI and bounds cause chains`() {
         val journal = WindowsNetworkServiceJournal(temp)
-        var failure: Throwable = IllegalStateException("credential=creds password:pw token=abc https://host/private")
-        repeat(6) { index -> failure = IllegalArgumentException("cause-$index", failure) }
+        var failure: Throwable = IllegalStateException("cause-0")
+        repeat(5) { index -> failure = IllegalArgumentException("cause-${index + 1}", failure) }
+        failure = IllegalArgumentException(
+            "cause-5 credential=creds password:pw token=abc https://host/private",
+            failure,
+        )
 
         val rendered = journal.invokePrivate("renderFailure", "HEV_NATIVE", failure) as String
 

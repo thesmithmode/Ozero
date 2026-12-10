@@ -472,10 +472,10 @@ internal class WindowsNetworkLeaseService(
     fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
         caller.requireInteractiveLocal()
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
-        val backend = checkNotNull(hevBackend) { "Windows HEV service backend is unavailable" }
         require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
             "HEV route plan must belong to its typed tunnel identity"
         }
+        val backend = checkNotNull(hevBackend) { "Windows HEV service backend is unavailable" }
         mutationInProgress = true
         var process: WindowsHevServiceProcess? = null
         var routes: AutoCloseable? = null
