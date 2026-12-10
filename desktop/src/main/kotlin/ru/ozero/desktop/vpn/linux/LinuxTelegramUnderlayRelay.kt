@@ -119,7 +119,7 @@ class LinuxTelegramUnderlayRelay {
             check(!closeRequested) { "Linux TGWSS underlay relay is closed" }
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMillis.coerceIn(1, CONNECT_TIMEOUT_MILLIS))
+                socket.connect(InetSocketAddress("127.0.0.1", port), underlayConnectTimeoutMillis(timeoutMillis))
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
                 val input = socket.getInputStream()
                 val output = socket.getOutputStream()
@@ -191,6 +191,9 @@ class LinuxTelegramUnderlayRelay {
         private const val READY_TIMEOUT_SECONDS = 15L
         private const val CANCEL_TIMEOUT_MILLIS = 120_000L
         private const val MAX_READY_LINE_LENGTH = 100
+
+        internal fun underlayConnectTimeoutMillis(requested: Int): Int =
+            if (requested == 0) CONNECT_TIMEOUT_MILLIS else requested.coerceIn(1, CONNECT_TIMEOUT_MILLIS)
 
         internal fun buildStartRequest(
             ownerUid: Long,

@@ -18,6 +18,13 @@ import org.junit.jupiter.api.Test
 
 class LinuxTelegramUnderlayRelayTest {
     @Test
+    fun `default socket connect allows the bounded handshake budget instead of one millisecond`() {
+        assertEquals(5_000, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(0))
+        assertEquals(250, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(250))
+        assertEquals(5_000, LinuxTelegramUnderlayRelay.underlayConnectTimeoutMillis(10_000))
+    }
+
+    @Test
     fun `WARP egress request carries exact owner mark parent and interface fields`() {
         val request = LinuxTelegramUnderlayRelay.buildStartRequest(
             ownerUid = 1000,
