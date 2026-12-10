@@ -39,6 +39,17 @@ internal class DesktopAutoConnectCoordinator(
         var currentEngineId: String? = null
     }
 
+    private sealed interface StartPreparation {
+        data object Cancelled : StartPreparation
+        data class Started(val future: CompletableFuture<DesktopEngineStartOutcome>) : StartPreparation
+        data class Failed(val failure: Throwable) : StartPreparation
+    }
+
+    private sealed interface EngineDecision {
+        data class Finished(val result: Result) : EngineDecision
+        data class Retry(val failureMessage: String) : EngineDecision
+    }
+
     private val lock = Any()
     private var activeAttempt: Attempt? = null
 
@@ -121,74 +132,133 @@ internal class DesktopAutoConnectCoordinator(
 
         var lastFailure = ENGINE_DID_NOT_START
         for ((index, engineId) in candidates.withIndex()) {
-            val startFuture = synchronized(lock) {
-                if (attempt.cancellationRequested) {
-                    null
-                } else {
-                    attempt.currentEngineId = engineId
-                    try {
-                        start(engineId)
-                    } catch (failure: Throwable) {
-                        attempt.currentEngineId = null
-                        return@synchronized failure
-                    }
-                }
-            }
-            if (startFuture == null) return Result.Cancelled
-            if (startFuture is Throwable) {
-                return Result.Blocked(
-                    engineId,
-                    "Результат запуска неизвестен, очистка не подтверждена (${startFuture.javaClass.simpleName}).",
-                )
-            }
-
-            val outcome = try {
-                (startFuture as CompletableFuture<DesktopEngineStartOutcome>).join()
-            } catch (failure: Throwable) {
-                if (!releaseEngineIfActive(attempt)) {
-                    return Result.Blocked(
-                        engineId,
-                        "Результат запуска неизвестен, очистка не подтверждена (${failure.javaClass.simpleName}).",
-                    )
-                }
-                val cause = (failure as? CompletionException)?.cause ?: failure
-                return Result.Blocked(
-                    engineId,
-                    "Результат запуска неизвестен, очистка не подтверждена (${cause.javaClass.simpleName}).",
-                )
-            }
-
-            when (outcome) {
-                DesktopEngineStartOutcome.Started -> return Result.Connected(engineId)
-                DesktopEngineStartOutcome.Rejected -> {
-                    if (!releaseEngineIfActive(attempt)) return Result.Cancelled
-                    return Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось.")
-                }
-                DesktopEngineStartOutcome.Cancelled -> {
-                    releaseEngineIfActive(attempt)
-                    return Result.Cancelled
-                }
-                is DesktopEngineStartOutcome.Failed -> {
-                    if (!releaseEngineIfActive(attempt)) {
-                        return if (outcome.cleanupComplete) {
-                            Result.Cancelled
-                        } else {
-                            Result.Blocked(engineId, outcome.message)
-                        }
-                    }
-                    if (!outcome.cleanupComplete) return Result.Blocked(engineId, outcome.message)
-                    when (outcome.errorCode) {
-                        "ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED",
-                        "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED",
-                        -> return Result.Blocked(engineId, outcome.message)
-                    }
-                    lastFailure = outcome.message
-                    if (!allowFallback || index == candidates.lastIndex) return Result.Exhausted(lastFailure)
-                }
+            val isLastCandidate = index == candidates.lastIndex
+            when (val decision = attemptEngine(attempt, engineId, start, allowFallback, isLastCandidate)) {
+                is EngineDecision.Finished -> return decision.result
+                is EngineDecision.Retry -> lastFailure = decision.failureMessage
             }
         }
         return Result.Exhausted(lastFailure)
     }
+
+    private fun attemptEngine(
+        attempt: Attempt,
+        engineId: String,
+        start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
+        allowFallback: Boolean,
+        isLastCandidate: Boolean,
+    ): EngineDecision = when (
+        val preparation = prepareEngineStart(attempt, engineId, start)
+    ) {
+        StartPreparation.Cancelled -> EngineDecision.Finished(Result.Cancelled)
+        is StartPreparation.Failed -> EngineDecision.Finished(
+            unknownStartResult(engineId, preparation.failure),
+        )
+        is StartPreparation.Started -> awaitEngineStart(
+            attempt,
+            engineId,
+            preparation.future,
+            allowFallback,
+            isLastCandidate,
+        )
+    }
+
+    private fun prepareEngineStart(
+        attempt: Attempt,
+        engineId: String,
+        start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
+    ): StartPreparation = synchronized(lock) {
+        if (attempt.cancellationRequested) return@synchronized StartPreparation.Cancelled
+
+        attempt.currentEngineId = engineId
+        try {
+            StartPreparation.Started(start(engineId))
+        } catch (failure: Throwable) {
+            attempt.currentEngineId = null
+            StartPreparation.Failed(failure)
+        }
+    }
+
+    private fun awaitEngineStart(
+        attempt: Attempt,
+        engineId: String,
+        startFuture: CompletableFuture<DesktopEngineStartOutcome>,
+        allowFallback: Boolean,
+        isLastCandidate: Boolean,
+    ): EngineDecision {
+        val outcome = try {
+            startFuture.join()
+        } catch (failure: Throwable) {
+            if (!releaseEngineIfActive(attempt)) {
+                return EngineDecision.Finished(unknownStartResult(engineId, failure))
+            }
+            val cause = (failure as? CompletionException)?.cause ?: failure
+            return EngineDecision.Finished(unknownStartResult(engineId, cause))
+        }
+        return handleEngineOutcome(attempt, engineId, outcome, allowFallback, isLastCandidate)
+    }
+
+    private fun handleEngineOutcome(
+        attempt: Attempt,
+        engineId: String,
+        outcome: DesktopEngineStartOutcome,
+        allowFallback: Boolean,
+        isLastCandidate: Boolean,
+    ): EngineDecision = when (outcome) {
+        DesktopEngineStartOutcome.Started -> EngineDecision.Finished(Result.Connected(engineId))
+        DesktopEngineStartOutcome.Rejected -> {
+            if (!releaseEngineIfActive(attempt)) {
+                EngineDecision.Finished(Result.Cancelled)
+            } else {
+                EngineDecision.Finished(
+                    Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось."),
+                )
+            }
+        }
+        DesktopEngineStartOutcome.Cancelled -> {
+            releaseEngineIfActive(attempt)
+            EngineDecision.Finished(Result.Cancelled)
+        }
+        is DesktopEngineStartOutcome.Failed -> handleEngineFailure(
+            attempt,
+            engineId,
+            outcome,
+            allowFallback,
+            isLastCandidate,
+        )
+    }
+
+    private fun handleEngineFailure(
+        attempt: Attempt,
+        engineId: String,
+        failure: DesktopEngineStartOutcome.Failed,
+        allowFallback: Boolean,
+        isLastCandidate: Boolean,
+    ): EngineDecision {
+        if (!releaseEngineIfActive(attempt)) {
+            val result = if (failure.cleanupComplete) {
+                Result.Cancelled
+            } else {
+                Result.Blocked(engineId, failure.message)
+            }
+            return EngineDecision.Finished(result)
+        }
+        if (!failure.cleanupComplete) {
+            return EngineDecision.Finished(Result.Blocked(engineId, failure.message))
+        }
+        if (failure.errorCode in NON_RETRYABLE_START_ERROR_CODES) {
+            return EngineDecision.Finished(Result.Blocked(engineId, failure.message))
+        }
+        if (!allowFallback || isLastCandidate) {
+            return EngineDecision.Finished(Result.Exhausted(failure.message))
+        }
+        return EngineDecision.Retry(failure.message)
+    }
+
+    private fun unknownStartResult(engineId: String, failure: Throwable): Result.Blocked = Result.Blocked(
+        engineId,
+        "Результат запуска неизвестен, очистка не подтверждена (${failure.javaClass.simpleName}).",
+    )
 
     private fun isCancellationRequested(attempt: Attempt): Boolean = synchronized(lock) {
         attempt.cancellationRequested
@@ -237,20 +307,24 @@ internal class DesktopAutoConnectCoordinator(
             manualEngineId: String?,
             warpCanConnect: Boolean,
             warpUnavailableReason: String,
-        ): String = if (
-            (manualEngineId == null || manualEngineId == "WARP") &&
-            "WARP" in priority &&
-            !warpCanConnect
-        ) {
-            "WARP сейчас недоступен: $warpUnavailableReason. " +
+        ): String {
+            if (manualEngineId != null && manualEngineId != "WARP") return NO_CONFIGURED_ENGINE
+            if ("WARP" !in priority) return NO_CONFIGURED_ENGINE
+            if (warpCanConnect) return NO_CONFIGURED_ENGINE
+            return "WARP сейчас недоступен: $warpUnavailableReason. " +
                 "Установите требуемый системный компонент или устраните указанную причину."
-        } else {
-            NO_CONFIGURED_ENGINE
         }
 
         const val NO_CONFIGURED_ENGINE =
             "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
                 "либо импортируйте профиль."
         const val ENGINE_DID_NOT_START = "Протокол не запустился."
+
+        private val NON_RETRYABLE_START_ERROR_CODES = setOf(
+            "ROUTE_CONFLICT",
+            "ROUTING_POLICY_UNVERIFIED",
+            "RESOLVER_UNAVAILABLE",
+            "RESOLVER_ACCESS_DENIED",
+        )
     }
 }
