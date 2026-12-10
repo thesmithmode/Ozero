@@ -100,8 +100,11 @@ class DesktopAppOperaSettingsPersistenceTest {
                     )
                     assertEquals("AS", preferencesStore.load().operaRegion)
                     assertEquals("RANDOM", preferencesStore.load().operaSelection)
-                    assertEquals(0, onAllNodesWithText("Не удалось сохранить настройки Opera Proxy.")
-                        .fetchSemanticsNodes().size)
+                    assertEquals(
+                        0,
+                        onAllNodesWithText("Не удалось сохранить настройки Opera Proxy.")
+                            .fetchSemanticsNodes().size
+                    )
                 } finally {
                     if (Files.exists(displacedSettingsFile)) {
                         Files.deleteIfExists(settingsFile.resolve("blocker"))

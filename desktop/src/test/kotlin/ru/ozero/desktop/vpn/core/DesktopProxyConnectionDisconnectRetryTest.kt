@@ -165,6 +165,7 @@ class DesktopProxyConnectionDisconnectRetryTest {
         override val id = "retry-engine"
         val closeCalls = AtomicInteger()
         var closeFailures = 0
+
         @Volatile
         var closed = false
 

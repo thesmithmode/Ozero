@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,10 +42,15 @@ import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopColorMode
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
 
 /**
  * Renders the real desktop application root against a temporary user home and walks every
@@ -326,6 +333,148 @@ class OzeroDesktopAppNavigationTest {
                 .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(it) }
             onAllNodesWithText(DesktopColorMode.DARK.title).filterToOne(isSelectable())
                 .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(!it) }
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root routing policy import presents invalid JSON and clears the error after a valid import`() {
+        val validPolicyJson = DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
+        withApp {
+            clickDock("Туннелирование")
+            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT)).performClick()
+            val importField = scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON))
+            importField.performTextReplacement("{")
+            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
+            settle()
+
+            onNodeWithText("Routing policy JSON is invalid").assertIsDisplayed()
+            importField.performTextReplacement(validPolicyJson)
+            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
+            settle()
+            onNodeWithText("Routing policy JSON is invalid").assertDoesNotExist()
+        }
+
+        assertEquals(DesktopRoutingPolicyStore.defaultPolicy(), DesktopRoutingPolicyStore().load())
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root subscription add persists local URL validation failure across app reopen`() {
+        withApp {
+            clickDock("Настройки")
+            clickText("Sing-box")
+            onNode(hasSetTextAction() and hasText("Название"))
+                .performTextReplacement("Offline subscription")
+            onNode(hasSetTextAction() and hasText("URL подписки"))
+                .performTextReplacement("file:///no-network")
+            clickText("Добавить подписку")
+            settle()
+
+            onNodeWithText("Subscription URL must use HTTP or HTTPS.").assertIsDisplayed()
+            onNodeWithText("URL подписки некорректен.").assertIsDisplayed()
+        }
+
+        val saved = DesktopSubscriptionStore().load().single { it.name == "Offline subscription" }
+        assertEquals("file:///no-network", saved.url)
+        assertEquals("invalid_url", saved.lastRefreshErrorCode)
+
+        withApp {
+            clickDock("Настройки")
+            clickText("Sing-box")
+            onNodeWithText("Offline subscription").assertIsDisplayed()
+            onNodeWithText("URL подписки некорректен.").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root logs refreshes newly appended entries and clears only after confirmation`() {
+        val logStore = DesktopLogStore(home.resolve(".config/Ozero/test-desktop.log"))
+        logStore.append(DesktopLogStore.Level.INFO, "Fixture", "initial diagnostic entry")
+        DesktopAppTestFixture(home, logStore = logStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                clickDock("Настройки")
+                clickText("Логи")
+                onNodeWithText("initial diagnostic entry").assertIsDisplayed()
+
+                logStore.append(DesktopLogStore.Level.ERROR, "Fixture", "late diagnostic failure")
+                onNodeWithText("Обновить").performClick()
+                settle()
+                onNodeWithText("late diagnostic failure").assertIsDisplayed()
+
+                onNodeWithText("Очистить").performClick()
+                onNodeWithText("Очистить журнал?").assertIsDisplayed()
+                onNodeWithText("Отмена").performClick()
+                settle()
+                onNodeWithText("late diagnostic failure").assertIsDisplayed()
+
+                onNodeWithText("Очистить").performClick()
+                onNodeWithText("Очистить журнал").performClick()
+                settle()
+                onNodeWithText("Нет событий для выбранных фильтров.").assertIsDisplayed()
+                onNodeWithText("0 / 0").assertIsDisplayed()
+                assertTrue(logStore.readRecent().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `home engine chip switches from Auto to Sing-box and persists the selection`() {
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = null,
+                engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
+            ),
+        )
+
+        withApp {
+            val singboxChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}${DesktopEngineOption.SINGBOX.name}")
+            singboxChip.assertIsDisplayed().performClick()
+            settle()
+
+            onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()
+            assertEquals(DesktopEngineOption.SINGBOX.name, DesktopPreferencesStore().load().manualEngineId)
+        }
+
+        assertEquals(DesktopEngineOption.SINGBOX.name, DesktopPreferencesStore().load().manualEngineId)
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root share link import validates selects and persists only the Sing-box profile identity`() {
+        withApp {
+            clickDock("Настройки")
+            clickText("Sing-box")
+            val shareLinks = onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+            shareLinks.performTextReplacement("not a supported link")
+            clickText("Разобрать ссылки")
+            onNodeWithText("Не удалось разобрать текст профиля.").assertIsDisplayed()
+
+            shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
+            clickText("Разобрать ссылки")
+            onNodeWithText("Trojan").assertIsDisplayed()
+            clickText("Выбрать")
+            onNodeWithText("Импортированный профиль").assertIsDisplayed()
+            clickText("Сохранить выбранный профиль")
+            settle()
+        }
+
+        val savedPreferences = DesktopPreferencesStore().load()
+        assertEquals("singbox", savedPreferences.lastEngineId)
+        assertTrue(savedPreferences.selectedServerId.orEmpty().startsWith("sb-"))
+        assertTrue(savedPreferences.selectedServerId.orEmpty().length > "sb-".length)
+        assertTrue("trojan.example" !in savedPreferences.selectedServerId.orEmpty())
+
+        withApp {
+            clickDock("Настройки")
+            clickText("Sing-box")
+            onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertIsDisplayed()
         }
     }
 }

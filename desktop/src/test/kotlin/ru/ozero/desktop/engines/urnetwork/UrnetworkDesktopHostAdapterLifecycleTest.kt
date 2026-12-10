@@ -6,7 +6,6 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
@@ -94,9 +93,12 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
         val adapter = adapter(events, endpointResolver = { throw failure })
 
         try {
-            assertSame(failure, assertThrows(UnknownHostException::class.java) {
-                adapter.prepareEgressTarget(termsAccepted = true)
-            })
+            assertSame(
+                failure,
+                assertThrows(UnknownHostException::class.java) {
+                    adapter.prepareEgressTarget(termsAccepted = true)
+                }
+            )
             assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
             assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
         } finally {

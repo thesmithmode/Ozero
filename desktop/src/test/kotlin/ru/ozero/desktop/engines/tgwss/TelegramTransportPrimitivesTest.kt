@@ -5,13 +5,11 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
-import java.net.InetAddress
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,7 +20,12 @@ class TelegramTransportPrimitivesTest {
     fun `SOCKS negotiation accepts only supported Telegram IPv4 destinations`() {
         val acceptedOutput = ByteArrayOutputStream()
         val accepted = TelegramSocks.negotiate(
-            input(byteArrayOf(5, 1, 0) + connectRequest(byteArrayOf(149, 154.toByte(), 175.toByte(), 50), 443)),
+            input(
+                byteArrayOf(5, 1, 0) + connectRequest(
+                    byteArrayOf(149.toByte(), 154.toByte(), 175.toByte(), 50),
+                    443,
+                ),
+            ),
             acceptedOutput,
         )
 

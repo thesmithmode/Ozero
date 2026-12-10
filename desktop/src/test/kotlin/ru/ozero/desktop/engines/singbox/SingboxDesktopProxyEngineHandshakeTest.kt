@@ -92,6 +92,7 @@ class SingboxDesktopProxyEngineHandshakeTest {
             start()
         }
 
+        @Suppress("NestedBlockDepth")
         private fun serve() {
             while (!server.isClosed) {
                 try {
@@ -121,6 +122,7 @@ class SingboxDesktopProxyEngineHandshakeTest {
 
     private class ControlledProcess : Process() {
         private val finished = CountDownLatch(1)
+
         @Volatile private var alive = true
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()

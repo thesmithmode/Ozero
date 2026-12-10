@@ -96,8 +96,11 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                     onNodeWithTag(bypassLanTag).performClick()
                     settle()
                     onNodeWithTag(bypassLanTag).assertIsSelected()
-                    assertEquals(0, onAllNodesWithText("Не удалось сохранить режим раздельного туннелирования.")
-                        .fetchSemanticsNodes().size)
+                    assertEquals(
+                        0,
+                        onAllNodesWithText("Не удалось сохранить режим раздельного туннелирования.")
+                            .fetchSemanticsNodes().size
+                    )
                     assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferencesStore.load().splitTunnelMode)
                 } finally {
                     if (Files.exists(displacedSettingsFile)) {

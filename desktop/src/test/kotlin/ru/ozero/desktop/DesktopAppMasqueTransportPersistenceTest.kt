@@ -91,8 +91,11 @@ class DesktopAppMasqueTransportPersistenceTest {
                     settle()
                     onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).assertIsSelected()
                     onAllNodesWithText("HTTP/3").filterToOne(isSelectable()).assertIsNotSelected()
-                    assertEquals(0, onAllNodesWithText("Не удалось сохранить транспорт MASQUE.")
-                        .fetchSemanticsNodes().size)
+                    assertEquals(
+                        0,
+                        onAllNodesWithText("Не удалось сохранить транспорт MASQUE.")
+                            .fetchSemanticsNodes().size
+                    )
                     assertProfileStored(profileStore, DesktopMasqueSettings(profile, MasqueTransport.H2))
                 } finally {
                     if (Files.exists(displacedProfileFile)) {
@@ -139,7 +142,8 @@ class DesktopAppMasqueTransportPersistenceTest {
 
     private companion object {
         const val MASQUE_PROFILE_JSON =
-            """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+            """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
+                """"endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
                 """"ipv6":"2001:db8::2","id":"synthetic-account","access_token":"synthetic-access-token"}"""
     }
 }

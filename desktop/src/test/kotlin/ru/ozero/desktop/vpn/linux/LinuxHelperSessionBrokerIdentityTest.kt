@@ -14,7 +14,7 @@ class LinuxHelperSessionBrokerIdentityTest {
         assertRejectedStartup(
             process = FakeBrokerProcess(
                 authorizationEventOverride =
-                    JSONObject().put("event", "authorized").put("version", 1).put("uid", 1001),
+                JSONObject().put("event", "authorized").put("version", 1).put("uid", 1001),
             ),
             expectedFailure = "identity did not match",
         )

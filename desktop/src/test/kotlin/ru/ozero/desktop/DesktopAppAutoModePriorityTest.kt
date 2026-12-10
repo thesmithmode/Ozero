@@ -144,7 +144,10 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithText("1. Sing-box").assertExists()
                     onNodeWithText("2. ByeDPI").assertExists()
                     onNodeWithText("3. WARP").assertExists()
-                    assertArrayEquals(originalBytes, Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)))
+                    assertArrayEquals(
+                        originalBytes,
+                        Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),
+                    )
 
                     onNodeWithContentDescription("Назад").performClick()
                     settle()

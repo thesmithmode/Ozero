@@ -2,10 +2,9 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -14,6 +13,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -53,7 +54,10 @@ class DesktopAppTrafficStatsLoadTest {
             runComposeUiTest {
                 openTrafficStats(fixture)
                 scrollTo("Не удалось загрузить историю статистики.")
-                onNodeWithText("Не удалось загрузить историю статистики.").assertExists()
+                assertTrue(
+                    onAllNodesWithText("Не удалось загрузить историю статистики.")
+                        .fetchSemanticsNodes().isNotEmpty(),
+                )
             }
         }
 
@@ -62,8 +66,14 @@ class DesktopAppTrafficStatsLoadTest {
             runComposeUiTest {
                 openTrafficStats(fixture)
                 scrollTo("Нет сохранённых завершённых сессий")
-                onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
-                onNodeWithText("Не удалось загрузить историю статистики.").assertDoesNotExist()
+                assertTrue(
+                    onAllNodesWithText("Нет сохранённых завершённых сессий", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty(),
+                )
+                assertEquals(
+                    0,
+                    onAllNodesWithText("Не удалось загрузить историю статистики.").fetchSemanticsNodes().size,
+                )
             }
         }
     }

@@ -33,6 +33,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LargeClass")
 class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
 
@@ -102,7 +103,7 @@ class DesktopHomeScreenTest {
                 compact = true,
                 otherSessionActive = true,
                 otherSessionLabel = "Другой движок",
-                otherSessionState = DesktopVpnController.State.CONNECTED,
+                otherSessionState = DesktopVpnController.State.VERIFIED,
                 onConnect = { connectCount++ },
                 onDisconnectOther = { disconnectOtherCount++ },
             )
@@ -125,7 +126,7 @@ class DesktopHomeScreenTest {
                 showCancelConnect = true,
                 otherSessionActive = true,
                 otherSessionLabel = "Другой движок",
-                otherSessionState = DesktopVpnController.State.CONNECTED,
+                otherSessionState = DesktopVpnController.State.VERIFIED,
                 onCancelConnect = { cancelCount++ },
                 onDisconnectOther = { disconnectOtherCount++ },
             )
@@ -143,7 +144,7 @@ class DesktopHomeScreenTest {
                 compact = true,
                 otherSessionActive = true,
                 otherSessionLabel = "Другой движок",
-                otherSessionState = DesktopVpnController.State.CONNECTED,
+                otherSessionState = DesktopVpnController.State.VERIFIED,
                 otherSessionOperationPending = true,
             )
         }
@@ -665,6 +666,7 @@ class DesktopHomeScreenTest {
     }
 
     @Composable
+    @Suppress("LongParameterList")
     private fun home(
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         operationPending: Boolean = false,

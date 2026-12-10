@@ -154,8 +154,9 @@ class DesktopWarpConnectionExitHandlingTest {
         assertEquals(1, secondSession.closeCalls.get())
     }
 
-    private fun profile() = DesktopWarpProfile.parse(
-        """
+    private fun profile() = (
+        DesktopWarpProfile.parse(
+            """
             [Interface]
             PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
             Address = 10.64.0.2/32, fd00::2/128
@@ -167,8 +168,9 @@ class DesktopWarpConnectionExitHandlingTest {
             AllowedIPs = 0.0.0.0/0, ::/0
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
-        """.trimIndent(),
-    )
+            """.trimIndent(),
+        ) as DesktopWarpProfileResult.Parsed
+        ).profile
 
     private fun awaitSnapshot(
         connection: DesktopWarpConnection,

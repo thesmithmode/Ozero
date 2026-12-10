@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test
 
 class WarpRoutedSocksServerUdpAddressTest {
     @Test
+    @Suppress("NestedBlockDepth")
     fun `UDP domain request resolves through injected backend and preserves original reply endpoint`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = SOCKET_TIMEOUT_MS
@@ -77,6 +78,7 @@ class WarpRoutedSocksServerUdpAddressTest {
     }
 
     @Test
+    @Suppress("NestedBlockDepth")
     fun `malformed UDP domain requests are dropped before DNS or route policy`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 200
@@ -121,6 +123,7 @@ class WarpRoutedSocksServerUdpAddressTest {
     }
 
     @Test
+    @Suppress("NestedBlockDepth")
     fun `IPv6 UDP targets are parsed and policy checked but not sent through IPv4 relay`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 200

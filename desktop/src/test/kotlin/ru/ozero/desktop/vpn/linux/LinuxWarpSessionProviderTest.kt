@@ -1,0 +1,159 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.IOException
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+class LinuxWarpSessionProviderTest {
+    @Test
+    fun `provider serializes WARP profile plan and DNS and exposes idempotent lease lifecycle`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+        val installed = InstalledBroker(process)
+        var leaseId: String? = null
+        var session: LinuxWarpSessionProvider.LinuxWarpSession? = null
+        try {
+            val active = LinuxWarpSessionProvider().start(profile, plan(), dnsServers)
+            session = active
+            val request = requests(process).single()
+            leaseId = request.getString("leaseId")
+            val payload = request.getJSONObject("payload")
+
+            assertEquals("start", request.getString("operation"))
+            assertEquals(1, payload.getInt("version"))
+            assertEquals("warp", payload.getString("mode"))
+            assertEquals("ozero-warp", payload.getString("interfaceName"))
+            assertEquals(438, payload.getInt("fwmark"))
+            assertEquals(profile, payload.getString("profile"))
+            assertEquals(
+                dnsServers,
+                payload.getJSONArray("dnsServers").let { array ->
+                    (0 until array.length()).map(array::getString)
+                }
+            )
+            assertTrue(active.peerHandshakeConfirmed)
+            assertTrue(active.isAlive())
+            assertFalse(active.onExit.toCompletableFuture().isDone)
+
+            active.close()
+            active.close()
+            assertFalse(active.isAlive())
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+        } finally {
+            runCatching { session?.close() }
+            clearBrokerLease(leaseId)
+            installed.close()
+        }
+    }
+
+    @Test
+    fun `provider rejects invalid route mark profile and DNS bounds without launching helper`() {
+        assumeLinuxX64()
+        var launches = 0
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches++
+                LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+            },
+            expectedUid = { 1000L },
+        )
+        val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        try {
+            val provider = LinuxWarpSessionProvider()
+            assertThrows(IllegalArgumentException::class.java) {
+                provider.start(profile, plan().copy(fwmark = null), dnsServers)
+            }
+            assertThrows(IllegalArgumentException::class.java) { provider.start(" ", plan(), dnsServers) }
+            assertThrows(IllegalArgumentException::class.java) { provider.start(profile, plan(), emptyList()) }
+            assertThrows(IllegalArgumentException::class.java) {
+                provider.start(profile, plan(), List(9) { "1.1.1.1" })
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                provider.start("x".repeat(65_537), plan(), dnsServers)
+            }
+            assertEquals(0, launches)
+        } finally {
+            client.close()
+            installed.close()
+        }
+    }
+
+    @Test
+    fun `invalid readiness with repeated stop failures retains retryable pending cleanup`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
+            startResultOverride = JSONObject().put("ready", "READY WITH EXTRA DATA"),
+            stopFailureCount = 2,
+        )
+        val installed = InstalledBroker(process)
+        var leaseId: String? = null
+        val provider = LinuxWarpSessionProvider()
+        try {
+            val failure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
+            leaseId = requests(process).first().getString("leaseId")
+            assertTrue(failure.message.orEmpty().contains("could not be started"))
+            assertEquals(1, failure.cause?.suppressed?.size)
+            val pending = provider.takePendingCleanupSession()
+            assertTrue(pending != null)
+            pending!!.close()
+            assertEquals(listOf("start", "stop", "stop", "stop"), requests(process).map { it.getString("operation") })
+            assertEquals(null, provider.takePendingCleanupSession())
+        } finally {
+            clearBrokerLease(leaseId)
+            installed.close()
+        }
+    }
+
+    private fun requests(process: LinuxHelperSessionBrokerTest.FakeBrokerProcess): List<JSONObject> =
+        process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter(String::isNotBlank)
+            .map(::JSONObject)
+            .toList()
+
+    private fun clearBrokerLease(leaseId: String?) {
+        leaseId?.let { runCatching { LinuxHelperSessionBroker.stop(it) } }
+    }
+
+    private fun assumeLinuxX64() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assumeTrue(System.getProperty("os.arch") in setOf("amd64", "x86_64"))
+    }
+
+    private class InstalledBroker(process: LinuxHelperSessionBrokerTest.FakeBrokerProcess) : AutoCloseable {
+        private val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        private val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+
+        override fun close() {
+            try {
+                client.close()
+            } finally {
+                installed.close()
+            }
+        }
+    }
+
+    private fun plan() = RoutePlan(
+        interfaceName = "ozero-warp",
+        fwmark = 438,
+        tunnelRoutes = emptyList(),
+        bypassRoutes = listOf("198.51.100.8/32"),
+        egressOnly = true,
+    )
+
+    private companion object {
+        const val profile = "[Interface]\nPrivateKey = test-key\n"
+        val dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111")
+    }
+}

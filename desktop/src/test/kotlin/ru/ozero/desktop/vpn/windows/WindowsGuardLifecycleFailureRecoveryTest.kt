@@ -32,7 +32,10 @@ class WindowsGuardLifecycleFailureRecoveryTest {
         assertFalse(active.get())
         assertEquals(0, installations)
 
-        lifecycle.acquire { installations++; {} }.close()
+        lifecycle.acquire {
+            installations++;
+            {}
+        }.close()
 
         assertEquals(2, acquisitions)
         assertEquals(1, installations)

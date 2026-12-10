@@ -1,14 +1,94 @@
 package ru.ozero.desktop.engines.byedpi
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 
 class ByeDpiDesktopEngineLifecycleTest {
+    @Test
+    fun `production SOCKS readiness probe accepts loopback no-auth handshake`() = withExecutable { executable ->
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val greeting = AtomicReference<ByteArray>()
+        val responder = Thread {
+            server.accept().use { socket ->
+                socket.soTimeout = 1_000
+                greeting.set(socket.getInputStream().readNBytes(3))
+                socket.getOutputStream().write(byteArrayOf(5, 0))
+                socket.getOutputStream().flush()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        val process = FakeManagedProcess(terminateResults = listOf(true))
+        val engine = engine(
+            executable,
+            ByeDpiProcessLauncher { _, _, _ -> process },
+            startupTimeoutMillis = 1_000,
+        ).also { it.portAllocator = { server.localPort } }
+
+        try {
+            val session = engine.start("{\"socksPort\":0}")
+            assertEquals(ByeDpiDesktopEngine.State.Running(process.pid, server.localPort), engine.state())
+            responder.join(1_000)
+            assertEquals(false, responder.isAlive)
+            assertArrayEquals(byteArrayOf(5, 1, 0), greeting.get())
+            session.close()
+        } finally {
+            engine.stop()
+            server.close()
+        }
+    }
+
+    @Test
+    fun `production SOCKS readiness probe rejects unsupported authentication reply`() =
+        withExecutable { executable ->
+            val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            val greeting = AtomicReference<ByteArray>()
+            val responder = Thread {
+                server.accept().use { socket ->
+                    socket.soTimeout = 1_000
+                    greeting.set(socket.getInputStream().readNBytes(3))
+                    socket.getOutputStream().write(byteArrayOf(5, 2))
+                    socket.getOutputStream().flush()
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val process = FakeManagedProcess(terminateResults = listOf(true))
+            val engine = engine(
+                executable,
+                ByeDpiProcessLauncher { _, _, _ -> process },
+                startupTimeoutMillis = 1_000,
+            ).also { it.portAllocator = { server.localPort } }
+
+            try {
+                assertThrows(IllegalStateException::class.java) {
+                    engine.start("{\"socksPort\":0}")
+                }
+                assertEquals(
+                    "ByeDPI failed during startup",
+                    (engine.state() as ByeDpiDesktopEngine.State.Failed).reason,
+                )
+                responder.join(1_000)
+                assertEquals(false, responder.isAlive)
+                assertArrayEquals(byteArrayOf(5, 1, 0), greeting.get())
+                assertEquals(1, process.terminateCalls)
+            } finally {
+                engine.stop()
+                server.close()
+            }
+        }
+
     @Test
     fun `launcher failure has a stable failed state`() = withExecutable { executable ->
         val engine = engine(
@@ -161,9 +241,13 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
     }
 
-    private fun engine(executable: Path, launcher: ByeDpiProcessLauncher) = ByeDpiDesktopEngine(
+    private fun engine(
+        executable: Path,
+        launcher: ByeDpiProcessLauncher,
+        startupTimeoutMillis: Long = 1,
+    ) = ByeDpiDesktopEngine(
         executable = executable,
-        startupTimeoutMillis = 1,
+        startupTimeoutMillis = startupTimeoutMillis,
         shutdownTimeoutMillis = 1,
     ).also {
         it.processLauncher = launcher

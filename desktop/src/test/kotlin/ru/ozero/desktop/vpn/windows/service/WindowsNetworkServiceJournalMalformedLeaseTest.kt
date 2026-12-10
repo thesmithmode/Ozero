@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
+import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
 
 class WindowsNetworkServiceJournalMalformedLeaseTest {
     @TempDir
@@ -80,6 +81,45 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         assertDnsRejected(journal, backend, invalidUtf8, CharacterCodingException::class.java)
         val truncated = dnsRecord(1, 3, byteArrayOf(0x31))
         assertDnsRejected(journal, backend, truncated, EOFException::class.java)
+    }
+
+    @Test
+    fun `atomic journal writer refuses a symlink target without changing it or leaving temporary files`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val target = temp.resolve("outside-target")
+        val link = temp.resolve("dns-recovery.bin")
+        val protectedContents = "do not replace"
+        Files.writeString(target, protectedContents)
+        if (runCatching { Files.createSymbolicLink(link, target.fileName) }.isFailure) return
+
+        assertThrows(IllegalArgumentException::class.java) {
+            journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()))
+        }
+
+        assertTrue(Files.isSymbolicLink(link))
+        assertTrue(Files.readString(target) == protectedContents)
+        val leftovers = Files.list(temp).use { paths ->
+            paths.map { it.fileName.toString() }.filter { it.endsWith(".tmp") }.toList()
+        }
+        assertTrue(leftovers.isEmpty())
+    }
+
+    @Test
+    fun `failed journal serialization preserves previous record and deletes temporary file`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val file = temp.resolve("dns-recovery.bin")
+        journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700::1111")))
+        val previousRecord = Files.readAllBytes(file)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("x".repeat(65)), emptyList()))
+        }
+
+        assertTrue(Files.readAllBytes(file).contentEquals(previousRecord))
+        val leftovers = Files.list(temp).use { paths ->
+            paths.map { it.fileName.toString() }.filter { it.endsWith(".tmp") }.toList()
+        }
+        assertTrue(leftovers.isEmpty())
     }
 
     private fun assertDnsRejected(

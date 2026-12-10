@@ -17,12 +17,15 @@ import org.junit.jupiter.api.Test
 
 class WarpSocksSocketFactoryLifecycleTest {
     @Test
+    @Suppress("NestedBlockDepth")
     fun `authenticated socket encodes domain IPv4 and IPv6 destinations and relays data`() {
         val destinations = listOf(
             InetSocketAddress.createUnresolved("telegram.example", 443) to DOMAIN,
             InetSocketAddress(InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 8)), 443) to IPV4,
             InetSocketAddress(
-                InetAddress.getByAddress(byteArrayOf(0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
+                InetAddress.getByAddress(
+                    byteArrayOf(0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+                ),
                 443,
             ) to IPV6,
         )

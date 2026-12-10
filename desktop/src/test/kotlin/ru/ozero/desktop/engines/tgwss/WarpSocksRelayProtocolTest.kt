@@ -37,7 +37,7 @@ class WarpSocksRelayProtocolTest {
         val missingPort = byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0)
         assertThrows(IOException::class.java) { WarpSocksRelay.readResponse(input(missingPort), command = 3) }
 
-        val domain = byteArrayOf(5, 0, 0, 3, 1, 120, 0x13, 0x89)
+        val domain = byteArrayOf(5, 0, 0, 3, 1, 120, 0x13, 0x89.toByte())
         assertThrows(IOException::class.java) { WarpSocksRelay.readResponse(input(domain), command = 3) }
 
         val rejectedUdp = byteArrayOf(5, 1, 0, 3, 1, 120, 0, 0)

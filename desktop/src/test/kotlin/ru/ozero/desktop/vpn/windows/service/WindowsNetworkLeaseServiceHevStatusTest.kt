@@ -19,7 +19,10 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         val service = service(
             events = events,
             exitCode = null,
-            diagnostic = { diagnosticReads++; "still running" },
+            diagnostic = {
+                diagnosticReads++
+                "still running"
+            },
         )
         val request = startRequest()
         service.startHev(caller, request)
