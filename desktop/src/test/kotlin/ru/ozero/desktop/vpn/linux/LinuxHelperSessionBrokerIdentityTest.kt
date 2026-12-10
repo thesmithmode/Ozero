@@ -1,14 +1,26 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.nio.file.Path
 import java.util.UUID
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerIdentityTest {
+    @Test
+    fun `broker expects the process real uid rather than effective uid or home ownership`(@TempDir tempDir: Path) {
+        val status = tempDir.resolve("status")
+        status.toFile().writeText("Name:\tjava\nUid:\t4294967294\t0\t0\t0\n")
+
+        val uid = currentLinuxUid(status)
+
+        assertEquals(4_294_967_294L, uid)
+    }
+
     @Test
     fun `authorization metadata mismatch terminates untrusted helper before any lease request`() {
         assertRejectedStartup(

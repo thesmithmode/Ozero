@@ -378,6 +378,16 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs:", contract)
 
 
+    def test_installed_deb_vpn_smoke_does_not_depend_on_jvm_tests(self):
+        package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        kotlin = job_block(".github/workflows/desktop.yml", "desktop-kotlin-coverage")
+
+        self.assertIn("./gradlew -p desktop packageDistributionForCurrentOS", package)
+        self.assertNotIn("desktop-kotlin-coverage", package)
+        self.assertNotIn(":shared-routing-ui:jvmTest", package)
+        self.assertNotIn("desktop test packageDistributionForCurrentOS", package)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport)", kotlin)
+
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
         smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
             encoding="utf-8",

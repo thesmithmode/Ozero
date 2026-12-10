@@ -39,7 +39,6 @@ class DesktopCoverageScopeTest(unittest.TestCase):
         changes = (
             "AGENTS.md",
             "app/src/main/assets/unrelated.json",
-            "shared-routing-ui/src/jvmTest/kotlin/ru/ozero/EditorTest.kt",
             "docs/architecture.md",
             "desktop/resources/icon.svg",
         )
@@ -52,6 +51,8 @@ class DesktopCoverageScopeTest(unittest.TestCase):
         changes = (
             "desktop/src/test/kotlin/ru/ozero/desktop/settings/DesktopBackupScreenTest.kt",
             "desktop/src/test/kotlin/ru/ozero/desktop/settings/DesktopSubscriptionStoreTest.kt",
+            "shared-routing-ui/src/commonTest/kotlin/ru/ozero/EditorTest.kt",
+            "shared-routing-ui/src/jvmTest/kotlin/ru/ozero/EditorTest.kt",
         )
 
         for path in changes:

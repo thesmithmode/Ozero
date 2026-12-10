@@ -7,6 +7,8 @@ SOURCE_PREFIXES = (
     "desktop/src/test/kotlin/",
     "shared-routing-ui/src/commonMain/kotlin/",
     "shared-routing-ui/src/jvmMain/kotlin/",
+    "shared-routing-ui/src/commonTest/kotlin/",
+    "shared-routing-ui/src/jvmTest/kotlin/",
     "shared-warp-settings/src/main/kotlin/",
     "singbox-fmt/src/main/java/",
     "singbox-config/src/main/java/",

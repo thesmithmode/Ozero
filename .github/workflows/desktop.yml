@@ -272,6 +272,8 @@ jobs:
           path: |
             desktop/build/reports/jacoco/test/html/**
             desktop/build/reports/jacoco/test/jacocoTestReport.xml
+            desktop/build/reports/tests/test/**
+            shared-routing-ui/build/reports/tests/jvmTest/**
           if-no-files-found: warn
           retention-days: 7
 
@@ -1032,10 +1034,8 @@ jobs:
           done
       - name: Install Debian packaging tools
         run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
-      - name: Test shared routing editor model and events
-        run: ./gradlew -p desktop :shared-routing-ui:jvmTest
-      - name: Run desktop unit tests and build Debian package
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop test packageDistributionForCurrentOS
+      - name: Build Debian package
+        run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Install Debian package and verify its launcher opens
@@ -1289,15 +1289,6 @@ jobs:
               exit 1
             fi
           done
-      - name: Upload desktop unit test reports
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        timeout-minutes: 10
-        with:
-          name: desktop-test-reports-linux
-          path: desktop/build/reports/tests/test/**
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Upload Linux Debian smoke diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1721,7 +1712,7 @@ jobs:
               param(
                 [Security.AccessControl.FileSystemRights] $RunnerRights,
                 [Security.AccessControl.InheritanceFlags] $RunnerInheritance = [Security.AccessControl.InheritanceFlags]::None,
-                [Security.AccessControl.FileSystemRights] $RunnerFileRights = [Security.AccessControl.FileSystemRights]::None
+                [Security.AccessControl.FileSystemRights] $RunnerFileRights
               )
               $acl = [Security.AccessControl.DirectorySecurity]::new()
               $acl.SetAccessRuleProtection($true, $false)
@@ -1729,7 +1720,7 @@ jobs:
               $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($systemSid, 'FullControl', $inheritance, $propagation, $allow))
               $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($administratorsSid, 'FullControl', $inheritance, $propagation, $allow))
               $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($runnerSid, $RunnerRights, $RunnerInheritance, $propagation, $allow))
-              if ($RunnerFileRights -ne [Security.AccessControl.FileSystemRights]::None) {
+              if ($PSBoundParameters.ContainsKey('RunnerFileRights')) {
                 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($runnerSid, $RunnerFileRights, [Security.AccessControl.InheritanceFlags]::ObjectInherit, [Security.AccessControl.PropagationFlags]::InheritOnly, $allow))
               }
               return $acl

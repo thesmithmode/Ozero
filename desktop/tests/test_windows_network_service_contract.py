@@ -660,6 +660,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("Join-Path $env:ProgramData ('Ozero-RouteObserver-'", workflow)
         self.assertIn("$acl.SetOwner($administratorsSid)", workflow)
         self.assertIn("::CreateFiles", workflow)
+        self.assertNotIn("FileSystemRights]::None", workflow)
+        self.assertIn("$PSBoundParameters.ContainsKey('RunnerFileRights')", workflow)
         self.assertIn("-RunnerFileRights ([Security.AccessControl.FileSystemRights]::Modify)", workflow)
         self.assertNotIn(".Clone()", workflow)
         self.assertIn("SetAccessRuleProtection($true, $false)", workflow)
