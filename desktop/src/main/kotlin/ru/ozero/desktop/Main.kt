@@ -340,7 +340,14 @@ fun main(args: Array<String>) {
                 "Run installed VPN lifecycle smoke",
                 failure,
             )
-            System.out.println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name}")
+            val safeMessage = failure.message
+                ?.replace(Regex("[\\r\\n\\t]+"), " ")
+                ?.take(240)
+                .orEmpty()
+            System.out.println(
+                "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name} " +
+                    "message=$safeMessage",
+            )
             System.out.flush()
             kotlin.system.exitProcess(1)
         }

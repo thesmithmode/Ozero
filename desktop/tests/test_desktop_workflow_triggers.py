@@ -33,7 +33,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         push = event_block(".github/workflows/desktop.yml", "push")
         self.assertIn("      - 'deb-build/*'", push)
         for job in (
-            "desktop-linux-helper-tests", "linux-route-preflight", "desktop-coverage-scope",
+            "desktop-linux-helper-tests", "linux-route-preflight",
             "native-windows", "native-windows-fptn", "linux-routing-smokes",
             "linux-functional-smokes", "windows-routing-smokes", "windows-functional-smokes",
             "windows-tests", "windows-service-package-contract", "windows-package",
@@ -55,6 +55,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         reuse_gate = job_block(".github/workflows/desktop.yml", "native-artifact-reuse")
         self.assertIn("startsWith(github.ref, 'refs/tags/deb-build/reuse-')", reuse_gate)
         self.assertIn("verify-native-artifact-reuse.py", reuse_gate)
+        coverage_scope = job_block(".github/workflows/desktop.yml", "desktop-coverage-scope")
+        self.assertNotIn("refs/tags/deb-build/", coverage_scope)
+        self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', coverage_scope)
 
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
@@ -456,7 +459,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LAUNCHER_EXIT", step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_COMMAND_EXIT", step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=", main)
-        self.assertIn('System.out.println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=', main)
+        self.assertIn('OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name}', main)
+        self.assertIn('message=$safeMessage', main)
         self.assertIn("SingboxDesktopConnection()", smoke)
         self.assertNotIn("engineFactoryOverride", smoke)
         self.assertIn("ControlledSocksUpstream", smoke)
@@ -478,8 +482,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "connection.snapshot().diagnosticFailure",
             'reportStage("connect-failed")',
             "activeTunnelInterface()",
-            "requestThroughTunnel(TEST_DESTINATION)",
-            "requestThroughTunnel(TEST_DESTINATION_IPV6)",
+            'requestThroughTunnel(TEST_DESTINATION, "ipv4")',
+            'requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")',
+            'reportStage("ipv4-marker-request-started")',
+            'reportStage("ipv6-marker-request-started")',
+            'reportStage("dns-request-started")',
             "repeat(CONNECTION_CYCLES)",
             "InstalledDnsProbe.verify(TEST_DESTINATION)",
             'reportStage("reconnect-and-cleanup-verified")',

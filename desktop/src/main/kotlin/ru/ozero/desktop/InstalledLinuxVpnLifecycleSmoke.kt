@@ -97,16 +97,21 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                     "The controlled IPv6 profile destination is not routed through the HEV tunnel"
                 }
                 reportStage("ipv6-tunnel-route-verified")
-                val tunneledResponse = requestThroughTunnel(TEST_DESTINATION)
+                reportStage("ipv4-marker-request-started")
+                val tunneledResponse = requestThroughTunnel(TEST_DESTINATION, "ipv4")
                 check(tunneledResponse.contains(HTTP_MARKER)) {
                     "The marker response did not return through the installed HEV tunnel"
                 }
-                val tunneledIpv6Response = requestThroughTunnel(TEST_DESTINATION_IPV6)
+                reportStage("ipv4-marker-response-verified")
+                reportStage("ipv6-marker-request-started")
+                val tunneledIpv6Response = requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")
                 check(tunneledIpv6Response.contains(HTTP_MARKER)) {
                     "The IPv6 marker response did not return through the installed HEV tunnel"
                 }
+                reportStage("ipv6-marker-response-verified")
 
                 reportStage("marker-traffic-through-tunnel-verified")
+                reportStage("dns-request-started")
                 InstalledDnsProbe.verify(TEST_DESTINATION)
                 reportStage("dns-tcp-through-tunnel-verified")
                 connection.disconnect()
@@ -325,7 +330,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         return names.single()
     }
 
-    private fun requestThroughTunnel(destination: String): String = requestInstalledHttpMarker(destination, TEST_PORT)
+    private fun requestThroughTunnel(destination: String, addressFamily: String): String =
+        requestInstalledHttpMarker(
+            destination = destination,
+            port = TEST_PORT,
+            onConnected = { reportStage("$addressFamily-marker-socket-connected") },
+            reportStage = { reportStage("$addressFamily-$it") },
+        )
 
     internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
         !snapshot.operationPending &&

@@ -116,7 +116,7 @@ internal class ControlledSocksUpstream(
                     add(destination)
                     ipv6Destination?.let { add(it) }
                 }.map(::numericAddressBytes)
-                check(hostBytes in httpDestinations && port == destinationPort) {
+                check(httpDestinations.any { hostBytes.contentEquals(it) } && port == destinationPort) {
                     "The installed VPN routed an unexpected HTTP destination through the controlled upstream"
                 }
                 check(httpRequestsRemaining.getAndDecrement() > 0) {

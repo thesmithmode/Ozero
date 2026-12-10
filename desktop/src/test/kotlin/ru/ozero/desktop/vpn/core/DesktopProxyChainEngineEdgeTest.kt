@@ -1,0 +1,161 @@
+package ru.ozero.desktop.vpn.core
+
+import java.util.concurrent.CompletableFuture
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class DesktopProxyChainEngineEdgeTest {
+    @Test
+    fun `rewrites only eligible outbounds and validates chain config shape`() {
+        val original = """{"outbounds":[
+            {"type":"vless","server":"one.example"},
+            {"type":"direct","server":"ignored.example"},
+            {"type":"block","server":"ignored.example"},
+            {"type":"dns","server":"ignored.example"},
+            {"type":"selector","server":"ignored.example"},
+            {"type":"urltest","server":"ignored.example"},
+            {"type":"vless"},
+            {"type":"vless","server":"two.example","detour":"existing"}
+        ]}"""
+
+        val outbounds = JSONObject(DesktopProxyChainEngine.withSocksUpstream(original, "::1", 65535))
+            .getJSONArray("outbounds")
+
+        assertEquals("ozero-chain-upstream", outbounds.getJSONObject(0).getString("detour"))
+        (1..7).forEach { index -> assertFalse(outbounds.getJSONObject(index).has("detour")) }
+        assertEquals("ozero-chain-upstream", outbounds.getJSONObject(8).getString("tag"))
+        assertEquals("::1", outbounds.getJSONObject(8).getString("server"))
+        assertEquals(65535, outbounds.getJSONObject(8).getInt("server_port"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyChainEngine.withSocksUpstream("{}", "127.0.0.1", 1080)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyChainEngine.withSocksUpstream("""{"outbounds":[]}""", "127.0.0.1", 1080)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyChainEngine.withSocksUpstream("""{"outbounds":[1]}""", "127.0.0.1", 1080)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopProxyChainEngine.withSocksUpstream(original, "127.0.0.1", 0)
+        }
+    }
+
+    @Test
+    fun `tail and head exit signals both propagate to chain session`() {
+        val headExit = CompletableFuture<Int>()
+        val tailExit = CompletableFuture<Int>()
+        val head = SessionEngine("head", ProxyEngineSession("127.0.0.1", 10001, headExit) {})
+        val tail = SessionEngine("tail", ProxyEngineSession("127.0.0.1", 10002, tailExit) {})
+        val firstChain = chain(head, tail)
+
+        val session = firstChain.start("ignored")
+        assertTrue(session.isAlive())
+        headExit.complete(4)
+        assertFalse(session.isAlive())
+
+        val nextHeadExit = CompletableFuture<Int>()
+        val nextTailExit = CompletableFuture<Int>()
+        val nextHead = SessionEngine("head2", ProxyEngineSession("127.0.0.1", 10003, nextHeadExit) {})
+        val nextTail = SessionEngine("tail2", ProxyEngineSession("127.0.0.1", 10004, nextTailExit) {})
+        val nextSession = chain(nextHead, nextTail).start("ignored")
+        nextTailExit.completeExceptionally(IllegalStateException("tail exited"))
+        assertFalse(nextSession.isAlive())
+    }
+
+    @Test
+    fun `chain prevents concurrent restarts until both sessions close and then supports restart`() {
+        val headSession = ProxyEngineSession("127.0.0.1", 10001) {}
+        val tailSession = ProxyEngineSession("127.0.0.1", 10002) {}
+        val head = RotatingEngine("head", mutableListOf(headSession, ProxyEngineSession("127.0.0.1", 10003) {}))
+        val tail = RotatingEngine("tail", mutableListOf(tailSession, ProxyEngineSession("127.0.0.1", 10004) {}))
+        val chain = chain(head, tail)
+
+        val first = chain.start("ignored")
+        assertThrows(IllegalStateException::class.java) { chain.start("ignored") }
+        first.close()
+        val second = chain.start("ignored")
+        assertEquals(10004, second.port)
+        second.close()
+        chain.close()
+    }
+
+    @Test
+    fun `chain cleanup attempts both sessions and preserves failures in order`() {
+        val tailFailure = IllegalStateException("tail cleanup")
+        val headFailure = IllegalArgumentException("head cleanup")
+        val head = SessionEngine("head", ProxyEngineSession("127.0.0.1", 10001) { throw headFailure })
+        val tail = SessionEngine("tail", ProxyEngineSession("127.0.0.1", 10002) { throw tailFailure })
+        val chain = chain(head, tail)
+        val session = chain.start("ignored")
+
+        val failure = assertThrows(IllegalStateException::class.java) { session.close() }
+
+        assertEquals("Desktop proxy chain cleanup failed", failure.message)
+        assertSame(tailFailure, failure.cause)
+        assertEquals(listOf(headFailure), tailFailure.suppressed.toList())
+    }
+
+    @Test
+    fun `chain shutdown closes every owned engine and resource despite individual failures`() {
+        val tailFailure = IllegalStateException("tail close")
+        val headFailure = IllegalArgumentException("head close")
+        val resourceFailure = UnsupportedOperationException("resource close")
+        val closed = mutableListOf<String>()
+        val head = ClosingEngine("head", closed, headFailure)
+        val tail = ClosingEngine("tail", closed, tailFailure)
+        val chain = DesktopProxyChainEngine(
+            head,
+            tail,
+            "{}",
+            "{}",
+            ownedResources = listOf(AutoCloseable { closed += "resource"; throw resourceFailure }),
+        )
+
+        val failure = assertThrows(IllegalStateException::class.java) { chain.close() }
+
+        assertEquals(listOf("tail", "head", "resource"), closed)
+        assertEquals("Desktop proxy chain resource cleanup failed", failure.message)
+        assertSame(tailFailure, failure.cause)
+        assertEquals(listOf(headFailure, resourceFailure), tailFailure.suppressed.toList())
+    }
+
+    private fun chain(head: DesktopProxyEngine, tail: DesktopProxyEngine) = DesktopProxyChainEngine(
+        head = head,
+        tail = tail,
+        headConfigJson = "head-config",
+        tailConfigJson = """{"outbounds":[{"type":"vless","server":"proxy.example"}]}""",
+    )
+
+    private open class SessionEngine(
+        override val id: String,
+        private val session: ProxyEngineSession,
+    ) : DesktopProxyEngine {
+        override fun start(configJson: String): ProxyEngineSession = session
+    }
+
+    private class RotatingEngine(
+        id: String,
+        private val sessions: MutableList<ProxyEngineSession>,
+    ) : DesktopProxyEngine {
+        override val id: String = id
+        override fun start(configJson: String): ProxyEngineSession = sessions.removeAt(0)
+    }
+
+    private class ClosingEngine(
+        override val id: String,
+        private val closed: MutableList<String>,
+        private val failure: Throwable,
+    ) : DesktopProxyEngine, AutoCloseable {
+        override fun start(configJson: String): ProxyEngineSession = error("Unexpected start")
+
+        override fun close() {
+            closed += id
+            throw failure
+        }
+    }
+}

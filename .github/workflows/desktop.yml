@@ -106,8 +106,7 @@ jobs:
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
   desktop-coverage-scope:
-    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
-    name: Decide whether Desktop Kotlin validation is required
+    name: Require Desktop Kotlin coverage validation
     runs-on: ubuntu-22.04
     outputs:
       required: ${{ steps.scope.outputs.required }}
@@ -121,23 +120,16 @@ jobs:
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
           checkout_sha: ${{ inputs.desktop-ref || github.sha }}
-      - name: Identify Kotlin coverage scope
+      - name: Validate inputs and require final Kotlin coverage
         id: scope
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
           DESKTOP_REF: ${{ inputs.desktop-ref }}
           PACKAGE_VERSION: ${{ inputs.package-version }}
           COVERAGE_MODE: ${{ inputs.coverage-mode }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            required=true
-          elif [[ -n "$COVERAGE_MODE" || -n "$DESKTOP_REF" || -n "$PACKAGE_VERSION" ]]; then
+          if [[ -n "$COVERAGE_MODE" || -n "$DESKTOP_REF" || -n "$PACKAGE_VERSION" ]]; then
             if [[ -n "$COVERAGE_MODE" && "$COVERAGE_MODE" != "final" ]]; then
               echo "::error::Reusable desktop validation requires coverage-mode=final."
               exit 1
@@ -146,17 +138,8 @@ jobs:
               echo "::error::Reusable desktop validation requires both desktop-ref and package-version inputs."
               exit 1
             fi
-            required=true
-          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
-            changed_paths="$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")"
-            required="$(printf '%s\n' "$changed_paths" | python3 desktop/scripts/coverage_scope.py)"
-          elif [[ -z "$PUSH_BEFORE_SHA" || "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
-            required=true
-          else
-            changed_paths="$(git diff --name-only "$PUSH_BEFORE_SHA" "$HEAD_SHA")"
-            required="$(printf '%s\n' "$changed_paths" | python3 desktop/scripts/coverage_scope.py)"
           fi
-          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "required=true" >> "$GITHUB_OUTPUT"
 
   desktop-kotlin-coverage:
     name: Desktop Kotlin tests, lint, and coverage report
@@ -200,12 +183,8 @@ jobs:
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport)
           bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
-      - name: Enforce final Kotlin coverage gate
-        if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode != '' || inputs.desktop-ref != '' || inputs.package-version != ''
+      - name: Enforce 95 percent Kotlin line and branch coverage
         run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification --console=plain
-      - name: Enforce interim Kotlin no-regression baseline
-        if: github.event_name != 'workflow_dispatch' && inputs.coverage-mode == '' && inputs.desktop-ref == '' && inputs.package-version == ''
-        run: python3 desktop/scripts/verify_coverage_baseline.py desktop/build/reports/jacoco/test/jacocoTestReport.xml
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
         run: |

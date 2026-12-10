@@ -61,6 +61,50 @@ class DesktopRoutingProxyTargetTest {
     }
 
     @Test
+    fun `normalizes internationalized upstream names and rejects reserved IP classes`() {
+        val target = DesktopRoutingProxyTarget.fromRunningSession(
+            session = ProxyEngineSession("127.0.0.1", 1080) {},
+            engineId = "engine-1",
+            upstreamHosts = listOf("BÜCHER.Example."),
+        )
+
+        assertEquals(listOf("xn--bcher-kva.example"), target.upstreamHosts)
+        listOf(
+            "0.1.2.3",
+            "224.0.0.1",
+            "::",
+            "fe80::1",
+            "ff02::1",
+        ).forEach { host ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopRoutingProxyTarget.fromRunningSession(
+                    session = ProxyEngineSession("127.0.0.1", 1080) {},
+                    engineId = "engine-1",
+                    upstreamHosts = listOf(host),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `rejects invalid engine identifiers and oversized upstream lists`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingProxyTarget.fromRunningSession(
+                session = ProxyEngineSession("127.0.0.1", 1080) {},
+                engineId = "bad id",
+                upstreamHosts = listOf("proxy.example.org"),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingProxyTarget.fromRunningSession(
+                session = ProxyEngineSession("127.0.0.1", 1080) {},
+                engineId = "engine-1",
+                upstreamHosts = (1..129).map { "proxy$it.example.org" },
+            )
+        }
+    }
+
+    @Test
     fun `rejects hostnames non-loopback addresses and noncanonical endpoints`() {
         listOf(
             "proxy.example",

@@ -133,6 +133,85 @@ class DesktopSubscriptionRefreshBatchTest {
     }
 
     @Test
+    fun `refresh failures without a typed code remain retryable as unknown`() = runBlocking {
+        val source = group("source", order = 0).copy(
+            lastUpdated = 100,
+            profiles = listOf(profile("kept")),
+            serverCount = 1,
+        )
+
+        val result = refreshDesktopSubscriptionBatch(listOf(source), attemptedAt = 200) { _, _ ->
+            throw IllegalStateException("temporary failure")
+        }.single()
+
+        assertEquals(200, result.lastAttemptAt)
+        assertEquals(100, result.lastUpdated)
+        assertEquals("unknown", result.lastRefreshErrorCode)
+        assertEquals(listOf(profile("kept")), result.profiles)
+        assertEquals(1, result.serverCount)
+    }
+
+    @Test
+    fun `subscription interval is clamped at both ends`() {
+        val now = 2_000_000_000L
+        val belowMinimum = group("minimum", order = 0).copy(
+            autoUpdateDelayMinutes = 1,
+            lastUpdated = now - 15 * 60_000L + 1,
+        )
+        val maximumDelay = 7L * 24 * 60 * 60_000
+        val aboveMaximum = group("maximum", order = 1).copy(
+            autoUpdateDelayMinutes = Int.MAX_VALUE,
+            lastUpdated = now - maximumDelay + 1,
+        )
+
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(listOf(belowMinimum), now))
+        assertEquals(
+            listOf("minimum", "maximum"),
+            dueDesktopSubscriptions(
+                listOf(
+                    belowMinimum.copy(lastUpdated = now - 15 * 60_000L),
+                    aboveMaximum.copy(lastUpdated = now - maximumDelay),
+                ),
+                now,
+            ).map(DesktopSubscriptionGroup::id),
+        )
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(listOf(aboveMaximum), now))
+    }
+
+    @Test
+    fun `unchanged subscription source keeps refreshed data while a missing id is ignored`() {
+        val existing = group("sub", order = 0, url = "https://same.example/sub").copy(
+            lastUpdated = 10,
+            lastAttemptAt = 20,
+            lastRefreshErrorCode = "timeout",
+            profiles = listOf(profile("cached")),
+            serverCount = 1,
+            bytesUsed = 5,
+            bytesRemaining = 7,
+            expiryDate = 30,
+        )
+
+        val unchanged = updateDesktopSubscriptionSource(
+            groups = listOf(existing),
+            id = "sub",
+            name = " Renamed ",
+            url = " https://same.example/sub ",
+        )
+
+        assertEquals("Renamed", unchanged?.name)
+        assertEquals("https://same.example/sub", unchanged?.url)
+        assertEquals(10, unchanged?.lastUpdated)
+        assertEquals(20, unchanged?.lastAttemptAt)
+        assertEquals("timeout", unchanged?.lastRefreshErrorCode)
+        assertEquals(existing.profiles, unchanged?.profiles)
+        assertEquals(1, unchanged?.serverCount)
+        assertEquals(5, unchanged?.bytesUsed)
+        assertEquals(7, unchanged?.bytesRemaining)
+        assertEquals(30, unchanged?.expiryDate)
+        assertEquals(null, updateDesktopSubscriptionSource(listOf(existing), "missing", "Name", "url"))
+    }
+
+    @Test
     fun `removing subscription compacts display order`() {
         val groups = listOf(group("first", 0), group("removed", 1), group("last", 2))
 
@@ -140,6 +219,9 @@ class DesktopSubscriptionRefreshBatchTest {
 
         assertEquals(listOf("first", "last"), remaining.map(DesktopSubscriptionGroup::id))
         assertEquals(listOf(0, 1), remaining.map(DesktopSubscriptionGroup::userOrder))
+        val unchanged = removeDesktopSubscriptionGroup(groups, "missing")
+        assertEquals(listOf("first", "removed", "last"), unchanged.map(DesktopSubscriptionGroup::id))
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), removeDesktopSubscriptionGroup(listOf(groups.first()), "first"))
     }
 
     private fun group(

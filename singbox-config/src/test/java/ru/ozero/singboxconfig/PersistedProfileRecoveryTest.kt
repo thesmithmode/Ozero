@@ -105,6 +105,54 @@ class PersistedProfileRecoveryTest {
         assertNull(identity)
     }
 
+    @Test
+    fun `empty bytes and invalid expected protocol report deterministic failures`() {
+        val empty = PersistedProfileRecovery.recover(byteArrayOf(), PersistedProtocol.VLESS)
+        val invalidProtocol = PersistedProfileRecovery.recover(
+            KryoSerializer.serialize(validVless("198.51.100.23")),
+            Int.MIN_VALUE,
+        )
+
+        assertEquals(RecoveryFailureCategory.DECODE_FAILED, assertIs<RecoveryResult.Failure>(empty).category)
+        assertEquals(
+            RecoveryFailureCategory.PROTOCOL_MISMATCH,
+            assertIs<RecoveryResult.Failure>(invalidProtocol).category,
+        )
+        assertEquals(null, PersistedProfileRecovery.recoverIdentity(byteArrayOf(), PersistedProtocol.VLESS.id))
+        assertEquals(null, PersistedProfileRecovery.recoverIdentity(byteArrayOf(1, 2, 3), Int.MAX_VALUE))
+    }
+
+    @Test
+    fun `candidate selection distinguishes missing matching protocol from unsupported matching profile`() {
+        val onlyVless = listOf(candidate(BeanBlobSchema.CURRENT_RAW_V2, validVless("198.51.100.24")))
+        val mismatch = PersistedProfileRecovery.recoverCandidates(onlyVless, PersistedProtocol.VMESS.id)
+        val unsupported = PersistedProfileRecovery.recoverCandidates(
+            listOf(candidate(BeanBlobSchema.CURRENT_RAW_V2, validVless("198.51.100.25").apply {
+                type = "splithttp"
+            })),
+            PersistedProtocol.VLESS.id,
+        )
+
+        assertEquals(
+            RecoveryFailureCategory.PROTOCOL_MISMATCH,
+            assertIs<RecoveryResult.Failure>(mismatch).category,
+        )
+        assertEquals(
+            RecoveryFailureCategory.UNSUPPORTED_PROFILE,
+            assertIs<RecoveryResult.Failure>(unsupported).category,
+        )
+    }
+
+    @Test
+    fun `identity recovery ignores candidates of other protocol types`() {
+        val identity = PersistedProfileRecovery.recoverIdentityCandidates(
+            candidates = listOf(candidate(BeanBlobSchema.LEGACY_V1, validVless("198.51.100.26"))),
+            expectedProtocolType = PersistedProtocol.TROJAN.id,
+        )
+
+        assertNull(identity)
+    }
+
     private fun candidate(schema: BeanBlobSchema, bean: VLESSBean) =
         DecodedCandidate(schema, bean, bytesConsumed = 100, blobSize = 100)
 

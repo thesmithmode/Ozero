@@ -8,8 +8,10 @@ internal fun currentLinuxUid(statusPath: Path = Path.of("/proc/self/status")): L
     val uid = Files.newBufferedReader(statusPath).useLines { lines ->
         lines.firstOrNull { it.startsWith("Uid:") }
             ?.substringAfter(':')
-            ?.trimStart()
-            ?.takeWhile(Char::isDigit)
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull()
+            ?.takeIf { it.matches(Regex("[0-9]+")) }
             ?.toLongOrNull()
     }
     return uid?.takeIf { it in 0..0xFFFF_FFFFL } ?: throw IOException("Linux process UID is unavailable")

@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class RoutingPolicyModelTest {
     @Test
@@ -62,6 +63,116 @@ class RoutingPolicyModelTest {
     }
 
     @Test
+    fun identifiersAcceptTheFullSupportedAlphabetAndRejectMalformedValues() {
+        assertEquals(
+            "A9._-z",
+            RoutingPolicyRuleModel(id = "A9._-z", priority = 0, processNames = listOf("app")).id,
+        )
+        assertEquals(
+            "x".repeat(128),
+            RoutingPolicyRuleModel(id = "x".repeat(128), priority = 0, processNames = listOf("app")).id,
+        )
+
+        listOf("", "_leading", "-leading", " space", "has space", "x".repeat(129)).forEach { invalid ->
+            assertFailsWith<IllegalArgumentException>(invalid) {
+                RoutingPolicyRuleModel(id = invalid, priority = 0, processNames = listOf("app"))
+            }
+        }
+        listOf("", "bad id", ".leading", "x".repeat(129)).forEach { invalid ->
+            assertFailsWith<IllegalArgumentException>(invalid) {
+                RoutingPolicyTarget(engineId = invalid)
+            }
+        }
+    }
+
+    @Test
+    fun prioritiesAcceptBothBoundsAndRejectNegativeAndIntegerOverflow() {
+        assertEquals(0, rule("zero", priority = 0).priority)
+        assertEquals(RoutingPolicyModelLimits.MAX_RULE_PRIORITY, rule("max", priority = 100_000).priority)
+        listOf(-1, 100_001, Int.MIN_VALUE, Int.MAX_VALUE).forEach { invalid ->
+            assertFailsWith<IllegalArgumentException>(invalid.toString()) {
+                rule("invalid-$invalid", priority = invalid)
+            }
+        }
+        assertEquals(0, RoutingPolicyEditorEvents.parsePriority("0"))
+        assertEquals(100_000, RoutingPolicyEditorEvents.parsePriority("100000"))
+        listOf("-1", "100001", "2147483648", "", " 4", "4 ", "1.0").forEach { invalid ->
+            assertNull(RoutingPolicyEditorEvents.parsePriority(invalid), invalid)
+        }
+    }
+
+    @Test
+    fun selectorListsEnforceCountLengthWhitespaceAndUniquenessLimits() {
+        val maxValues = List(RoutingPolicyModelLimits.MAX_VALUES_PER_SELECTOR) { "app-$it" }
+        assertTrue(RoutingPolicyEditorEvents.isValidSelectorValues(maxValues))
+        assertTrue(
+            RoutingPolicyEditorEvents.isValidSelectorValues(
+                listOf("x".repeat(RoutingPolicyModelLimits.MAX_SELECTOR_VALUE_LENGTH)),
+            ),
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            rule("too-many", names = maxValues + "extra")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            rule("too-long", names = listOf("x".repeat(RoutingPolicyModelLimits.MAX_SELECTOR_VALUE_LENGTH + 1)))
+        }
+        listOf(" leading", "trailing ", "\t", "\n").forEachIndexed { index, invalid ->
+            assertFailsWith<IllegalArgumentException>("selector-$index") {
+                rule("invalid-selector-$index", names = listOf(invalid))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            rule("duplicate-after-input", names = listOf("app.exe", "app.exe"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RoutingPolicyRuleModel(
+                id = "too-many-paths",
+                priority = 0,
+                processPaths = List(RoutingPolicyModelLimits.MAX_VALUES_PER_SELECTOR + 1) { "path-$it" },
+            )
+        }
+    }
+
+    @Test
+    fun eachSelectorTypeMakesARuleApplicable() {
+        val selectors = listOf(
+            RoutingPolicyRuleModel(id = "name", priority = 0, processNames = listOf("app.exe")),
+            RoutingPolicyRuleModel(id = "path", priority = 0, processPaths = listOf("/usr/bin/app")),
+            RoutingPolicyRuleModel(id = "domain", priority = 0, domains = listOf("example.org")),
+            RoutingPolicyRuleModel(id = "suffix", priority = 0, domainSuffixes = listOf("example.org")),
+            RoutingPolicyRuleModel(id = "ip", priority = 0, ipCidrs = listOf("192.0.2.1")),
+        )
+
+        selectors.forEach { rule ->
+            assertTrue(rule.hasSelectors(), rule.id)
+            assertEquals(rule, RoutingPolicyModel(rules = listOf(rule)).rules.single())
+        }
+    }
+
+    @Test
+    fun policyAcceptsMaximumRuleCountAndRejectsExcess() {
+        val rules = List(RoutingPolicyModelLimits.MAX_RULES) { index ->
+            rule("rule-$index", priority = index, names = listOf("app-$index"))
+        }
+        assertEquals(RoutingPolicyModelLimits.MAX_RULES, RoutingPolicyModel(rules = rules).rules.size)
+        assertFailsWith<IllegalArgumentException> {
+            RoutingPolicyModel(rules = rules + rule("too-many", names = listOf("extra")))
+        }
+    }
+
+    @Test
+    fun selectorNormalizationTrimsLinesThenAppliesValueNormalizationAndDeduplicates() {
+        assertEquals(
+            listOf("A.EXE", "B.EXE"),
+            RoutingPolicyEditorEvents.normalizeSelectorLines("\r\n a.exe \r\na.exe\n b.exe \n") { it.uppercase() },
+        )
+        assertEquals(emptyList(), RoutingPolicyEditorEvents.normalizeSelectorLines("\n  \n\r\n"))
+        assertEquals("example.org", RoutingPolicyEditorEvents.normalizeDomainSelector(" .EXAMPLE.ORG. ", suffix = true))
+        assertEquals(".example.org", RoutingPolicyEditorEvents.normalizeDomainSelector(" .EXAMPLE.ORG. "))
+    }
+
+    @Test
     fun editorNormalizesSelectorLinesAndPriorityInput() {
         assertEquals(
             listOf("browser.exe", "player.exe"),
@@ -105,6 +216,49 @@ class RoutingPolicyModelTest {
 
         val removed = RoutingPolicyEditorEvents.removeRule(updated, "second")
         assertEquals(listOf("first", "draft"), removed.rules.map { it.id })
+    }
+
+    @Test
+    fun addRuleSaturatesPriorityWithoutOverflowAndRejectsDuplicateIdentifiers() {
+        val maxed = RoutingPolicyModel(rules = listOf(rule("maxed", priority = 100_000)))
+
+        val added = RoutingPolicyEditorEvents.addRule(maxed, "another")
+
+        assertEquals(100_000, added.rules.last().priority)
+        assertEquals(100_000, maxed.rules.single().priority)
+        assertFailsWith<IllegalArgumentException> {
+            RoutingPolicyEditorEvents.addRule(maxed, "maxed")
+        }
+        assertEquals(1, RoutingPolicyEditorEvents.addRule(RoutingPolicyModel(), "first").rules.single().priority)
+    }
+
+    @Test
+    fun updateRequiresExistingRuleAndAtLeastOneSelector() {
+        val policy = RoutingPolicyModel(rules = listOf(rule("existing", names = listOf("app.exe"))))
+
+        assertFailsWith<IllegalArgumentException> {
+            RoutingPolicyEditorEvents.updateRule(policy, rule("missing", names = listOf("other.exe")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RoutingPolicyEditorEvents.updateRule(
+                policy,
+                RoutingPolicyRuleModel(id = "existing", priority = 1),
+            )
+        }
+        val updated = RoutingPolicyEditorEvents.updateRule(
+            policy,
+            policy.rules.single().copy(enabled = false, action = RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK)),
+        )
+        assertEquals(false, updated.rules.single().enabled)
+        assertEquals(RoutingPolicyActionKind.BLOCK, updated.rules.single().action.kind)
+    }
+
+    @Test
+    fun removingUnknownRuleIsIdempotent() {
+        val policy = RoutingPolicyModel(rules = listOf(rule("existing", names = listOf("app.exe"))))
+
+        assertEquals(policy, RoutingPolicyEditorEvents.removeRule(policy, "missing"))
+        assertEquals(emptyList(), RoutingPolicyEditorEvents.removeRule(policy, "existing").rules)
     }
 
     @Test

@@ -24,6 +24,44 @@ class DesktopRoutePlanFactoryTest {
     }
 
     @Test
+    fun `Linux bypass LAN plan uses public route partitions and explicit endpoint bypasses`() {
+        withOsName("Linux") {
+            val plan = DesktopRoutePlanFactory.create(
+                tunnelConfig = HevSocksTunnelConfig(),
+                upstreamHosts = listOf("1.1.1.1", "2001:4860:4860::8888"),
+                bypassLan = true,
+            )
+
+            assertTrue(plan.bypassLan)
+            assertEquals(RoutePlan.MARKED_PROXY_FWMARK, plan.fwmark)
+            assertTrue(plan.tunnelRoutes.contains("1.0.0.0/8"))
+            assertTrue(plan.tunnelRoutes.contains("2000::/3"))
+            assertFalse(plan.tunnelRoutes.contains("10.0.0.0/8"))
+            assertTrue(plan.bypassRoutes.contains("10.0.0.0/8"))
+            assertTrue(plan.bypassRoutes.contains("1.1.1.1/32"))
+            assertTrue(plan.bypassRoutes.contains("2001:4860:4860::8888/128"))
+        }
+    }
+
+    @Test
+    fun `disabling IPv6 in LAN bypass retains only local IPv6 escape routes`() {
+        withOsName("Linux") {
+            val plan = DesktopRoutePlanFactory.create(
+                tunnelConfig = HevSocksTunnelConfig(),
+                upstreamHosts = listOf("1.1.1.1"),
+                bypassLan = true,
+                ipv6Enabled = false,
+            )
+
+            assertEquals(listOf("198.18.0.1/32"), plan.addresses)
+            assertFalse(plan.tunnelRoutes.any { ':' in it })
+            assertTrue(plan.bypassRoutes.contains("fc00::/7"))
+            assertTrue(plan.bypassRoutes.contains("fe80::/10"))
+            assertFalse(plan.bypassRoutes.any { it in listOf("::/3", "4000::/2", "8000::/1") })
+        }
+    }
+
+    @Test
     fun `explicit IPv4-only HEV configuration does not install IPv6 routes`() {
         val plan = DesktopRoutePlanFactory.create(
             tunnelConfig = HevSocksTunnelConfig(ipv6Address = null),
