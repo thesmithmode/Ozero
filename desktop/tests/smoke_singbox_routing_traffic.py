@@ -232,14 +232,17 @@ def assert_dns_target_uses_smoke_tun():
         f"$adapter = Get-NetAdapter -Name '{INTERFACE}' -ErrorAction Stop; "
         f"$found = Find-NetRoute -RemoteIPAddress '{DNS_TARGET}' -ErrorAction Stop; "
         "$route = $found.NetRoute | Select-Object -First 1; "
-        "if ($null -eq $route) { $route = $found | Where-Object { $_.PSObject.Properties['InterfaceIndex'] } | Select-Object -First 1 }; "
+        "if ($null -eq $route) { $route = $found | Where-Object { "
+        "$_.PSObject.Properties['DestinationPrefix'] -and $_.PSObject.Properties['NextHop'] "
+        "-and $_.PSObject.Properties['RouteMetric'] } | Select-Object -First 1 }; "
         "if ($null -eq $route) { throw 'No route was selected for the smoke DNS target' }; "
         "if ($route.InterfaceIndex -ne $adapter.ifIndex) { "
         "throw ('Smoke DNS target selected interface {0}, expected TUN interface {1}' -f $route.InterfaceIndex, $adapter.ifIndex) "
         "}; Write-Output ('DNS_ROUTE|{0}|{1}' -f $route.InterfaceIndex, $route.DestinationPrefix)"
     )
-    if not result.stdout.startswith("DNS_ROUTE|"):
-        raise RuntimeError("Windows did not confirm the selected route for the smoke DNS target")
+    fields = result.stdout.strip().split("|")
+    if len(fields) != 3 or fields[0] != "DNS_ROUTE" or fields[2] != f"{DNS_TARGET}/32":
+        raise RuntimeError("Windows did not confirm the exact selected route for the smoke DNS target")
 
 
 def assert_interface_unused():
