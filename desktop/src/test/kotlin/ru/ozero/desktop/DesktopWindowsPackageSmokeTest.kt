@@ -1,13 +1,78 @@
 package ru.ozero.desktop
 
 import java.io.InputStream
+import java.net.Socket
 import java.net.SocketTimeoutException
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertIterableEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class DesktopWindowsPackageSmokeTest {
+    @Test
+    fun `controlled upstream reports SOCKS and HTTP progress for installed smoke diagnostics`() {
+        val stages = mutableListOf<String>()
+        ControlledSocksUpstream("203.0.113.7", 18_080, "marker", cycles = 1, reportProgress = stages::add)
+            .use { upstream ->
+                fun socksRequest(
+                    port: Int,
+                    request: ByteArray,
+                ): ByteArray = Socket("127.0.0.1", upstream.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = client.getInputStream()
+                    val output = client.getOutputStream()
+                    output.write(byteArrayOf(5, 1, 0))
+                    assertEquals(0, input.readNBytes(2)[1].toInt())
+                    output.write(
+                        byteArrayOf(
+                            5,
+                            1,
+                            0,
+                            1,
+                            203.toByte(),
+                            0,
+                            113,
+                            7,
+                            (port shr 8).toByte(),
+                            port.toByte(),
+                        ),
+                    )
+                    assertEquals(0, input.readNBytes(10)[1].toInt())
+                    output.write(request)
+                    input.readBytes()
+                }
+                val httpResponse = socksRequest(
+                    18_080,
+                    "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n".toByteArray(),
+                )
+                assertEquals("marker", httpResponse.decodeToString().substringAfter("\r\n\r\n"))
+                assertArrayEquals(
+                    InstalledDnsProbe.response,
+                    socksRequest(InstalledDnsProbe.PORT, InstalledDnsProbe.query),
+                )
+                upstream.awaitRequests()
+            }
+
+        assertIterableEquals(
+            listOf(
+                "client-accepted",
+                "socks-methods-received",
+                "socks-connect-received",
+                "socks-connect-accepted",
+                "http-request-received",
+                "http-response-sent",
+                "client-accepted",
+                "socks-methods-received",
+                "socks-connect-received",
+                "socks-connect-accepted",
+                "dns-response-sent",
+            ),
+            stages,
+        )
+    }
+
     @Test
     fun `HTTP smoke accepts a complete framed marker without waiting for socket closure`() {
         val response = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nmarker".toByteArray()
