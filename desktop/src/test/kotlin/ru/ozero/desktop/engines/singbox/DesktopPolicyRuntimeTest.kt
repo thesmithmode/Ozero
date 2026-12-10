@@ -253,9 +253,11 @@ class DesktopPolicyRuntimeTest {
             val duplicate = runtime.startTargets(
                 targets = listOf(initial),
                 bypassLan = false,
-                targetFactories = listOf(PolicyTunTargetFactory("masque") {
-                    error("Duplicate target factory must not be invoked")
-                }),
+                targetFactories = listOf(
+                    PolicyTunTargetFactory("masque") {
+                        error("Duplicate target factory must not be invoked")
+                    }
+                ),
             ).get(5, TimeUnit.SECONDS)
             assertTrue(duplicate is DesktopProxyConnection.StartOutcome.Failed)
             assertEquals(0, runnerCreations.get())

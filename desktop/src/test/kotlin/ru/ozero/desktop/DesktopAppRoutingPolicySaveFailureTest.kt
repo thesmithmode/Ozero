@@ -75,8 +75,15 @@ class DesktopAppRoutingPolicySaveFailureTest {
                     assertEquals(initialPolicy, routingPolicyStore.load())
                     scrollTo(onNodeWithText("Блокировать")).performClick()
                     settle()
-                    assertEquals(DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()), routingPolicyStore.load())
-                    assertEquals(0, onAllNodesWithText("Routing policy parent path is not a directory").fetchSemanticsNodes().size)
+                    assertEquals(
+                        DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()),
+                        routingPolicyStore.load(),
+                    )
+                    assertEquals(
+                        0,
+                        onAllNodesWithText("Routing policy parent path is not a directory")
+                            .fetchSemanticsNodes().size,
+                    )
                 } finally {
                     if (Files.exists(displacedDirectory)) {
                         Files.deleteIfExists(policyDirectory)

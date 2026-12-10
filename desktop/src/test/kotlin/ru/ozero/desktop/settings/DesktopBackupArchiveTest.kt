@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
+@Suppress("LargeClass")
 class DesktopBackupArchiveTest {
     @TempDir
     lateinit var directory: Path

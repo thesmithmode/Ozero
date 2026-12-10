@@ -271,6 +271,7 @@ class LinuxTunNativeCallsTest {
     class TestNativeError(val errorCode: Int) : RuntimeException("native failure")
 
     private class InaccessibleNativeLibrary {
+        @Suppress("UnusedParameter")
         fun getFunction(name: String, lastErrorEnabled: Int): TestNativeFunction =
             TestNativeFunction(name) { _, _ -> 0 }
     }

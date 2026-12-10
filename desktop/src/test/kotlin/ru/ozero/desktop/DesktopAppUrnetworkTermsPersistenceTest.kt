@@ -3,7 +3,6 @@ package ru.ozero.desktop
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
@@ -16,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -82,7 +82,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                     onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
                     onNodeWithText("Условия подтверждены.").assertIsDisplayed()
-                    onNodeWithText("Просмотреть и принять").assertDoesNotExist()
+                    assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                     assertTrue(
                         onAllNodesWithText("Не удалось сохранить подтверждение условий.")
                             .fetchSemanticsNodes().isEmpty(),
@@ -105,7 +105,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 settle()
                 openUrnetworkSettings()
                 onNodeWithText("Условия подтверждены.").assertIsDisplayed()
-                onNodeWithText("Просмотреть и принять").assertDoesNotExist()
+                assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                 assertTrue(preferencesStore.load().urNetworkTermsAccepted)
             }
         }

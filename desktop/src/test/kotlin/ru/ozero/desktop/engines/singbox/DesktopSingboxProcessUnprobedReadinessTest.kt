@@ -60,6 +60,7 @@ class DesktopSingboxProcessUnprobedReadinessTest {
 
     private class ControlledProcess : Process() {
         private val finished = CountDownLatch(1)
+
         @Volatile private var alive = true
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()

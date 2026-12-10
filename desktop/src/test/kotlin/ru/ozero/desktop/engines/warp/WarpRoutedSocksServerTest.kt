@@ -548,6 +548,41 @@ class WarpRoutedSocksServerTest {
     }
 
     @Test
+    fun `TCP CONNECT fails closed when the WARP route disappears after hostname resolution`() {
+        ServerSocket(0, 1, LOOPBACK).use { upstream ->
+            var routeActive = true
+            var resolverCalled = false
+            val server = WarpRoutedSocksServer(
+                routeActive = { routeActive },
+                hostnameResolver = {
+                    resolverCalled = true
+                    routeActive = false
+                    arrayOf(LOOPBACK)
+                },
+                destinationAllowed = { it.isLoopbackAddress },
+            )
+            val endpoint = server.start()
+            try {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(connectDomainRequest("route-loss.example", upstream.localPort))
+                    output.flush()
+
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(1, input.readUnsignedByte())
+                    input.readFully(ByteArray(8))
+                }
+                assertTrue(resolverCalled)
+            } finally {
+                server.close()
+            }
+        }
+    }
+
+    @Test
     fun `UDP ASSOCIATE pins the client endpoint and relays a permitted datagram`() {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = 2_000
@@ -776,6 +811,34 @@ class WarpRoutedSocksServerTest {
                 assertEquals(1, input.readUnsignedByte())
                 assertEquals(1, input.readUnsignedByte())
                 assertEquals(-1, input.read())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `SOCKS closes clients with invalid authentication version or empty credential fields`() {
+        val server = WarpRoutedSocksServer({ true }) { it.isLoopbackAddress }
+        val endpoint = server.start()
+        try {
+            for (authentication in listOf(
+                byteArrayOf(2, 1, 'u'.code.toByte(), 1, 'p'.code.toByte()),
+                byteArrayOf(1, 0),
+                byteArrayOf(1, 1, 'u'.code.toByte(), 0),
+            )) {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    output.write(byteArrayOf(5, 1, 2))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(2, input.readUnsignedByte())
+                    output.write(authentication)
+                    output.flush()
+                    assertEquals(-1, input.read(), "Malformed authentication fields must close the client")
+                }
             }
         } finally {
             server.close()

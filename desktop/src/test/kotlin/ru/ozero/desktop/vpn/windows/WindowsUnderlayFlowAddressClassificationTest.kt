@@ -10,21 +10,21 @@ class WindowsUnderlayFlowAddressClassificationTest {
         flow(remoteAddress = "8.8.8.8").validate(tunnelInterfaceIndex = 7)
 
         listOf(
-            "0.1.2.3",       // 0.0.0.0/8
-            "10.20.30.40",   // private use
-            "100.64.0.1",    // shared address space
-            "127.0.0.1",     // loopback
-            "169.254.1.1",   // link local
-            "172.20.1.1",    // private use
-            "192.0.0.8",     // IETF protocol assignments
-            "192.0.2.10",    // documentation
-            "192.88.99.1",   // deprecated relay anycast
-            "192.168.1.1",   // private use
-            "198.18.1.1",    // benchmarking
+            "0.1.2.3", // 0.0.0.0/8
+            "10.20.30.40", // private use
+            "100.64.0.1", // shared address space
+            "127.0.0.1", // loopback
+            "169.254.1.1", // link local
+            "172.20.1.1", // private use
+            "192.0.0.8", // IETF protocol assignments
+            "192.0.2.10", // documentation
+            "192.88.99.1", // deprecated relay anycast
+            "192.168.1.1", // private use
+            "198.18.1.1", // benchmarking
             "198.51.100.10", // documentation
-            "203.0.113.10",  // documentation
-            "224.0.0.1",     // multicast
-            "240.0.0.1",     // reserved
+            "203.0.113.10", // documentation
+            "224.0.0.1", // multicast
+            "240.0.0.1", // reserved
         ).forEach { address ->
             assertThrows(
                 IllegalArgumentException::class.java,

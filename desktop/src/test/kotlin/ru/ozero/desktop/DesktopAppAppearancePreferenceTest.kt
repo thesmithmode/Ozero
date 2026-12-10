@@ -107,7 +107,10 @@ class DesktopAppAppearancePreferenceTest {
                     val error = onNodeWithText("Не удалось сохранить тему оформления.")
                     scrollTo(error)
                     error.assertIsDisplayed()
-                    assertArrayEquals(savedLightBytes, Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)))
+                    assertArrayEquals(
+                        savedLightBytes,
+                        Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),
+                    )
                 } finally {
                     Files.deleteIfExists(settingsDirectory)
                     Files.move(displacedDirectory, settingsDirectory)

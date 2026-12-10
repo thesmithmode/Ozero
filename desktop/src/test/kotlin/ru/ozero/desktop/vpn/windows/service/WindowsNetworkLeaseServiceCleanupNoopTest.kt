@@ -11,9 +11,15 @@ class WindowsNetworkLeaseServiceCleanupNoopTest {
     fun `shutdown and disconnect cleanup are idempotent when service owns no lease or warp recovery`() {
         var journalCalls = 0
         val journal = object : WindowsNetworkLeaseJournal {
-            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { journalCalls++ }
-            override fun markActive(leaseId: UUID) { journalCalls++ }
-            override fun clear(leaseId: UUID) { journalCalls++ }
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                journalCalls++
+            }
+            override fun markActive(leaseId: UUID) {
+                journalCalls++
+            }
+            override fun clear(leaseId: UUID) {
+                journalCalls++
+            }
         }
         val service = WindowsNetworkLeaseService(
             configurator = object : RouteConfigurator {

@@ -2,7 +2,6 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
@@ -17,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -112,7 +112,11 @@ class DesktopAppLogNavigationTest {
                 logStore.append(DesktopLogStore.Level.INFO, "Fixture", "recovered event")
                 onNodeWithText("Обновить").performClick()
                 awaitText("recovered event")
-                onNodeWithText("Не удалось очистить журнал на этом устройстве.").assertDoesNotExist()
+                assertEquals(
+                    0,
+                    onAllNodesWithText("Не удалось очистить журнал на этом устройстве.")
+                        .fetchSemanticsNodes().size,
+                )
             }
         }
 

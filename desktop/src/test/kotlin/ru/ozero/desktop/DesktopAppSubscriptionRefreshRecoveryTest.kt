@@ -126,13 +126,18 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     settle()
                     openSingboxSettings()
                     scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
-                    scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP.")).assertIsDisplayed()
+                    scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP."))
+                        .assertIsDisplayed()
                     onNodeWithText("Обновить").performClick()
-                    assertTrue(responseWritten.await(5, TimeUnit.SECONDS), "Manual refresh should finish its loopback response")
+                    assertTrue(
+                        responseWritten.await(5, TimeUnit.SECONDS),
+                        "Manual refresh should finish its loopback response",
+                    )
                     awaitText("FreshPrimary")
                     scrollTo(onNodeWithText("FreshPrimary")).assertIsDisplayed()
                     assertTrue(
-                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty(),
+                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
+                            .fetchSemanticsNodes().isEmpty(),
                     )
 
                     val updatedGroup = DesktopSubscriptionStore().load().single()

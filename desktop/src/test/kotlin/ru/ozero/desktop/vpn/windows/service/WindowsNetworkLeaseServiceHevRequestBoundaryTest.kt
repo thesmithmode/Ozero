@@ -40,9 +40,15 @@ class WindowsNetworkLeaseServiceHevRequestBoundaryTest {
             override fun activate(plan: RoutePlan): AutoCloseable = error("invalid request must not activate routes")
         },
         journal = object : WindowsNetworkLeaseJournal {
-            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) { events += "persist" }
-            override fun markActive(leaseId: UUID) { events += "active" }
-            override fun clear(leaseId: UUID) { events += "clear" }
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "persist"
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "active"
+            }
+            override fun clear(leaseId: UUID) {
+                events += "clear"
+            }
         },
     )
 

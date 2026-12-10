@@ -279,7 +279,12 @@ class WindowsRouteConfiguratorLifecycleTest {
         assertEquals("Could not prove Telegram endpoint $endpoint/32 uses the WARP interface", failure.message)
         assertTrue(guardRequest?.ownedRoutes?.any { it.destinationPrefix == "$endpoint/32" } == true)
         assertEquals(4, backend.added.size)
-        assertEquals(backend.added.map { it.destinationPrefix }.reversed(), backend.removed.map { it.destinationPrefix })
+        assertEquals(
+            backend.added.map {
+                it.destinationPrefix
+            }.reversed(),
+            backend.removed.map { it.destinationPrefix }
+        )
         assertEquals(1, guardCloseCount)
     }
 
