@@ -19,6 +19,8 @@ function Get-SafeSmokeStages {
         'generated-warp-started', 'generated-warp-runtime-started', 'generated-warp-runtime-active',
         'generated-warp-runtime-stop-started', 'generated-warp-runtime-stop-completed',
         'health-check-started', 'health-verified', 'warp-rollback-started', 'warp-rollback-verified',
+        'warp-rollback-production-start-failed', 'warp-rollback-service-verification-failed',
+        'warp-rollback-failure-injected',
         'hev-started', 'hev-first-start', 'hev-reconnect', 'hev-http-dns-verified',
         'hev-route-restored', 'hev-reconnect-verified', 'warp-egress-plan-verified',
         'warp-synthetic-connect-started', 'warp-synthetic-session-verified',

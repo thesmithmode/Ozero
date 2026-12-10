@@ -627,6 +627,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED", smoke)
         self.assertNotIn("InstalledWarpRollbackPhase.FINAL_CLEANUP,", smoke)
         self.assertIn("runCatching { reportStage(", smoke)
+        for stage in ("production-start-failed", "service-verification-failed", "failure-injected"):
+            self.assertIn(f'"package:warp-rollback-{stage}"', smoke)
+            self.assertIn(f"'warp-rollback-{stage}'", sanitizer)
 
     def test_installed_warp_smoke_uses_distinct_typed_route_and_service_observer_operations(self):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
@@ -686,7 +689,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         client_pattern = re.search(r"\(\?:[^()]+\)\\\\\$\{'\$'\}ozero\[A-Za-z0-9\]\{9\}", smoke).group()
         client = re.compile(client_pattern.replace(r"\\${'$'}", r"\$"))
         server = re.compile(re.search(r"-notmatch '(\^\([A-Za-z|]+\)\\\$ozero[^']+)'", observer).group(1), re.I)
-        for pattern in (client, server):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        cleanup = re.compile(re.search(r"\.Name -match '(\^\([A-Za-z|]+\)\\\$ozero[^']+)'", workflow).group(1), re.I)
+        for pattern in (client, server, cleanup):
             for prefix in prefixes:
                 self.assertIsNotNone(pattern.fullmatch(f"{prefix}${alias}"))
             for name in (f"AmneziaWG${alias}", f"OtherService${alias}", f"{prefixes[0]}${alias}0"):
