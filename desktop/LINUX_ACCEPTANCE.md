@@ -21,6 +21,8 @@ To replay the same artifact again, add a new suffix such as `deb-replay/<run-id>
 
 To build a new Debian candidate without waiting for Windows, point a `deb-build/<label>` tag at the desired `PC` commit. Once the Linux package job succeeds, replay its artifact using that build's run ID. The normal Desktop CI on `PC` still runs separately.
 
+For a Kotlin-only change, `deb-build/reuse-<source-run-id>-<label>` can use the native artifacts of an earlier successful Linux package job on `PC`. The reuse gate requires the full artifact set and unchanged native inputs and job definitions. If it refuses reuse, run an ordinary `deb-build/<label>` build.
+
 The replay installs the selected artifact without rebuilding it. Use the Actions job summary and its diagnostic artifact to review every attempted scenario. The runner is Ubuntu 22.04, the base used by Linux Mint 21, with controlled network fixtures. It does not replace acceptance on a Mint machine with the real Karing application and live Internet traffic.
 
 An unrecognized tunnel must be reported without changing its routes or killing its process. The replay removes its own fixture before attempting clean traffic checks. This cleanup is test harness behavior, not an Ozero handover. A separate scenario exercises consented handover and restoration in the installed helper against a simulated NetworkManager connection with real TUN networking.
