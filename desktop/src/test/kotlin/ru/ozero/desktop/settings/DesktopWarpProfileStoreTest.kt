@@ -72,6 +72,57 @@ class DesktopWarpProfileStoreTest {
     }
 
     @Test
+    fun `profile store rejects malformed roots entries identifiers and configs`() {
+        val file = directory.resolve("warp-profiles.json")
+        val store = DesktopWarpProfileStore(file)
+        val valid = slot()
+        fun item(id: Any = valid.id, name: Any = valid.name, config: Any = valid.profile.runtimeConfig()) =
+            JSONObject().put("id", id).put("name", name).put("config", config)
+        fun root(profiles: Any, version: Any = 1) = JSONObject().put("version", version).put("profiles", profiles)
+        val malformedRoots = listOf(
+            JSONObject().put("version", 1).put("profiles", JSONArray()).put("unexpected", true),
+            root(JSONArray(), version = 2),
+            root(JSONObject()),
+        )
+        val malformedLists = listOf(
+            root(JSONArray().put("not-an-object")),
+            root(JSONArray().put(item().put("unexpected", true))),
+            root(JSONArray().put(JSONObject().put("id", valid.id))),
+            root(JSONArray().put(item(id = "not-a-uuid"))),
+            root(JSONArray().put(item(name = "\n"))),
+            root(JSONArray().put(item(config = " "))),
+            root(JSONArray().put(item(config = "x".repeat(65_537)))),
+            root(JSONArray().put(item(config = "not a WARP profile"))),
+            root(JSONArray().put(item(id = 7))),
+            root(JSONArray().put(item(name = 7))),
+            root(JSONArray().put(item(config = 7))),
+            root(JSONArray().put(item()).put(item())),
+        )
+
+        (malformedRoots + malformedLists).forEach { malformed ->
+            Files.writeString(file, malformed.toString())
+            assertThrows(IOException::class.java) { store.load() }
+        }
+
+        val tooManyProfiles = JSONArray()
+        repeat(51) { tooManyProfiles.put(item(id = UUID.randomUUID().toString())) }
+        Files.writeString(file, root(tooManyProfiles).toString())
+        assertThrows(IOException::class.java) { store.load() }
+    }
+
+    @Test
+    fun `profile store rejects file larger than the maximum before parsing`() {
+        val file = directory.resolve("warp-profiles.json")
+        Files.writeString(file, " ".repeat(4_194_305))
+
+        val failure = assertThrows(IOException::class.java) {
+            DesktopWarpProfileStore(file).load()
+        }
+
+        assertEquals("Desktop WARP profile file exceeds the size limit", failure.message)
+    }
+
+    @Test
     fun `profile store rejects symlinked data path`() {
         val target = directory.resolve("outside.json")
         Files.writeString(target, "keep")
@@ -98,6 +149,25 @@ class DesktopWarpProfileStoreTest {
             DesktopWarpProfileStore(directory.resolve("warp-profiles.json")).save(profiles)
         }
         assertTrue(Files.notExists(directory.resolve("warp-profiles.json")))
+    }
+
+    @Test
+    fun `profile store rejects malformed and duplicate ids and unsafe names before writing`() {
+        val file = directory.resolve("warp-profiles.json")
+        val store = DesktopWarpProfileStore(file)
+        val valid = slot()
+        val invalidProfiles = listOf(
+            listOf(valid.copy(id = "not-a-uuid")),
+            listOf(valid, valid),
+            listOf(valid.copy(name = "\t")),
+            listOf(valid.copy(name = "bad\u0000name")),
+            listOf(valid.copy(name = "x".repeat(65))),
+        )
+
+        invalidProfiles.forEach { profiles ->
+            assertThrows(IllegalArgumentException::class.java) { store.save(profiles) }
+            assertTrue(Files.notExists(file))
+        }
     }
 
     @Test

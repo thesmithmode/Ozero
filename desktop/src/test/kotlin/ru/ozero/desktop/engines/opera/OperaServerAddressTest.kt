@@ -48,4 +48,27 @@ class OperaServerAddressTest {
             OperaServerAddress.parse("vpn.example,255.255.255.255:65535"),
         )
     }
+
+    @Test
+    fun `parser rejects malformed host and IPv4 syntax`() {
+        listOf(
+            "vpn example,198.51.100.8:443",
+            "vpn.example,198.51.100:443",
+            "vpn.example,198.51.100..8:443",
+            "vpn.example,198.51.100.256:443",
+        ).forEach { value ->
+            assertThrows(IllegalArgumentException::class.java) { OperaServerAddress.parse(value) }
+        }
+    }
+
+    @Test
+    fun `parser enforces stored address length limit`() {
+        val tooLong = "a".repeat(OperaServerAddress.MAX_STORED_LENGTH + 1) + ",198.51.100.8:443"
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            OperaServerAddress.parse(tooLong)
+        }
+
+        assertEquals("Opera server address is too long", failure.message)
+    }
 }

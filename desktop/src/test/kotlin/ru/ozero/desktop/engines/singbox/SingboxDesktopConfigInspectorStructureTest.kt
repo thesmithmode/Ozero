@@ -1,0 +1,131 @@
+package ru.ozero.desktop.engines.singbox
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+
+class SingboxDesktopConfigInspectorStructureTest {
+    @Test
+    fun `blank malformed and structurally incomplete configurations fail closed`() {
+        listOf(
+            "",
+            "   ",
+            "{broken",
+            JSONObject().put("outbounds", validOutbounds()).toString(),
+            JSONObject().put("inbounds", "not-an-array").put("outbounds", validOutbounds()).toString(),
+            JSONObject()
+                .put("inbounds", JSONArray().put("not-an-object"))
+                .put("outbounds", validOutbounds())
+                .toString(),
+            JSONObject()
+                .put("inbounds", JSONArray().put(JSONObject().put("type", "http")))
+                .put("outbounds", validOutbounds())
+                .toString(),
+            validConfig(inbounds = JSONArray().put(JSONObject().put("type", "socks")), outbounds = "not-an-array"),
+            validConfig(outbounds = JSONArray().put("not-an-object")),
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopConfigInspector.inspect(invalid)
+            }
+        }
+    }
+
+    @Test
+    fun `SOCKS inbound requires exactly one unauthenticated explicit loopback endpoint`() {
+        val validOutbounds = validOutbounds()
+        val invalidInbounds = listOf(
+            JSONArray().put(socks().put("listen", JSONObject.NULL)),
+            JSONArray().put(socks().put("listen", " 127.0.0.1")),
+            JSONArray().put(socks().put("listen", 123)),
+            JSONArray().put(socks().put("users", JSONArray())),
+            JSONArray().put(socks().put("auth", "password")),
+            JSONArray().put(socks().put("username", "user")),
+            JSONArray().put(socks().put("password", "secret")),
+            JSONArray().put(socks()).put(socks()),
+        )
+
+        invalidInbounds.forEach { inbounds ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopConfigInspector.inspect(validConfig(inbounds, validOutbounds))
+            }
+        }
+    }
+
+    @Test
+    fun `outbound types and server values are validated before use`() {
+        val invalidOutbounds = listOf(
+            JSONArray().put(JSONObject()),
+            JSONArray().put(JSONObject().put("type", 5)),
+            JSONArray().put(JSONObject().put("type", " ").put("server", "proxy.example")),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", 42)),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", "")),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", " proxy.example")),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", "192.0.2.999")),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", "proxy%tun0.example")),
+            JSONArray().put(JSONObject().put("type", "wireguard").put("server", "-bad.example")),
+        )
+
+        invalidOutbounds.forEach { outbounds ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopConfigInspector.inspect(validConfig(outbounds = outbounds))
+            }
+        }
+    }
+
+    @Test
+    fun `non finite port values and non loopback listeners are rejected`() {
+        val nonFinitePort = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1e309}],
+             "outbounds":[{"type":"shadowsocks","server":"proxy.example"}]}
+        """.trimIndent()
+        val nonLoopbackV4 = validConfig(inbounds = JSONArray().put(socks().put("listen", "128.0.0.1")))
+        val nonLoopbackV6 = validConfig(inbounds = JSONArray().put(socks().put("listen", "2001:db8::1")))
+
+        listOf(nonFinitePort, nonLoopbackV4, nonLoopbackV6).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopConfigInspector.inspect(invalid)
+            }
+        }
+    }
+
+    @Test
+    fun `nested containers contribute normalized unique endpoint hosts but ignored outbound types do not`() {
+        val nested = JSONObject()
+            .put("type", "trojan")
+            .put(
+                "options",
+                JSONArray()
+                    .put(JSONObject().put("type", "wireguard").put("server", "Proxy.Example."))
+                    .put(JSONObject().put("type", "wireguard").put("server", "proxy.example"))
+                    .put(JSONObject().put("type", "direct").put("server", "ignored.example")),
+            )
+        val outbounds = JSONArray()
+            .put(JSONObject().put("type", "trojan").put("server", "192.0.2.7"))
+            .put(nested)
+            .put(JSONObject().put("type", "urltest").put("server", "also-ignored.example"))
+
+        val inspection = SingboxDesktopConfigInspector.inspect(validConfig(outbounds = outbounds))
+
+        assertEquals(listOf("192.0.2.7", "proxy.example"), inspection.upstreamHosts)
+        assertEquals("127.0.0.1", inspection.socksHost)
+        assertEquals(1080, inspection.socksPort)
+    }
+
+    private fun validConfig(
+        inbounds: JSONArray = JSONArray().put(socks()),
+        outbounds: Any = validOutbounds(),
+    ): String = JSONObject()
+        .put("inbounds", inbounds)
+        .put("outbounds", outbounds)
+        .toString()
+
+    private fun socks(): JSONObject = JSONObject()
+        .put("type", "socks")
+        .put("listen", "localhost")
+        .put("listen_port", 1080)
+
+    private fun validOutbounds(): JSONArray = JSONArray()
+        .put(JSONObject().put("type", "shadowsocks").put("server", "proxy.example"))
+}
