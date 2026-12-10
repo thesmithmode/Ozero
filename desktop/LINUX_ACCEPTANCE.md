@@ -8,6 +8,21 @@ The `linux-deb` CI job installs the Debian package, then runs its installed laun
 
 This verifies the installed package's Linux IPv4 and IPv6 tunnel data paths and reconnect/cleanup against isolated test endpoints. The SOCKS endpoint is a local test fixture; the reserved destinations are not Internet hosts. This smoke does not verify public DNS/HTTPS, public egress IP, a live WARP or Sing-box server, IPv6 public egress, or behavior on a Linux Mint or other live Ubuntu desktop. Keep those live acceptance checks below open. A READY state or successful peer handshake alone is not evidence of external traffic.
 
+## Replay a built Debian package
+
+Choose a trusted Desktop packages run with a non-expired `ozero-linux-deb` artifact. Use the run ID from the Actions URL, not the package artifact ID. Run the prebuilt-package workflow on `PC` via a replay tag:
+
+```bash
+git fetch origin PC
+git push origin "FETCH_HEAD:refs/tags/deb-replay/<run-id>"
+```
+
+To replay the same artifact again, add a new suffix such as `deb-replay/<run-id>-retry2`. This is a replay tag, not a release tag.
+
+The replay installs the selected artifact without rebuilding it. Use the Actions job summary and its diagnostic artifact to review every attempted scenario. The runner is Ubuntu 22.04, the base used by Linux Mint 21, with controlled network fixtures. It does not replace acceptance on a Mint machine with the real Karing application and live Internet traffic.
+
+An unrecognized tunnel must be reported without changing its routes or killing its process. The replay removes its own fixture before attempting clean traffic checks. This cleanup is test harness behavior, not an Ozero handover. A separate scenario exercises consented handover and restoration in the installed helper against a simulated NetworkManager connection with real TUN networking.
+
 ## Network and recovery
 
 - With a managed VPN active, decline the handover and verify that VPN and internet access remain unchanged. Then accept a handover and verify that the same managed connection comes back after Ozero stops and after a failed Ozero start.
