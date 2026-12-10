@@ -44,11 +44,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         windows_aggregate = job_block(".github/workflows/desktop.yml", "windows-exe")
         self.assertIn("always() && !cancelled()", windows_aggregate)
         self.assertIn("!startsWith(github.ref, 'refs/tags/deb-build/')", windows_aggregate)
-        for job in ("native-linux", "native-linux-fptn", "linux-deb"):
+        for job in ("native-linux", "native-linux-fptn"):
             with self.subTest(required_job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
-                self.assertNotIn("refs/tags/deb-build/", block)
-        self.assertIn("needs: [native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb"))
+                self.assertIn("refs/tags/deb-build/reuse-", block)
+                self.assertNotIn("refs/tags/deb-build/')", block)
+        package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        self.assertNotIn("refs/tags/deb-build/", package)
+        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb"))
 
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
@@ -387,8 +390,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
         self.assertIn("needs: [native-windows, native-windows-fptn]", package)
         linux_package = job_block(workflow, "linux-deb")
-        self.assertIn("needs: [native-linux, native-linux-fptn]", linux_package)
+        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", linux_package)
         self.assertIn("pattern: native-linux-*", linux_package)
+        self.assertIn("if: needs.native-artifact-reuse.result == 'success'", linux_package)
+        self.assertIn("run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}", linux_package)
+        self.assertIn("github-token: ${{ github.token }}", linux_package)
         self.assertIn("pattern: native-windows-*", package)
         self.assertNotIn("windows-tests", package)
         self.assertIn("packageDistributionForCurrentOS", package)
