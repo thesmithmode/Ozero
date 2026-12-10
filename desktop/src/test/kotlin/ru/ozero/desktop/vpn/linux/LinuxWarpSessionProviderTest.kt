@@ -97,8 +97,8 @@ class LinuxWarpSessionProviderTest {
         try {
             val failure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
             leaseId = requests(process).first().getString("leaseId")
-            assertTrue(failure.message.orEmpty().contains("could not be started"))
-            assertEquals(1, failure.cause?.suppressed?.size)
+            assertEquals("Linux WARP helper returned invalid readiness metadata.", failure.message)
+            assertEquals(2, failure.suppressed.size)
             val pending = provider.takePendingCleanupSession()
             assertTrue(pending != null)
             pending!!.close()

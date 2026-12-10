@@ -41,8 +41,9 @@ class LinuxWarpSessionProvider {
                 START_TIMEOUT_SECONDS * 1_000,
             )
             if (lease.ready.ready != READY_LINE) {
-                lease.stop(CANCEL_TIMEOUT_MILLIS)
-                throw IOException("Linux WARP helper returned invalid readiness metadata.")
+                val invalidReadiness = IOException("Linux WARP helper returned invalid readiness metadata.")
+                runCatching { lease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure(invalidReadiness::addSuppressed)
+                throw invalidReadiness
             }
             if (lease.exitSignal.isDone) throw IOException("Linux WARP helper exited after startup.")
             return LinuxWarpSession(lease)
