@@ -8,6 +8,8 @@ on:
   push:
     branches:
       - PC
+    tags:
+      - 'deb-build/*'
   pull_request:
     branches:
       - PC
@@ -33,6 +35,7 @@ permissions:
 
 jobs:
   desktop-linux-helper-tests:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Desktop Linux helper tests
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -83,6 +86,7 @@ jobs:
                   print("::error title=Desktop network helper test failure::" + value[:6000])
           PY
   linux-route-preflight:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Linux route safety
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -102,6 +106,7 @@ jobs:
         timeout-minutes: 5
         run: sudo python desktop/tests/smoke_linux_rpdb_preflight.py
   desktop-coverage-scope:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Decide whether Desktop Kotlin validation is required
     runs-on: ubuntu-22.04
     outputs:
@@ -566,6 +571,7 @@ jobs:
           retention-days: 7
 
   native-windows:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows native — ${{ matrix.component }}
     runs-on: windows-2022
     timeout-minutes: ${{ matrix.timeout }}
@@ -729,6 +735,7 @@ jobs:
           retention-days: 7
 
   native-windows-fptn:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows native — fptn
     runs-on: windows-2022
     timeout-minutes: 60
@@ -872,6 +879,7 @@ jobs:
           retention-days: 7
 
   linux-routing-smokes:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Linux routing smokes
     runs-on: ubuntu-22.04
     needs: [native-linux]
@@ -925,6 +933,7 @@ jobs:
         run: sudo python desktop/tests/smoke_tgwss_warp_routes.py
 
   linux-functional-smokes:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Linux functional traffic smokes
     runs-on: ubuntu-22.04
     needs: [native-linux]
@@ -1314,6 +1323,7 @@ jobs:
           retention-days: 7
 
   windows-routing-smokes:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows routing smokes
     runs-on: windows-2022
     needs: [native-windows]
@@ -1354,6 +1364,7 @@ jobs:
         run: python desktop/tests/smoke_singbox_bridge_windows.py --singbox desktop/src/main/resources/native/singbox/windows-x86_64/sing-box.exe --wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll
 
   windows-functional-smokes:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows functional traffic smokes
     runs-on: windows-2022
     needs: [native-windows]
@@ -1419,6 +1430,7 @@ jobs:
           }
 
   windows-tests:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows desktop tests (${{ matrix.shard }})
     runs-on: windows-2022
     needs: [native-windows, native-windows-fptn]
@@ -1498,6 +1510,7 @@ jobs:
           retention-days: 7
 
   windows-service-package-contract:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows service package contract
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -1519,6 +1532,7 @@ jobs:
         run: python -m unittest desktop.tests.test_windows_network_service_contract -v
 
   windows-package:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows package and installed smoke
     runs-on: windows-2022
     needs: [native-windows, native-windows-fptn]
@@ -1870,7 +1884,7 @@ jobs:
 
   windows-exe:
     name: windows-exe
-    if: ${{ always() && !cancelled() }}
+    if: ${{ always() && !cancelled() && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')) }}
     needs: [windows-tests, windows-service-package-contract, windows-package]
     runs-on: ubuntu-22.04
     timeout-minutes: 5

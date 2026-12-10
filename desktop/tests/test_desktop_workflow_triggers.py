@@ -28,6 +28,28 @@ def job_block(workflow_path, job):
 
 
 class DesktopWorkflowTriggersTest(unittest.TestCase):
+    def test_deb_build_tags_run_only_linux_package_prerequisites(self):
+        workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        push = event_block(".github/workflows/desktop.yml", "push")
+        self.assertIn("      - 'deb-build/*'", push)
+        for job in (
+            "desktop-linux-helper-tests", "linux-route-preflight", "desktop-coverage-scope",
+            "native-windows", "native-windows-fptn", "linux-routing-smokes",
+            "linux-functional-smokes", "windows-routing-smokes", "windows-functional-smokes",
+            "windows-tests", "windows-service-package-contract", "windows-package",
+        ):
+            with self.subTest(job=job):
+                block = job_block(".github/workflows/desktop.yml", job)
+                self.assertIn("!startsWith(github.ref, 'refs/tags/deb-build/')", block)
+        windows_aggregate = job_block(".github/workflows/desktop.yml", "windows-exe")
+        self.assertIn("always() && !cancelled()", windows_aggregate)
+        self.assertIn("!startsWith(github.ref, 'refs/tags/deb-build/')", windows_aggregate)
+        for job in ("native-linux", "native-linux-fptn", "linux-deb"):
+            with self.subTest(required_job=job):
+                block = job_block(".github/workflows/desktop.yml", job)
+                self.assertNotIn("refs/tags/deb-build/", block)
+        self.assertIn("needs: [native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb"))
+
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
             ".github/workflows/ci.yml",

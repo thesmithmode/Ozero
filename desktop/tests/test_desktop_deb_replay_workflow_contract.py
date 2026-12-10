@@ -17,10 +17,11 @@ class DesktopDebReplayWorkflowContractTest(unittest.TestCase):
         self.assertIn("source-run-id:", self.workflow)
         self.assertNotIn("v*.*.*", self.workflow)
 
-    def test_source_run_is_same_repository_pc_desktop_run_with_successful_package_job(self):
+    def test_source_run_is_same_repository_pc_or_deb_build_desktop_run_with_successful_package_job(self):
         for requirement in (
             '".github/workflows/desktop.yml"',
             '.head_branch == "PC"',
+            '(.head_branch | startswith("deb-build/"))',
             '.event == "push"',
             '.status == "completed"',
             '.head_repository.full_name == $repository',
