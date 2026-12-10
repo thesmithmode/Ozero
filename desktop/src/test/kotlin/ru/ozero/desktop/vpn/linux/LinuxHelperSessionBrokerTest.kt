@@ -875,7 +875,9 @@ class LinuxHelperSessionBrokerTest {
             start.join(2_000)
             assertFalse(start.isAlive)
             assertTrue(failure.get() is LinuxHelperBrokerException)
-            assertTrue((failure.get() as LinuxHelperBrokerException).message.orEmpty().contains("request write timed out"))
+            assertTrue(
+                (failure.get() as LinuxHelperBrokerException).message.orEmpty().contains("request write timed out"),
+            )
             assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
             assertTrue(process.destroyCalls.get() > 0)
         } finally {
