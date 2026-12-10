@@ -52,7 +52,7 @@ function Invoke-WindowsRouteObserverPass {
                     if ($fields.Count -ne 6 -or $fields[0] -notin $values -or -not [int]::TryParse($fields[1], [ref]$interfaceIndex) -or $interfaceIndex -le 0 -or [string]::IsNullOrWhiteSpace($fields[2]) -or -not [int]::TryParse($fields[3], [ref]$metric) -or $metric -lt 0 -or $fields[4] -notmatch '^[A-Za-z0-9_-]+$' -or $fields[5] -notmatch '^[A-Za-z0-9_-]+$') { throw 'invalid route result' }
                 }
             } else {
-                if (@($values | Where-Object { $_ -notmatch '^(AmneziaWG|WireGuardTunnel)\$ozero[A-Za-z0-9]{9}$' }).Count -ne 0) { throw 'invalid service input' }
+                if (@($values | Where-Object { $_ -notmatch '^(AmneziaWGTunnel|WireGuardTunnel)\$ozero[A-Za-z0-9]{9}$' }).Count -ne 0) { throw 'invalid service input' }
                 $selected = @()
                 foreach ($name in $values) {
                     & (Join-Path $env:SystemRoot 'System32/sc.exe') query $name | Out-Null

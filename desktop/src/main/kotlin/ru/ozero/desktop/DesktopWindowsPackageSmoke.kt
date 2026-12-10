@@ -66,10 +66,12 @@ internal object DesktopWindowsPackageSmoke {
     private fun verifyInstalledHevTraffic(reportStage: (String) -> Unit) {
         val destination = "203.0.113.7"
         val prefix = "$destination/32"
+        val bypassPrefix = "198.51.100.2/32"
+        val observedPrefixes = setOf(prefix, bypassPrefix)
         val port = 18_080
         val marker = "OZERO_INSTALLED_WINDOWS_HEV_MARKER"
         val cycles = 2
-        val routesBefore = routeSnapshot(setOf(prefix))
+        val routesBefore = routeSnapshot(observedPrefixes)
         check(routesBefore.isEmpty()) { "The installed HEV probe route already exists" }
         ControlledSocksUpstream(destination, port, marker, cycles).use { upstream ->
             repeat(cycles) { cycle ->
@@ -92,14 +94,15 @@ internal object DesktopWindowsPackageSmoke {
                         mtu = 1500,
                         fwmark = null,
                         tunnelRoutes = listOf(prefix),
-                        bypassRoutes = emptyList(),
+                        bypassRoutes = listOf(bypassPrefix),
                     ),
                 )
                 val hev = WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)
                 try {
                     check(!hev.awaitExit(100)) { "Installed HEV broker session exited during startup" }
-                    check(routeSnapshot(setOf(prefix)).any { it.startsWith("$prefix|") }) {
-                        "Installed HEV did not install the controlled tunnel route"
+                    val routesDuringLease = routeSnapshot(observedPrefixes)
+                    check(observedPrefixes.all { expected -> routesDuringLease.any { it.startsWith("$expected|") } }) {
+                        "Installed HEV did not install its controlled tunnel and bypass routes"
                     }
                     check(requestInstalledHttpMarker(destination, port).contains(marker)) {
                         "HTTP marker did not return through the installed Windows tunnel"
@@ -110,8 +113,8 @@ internal object DesktopWindowsPackageSmoke {
                     hev.close()
                 }
                 check(hev.awaitExit(100)) { "Installed HEV broker session did not stop" }
-                check(routeSnapshot(setOf(prefix)) == routesBefore) {
-                    "Installed HEV did not restore its affected route after disconnect"
+                check(routeSnapshot(observedPrefixes) == routesBefore) {
+                    "Installed HEV did not restore its affected routes after disconnect"
                 }
                 reportStage("package:hev-route-restored")
             }
@@ -331,7 +334,7 @@ internal object DesktopWindowsPackageSmoke {
     }
 
     private val OBSERVER_VALUE = Regex(
-        "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}/[0-9]{1,2}|[0-9A-Fa-f:]+/[0-9]{1,3}|(?:AmneziaWG|WireGuardTunnel)\\${'$'}ozero[A-Za-z0-9]{9})",
+        "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}/[0-9]{1,2}|[0-9A-Fa-f:]+/[0-9]{1,3}|(?:AmneziaWGTunnel|WireGuardTunnel)\\${'$'}ozero[A-Za-z0-9]{9})",
     )
     private val OBSERVER_FIELD = Regex("[A-Za-z0-9_-]+")
     private const val ROUTE_FIELD_COUNT = 6
