@@ -85,11 +85,11 @@ class LinuxWarpSessionProviderTest {
     }
 
     @Test
-    fun `invalid readiness with repeated stop failures retains retryable pending cleanup`() {
+    fun `invalid readiness retains one retryable cleanup after a single stop failure`() {
         assumeLinuxX64()
         val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
             startResultOverride = JSONObject().put("ready", "READY WITH EXTRA DATA"),
-            stopFailureCount = 2,
+            stopFailureCount = 1,
         )
         val installed = InstalledBroker(process)
         var leaseId: String? = null
@@ -98,14 +98,51 @@ class LinuxWarpSessionProviderTest {
             val failure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
             leaseId = requests(process).first().getString("leaseId")
             assertEquals("Linux WARP helper returned invalid readiness metadata.", failure.message)
-            assertEquals(2, failure.suppressed.size)
+            assertEquals(1, failure.suppressed.size)
             val pending = provider.takePendingCleanupSession()
             assertTrue(pending != null)
             pending!!.close()
-            assertEquals(listOf("start", "stop", "stop", "stop"), requests(process).map { it.getString("operation") })
+            assertEquals(listOf("start", "stop", "stop"), requests(process).map { it.getString("operation") })
             assertEquals(null, provider.takePendingCleanupSession())
         } finally {
             clearBrokerLease(leaseId)
+            installed.close()
+        }
+    }
+
+    @Test
+    fun `pending cleanup retains every failed startup lease`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
+            startResultOverride = JSONObject().put("ready", "READY WITH EXTRA DATA"),
+            stopFailureCount = 3,
+        )
+        val installed = InstalledBroker(process)
+        val provider = LinuxWarpSessionProvider()
+        try {
+            val firstFailure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
+            val secondFailure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
+            assertEquals(1, firstFailure.suppressed.size)
+            assertEquals(1, secondFailure.suppressed.size)
+
+            val pending = provider.takePendingCleanupSession()
+            assertTrue(pending != null)
+            assertThrows(IOException::class.java) { pending!!.close() }
+            val retry = provider.takePendingCleanupSession()
+            assertTrue(retry != null)
+            retry!!.close()
+
+            val operations = requests(process)
+            assertEquals(
+                listOf("start", "stop", "start", "stop", "stop", "stop", "stop"),
+                operations.map { it.getString("operation") },
+            )
+            val startedLeaseIds = operations.filter { it.getString("operation") == "start" }
+                .map { it.getString("leaseId") }
+                .distinct()
+            assertEquals(2, startedLeaseIds.size)
+            assertEquals(null, provider.takePendingCleanupSession())
+        } finally {
             installed.close()
         }
     }
