@@ -1108,6 +1108,22 @@ class LinuxHelperSessionBrokerTest {
         }, "fake-linux-helper-output")
         private val serverInput = PipedInputStream()
         private val clientInput = PipedOutputStream(serverInput)
+        private val requestFrames = LinkedBlockingQueue<Any>()
+        private val requestOutputEnd = Any()
+        private val requestOutputClosed = AtomicBoolean(false)
+        private val requestWriter = Thread({
+            try {
+                while (true) {
+                    val frame = requestFrames.take()
+                    if (frame === requestOutputEnd) break
+                    clientInput.write(frame as Int)
+                }
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                runCatching { clientInput.close() }
+            }
+        }, "fake-linux-helper-request-writer")
         private val blockedPipeInput = PipedInputStream(1_024)
         private val blockedPipeOutput = PipedOutputStream(blockedPipeInput)
         private val releaseBlockedPipeReader = CountDownLatch(1)
@@ -1122,12 +1138,16 @@ class LinuxHelperSessionBrokerTest {
                     blockedPipeOutput.write(value)
                     return
                 }
-                clientInput.write(value)
+                if (requestOutputClosed.get()) throw IOException("Fake helper stdin is closed")
+                requestFrames.offer(value)
             }
 
-            override fun flush() = clientInput.flush()
+            override fun flush() {
+                if (requestOutputClosed.get()) throw IOException("Fake helper stdin is closed")
+            }
+
             override fun close() {
-                clientInput.close()
+                closeStdin()
                 closeStdout()
                 if (!stayAliveOnClose) exited.countDown()
             }
@@ -1142,6 +1162,8 @@ class LinuxHelperSessionBrokerTest {
         init {
             serverWriter.isDaemon = true
             serverWriter.start()
+            requestWriter.isDaemon = true
+            requestWriter.start()
             Thread({
                 serverInput.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { line ->
@@ -1287,7 +1309,7 @@ class LinuxHelperSessionBrokerTest {
         }
 
         fun closeStdin() {
-            runCatching { clientInput.close() }
+            if (requestOutputClosed.compareAndSet(false, true)) requestFrames.offer(requestOutputEnd)
         }
 
         override fun waitFor(): Int {
