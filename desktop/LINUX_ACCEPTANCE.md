@@ -58,6 +58,8 @@ At 460 dp, compare each engine with Android using **select → Parameters → Ba
 
 Compilation, screen titles, and mocked helper tests are not evidence of traffic through an installed VPN.
 
+The PC Linux engine contract check reports each of the ten engine IDs separately. The eight available engines are checked with local adapter and lifecycle tests. For Telegram WSS and gfVPN, the check verifies the unavailable state and does not report successful traffic. The independent installed Debian replay and native Linux traffic smokes provide the packet-level evidence described above. Live-service acceptance is separate from all three.
+
 ## Regression evidence and remaining limits
 
 | Reported behavior | Code and regression coverage | Diagnostic evidence or remaining check |

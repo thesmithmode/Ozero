@@ -985,6 +985,59 @@ jobs:
         timeout-minutes: 10
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
 
+  linux-engine-contract-ci:
+    name: Linux engine contract tests
+    runs-on: ubuntu-22.04
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          checkout_sha: ${{ github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Run deterministic offline Kotlin engine contracts
+        timeout-minutes: 30
+        env:
+          REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
+        run: python3 desktop/scripts/run_engine_contract_ci.py --output-dir "$REPORT_DIR"
+      - name: Summarize Linux engine contract results
+        if: always()
+        env:
+          REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
+        run: |
+          if [[ -f "$REPORT_DIR/summary.md" ]]; then
+            cat "$REPORT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Linux engine contract report was not produced.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload per-engine outcomes and test diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with:
+          name: linux-engine-contract-ci-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/linux-engine-contract-ci
+            desktop/build/test-results/test/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
   native-artifact-reuse:
     name: Verify reusable Linux native artifacts
     if: ${{ startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
