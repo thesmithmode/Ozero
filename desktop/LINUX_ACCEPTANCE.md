@@ -25,6 +25,8 @@ The replay installs the selected artifact without rebuilding it. Use the Actions
 
 An unrecognized tunnel must be reported without changing its routes or killing its process. The replay removes its own fixture before attempting clean traffic checks. This cleanup is test harness behavior, not an Ozero handover. A separate scenario exercises consented handover and restoration in the installed helper against a simulated NetworkManager connection with real TUN networking.
 
+The replay verifies the installed app's typed refusal for effective IPv4 and IPv6 rules, and actual tunnel traffic when only empty-table lookups and inert `nop` rules remain. The managed fixture checks decline, injected DNS failure with rollback, immediate retry, and restoration when Ozero disconnects. Every scenario has its own result, even if an earlier scenario fails.
+
 ## Network and recovery
 
 - With a managed VPN active, decline the handover and verify that VPN and internet access remain unchanged. Then accept a handover and verify that the same managed connection comes back after Ozero stops and after a failed Ozero start.
