@@ -124,6 +124,50 @@ class DesktopAutoConnectCoordinatorTest {
     }
 
     @Test
+    fun `no eligible engine preserves the runtime unavailability reason`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        try {
+            val result = coordinator.connect(
+                priority = listOf("WARP"),
+                eligible = { false },
+                allowFallback = true,
+                noEligibleEngineMessage = "Установите системный компонент Ozero.",
+                start = { CompletableFuture.completedFuture(DesktopEngineStartOutcome.Started) },
+            ).join()
+
+            assertEquals(
+                DesktopAutoConnectCoordinator.Result.Exhausted("Установите системный компонент Ozero."),
+                result,
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `auto failure identifies unavailable WARP runtime instead of missing configuration`() {
+        assertEquals(
+            "WARP сейчас недоступен: Установите пакет Ozero с сетевым помощником. " +
+                "Установите требуемый системный компонент или устраните указанную причину.",
+            DesktopAutoConnectCoordinator.noEligibleEngineMessage(
+                priority = listOf("WARP", "SINGBOX"),
+                manualEngineId = null,
+                warpCanConnect = false,
+                warpUnavailableReason = "Установите пакет Ozero с сетевым помощником",
+            ),
+        )
+        assertEquals(
+            DesktopAutoConnectCoordinator.NO_CONFIGURED_ENGINE,
+            DesktopAutoConnectCoordinator.noEligibleEngineMessage(
+                priority = listOf("WARP"),
+                manualEngineId = "WARP",
+                warpCanConnect = false,
+                warpUnavailableReason = "Установите пакет Ozero",
+            ),
+        )
+    }
+
+    @Test
     fun `supported unconfigured WARP reaches startup after priority resolution`() {
         val coordinator = DesktopAutoConnectCoordinator()
         val attempted = mutableListOf<String>()
