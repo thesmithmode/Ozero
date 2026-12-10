@@ -36,9 +36,11 @@ const val DESKTOP_TGWSS_RELEASE_GATE =
     "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support."
 
 const val DESKTOP_TGWSS_BLOCKER_UI =
-    "TGWSS пока недоступен на ПК. На Android он запускается в standalone-режиме с внутренним WARP fallback. " +
-        "В ПК-версии есть Linux underlay relay, но TGWSS ещё не подключён к desktop connection runtime; " +
-        "Windows underlay helper также не включён в пакет приложения."
+    "Telegram WSS пока недоступен на ПК. На Android он может работать самостоятельно с резервным " +
+        "подключением через WARP. На Linux есть вспомогательный компонент для маршрутизации через туннель, " +
+        "но Telegram WSS ещё не подключён к управлению подключениями приложения. " +
+        "Вспомогательный компонент для Windows " +
+        "пока не включён в пакет приложения."
 
 const val DESKTOP_GFVPN_BLOCKER_UI =
     "gfVPN сейчас доступен только на Android: desktop runtime системного туннеля для Windows и Linux отсутствует."

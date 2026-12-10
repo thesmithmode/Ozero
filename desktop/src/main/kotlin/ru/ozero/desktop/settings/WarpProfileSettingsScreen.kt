@@ -56,6 +56,7 @@ import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
 
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
+internal const val DESKTOP_WARP_RUNTIME_TITLE = "Работа WARP на компьютере"
 
 internal data class WarpInfoLinkEnvironment(
     val canOpenLinks: Boolean,
@@ -470,7 +471,7 @@ private fun WarpRuntimeCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = if (runtimeSupport.canConnect) "Desktop WARP runtime" else "Импорт профиля",
+                text = if (runtimeSupport.canConnect) DESKTOP_WARP_RUNTIME_TITLE else "Импорт профиля",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = OzeroDesktopPalette.Aqua,
             )
