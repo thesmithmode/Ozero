@@ -24,6 +24,8 @@ POLICY_TABLE = "2022"
 POLICY_PREFIX = "198.51.100.0/24"
 VPN_MARKER = "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK"
 EXPECTED_POLICY_DIAGNOSTIC = "An earlier routing policy rule can bypass the Ozero tunnel"
+EXPECTED_POLICY_LOG_MESSAGE = "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN."
+POLICY_CODE_MARKER = "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED"
 DEFAULT_TIMEOUT_SECONDS = 180
 MANAGED_UUID = "12345678-1234-4234-8234-123456789abc"
 MANAGED_INTERFACE = "nm-tun"
@@ -41,7 +43,7 @@ def sanitized(value, replacements=()):
     )
 
 
-def classify_policy_errors(lines):
+def classify_policy_errors(lines, *, typed_policy_marker=False):
     classified = []
     expected_group = False
     for line in lines:
@@ -52,6 +54,9 @@ def classify_policy_errors(lines):
             expected_group = True
             classified.append(("expected_policy_refusal", line))
         elif "errorCode=ROUTING_POLICY_UNVERIFIED" in line:
+            expected_group = True
+            classified.append(("expected_policy_refusal", line))
+        elif typed_policy_marker and EXPECTED_POLICY_LOG_MESSAGE in line:
             expected_group = True
             classified.append(("expected_policy_refusal", line))
         elif "errorCode=null" in line:
@@ -99,21 +104,21 @@ def assess_policy_refusal(status, output, lines, *, expected_detail=None):
     if EXPECTED_POLICY_DIAGNOSTIC not in output:
         raise RuntimeError("Installed helper did not report ROUTING_POLICY_UNVERIFIED")
     all_diagnostics = output + "\n" + "\n".join(lines)
-    if "errorCode=ROUTING_POLICY_UNVERIFIED" not in all_diagnostics:
-        if "errorCode=null" in all_diagnostics:
-            raise RuntimeError(
-                "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
-                "but the app surfaced errorCode=null; the typed code was lost"
-            )
+    if "errorCode=null" in all_diagnostics:
         raise RuntimeError(
             "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
-            "but the app did not surface errorCode=ROUTING_POLICY_UNVERIFIED"
+            "but the app surfaced errorCode=null; the typed code was lost"
         )
-    if not any("ERROR" in line and "errorCode=ROUTING_POLICY_UNVERIFIED" in line for line in lines):
-        raise RuntimeError("Installed app did not persist the typed policy refusal as an ERROR log")
+    if POLICY_CODE_MARKER not in output.splitlines():
+        raise RuntimeError("Installed app did not report the explicit ROUTING_POLICY_UNVERIFIED code marker")
+    if not any("ERROR" in line and EXPECTED_POLICY_LOG_MESSAGE in line for line in lines):
+        raise RuntimeError("Installed app did not persist the known localized policy refusal as an ERROR log")
     if expected_detail is not None and expected_detail not in all_diagnostics:
         raise RuntimeError("Installed app refusal did not identify the expected IPv6 effective lookup")
-    unexpected = [line for label, line in classify_policy_errors(lines) if label == "unexpected"]
+    unexpected = [
+        line for label, line in classify_policy_errors(lines, typed_policy_marker=True)
+        if label == "unexpected"
+    ]
     if unexpected:
         raise RuntimeError("Policy refusal stage had unexpected persistent ERROR entries")
     return "installed app surfaced ROUTING_POLICY_UNVERIFIED for the expected helper refusal"
@@ -752,6 +757,7 @@ class Replay:
             stage_name,
             lines,
             policy_conflict=policy_fixture in {"effective-ipv4", "effective-ipv6"},
+            typed_policy_marker=POLICY_CODE_MARKER in command_output.splitlines(),
         )
         if baseline_policy is not None and final_policy != baseline_policy:
             raise RuntimeError("Installed app changed pre-existing IPv4 or IPv6 routing policy")
@@ -836,12 +842,12 @@ class Replay:
         return summary["failed"] == 0
 
 
-def report_errors(output_dir, scenario, lines, *, policy_conflict=False):
+def report_errors(output_dir, scenario, lines, *, policy_conflict=False, typed_policy_marker=False):
     if not lines:
         (output_dir / (scenario + "-errors.txt")).write_text("No persistent ERROR entries.\n", encoding="utf-8")
         return
     classified = (
-        classify_policy_errors(lines)
+        classify_policy_errors(lines, typed_policy_marker=typed_policy_marker)
         if policy_conflict
         else classify_logged_errors(lines)
     )

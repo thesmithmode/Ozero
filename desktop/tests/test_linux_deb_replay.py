@@ -79,13 +79,15 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_policy_refusal_requires_helper_diagnostic_and_persistent_typed_error(self):
         output = "\n".join((
             "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured",
+            replay.POLICY_CODE_MARKER,
             replay.EXPECTED_POLICY_DIAGNOSTIC,
-            "errorCode=ROUTING_POLICY_UNVERIFIED",
         ))
-        raw_error = "2026-01-01 ERROR [Installed Linux VPN smoke] errorCode=ROUTING_POLICY_UNVERIFIED"
+        raw_error = "2026-01-01 ERROR [Singbox] " + replay.EXPECTED_POLICY_LOG_MESSAGE
 
         replay.assess_policy_refusal(1, output, [raw_error])
-        with self.assertRaisesRegex(RuntimeError, "persist the typed policy refusal as an ERROR log"):
+        with self.assertRaisesRegex(RuntimeError, "explicit ROUTING_POLICY_UNVERIFIED code marker"):
+            replay.assess_policy_refusal(1, output.replace(replay.POLICY_CODE_MARKER + "\n", ""), [raw_error])
+        with self.assertRaisesRegex(RuntimeError, "known localized policy refusal as an ERROR log"):
             replay.assess_policy_refusal(1, output, [])
         ipv6_detail = "No active tunnel was identified for IPv6 priority 9000"
         with self.assertRaisesRegex(RuntimeError, "expected IPv6 effective lookup"):
@@ -95,6 +97,15 @@ class LinuxDebReplayTest(unittest.TestCase):
             output + "\n" + ipv6_detail,
             [raw_error],
             expected_detail=ipv6_detail,
+        )
+
+    def test_localized_policy_error_is_expected_only_with_explicit_code_marker(self):
+        line = "2026-01-01 ERROR [Singbox] " + replay.EXPECTED_POLICY_LOG_MESSAGE
+
+        self.assertEqual(replay.classify_policy_errors([line]), [("unexpected", line)])
+        self.assertEqual(
+            replay.classify_policy_errors([line], typed_policy_marker=True),
+            [("expected_policy_refusal", line)],
         )
 
     def test_app_rpdb_scenarios_are_separate_from_independent_clean_traffic(self):
@@ -137,6 +148,7 @@ class LinuxDebReplayTest(unittest.TestCase):
     def test_policy_refusal_reports_lost_typed_code_explicitly(self):
         output = "\n".join((
             "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured",
+            replay.POLICY_CODE_MARKER,
             replay.EXPECTED_POLICY_DIAGNOSTIC,
         ))
         lines = [
