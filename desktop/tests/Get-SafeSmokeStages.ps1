@@ -32,6 +32,10 @@ function Get-SafeSmokeStages {
         'warp-installed-egress-verified', 'warp-installed-cleanup-verified',
         'broker-health-check-started', 'broker-health-check-failed', 'broker-health-verified',
         'hev-upstream-client-accepted', 'hev-upstream-socks-methods-received',
+        'hev-upstream-socks-no-auth-response-sent', 'hev-upstream-client-idle-timeout',
+        'hev-upstream-client-idle-closed', 'hev-upstream-socks-command-connect',
+        'hev-upstream-socks-command-udp-associate', 'hev-upstream-socks-command-other',
+        'hev-upstream-client-failed',
         'hev-upstream-socks-connect-received', 'hev-upstream-socks-connect-accepted',
         'hev-upstream-http-request-received', 'hev-upstream-http-response-sent',
         'hev-upstream-dns-response-sent'

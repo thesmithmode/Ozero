@@ -7,10 +7,13 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class ControlledSocksUpstream(
     private val destination: String,
@@ -23,6 +26,9 @@ internal class ControlledSocksUpstream(
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
     private val requests = CompletableFuture<Unit>()
+    private val httpRequestsRemaining = AtomicInteger(cycles * (if (ipv6Destination == null) 1 else 2))
+    private val dnsRequestsRemaining = AtomicInteger(cycles)
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
     private val worker = Thread(::serveRequests, "ozero-installed-vpn-smoke-endpoint").apply {
         isDaemon = true
         start()
@@ -37,20 +43,23 @@ internal class ControlledSocksUpstream(
     private fun serveRequests() {
         try {
             server.soTimeout = 90_000
-            repeat(cycles) {
-                serveOneRequest(destination, destinationPort)
-                ipv6Destination?.let { serveOneRequest(it, destinationPort) }
-                serveOneRequest(destination, InstalledDnsProbe.PORT)
+            while (httpRequestsRemaining.get() > 0 || dnsRequestsRemaining.get() > 0) {
+                val client = server.accept()
+                activeClients.add(client)
+                // HEV may open an idle SOCKS session before forwarding the first routed packet.
+                Thread({ serveOneRequest(client) }, "ozero-installed-vpn-smoke-client").apply {
+                    isDaemon = true
+                    start()
+                }
             }
-            requests.complete(Unit)
+            completeIfAllRequestsServed()
         } catch (failure: Throwable) {
-            requests.completeExceptionally(failure)
+            if (!closedServer.get()) requests.completeExceptionally(failure)
         }
     }
 
-    private fun serveOneRequest(expectedDestination: String, expectedPort: Int) {
-        val expectedAddress = numericAddressBytes(expectedDestination)
-        server.accept().use { client ->
+    private fun serveOneRequest(client: Socket) {
+        try {
             report("client-accepted")
             client.soTimeout = 10_000
             val input = client.getInputStream()
@@ -65,7 +74,23 @@ internal class ControlledSocksUpstream(
                 "The controlled SOCKS upstream did not receive no-auth negotiation"
             }
             output.write(byteArrayOf(5, 0))
-            val header = readExact(input, 4)
+            report("socks-no-auth-response-sent")
+            val header = try {
+                readExact(input, 4)
+            } catch (_: SocketTimeoutException) {
+                report("client-idle-timeout")
+                return
+            } catch (_: IOException) {
+                report("client-idle-closed")
+                return
+            }
+            report(
+                when (header.getOrNull(1)?.toInt()?.and(0xff)) {
+                    1 -> "socks-command-connect"
+                    3 -> "socks-command-udp-associate"
+                    else -> "socks-command-other"
+                },
+            )
             check(header[0].toInt() == 5 && header[1].toInt() == 1 && header[2].toInt() == 0) {
                 "sing-box did not issue a SOCKS CONNECT request"
             }
@@ -78,8 +103,24 @@ internal class ControlledSocksUpstream(
             val portBytes = readExact(input, 2)
             report("socks-connect-received")
             val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
-            check(hostBytes.contentEquals(expectedAddress) && port == expectedPort) {
-                "The installed VPN routed an unexpected destination through the controlled upstream"
+            if (port == InstalledDnsProbe.PORT) {
+                check(hostBytes.contentEquals(numericAddressBytes(destination))) {
+                    "The installed VPN routed an unexpected DNS destination through the controlled upstream"
+                }
+                check(dnsRequestsRemaining.getAndDecrement() > 0) {
+                    "The installed VPN issued an unexpected DNS request"
+                }
+            } else {
+                val httpDestinations = buildSet {
+                    add(destination)
+                    ipv6Destination?.let { add(it) }
+                }.map(::numericAddressBytes)
+                check(hostBytes in httpDestinations && port == destinationPort) {
+                    "The installed VPN routed an unexpected HTTP destination through the controlled upstream"
+                }
+                check(httpRequestsRemaining.getAndDecrement() > 0) {
+                    "The installed VPN issued an unexpected HTTP request"
+                }
             }
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
             report("socks-connect-accepted")
@@ -90,25 +131,36 @@ internal class ControlledSocksUpstream(
                 output.write(InstalledDnsProbe.response)
                 output.flush()
                 report("dns-response-sent")
-                return
+            } else {
+                val httpRequest = readHttpHeaders(input)
+                report("http-request-received")
+                check(
+                    httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
+                        "\r\nHost: ozero.test\r\n" in httpRequest,
+                ) {
+                    "The expected marker request did not reach the controlled SOCKS upstream"
+                }
+                val body = marker.toByteArray(StandardCharsets.US_ASCII)
+                output.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                        .toByteArray(StandardCharsets.US_ASCII),
+                )
+                output.write(body)
+                output.flush()
+                report("http-response-sent")
             }
-            val httpRequest = readHttpHeaders(input)
-            report("http-request-received")
-            check(
-                httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
-                    "\r\nHost: ozero.test\r\n" in httpRequest,
-            ) {
-                "The expected marker request did not reach the controlled SOCKS upstream"
-            }
-            val body = marker.toByteArray(StandardCharsets.US_ASCII)
-            output.write(
-                ("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n")
-                    .toByteArray(StandardCharsets.US_ASCII),
-            )
-            output.write(body)
-            output.flush()
-            report("http-response-sent")
+            completeIfAllRequestsServed()
+        } catch (failure: Throwable) {
+            report("client-failed")
+            requests.completeExceptionally(failure)
+        } finally {
+            activeClients.remove(client)
+            runCatching(client::close)
         }
+    }
+
+    private fun completeIfAllRequestsServed() {
+        if (httpRequestsRemaining.get() == 0 && dnsRequestsRemaining.get() == 0) requests.complete(Unit)
     }
 
     private fun report(stage: String) {
@@ -117,6 +169,7 @@ internal class ControlledSocksUpstream(
 
     override fun close() {
         if (closedServer.compareAndSet(false, true)) server.close()
+        activeClients.forEach { client -> runCatching(client::close) }
         if (Thread.currentThread() !== worker) worker.join(2_000)
     }
 
