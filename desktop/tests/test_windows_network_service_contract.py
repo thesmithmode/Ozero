@@ -522,7 +522,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("repeat(cycles)", smoke)
         self.assertIn("requestInstalledHttpMarker(destination, port)", smoke)
         self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
-        self.assertIn("routeSnapshot(setOf(prefix)) == routesBefore", smoke)
+        self.assertIn("val observedPrefixes = setOf(prefix, bypassPrefix)", smoke)
+        self.assertIn("bypassRoutes = listOf(bypassPrefix)", smoke)
+        self.assertIn("check(observedPrefixes.all", smoke)
+        self.assertIn("routeSnapshot(observedPrefixes) == routesBefore", smoke)
         self.assertIn('reportStage("package:hev-reconnect-verified")', smoke)
 
     def test_windows_installed_smoke_launches_with_verified_same_user_limited_token(self):
@@ -671,6 +674,23 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("$serviceQueryCode -ne 1060", observer_script)
         self.assertIn("Stop-Job -Job $routeObserverJob", workflow)
         self.assertIn("Remove-Job -Job $routeObserverJob -Force", workflow)
+
+    def test_installed_service_observer_accepts_runtime_service_names_only(self):
+        windows_source = SERVICE_SOURCE.parent
+        provider = (windows_source / "WindowsAmneziaWarpSessionProvider.kt").read_text(encoding="utf-8")
+        smoke = (windows_source.parents[1] / "DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
+        observer = (ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1").read_text(encoding="utf-8")
+        alias = "ozero0123abcde"
+        prefixes = re.findall(r'"([A-Za-z]+)\\\$\$tunnelName"', provider)
+        self.assertEqual(len(prefixes), 2)
+        client_pattern = re.search(r"\(\?:[^()]+\)\\\\\$\{'\$'\}ozero\[A-Za-z0-9\]\{9\}", smoke).group()
+        client = re.compile(client_pattern.replace(r"\\${'$'}", r"\$"))
+        server = re.compile(re.search(r"-notmatch '(\^\([A-Za-z|]+\)\\\$ozero[^']+)'", observer).group(1), re.I)
+        for pattern in (client, server):
+            for prefix in prefixes:
+                self.assertIsNotNone(pattern.fullmatch(f"{prefix}${alias}"))
+            for name in (f"AmneziaWG${alias}", f"OtherService${alias}", f"{prefixes[0]}${alias}0"):
+                self.assertIsNone(pattern.fullmatch(name))
 
     def test_installed_route_observer_scopes_and_validates_route_rows(self):
         smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
