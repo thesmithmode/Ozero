@@ -8,12 +8,13 @@ import java.util.concurrent.CompletionStage
 
 /** Owns a root-supervised AmneziaWG userspace tunnel through the installed network helper. */
 class LinuxWarpSessionProvider {
-    @Volatile
-    private var pendingCleanupLeaseId: String? = null
+    private val pendingCleanupLock = Any()
+    private val pendingCleanupLeaseIds = linkedSetOf<String>()
 
-    fun takePendingCleanupSession(): AutoCloseable? = pendingCleanupLeaseId?.let { leaseId ->
-        pendingCleanupLeaseId = null
-        AutoCloseable { stopLease(leaseId) }
+    fun takePendingCleanupSession(): AutoCloseable? {
+        val leaseIds = synchronized(pendingCleanupLock) { pendingCleanupLeaseIds.toList() }
+        if (leaseIds.isEmpty()) return null
+        return AutoCloseable { retryPendingCleanup(leaseIds) }
     }
 
     fun cancelPendingStart(): Boolean = runCatching {
@@ -41,16 +42,14 @@ class LinuxWarpSessionProvider {
                 START_TIMEOUT_SECONDS * 1_000,
             )
             if (lease.ready.ready != READY_LINE) {
-                val invalidReadiness = IOException("Linux WARP helper returned invalid readiness metadata.")
-                runCatching { lease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure(invalidReadiness::addSuppressed)
-                throw invalidReadiness
+                throw IOException("Linux WARP helper returned invalid readiness metadata.")
             }
             if (lease.exitSignal.isDone) throw IOException("Linux WARP helper exited after startup.")
             return LinuxWarpSession(lease)
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure { cleanupFailure ->
-                    pendingCleanupLeaseId = leaseId
+                    synchronized(pendingCleanupLock) { pendingCleanupLeaseIds += leaseId }
                     failure.addSuppressed(cleanupFailure)
                 }
             }
@@ -84,6 +83,20 @@ class LinuxWarpSessionProvider {
 
     private fun stopLease(leaseId: String) {
         LinuxHelperSessionBroker.stop(leaseId, CANCEL_TIMEOUT_MILLIS)
+    }
+
+    private fun retryPendingCleanup(leaseIds: List<String>) {
+        var firstFailure: Exception? = null
+        leaseIds.forEach { leaseId ->
+            try {
+                stopLease(leaseId)
+                synchronized(pendingCleanupLock) { pendingCleanupLeaseIds.remove(leaseId) }
+            } catch (failure: Exception) {
+                if (failure.cause is InterruptedException) Thread.currentThread().interrupt()
+                if (firstFailure == null) firstFailure = failure else firstFailure!!.addSuppressed(failure)
+            }
+        }
+        firstFailure?.let { throw IOException("Could not stop all pending Linux WARP leases.", it) }
     }
 
     class LinuxWarpSession internal constructor(
