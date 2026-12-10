@@ -155,6 +155,37 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `fake broker drains large requests instead of blocking the caller`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        val leaseId = uuid()
+        val failure = AtomicReference<Throwable?>()
+        val lease = AtomicReference<LinuxHelperSessionLease?>()
+        val finished = CountDownLatch(1)
+        val sender = Thread({
+            runCatching {
+                client.start(
+                    leaseId,
+                    JSONObject().put("mode", "hev").put("padding", "x".repeat(8_192)),
+                )
+            }.onSuccess(lease::set)
+                .onFailure(failure::set)
+            finished.countDown()
+        }, "large-linux-helper-request-test").apply {
+            isDaemon = true
+            start()
+        }
+
+        assertTrue(finished.await(2, TimeUnit.SECONDS), "Large request write blocked the test thread")
+        sender.join(100)
+        failure.get()?.let { throw AssertionError("Large helper request failed", it) }
+        assertTrue(process.requestBytes.size() > 8_192)
+
+        lease.get()?.stop()
+        client.close()
+    }
+
+    @Test
     fun `duplicate active lease ID is rejected without sending a second start request`() {
         val process = FakeBrokerProcess()
         val client = newClient(process)
@@ -980,19 +1011,12 @@ class LinuxHelperSessionBrokerTest {
         private val serverInput = PipedInputStream()
         private val clientInput = PipedOutputStream(serverInput)
         private val exited = CountDownLatch(1)
-        private val pendingLine = StringBuilder()
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
-                requestBytes.write(value)
                 clientInput.write(value)
-                if (value == '\n'.code) {
-                    onRequest(pendingLine.toString().also { pendingLine.setLength(0) })
-                } else {
-                    pendingLine.append(value.toChar())
-                }
             }
 
             override fun flush() = clientInput.flush()
@@ -1008,6 +1032,20 @@ class LinuxHelperSessionBrokerTest {
         val destroyCalls = AtomicInteger()
 
         init {
+            Thread({
+                serverInput.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        synchronized(requestBytes) {
+                            requestBytes.write(line.toByteArray(Charsets.UTF_8))
+                            requestBytes.write('\n'.code)
+                        }
+                        onRequest(line)
+                    }
+                }
+            }, "fake-linux-helper-input").apply {
+                isDaemon = true
+                start()
+            }
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
                 if (sendAuthorized) {

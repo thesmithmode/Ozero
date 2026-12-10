@@ -35,6 +35,21 @@ class DesktopCoverageScopeTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(needs_kotlin_coverage([path]))
 
+    def test_desktop_and_shared_runtime_resources_require_coverage(self):
+        changes = (
+            "desktop/src/main/resources/defaults/settings.json",
+            "desktop/src/test/resources/native/linux-x86_64/sing-box",
+            "shared-warp-settings/src/test/kotlin/ru/ozero/SettingsTest.kt",
+            "singbox-subscription/src/test/java/ru/ozero/SubscriptionTest.java",
+            "shared-routing-ui/src/jvmMain/resources/strings.properties",
+            ".github/scripts/gradle-retry.sh",
+            ".github/actions/record-desktop-validation-sha/action.yml",
+        )
+
+        for path in changes:
+            with self.subTest(path=path):
+                self.assertTrue(needs_kotlin_coverage([path]))
+
     def test_unrelated_changes_do_not_require_coverage(self):
         changes = (
             "AGENTS.md",
