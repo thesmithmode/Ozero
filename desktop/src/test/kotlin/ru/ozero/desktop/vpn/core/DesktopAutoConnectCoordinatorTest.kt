@@ -159,8 +159,8 @@ class DesktopAutoConnectCoordinatorTest {
         assertEquals(
             DesktopAutoConnectCoordinator.NO_CONFIGURED_ENGINE,
             DesktopAutoConnectCoordinator.noEligibleEngineMessage(
-                priority = listOf("WARP"),
-                manualEngineId = "WARP",
+                priority = listOf("SINGBOX"),
+                manualEngineId = "SINGBOX",
                 warpCanConnect = false,
                 warpUnavailableReason = "Установите пакет Ozero",
             ),
