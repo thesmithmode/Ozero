@@ -46,9 +46,17 @@ def classify_policy_errors(lines):
     expected_group = False
     for line in lines:
         message = line.split("] ", 1)[-1]
-        if EXPECTED_POLICY_DIAGNOSTIC in line:
+        if is_loopback_singbox_error(line):
+            classified.append(("expected_loopback_baseline", line))
+        elif EXPECTED_POLICY_DIAGNOSTIC in line:
             expected_group = True
             classified.append(("expected_policy_refusal", line))
+        elif "errorCode=ROUTING_POLICY_UNVERIFIED" in line:
+            expected_group = True
+            classified.append(("expected_policy_refusal", line))
+        elif "errorCode=null" in line:
+            expected_group = True
+            classified.append(("typed_code_missing", line))
         elif "Linux helper reported a failed operation" in message:
             expected_group = True
             classified.append(("expected_policy_refusal", line))
@@ -63,6 +71,48 @@ def classify_policy_errors(lines):
             expected_group = False
             classified.append(("unexpected", line))
     return classified
+
+
+def is_loopback_singbox_error(line):
+    return "[sing-box]" in line and "ERROR" in line and "missing default interface" in line
+
+
+def classify_logged_errors(lines):
+    classified = []
+    for line in lines:
+        if is_loopback_singbox_error(line):
+            classified.append(("expected_loopback_baseline", line))
+        elif "errorCode=null" in line:
+            classified.append(("typed_code_missing", line))
+        elif "errorCode=ROUTING_POLICY_UNVERIFIED" in line:
+            classified.append(("expected_policy_refusal", line))
+        else:
+            classified.append(("unexpected", line))
+    return classified
+
+
+def assess_policy_refusal(status, output, lines):
+    if status == 0:
+        raise RuntimeError("Expected the installed app to refuse the unmanaged routing policy")
+    if "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured" not in output:
+        raise RuntimeError("Installed app did not capture the expected helper failure diagnostic")
+    if EXPECTED_POLICY_DIAGNOSTIC not in output:
+        raise RuntimeError("Installed helper did not report ROUTING_POLICY_UNVERIFIED")
+    all_diagnostics = output + "\n" + "\n".join(lines)
+    if "errorCode=ROUTING_POLICY_UNVERIFIED" not in all_diagnostics:
+        if "errorCode=null" in all_diagnostics:
+            raise RuntimeError(
+                "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
+                "but the app surfaced errorCode=null; the typed code was lost"
+            )
+        raise RuntimeError(
+            "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
+            "but the app did not surface errorCode=ROUTING_POLICY_UNVERIFIED"
+        )
+    unexpected = [line for label, line in classify_policy_errors(lines) if label == "unexpected"]
+    if unexpected:
+        raise RuntimeError("Policy refusal stage had unexpected persistent ERROR entries")
+    return "installed app surfaced ROUTING_POLICY_UNVERIFIED for the expected helper refusal"
 
 
 def kill_process_group(process):
@@ -268,8 +318,19 @@ def managed_ip(namespace, *arguments):
 
 
 def managed_route_table(namespace, family, table):
-    result = managed_ip(namespace, "-j", family, "route", "show", "table", str(table))
-    routes = json.loads(result or "[]")
+    process = subprocess.run(
+        sudo(IP, "netns", "exec", namespace, IP, "-j", family, "route", "show", "table", str(table)),
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if process.returncode == 2 and process.stderr == helper_smoke.MISSING_ROUTE_TABLE_STDERR.get(family):
+        if process.stdout in helper_smoke.MISSING_ROUTE_TABLE_STDOUT:
+            return []
+    if process.returncode != 0:
+        raise RuntimeError("Installed managed-handover route query failed")
+    routes = json.loads(process.stdout or b"[]")
     if not isinstance(routes, list):
         raise RuntimeError("Installed managed-handover route query returned invalid JSON")
     return routes
@@ -357,7 +418,7 @@ def error_lines(log_paths):
     return [
         line for path in log_paths
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if re.search(r"\sERROR\s", line)
+        if "ERROR" in line
     ]
 
 
@@ -495,9 +556,9 @@ class Replay:
                 raise RuntimeError("The installed helper did not disconnect the managed VPN fixture")
 
             stopped = broker.request("stop", route_id, None)
-            active_ids.remove(route_id)
             if stopped.get("ok") is not True:
                 raise RuntimeError("Installed helper could not stop the route lease after handover")
+            active_ids.remove(route_id)
             assert_managed_network_state(namespace, clean=True)
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("The managed VPN fixture was not restored after Ozero stopped")
@@ -509,9 +570,9 @@ class Replay:
                 raise RuntimeError("The managed VPN TUN route was not restored")
 
             stopped_tunnel = broker.request("stop", tunnel_id, None)
-            active_ids.remove(tunnel_id)
             if stopped_tunnel.get("ok") is not True:
                 raise RuntimeError("Installed helper could not stop the handover test TUN")
+            active_ids.remove(tunnel_id)
             release.touch()
             helper_smoke.close_broker(broker, release)
             broker = None
@@ -598,24 +659,17 @@ class Replay:
         if timed_out:
             raise RuntimeError("Installed launcher scenario timed out")
         if policy_conflict:
-            if status == 0:
-                raise RuntimeError("Expected the installed app to refuse the unmanaged routing policy")
-            if "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured" not in command_output:
-                raise RuntimeError("Installed app did not capture the expected helper failure diagnostic")
-            if EXPECTED_POLICY_DIAGNOSTIC not in command_output:
-                raise RuntimeError("Installed app did not report ROUTING_POLICY_UNVERIFIED")
-            if not lines:
-                raise RuntimeError("Expected policy refusal produced no persistent ERROR diagnostic")
-            unexpected = [line for label, line in classify_policy_errors(lines) if label == "unexpected"]
-            if unexpected:
-                raise RuntimeError("Policy refusal stage had unexpected persistent ERROR entries")
-            return "installed app refused loopback-only unmanaged RPDB fixture with typed policy diagnostic"
+            return assess_policy_refusal(status, command_output, lines)
 
         if status != 0 or VPN_MARKER not in command_output:
             raise RuntimeError("Installed app VPN lifecycle and traffic smoke did not complete")
-        if lines:
+        classified = classify_logged_errors(lines)
+        unexpected = [line for label, line in classified if label == "unexpected"]
+        if unexpected:
             raise RuntimeError("Successful installed VPN lifecycle logged unexpected ERROR entries")
-        return "installed app connected, routed IPv4/IPv6 traffic, disconnected, and restored namespace"
+        return "installed app connected, routed IPv4/IPv6 traffic, disconnected, and restored namespace; " + \
+            str(sum(label == "expected_loopback_baseline" for label, _ in classified)) + \
+            " loopback-only sing-box ERROR logged as expected baseline"
 
     def run(self):
         with tempfile.TemporaryDirectory(prefix="ozero-linux-deb-replay-") as temporary:
@@ -665,7 +719,7 @@ def report_errors(output_dir, scenario, lines, *, policy_conflict=False):
     classified = (
         classify_policy_errors(lines)
         if policy_conflict
-        else [("unexpected", line) for line in lines]
+        else classify_logged_errors(lines)
     )
     report = "\n".join(f"[{label}] {line}" for label, line in classified) + "\n"
     (output_dir / (scenario + "-errors.txt")).write_text(report, encoding="utf-8")

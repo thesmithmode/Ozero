@@ -35,6 +35,30 @@ class LinuxDebReplayTest(unittest.TestCase):
             ],
         )
 
+    def test_policy_refusal_reports_lost_typed_code_explicitly(self):
+        output = "\n".join((
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured",
+            replay.EXPECTED_POLICY_DIAGNOSTIC,
+        ))
+        lines = [
+            "2026-01-01 ERROR [Installed Linux VPN smoke] "
+            "failure: outcome=Failed(cleanupComplete=true,errorCode=null)",
+        ]
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
+            "but the app surfaced errorCode=null; the typed code was lost",
+        ):
+            replay.assess_policy_refusal(1, output, lines)
+
+    def test_native_singbox_error_is_reported_as_expected_loopback_baseline(self):
+        wrapped = "WARN [sing-box] [31mERROR [0m[0000] network: missing default interface"
+        lines = replay.classify_logged_errors([wrapped])
+
+        self.assertEqual(lines, [("expected_loopback_baseline", wrapped)])
+        self.assertEqual(replay.error_lines([self._write_log(wrapped)]), [wrapped])
+
     def test_summary_lists_scope_and_aggregates_failed_scenarios(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -85,6 +109,13 @@ class LinuxDebReplayTest(unittest.TestCase):
             [result["status"] for result in instance.results],
             ["failed", "passed", "passed", "passed"],
         )
+
+    def _write_log(self, line):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "desktop.log"
+        path.write_text(line + "\n", encoding="utf-8")
+        return path
 
 
 if __name__ == "__main__":
