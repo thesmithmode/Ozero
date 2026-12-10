@@ -420,6 +420,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("Join-Path $userTempDirectory 'ozero-installed-warp-smoke-result.txt'", workflow)
         self.assertIn("-TimeoutSeconds 30", workflow)
         self.assertIn("WindowsNetworkBrokerClient.shared.startHevSession", smoke)
+        self.assertIn("udpMode = false", smoke)
         self.assertIn("Installed HEV smoke left service-owned runtime files behind", workflow)
 
     def test_limited_token_failures_use_the_bounded_safe_stage_allowlist(self):
