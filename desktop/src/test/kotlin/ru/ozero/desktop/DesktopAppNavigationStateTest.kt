@@ -28,4 +28,42 @@ class DesktopAppNavigationStateTest {
         assertEquals(DesktopTab.Settings, state.selectedTabState.value)
         assertNull(state.settingsDestinationState.value)
     }
+
+    @Test
+    fun `opening a different tab clears its prior destination`() {
+        val state = DesktopAppNavigationState()
+        state.openHomeDestination(SettingsDestination.Backup)
+
+        state.openTab(DesktopTab.SplitTunnel)
+
+        assertEquals(DesktopTab.SplitTunnel, state.selectedTabState.value)
+        assertNull(state.settingsDestinationState.value)
+        state.back()
+        assertEquals(DesktopTab.Home, state.selectedTabState.value)
+    }
+
+    @Test
+    fun `home destination uses home as back target`() {
+        val state = DesktopAppNavigationState()
+        state.openHomeDestination(SettingsDestination.TrafficStats)
+
+        assertEquals(DesktopTab.Settings, state.selectedTabState.value)
+        assertEquals(SettingsDestination.TrafficStats, state.settingsDestinationState.value)
+
+        state.back()
+
+        assertEquals(DesktopTab.Home, state.selectedTabState.value)
+        assertNull(state.settingsDestinationState.value)
+    }
+
+    @Test
+    fun `back from a tab without a destination returns to home`() {
+        val state = DesktopAppNavigationState()
+        state.openTab(DesktopTab.Servers)
+
+        state.back()
+
+        assertEquals(DesktopTab.Home, state.selectedTabState.value)
+        assertNull(state.settingsDestinationState.value)
+    }
 }

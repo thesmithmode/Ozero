@@ -143,10 +143,19 @@ jobs:
 
   desktop-kotlin-coverage:
     name: Desktop Kotlin tests, lint, and coverage report
-    needs: [desktop-coverage-scope, native-linux]
-    if: needs.desktop-coverage-scope.outputs.required == 'true'
+    needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]
+    if: >-
+      always() &&
+      needs.desktop-coverage-scope.outputs.required == 'true' &&
+      (
+        needs.native-linux.result == 'success' ||
+        (needs.native-artifact-reuse.result == 'success' && needs.native-artifact-reuse.outputs.reuse == 'true')
+      )
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
@@ -166,15 +175,35 @@ jobs:
       - name: Download Linux sing-box runtime for bundled-config checks
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
+        if: needs.native-linux.result == 'success'
         with:
           name: native-linux-singbox
           path: desktop/src/main/resources/native
+      - name: Download reused Linux sing-box runtime for bundled-config checks
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        if: needs.native-artifact-reuse.result == 'success'
+        with:
+          name: native-linux-singbox
+          path: desktop/src/main/resources/native
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}
       - name: Download Linux HEV runtime for route ownership tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
+        if: needs.native-linux.result == 'success'
         with:
           name: native-linux-hev
           path: desktop/src/main/resources/native
+      - name: Download reused Linux HEV runtime for route ownership tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        if: needs.native-artifact-reuse.result == 'success'
+        with:
+          name: native-linux-hev
+          path: desktop/src/main/resources/native
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}
       - name: Run desktop tests, lint, and coverage report
         id: desktop-coverage
         shell: bash

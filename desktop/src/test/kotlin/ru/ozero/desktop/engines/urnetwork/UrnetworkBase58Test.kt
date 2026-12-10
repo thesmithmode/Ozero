@@ -20,4 +20,16 @@ class UrnetworkBase58Test {
         assertEquals("13D", UrnetworkBase58.encode(byteArrayOf(0, 0x80.toByte())))
         assertEquals("JxF12TrwUP45BMd", UrnetworkBase58.encode("Hello World".encodeToByteArray()))
     }
+
+    @Test
+    fun `encodes a published bitcoin address vector without mutating its input`() {
+        val input = "00010966776006953D5567439E5E39F86A0D273BEE"
+            .chunked(2)
+            .map { it.toInt(16).toByte() }
+            .toByteArray()
+        val original = input.copyOf()
+
+        assertEquals("16UwLL9Risc3QfPqBUvKofHmBQ7wMtjvM", UrnetworkBase58.encode(input))
+        assertEquals(original.toList(), input.toList())
+    }
 }

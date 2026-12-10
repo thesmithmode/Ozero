@@ -59,7 +59,10 @@ class WindowsNetworkServiceStartupRecoveryRetryBranchTest {
 
         val thrown = assertThrows(IllegalStateException::class.java) {
             WindowsNetworkServiceStartupRecovery { throw delayFailure }.recover(
-                recover = { attempts++; error("recovery pending") },
+                recover = {
+                    attempts++
+                    error("recovery pending")
+                },
                 onFailure = { reports++ },
             )
         }

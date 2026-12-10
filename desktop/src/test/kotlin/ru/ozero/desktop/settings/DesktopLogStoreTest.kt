@@ -73,6 +73,31 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `connection diagnostics cap Russian messages after sanitizing`() {
+        val message = "Ошибка" + "я".repeat(3_000)
+
+        val sanitized = DesktopConnectionDiagnostics.sanitizeMessage(message, "fallback")
+
+        assertEquals(2_048, sanitized.length)
+        assertTrue(sanitized.startsWith("Ошибка"))
+    }
+
+    @Test
+    fun `connection diagnostics ignore cancellation failures`() {
+        val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
+
+        DesktopConnectionDiagnostics.recordFailure(
+            store,
+            "WARP",
+            "Connect failed",
+            kotlinx.coroutines.CancellationException("operation cancelled"),
+        )
+
+        assertTrue(store.readRecent().isEmpty())
+        assertFalse(Files.exists(directory.resolve("desktop.log")))
+    }
+
+    @Test
     fun `append stores bounded sanitized events and clear removes log files`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())

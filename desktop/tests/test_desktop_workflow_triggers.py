@@ -117,10 +117,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         workflow = ".github/workflows/desktop.yml"
         kotlin = job_block(workflow, "desktop-kotlin-coverage")
 
-        self.assertIn("needs: [desktop-coverage-scope, native-linux]", kotlin)
+        self.assertIn("needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]", kotlin)
+        self.assertIn("always()", kotlin)
+        self.assertIn("needs.native-artifact-reuse.outputs.reuse == 'true'", kotlin)
         self.assertNotIn("native-linux-fptn", kotlin)
         self.assertIn("Download Linux sing-box runtime for bundled-config checks", kotlin)
+        self.assertIn("Download reused Linux sing-box runtime for bundled-config checks", kotlin)
         self.assertIn("name: native-linux-singbox", kotlin)
+        self.assertIn("run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}", kotlin)
         self.assertIn("name: native-linux-hev", kotlin)
         self.assertIn("path: desktop/src/main/resources/native", kotlin)
 

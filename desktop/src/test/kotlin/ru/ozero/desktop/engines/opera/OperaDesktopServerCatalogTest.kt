@@ -42,6 +42,18 @@ class OperaDesktopServerCatalogTest {
     }
 
     @Test
+    fun `listing ignores malformed quoted rows and keeps valid rows`() = runBlocking {
+        val rows = catalog("malformed-quoted-row").list(OperaDesktopRegion.EU)
+
+        assertEquals(listOf("eu.example", "eu2.example"), rows.map { it.host })
+    }
+
+    @Test
+    fun `listing without a CSV header returns an empty result`() = runBlocking {
+        assertTrue(catalog("no-header").list(OperaDesktopRegion.EU).isEmpty())
+    }
+
+    @Test
     fun `nonzero listing process exit removes invocation directory`() {
         val catalog = catalog("exit-failure")
 
@@ -65,6 +77,19 @@ class OperaDesktopServerCatalogTest {
 
         assertThrows(IOException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
 
+        assertTrue(File(temp, "catalog").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `total output byte limit stops process even when individual lines are short`() {
+        var launched: Process? = null
+        val catalog = catalog("too-many-bytes") { builder ->
+            startFixture(builder, "too-many-bytes").also { launched = it }
+        }
+
+        assertThrows(IOException::class.java) { runBlocking { catalog.list(OperaDesktopRegion.EU) } }
+
+        assertFalse(requireNotNull(launched).isAlive)
         assertTrue(File(temp, "catalog").listFiles().orEmpty().isEmpty())
     }
 
@@ -129,6 +154,14 @@ object OperaCatalogFixtureProcess {
                 println("country_code,country_name,host,ip_address,port")
                 println("EU,\"Europe, \"\"West\"\"\",eu.example,192.0.2.8,443")
             }
+            "malformed-quoted-row" -> {
+                println("country_code,country_name,host,ip_address,port")
+                println("EU,Europe,eu2.example,192.0.2.2,443")
+                println("EU,\"unterminated,eu-bad.example,192.0.2.4,443")
+                println("EU,Europe,eu.example,192.0.2.8,443")
+            }
+            "no-header" -> println("Opera runtime startup message")
+            "too-many-bytes" -> System.out.write("x\n".repeat(1_100_000).toByteArray())
             "exit-failure" -> {
                 println("country_code,country_name,host,ip_address,port")
                 println("EU,Europe,eu.example,192.0.2.8,443")

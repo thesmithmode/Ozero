@@ -17,7 +17,10 @@ class DesktopAutoConnectCoordinatorEdgeTest {
         try {
             val result = coordinator.connect(
                 priority = listOf("WARP", "WARP", "OPERA", "WARP"),
-                eligible = { eligibleCalls += it; true },
+                eligible = {
+                    eligibleCalls += it
+                    true
+                },
                 allowFallback = true,
                 start = { engine ->
                     starts += engine

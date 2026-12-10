@@ -113,7 +113,12 @@ class DesktopProxyChainEngineEdgeTest {
             tail,
             "{}",
             "{}",
-            ownedResources = listOf(AutoCloseable { closed += "resource"; throw resourceFailure }),
+            ownedResources = listOf(
+                AutoCloseable {
+                    closed += "resource"
+                    throw resourceFailure
+                },
+            ),
         )
 
         val failure = assertThrows(IllegalStateException::class.java) { chain.close() }

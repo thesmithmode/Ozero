@@ -107,6 +107,94 @@ class DesktopEngineSessionVerifierBoundaryTest {
     }
 
     @Test
+    fun `verification dispatches only callbacks owned by each attempted engine`() {
+        val cases = listOf(
+            Triple("WARP", "warp", listOf("policy", "warp")),
+            Triple("FPTN", "fptn", listOf("policy", "fptn")),
+            Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
+            Triple("SINGBOX", "singbox", listOf("policy")),
+            Triple("OPERA", "opera", listOf("policy")),
+            Triple("MASTERDNS", "masterdns", listOf("policy")),
+            Triple("MASQUE", "masque", listOf("policy")),
+            Triple("BYEDPI", "byedpi-singbox", listOf("policy")),
+            Triple("BYEDPI", null, listOf("byedpi")),
+        )
+
+        cases.forEach { (engineId, policyId, expectedCallbacks) ->
+            val calls = mutableListOf<String>()
+            val verified = DesktopEngineSessionVerifier.markVerified(
+                attemptedEngineId = engineId.lowercase(),
+                activePolicyEngineId = policyId,
+                expectedPolicyEngineId = policyId,
+                markPolicyRuntime = {
+                    calls += "policy"
+                    true
+                },
+                markWarp = {
+                    calls += "warp"
+                    true
+                },
+                markFptn = {
+                    calls += "fptn"
+                    true
+                },
+                markByeDpi = {
+                    calls += "byedpi"
+                    true
+                },
+                markUrNetwork = {
+                    calls += "urnetwork"
+                    true
+                },
+            )
+
+            assertTrue(verified, "Expected $engineId to verify")
+            assertEquals(expectedCallbacks, calls, "Unexpected callbacks for $engineId")
+        }
+    }
+
+    @Test
+    fun `failed per-engine verification returns false after matching owner`() {
+        val cases = listOf(
+            Triple("WARP", "warp", listOf("policy", "warp")),
+            Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
+            Triple("BYEDPI", null, listOf("byedpi")),
+        )
+
+        cases.forEach { (engineId, policyId, expectedCalls) ->
+            val calls = mutableListOf<String>()
+            val verified = DesktopEngineSessionVerifier.markVerified(
+                attemptedEngineId = engineId,
+                activePolicyEngineId = policyId,
+                expectedPolicyEngineId = policyId,
+                markPolicyRuntime = {
+                    calls += "policy"
+                    true
+                },
+                markWarp = {
+                    calls += "warp"
+                    engineId != "WARP"
+                },
+                markFptn = {
+                    calls += "fptn"
+                    true
+                },
+                markByeDpi = {
+                    calls += "byedpi"
+                    false
+                },
+                markUrNetwork = {
+                    calls += "urnetwork"
+                    engineId != "URNETWORK"
+                },
+            )
+
+            assertFalse(verified, "Expected $engineId verification callback to reject")
+            assertEquals(expectedCalls, calls)
+        }
+    }
+
+    @Test
     fun `active owner cleanup delegates to fake callback and preserves its result`() = runBlocking {
         var calls = 0
 

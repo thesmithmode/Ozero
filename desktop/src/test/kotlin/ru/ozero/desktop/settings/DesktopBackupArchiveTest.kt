@@ -303,6 +303,34 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `archive format validates password bounds minimum encrypted size and magic`() {
+        val password = "correct horse battery staple".toCharArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList()),
+                CharArray(1_025) { 'x' },
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.decrypt(ByteArray(49), CharArray(1_025) { 'x' })
+        }
+        val tooSmall = assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(ByteArray(48), password)
+        }
+        assertEquals("Backup archive has an unsupported size", tooSmall.message)
+
+        val valid = DesktopBackupArchive.encrypt(
+            DesktopBackupData(DesktopUserPreferences(), emptyList()),
+            password,
+        )
+        val invalidMagic = valid.copyOf().also { it[0] = 'X'.code.toByte() }
+        val failure = assertThrows(java.io.IOException::class.java) {
+            DesktopBackupArchive.decrypt(invalidMagic, password)
+        }
+        assertEquals("Backup archive format is not supported", failure.message)
+    }
+
+    @Test
     fun `encrypted backup rejects malformed FPTN token`() {
         assertThrows(java.io.IOException::class.java) {
             DesktopBackupArchive.encrypt(

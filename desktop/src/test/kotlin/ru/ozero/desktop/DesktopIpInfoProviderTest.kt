@@ -15,6 +15,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -66,6 +67,61 @@ class DesktopIpInfoProviderTest {
             assertTrue(result.isFailure)
             assertFalse(result.exceptionOrNull()?.message.isNullOrBlank())
         }
+    }
+
+    @Test
+    fun `fetch rejects malformed JSON absent address and invalid IPv4 or IPv6`() = runBlocking {
+        MockWebServer().use { server ->
+            listOf(
+                "not json",
+                "{}",
+                """{"ip":"256.1.1.1"}""",
+                """{"ip":"2001:db8::gg"}""",
+            ).forEach { body -> server.enqueue(MockResponse().setBody(body)) }
+            server.start()
+            val endpoints = (1..4).map { server.url("/probe/$it").toString() }
+
+            val result = DesktopIpInfoProvider(endpoints = endpoints).fetch()
+
+            assertTrue(result.isFailure)
+            assertEquals((1..4).map { "/probe/$it" }, (1..4).map { server.takeRequest().path })
+        }
+    }
+
+    @Test
+    fun `fetch falls back after oversized response and accepts documented metadata fallbacks`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("x".repeat(17_000)))
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                        {
+                          "ip": "192.0.2.10",
+                          "country_name": " ",
+                          "country": "Fallback",
+                          "country_code": "A1",
+                          "city": "null"
+                        }
+                    """.trimIndent(),
+                ),
+            )
+            server.start()
+            val endpoints = listOf(server.url("/large").toString(), server.url("/fallback").toString())
+
+            val result = DesktopIpInfoProvider(endpoints = endpoints).fetch().getOrThrow()
+
+            assertEquals(DesktopIpInfo("192.0.2.10", "Fallback", null, null), result)
+            assertEquals(listOf("/large", "/fallback"), listOf(server.takeRequest().path, server.takeRequest().path))
+        }
+    }
+
+    @Test
+    fun `fetch without configured endpoints returns the fixed failure`() = runBlocking {
+        val result = DesktopIpInfoProvider(endpoints = emptyList()).fetch()
+
+        assertTrue(result.isFailure)
+        assertEquals("No IP information endpoint succeeded", result.exceptionOrNull()?.message)
+        assertNull(result.getOrNull())
     }
 
     @Test

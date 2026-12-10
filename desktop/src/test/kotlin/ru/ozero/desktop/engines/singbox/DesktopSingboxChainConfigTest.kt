@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.singbox
 
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -96,6 +97,83 @@ class DesktopSingboxChainConfigTest {
     fun `chain bounds wrapper count`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopSingboxChainConfig.build(profile("selected"), List(9) { profile("wrapper-$it") })
+        }
+    }
+
+    @Test
+    fun `chain accepts the maximum wrappers and rewrites dns detours except local`() {
+        val selected = JSONObject(profile("selected")).apply {
+            put(
+                "dns",
+                JSONObject().put(
+                    "servers",
+                    org.json.JSONArray()
+                        .put(JSONObject().put("type", "udp").put("tag", "remote"))
+                        .put(JSONObject().put("type", "local").put("tag", "local")),
+                ),
+            )
+        }.toString()
+
+        val config = JSONObject(
+            DesktopSingboxChainConfig.build(selected, List(8) { profile("wrapper-$it") }),
+        )
+        val outbounds = config.getJSONArray("outbounds")
+        val dnsServers = config.getJSONObject("dns").getJSONArray("servers")
+
+        assertEquals(10, outbounds.length())
+        assertEquals("ozero-chain-7", outbounds.getJSONObject(7).getString("tag"))
+        assertEquals("ozero-chain-6", outbounds.getJSONObject(7).getString("detour"))
+        assertEquals("ozero-chain-7", outbounds.getJSONObject(8).getString("detour"))
+        assertEquals("proxy", dnsServers.getJSONObject(0).getString("detour"))
+        assertFalse(dnsServers.getJSONObject(1).has("detour"))
+    }
+
+    @Test
+    fun `chain rejects invalid JSON route and outbound envelopes`() {
+        val missingRoute = JSONObject(profile("selected")).apply { remove("route") }.toString()
+        val wrongFinal = JSONObject(profile("selected"))
+            .put("route", JSONObject().put("final", "direct"))
+            .toString()
+        val missingOutbounds = JSONObject(profile("selected")).apply { remove("outbounds") }.toString()
+        val invalidOutbound = JSONObject(profile("selected"))
+            .put("outbounds", org.json.JSONArray().put("proxy"))
+            .toString()
+
+        listOf("not-json", missingRoute, wrongFinal, missingOutbounds, invalidOutbound).forEach { invalid ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopSingboxChainConfig.build(invalid, listOf(profile("wrapper")))
+            }
+        }
+    }
+
+    @Test
+    fun `chain requires exactly one proxy and wrapper profiles have one direct outbound`() {
+        val missingProxy = JSONObject(profile("selected"))
+            .put(
+                "outbounds",
+                org.json.JSONArray().put(JSONObject().put("type", "direct").put("tag", "direct")),
+            )
+            .toString()
+        val duplicateProxy = JSONObject(profile("selected"))
+            .put(
+                "outbounds",
+                org.json.JSONArray()
+                    .put(JSONObject().put("type", "socks").put("tag", "proxy"))
+                    .put(JSONObject().put("type", "socks").put("tag", "proxy")),
+            )
+            .toString()
+        val duplicateDirect = JSONObject(profile("wrapper"))
+            .put(
+                "outbounds",
+                JSONObject(profile("wrapper")).getJSONArray("outbounds")
+                    .put(JSONObject().put("type", "direct").put("tag", "direct")),
+            )
+            .toString()
+
+        listOf(missingProxy, duplicateProxy, duplicateDirect).forEach { invalid ->
+            assertThrows(java.io.IOException::class.java) {
+                DesktopSingboxChainConfig.build(profile("selected"), listOf(invalid))
+            }
         }
     }
 

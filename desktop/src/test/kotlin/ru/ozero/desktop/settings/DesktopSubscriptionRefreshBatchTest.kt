@@ -221,7 +221,10 @@ class DesktopSubscriptionRefreshBatchTest {
         assertEquals(listOf(0, 1), remaining.map(DesktopSubscriptionGroup::userOrder))
         val unchanged = removeDesktopSubscriptionGroup(groups, "missing")
         assertEquals(listOf("first", "removed", "last"), unchanged.map(DesktopSubscriptionGroup::id))
-        assertEquals(emptyList<DesktopSubscriptionGroup>(), removeDesktopSubscriptionGroup(listOf(groups.first()), "first"))
+        assertEquals(
+            emptyList<DesktopSubscriptionGroup>(),
+            removeDesktopSubscriptionGroup(listOf(groups.first()), "first"),
+        )
     }
 
     private fun group(
