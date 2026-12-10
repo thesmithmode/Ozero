@@ -423,14 +423,9 @@ internal fun SettingsDestinationPage(
     val message = when (destination) {
         SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
         SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
-        SettingsDestination.Urnetwork -> if (UrnetworkDesktopHostAdapter.isSupportedPlatform()) {
-            "Встроенный URnetwork desktop host runtime доступен на Windows/Linux x64, но сквозная передача " +
-                "трафика через удалённую инфраструктуру ещё не проверена. Доступность зависит от условий " +
-                "сервиса и учётной записи; перед первым запуском подтвердите условия."
-        } else {
-            "Встроенный URnetwork desktop host runtime поддерживает только Windows/Linux x64; " +
-                "на этой системе он недоступен."
-        }
+        SettingsDestination.Urnetwork -> desktopUrnetworkRuntimeNotice(
+            UrnetworkDesktopHostAdapter.isSupportedPlatform(),
+        )
         SettingsDestination.AutoMode,
         SettingsDestination.ByeDpi,
         SettingsDestination.Dns,
@@ -452,4 +447,13 @@ internal fun SettingsDestinationPage(
         Text(destination.title, style = MaterialTheme.typography.titleMedium)
         InfoCard(message)
     }
+}
+
+internal fun desktopUrnetworkRuntimeNotice(supportedPlatform: Boolean): String = if (supportedPlatform) {
+    "Встроенный компонент URnetwork доступен на Windows и Linux x64, но передача трафика через " +
+        "удалённую инфраструктуру ещё не проверена. Доступность зависит от условий " +
+        "сервиса и учётной записи; перед первым запуском подтвердите условия."
+} else {
+    "Встроенный компонент URnetwork поддерживается только на Windows и Linux x64; " +
+        "на этой системе он недоступен."
 }
