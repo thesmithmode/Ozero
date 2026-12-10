@@ -51,6 +51,10 @@ class DesktopDebReplayWorkflowContractTest(unittest.TestCase):
         self.assertIn("harness/summary.txt", self.workflow)
         self.assertIn("apt-install.raw.log", self.workflow)
         self.assertIn("harness-stdout.raw.log", self.workflow)
+        self.assertIn("if timeout 5m sudo apt-get update", self.workflow)
+        self.assertIn("if timeout 10m sudo apt-get install", self.workflow)
+        self.assertIn("if python3 desktop/tests/smoke_linux_deb_replay.py", self.workflow)
+        self.assertIn("REPLAY SUMMARY: ", self.workflow)
 
 
 if __name__ == "__main__":

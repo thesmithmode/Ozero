@@ -148,13 +148,19 @@ jobs:
           log="$RUNNER_TEMP/ozero-linux-deb-replay-raw/apt-install.raw.log"
           : > "$log"
           echo '>>> apt-get update' >> "$log"
-          timeout 5m sudo apt-get update >>"$log" 2>&1
-          update_status=$?
+          if timeout 5m sudo apt-get update >>"$log" 2>&1; then
+            update_status=0
+          else
+            update_status=$?
+          fi
           install_status=not-run
           if [[ "$update_status" -eq 0 ]]; then
             echo '>>> apt-get install' >> "$log"
-            timeout 10m sudo apt-get install --yes --no-install-recommends xvfb xauth xdotool dbus-x11 "$DEB_PATH" >>"$log" 2>&1
-            install_status=$?
+            if timeout 10m sudo apt-get install --yes --no-install-recommends xvfb xauth xdotool dbus-x11 "$DEB_PATH" >>"$log" 2>&1; then
+              install_status=0
+            else
+              install_status=$?
+            fi
           fi
           overall_status="$install_status"
           if [[ "$update_status" -ne 0 ]]; then
@@ -170,7 +176,7 @@ jobs:
             fi
           fi
           printf 'update_status=%s\ninstall_status=%s\n' "$update_status" "$install_status" > "$REPLAY_DIR/diagnostics/install-status.txt"
-          python3 - "$log" "$REPLAY_DIR/diagnostics/apt-install.log" <<'PY'
+          if python3 - "$log" "$REPLAY_DIR/diagnostics/apt-install.log" <<'PY'
           from pathlib import Path
           import re
           import sys
@@ -183,7 +189,9 @@ jobs:
           value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
           Path(sys.argv[2]).write_text(value + "\n", encoding="utf-8")
           PY
-          if [[ "$?" -ne 0 ]]; then
+          then
+            :
+          else
             overall_status=1
           fi
           printf 'status=%s\n' "$overall_status" >> "$GITHUB_OUTPUT"
@@ -206,11 +214,14 @@ jobs:
           set -u
           mkdir -p "$REPLAY_DIR/harness"
           mkdir -p "$RUNNER_TEMP/ozero-linux-deb-replay-raw"
-          python3 desktop/tests/smoke_linux_deb_replay.py \
+          if python3 desktop/tests/smoke_linux_deb_replay.py \
             --launcher "$LAUNCHER_PATH" \
-            --output-dir "$REPLAY_DIR/harness" >"$RUNNER_TEMP/ozero-linux-deb-replay-raw/harness-stdout.raw.log" 2>&1
-          status=$?
-          python3 - "$RUNNER_TEMP/ozero-linux-deb-replay-raw/harness-stdout.raw.log" "$REPLAY_DIR/diagnostics/harness-stdout.log" <<'PY'
+            --output-dir "$REPLAY_DIR/harness" >"$RUNNER_TEMP/ozero-linux-deb-replay-raw/harness-stdout.raw.log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          if python3 - "$RUNNER_TEMP/ozero-linux-deb-replay-raw/harness-stdout.raw.log" "$REPLAY_DIR/diagnostics/harness-stdout.log" <<'PY'
           from pathlib import Path
           import re
           import sys
@@ -222,11 +233,14 @@ jobs:
           value = re.sub(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "<jwt-redacted>", value)
           Path(sys.argv[2]).write_text(value + "\n", encoding="utf-8")
           PY
-          if [[ "$?" -ne 0 ]]; then
+          then
+            :
+          else
             status=1
             echo '::error::Harness stdout could not be sanitized.'
           fi
           printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+          sed 's/^/REPLAY: /' "$REPLAY_DIR/diagnostics/harness-stdout.log"
           exit 0
 
       - name: Write replay summary and determine result
@@ -264,6 +278,7 @@ jobs:
               echo 'Harness summary:'
               sed 's/^/    /' "$harness_summary"
             } | tee -a "$GITHUB_STEP_SUMMARY" >> "$replay_dir/summary.md"
+            sed 's/^/REPLAY SUMMARY: /' "$harness_summary"
           else
             echo 'Harness summary was not produced.' | tee -a "$replay_dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi
