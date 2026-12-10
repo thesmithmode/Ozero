@@ -68,12 +68,18 @@ ENGINES = {
         ),
     },
     "GFVPN": {
-        "coverage": "offline runtime support contract; no connectivity assertion",
-        "classes": ("ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupportTest",),
+        "coverage": "offline unavailable-state and runtime support contracts; no connectivity assertion",
+        "classes": (
+            "ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupportTest",
+            "ru.ozero.desktop.settings.DesktopSettingsValuePoliciesTest",
+        ),
     },
     "TGWSS": {
-        "coverage": "offline prerequisite refusal only; no connectivity or traffic assertion",
-        "classes": ("ru.ozero.desktop.engines.tgwss.TelegramWssDesktopEngineOfflineContractTest",),
+        "coverage": "offline unavailable-state and prerequisite refusal only; no connectivity or traffic assertion",
+        "classes": (
+            "ru.ozero.desktop.engines.tgwss.TelegramWssDesktopEngineOfflineContractTest",
+            "ru.ozero.desktop.settings.DesktopSettingsValuePoliciesTest",
+        ),
     },
 }
 
