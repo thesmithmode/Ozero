@@ -181,6 +181,7 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.persistDesktopWarpProfiles
 import ru.ozero.desktop.settings.editDesktopWarpProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -982,16 +983,22 @@ internal fun OzeroDesktopApp(
         }
     }
 
-    val saveWarpProfiles: (List<DesktopWarpProfileSlot>) -> Unit = { profiles ->
-        warpProfiles = profiles
-        try {
-            warpProfileStore.save(profiles)
+    fun saveWarpProfiles(
+        profiles: List<DesktopWarpProfileSlot>,
+        afterPersist: () -> Unit = {},
+    ): Boolean = persistDesktopWarpProfiles(
+        profiles = profiles,
+        persist = warpProfileStore::save,
+        commit = {
+            warpProfiles = it
             warpProfileError = null
-        } catch (failure: Exception) {
+        },
+        afterPersist = afterPersist,
+        onFailure = { failure ->
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile", failure)
-            warpProfileError = "Профиль доступен в этом сеансе, но не удалось сохранить его на устройстве."
-        }
-    }
+            warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
+        },
+    )
     val saveWarpProfileSelection: (String?) -> Unit = { id ->
         preferredWarpProfileId = id
         val updatedPreferences = userPreferences.copy(
@@ -1439,8 +1446,7 @@ internal fun OzeroDesktopApp(
                                         name = fileLabel.ifBlank { nextDesktopWarpProfileSlotName(warpProfiles) },
                                         profile = result.profile,
                                     )
-                                    saveWarpProfiles(warpProfiles + slot)
-                                    saveWarpProfileSelection(slot.id)
+                                    saveWarpProfiles(warpProfiles + slot) { saveWarpProfileSelection(slot.id) }
                                 }
                             }
                             DesktopWarpProfileResult.InvalidProfile -> {
@@ -1470,8 +1476,7 @@ internal fun OzeroDesktopApp(
                     name = nextDesktopWarpProfileSlotName(warpProfiles),
                     profile = selectedSlot.profile,
                 )
-                saveWarpProfiles(warpProfiles + slot)
-                saveWarpProfileSelection(slot.id)
+                saveWarpProfiles(warpProfiles + slot) { saveWarpProfileSelection(slot.id) }
             }
         }
     }
@@ -1512,8 +1517,9 @@ internal fun OzeroDesktopApp(
     }
     val deleteWarpProfile: (String) -> Unit = { id ->
         val remaining = warpProfiles.filterNot { it.id == id }
-        saveWarpProfiles(remaining)
-        if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
+        saveWarpProfiles(remaining) {
+            if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
+        }
     }
     val exportDesktopBackup = {
         if (loadedSubscriptionGroups.isFailure) {
