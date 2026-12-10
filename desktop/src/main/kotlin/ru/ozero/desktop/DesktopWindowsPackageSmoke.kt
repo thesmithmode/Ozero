@@ -104,9 +104,14 @@ internal object DesktopWindowsPackageSmoke {
                     check(observedPrefixes.all { expected -> routesDuringLease.any { it.startsWith("$expected|") } }) {
                         "Installed HEV did not install its controlled tunnel and bypass routes"
                     }
-                    check(requestInstalledHttpMarker(destination, port).contains(marker)) {
+                    reportStage("package:hev-routes-installed")
+                    val response = requestInstalledHttpMarker(destination, port) {
+                        reportStage("package:hev-http-connected")
+                    }
+                    check(response.contains(marker)) {
                         "HTTP marker did not return through the installed Windows tunnel"
                     }
+                    reportStage("package:hev-http-verified")
                     InstalledDnsProbe.verify(destination)
                     reportStage("package:hev-http-dns-verified")
                 } finally {
