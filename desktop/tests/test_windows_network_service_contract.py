@@ -19,6 +19,16 @@ PACKAGE_STAGER = ROOT / "desktop/windows/Stage-ServicePackage.ps1"
 
 
 class WindowsNetworkServiceContractTest(unittest.TestCase):
+    def test_windows_route_lookup_has_its_own_bounded_timeout(self):
+        source = (SERVICE_SOURCE.parents[1] / "routing/WindowsRouteConfigurator.kt").read_text(encoding="utf-8")
+        self.assertIn("COMMAND_TIMEOUT = Duration.ofSeconds(12)", source)
+        self.assertIn("ROUTE_LOOKUP_TIMEOUT = Duration.ofSeconds(30)", source)
+        self.assertEqual(1, source.count("timeout = ROUTE_LOOKUP_TIMEOUT"))
+        start = source.index("override fun findRoute(")
+        end = source.index("override fun findBridgeAdapter(", start)
+        self.assertIn("timeout = ROUTE_LOOKUP_TIMEOUT", source[start:end])
+        self.assertIn("awaitCompletion(process, timeout.seconds, TimeUnit.SECONDS)", source)
+
     def test_find_net_route_uses_route_record_not_source_address(self):
         powershell = shutil.which("pwsh")
         if powershell is None:
