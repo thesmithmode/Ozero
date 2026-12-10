@@ -19,6 +19,42 @@ PACKAGE_STAGER = ROOT / "desktop/windows/Stage-ServicePackage.ps1"
 
 
 class WindowsNetworkServiceContractTest(unittest.TestCase):
+    def test_find_net_route_uses_route_record_not_source_address(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        routing = SERVICE_SOURCE.parents[1] / "routing/WindowsRouteConfigurator.kt"
+        source = routing.read_text(encoding="utf-8").replace("__OZERO_DOLLAR__", "$")
+        start = source.index("$route = $found.NetRoute")
+        end = source.index("$upstreamAdapter = Get-NetAdapter", start)
+        selector = textwrap.dedent(source[start:end])
+        fixtures = (
+            ("@($address, $expected)", True),
+            ("[pscustomobject]@{NetRoute=$expected}", True),
+            ("@($address)", False),
+        )
+        for found, has_route in fixtures:
+            with self.subTest(found=found):
+                result = subprocess.run(
+                    [powershell, "-NoProfile", "-NonInteractive", "-Command", f"""
+                        $ErrorActionPreference = 'Stop'
+                        $address = [pscustomobject]@{{InterfaceIndex=5;IPAddress='192.0.2.10'}}
+                        $expected = [pscustomobject]@{{
+                            InterfaceIndex=5;DestinationPrefix='0.0.0.0/0';NextHop='192.0.2.1';RouteMetric=10
+                        }}
+                        $found = {found}
+                        {selector}
+                        if ($route.DestinationPrefix -ne '0.0.0.0/0' -or $route.NextHop -ne '192.0.2.1') {{ exit 7 }}
+                    """],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if has_route:
+                    self.assertEqual(0, result.returncode, result.stderr)
+                else:
+                    self.assertIn("No upstream route found for endpoint", result.stderr)
+
     def test_pipe_protocol_is_typed_bounded_and_has_no_command_fields(self):
         source = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
         self.assertIn("MAX_FRAME_BYTES = 64 * 1024", source)

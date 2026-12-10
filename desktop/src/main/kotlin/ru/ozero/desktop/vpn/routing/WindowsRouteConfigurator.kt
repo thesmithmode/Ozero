@@ -700,7 +700,9 @@ class WindowsRouteConfigurator internal constructor(
                 __OZERO_DOLLAR__found = Find-NetRoute -RemoteIPAddress __OZERO_DOLLAR__env:OZERO_REMOTE_IP -ErrorAction Stop
                 __OZERO_DOLLAR__route = __OZERO_DOLLAR__found.NetRoute | Select-Object -First 1
                 if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) {
-                    __OZERO_DOLLAR__route = __OZERO_DOLLAR__found | Where-Object { __OZERO_DOLLAR___.PSObject.Properties['InterfaceIndex'] } | Select-Object -First 1
+                    __OZERO_DOLLAR__route = __OZERO_DOLLAR__found | Where-Object {
+                        __OZERO_DOLLAR___.PSObject.Properties['DestinationPrefix'] -and __OZERO_DOLLAR___.PSObject.Properties['NextHop'] -and __OZERO_DOLLAR___.PSObject.Properties['RouteMetric']
+                    } | Select-Object -First 1
                 }
                 if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) { throw 'No upstream route found for endpoint' }
                 __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
