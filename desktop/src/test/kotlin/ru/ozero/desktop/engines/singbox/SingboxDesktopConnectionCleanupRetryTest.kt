@@ -79,7 +79,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
         """
             {
               "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
-              "outbounds": [{"type": "socks", "server": "proxy.example", "server_port": 1080}]
+              "outbounds": [{"type": "socks", "server": "198.51.100.11", "server_port": 1080}]
             }
         """.trimIndent(),
     )

@@ -191,10 +191,10 @@ internal class SingboxPolicyTunConfig private constructor(
             bypassLan: Boolean = false,
             ipv6Enabled: Boolean = true,
         ): SingboxPolicyTunConfig {
-            require(sourceJson.isNotBlank()) { "sing-box policy TUN configuration is empty." }
             require(sourceJson.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) {
                 "sing-box policy TUN configuration exceeds the size limit."
             }
+            require(sourceJson.isNotBlank()) { "sing-box policy TUN configuration is empty." }
             val root = try {
                 JSONObject(sourceJson)
             } catch (_: JSONException) {

@@ -228,6 +228,7 @@ class FptnDesktopConnection(
             executor.execute {
                 try {
                     stopRunner()
+                    diagnosticFailure = null
                 } catch (failure: Throwable) {
                     state = DesktopVpnController.State.FAILED
                     errorMessage = CLEANUP_FAILED

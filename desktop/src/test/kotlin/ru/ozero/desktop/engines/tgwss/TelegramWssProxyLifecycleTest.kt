@@ -161,7 +161,7 @@ class TelegramWssProxyLifecycleTest {
 
             assertEquals(1, direct.sessions.size)
             assertTrue(direct.sessions.single().cancelled)
-            assertEquals(2, fallback.sessions.size)
+            assertTrue(fallback.sessions.isEmpty())
             awaitActiveConnections(proxy, 0)
             assertEquals(0, proxy.activeConnections)
         } finally {
