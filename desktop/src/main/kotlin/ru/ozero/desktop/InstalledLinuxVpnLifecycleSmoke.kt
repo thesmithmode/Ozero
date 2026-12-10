@@ -10,6 +10,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
 /** End-to-end installed-app smoke. It refuses to run outside a loopback-only network namespace. */
 internal object InstalledLinuxVpnLifecycleSmoke {
@@ -188,7 +189,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         helperDiagnostics: InstalledHelperDiagnosticCapture,
     ): ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient {
         val helperPath = Path.of(HELPER_PATH)
-        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+        val uid = currentLinuxUid()
         return LinuxHelperSessionBroker.createClient(
             helperPath = helperPath,
             startupTimeoutMillis = 15_000,

@@ -380,7 +380,7 @@ private val DIAGNOSTIC_MODES = setOf(
 
 internal class LinuxHelperSessionBrokerClient(
     private val launchBroker: () -> Process,
-    private val expectedUid: () -> Long = ::currentLinuxUid,
+    private val expectedUid: () -> Long = { currentLinuxUid() },
     private val authorizationTimeoutMillis: Long = 120_000,
     private val startupTimeoutMillis: Long = 15_000,
     private val defaultRequestTimeoutMillis: Long = 120_000,
@@ -1139,9 +1139,6 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
         val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
         val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
-
-        fun currentLinuxUid(): Long =
-            (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
 
         fun isLeaseId(value: String): Boolean =
             runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)

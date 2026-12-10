@@ -8,8 +8,6 @@ import javax.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
 import org.json.JSONObject
@@ -51,9 +49,8 @@ class LinuxTelegramUnderlayRelay {
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
         try {
-            val ownerUid = Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number
             val request = buildStartRequest(
-                ownerUid = ownerUid.toInt(),
+                ownerUid = currentLinuxUid(),
                 mode = mode,
                 socketMark = socketMark,
                 parentLeaseId = parentLeaseId,
@@ -196,7 +193,7 @@ class LinuxTelegramUnderlayRelay {
         private const val MAX_READY_LINE_LENGTH = 100
 
         internal fun buildStartRequest(
-            ownerUid: Int,
+            ownerUid: Long,
             mode: String,
             socketMark: Int,
             parentLeaseId: String?,

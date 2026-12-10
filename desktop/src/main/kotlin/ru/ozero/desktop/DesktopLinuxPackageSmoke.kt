@@ -29,6 +29,7 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
 /** Installed-package smoke for runtime dispatch, failed-start completion, and diagnostic redaction. */
 internal object DesktopLinuxPackageSmoke {
@@ -138,8 +139,7 @@ internal object DesktopLinuxPackageSmoke {
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
             "Installed Linux network helper is unavailable"
         }
-        val uid = (Files.getAttribute(java.nio.file.Path.of(System.getProperty("user.home")), "unix:uid") as Number)
-            .toLong()
+        val uid = currentLinuxUid()
         val launches = AtomicInteger()
         val brokerCommands = mutableListOf<List<String>>()
         val client = LinuxHelperSessionBroker.createClient(
@@ -267,7 +267,7 @@ internal object DesktopLinuxPackageSmoke {
         val launches = AtomicInteger()
         val commands = mutableListOf<List<String>>()
         val process = AtomicReference<Process?>()
-        val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number).toLong()
+        val uid = currentLinuxUid()
         val processLauncher: (List<String>) -> Process = { command ->
             launches.incrementAndGet()
             commands += command
