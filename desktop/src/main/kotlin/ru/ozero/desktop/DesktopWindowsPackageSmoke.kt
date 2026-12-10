@@ -73,7 +73,9 @@ internal object DesktopWindowsPackageSmoke {
         val cycles = 2
         val routesBefore = routeSnapshot(observedPrefixes)
         check(routesBefore.isEmpty()) { "The installed HEV probe route already exists" }
-        ControlledSocksUpstream(destination, port, marker, cycles).use { upstream ->
+        ControlledSocksUpstream(destination, port, marker, cycles) { stage ->
+            runCatching { reportStage("package:hev-upstream-$stage") }
+        }.use { upstream ->
             repeat(cycles) { cycle ->
                 reportStage(if (cycle == 0) "package:hev-first-start" else "package:hev-reconnect")
                 val hevRequest = WindowsNetworkBrokerProtocol.Request.StartHev(

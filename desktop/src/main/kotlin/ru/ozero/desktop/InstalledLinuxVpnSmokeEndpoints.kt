@@ -18,6 +18,7 @@ internal class ControlledSocksUpstream(
     private val marker: String,
     private val cycles: Int,
     private val ipv6Destination: String? = null,
+    private val reportProgress: (String) -> Unit = {},
 ) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
     private val closedServer = AtomicBoolean(false)
@@ -50,6 +51,7 @@ internal class ControlledSocksUpstream(
     private fun serveOneRequest(expectedDestination: String, expectedPort: Int) {
         val expectedAddress = numericAddressBytes(expectedDestination)
         server.accept().use { client ->
+            report("client-accepted")
             client.soTimeout = 10_000
             val input = client.getInputStream()
             val output = client.getOutputStream()
@@ -58,6 +60,7 @@ internal class ControlledSocksUpstream(
                 "sing-box did not use the controlled SOCKS upstream"
             }
             val methods = readExact(input, greeting[1].toInt())
+            report("socks-methods-received")
             check(methods.any { it.toInt() == 0 }) {
                 "The controlled SOCKS upstream did not receive no-auth negotiation"
             }
@@ -73,20 +76,24 @@ internal class ControlledSocksUpstream(
                 else -> error("sing-box used an unsupported SOCKS address type")
             }
             val portBytes = readExact(input, 2)
+            report("socks-connect-received")
             val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
             check(hostBytes.contentEquals(expectedAddress) && port == expectedPort) {
                 "The installed VPN routed an unexpected destination through the controlled upstream"
             }
             output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+            report("socks-connect-accepted")
             if (port == InstalledDnsProbe.PORT) {
                 check(readExact(input, InstalledDnsProbe.query.size).contentEquals(InstalledDnsProbe.query)) {
                     "The expected DNS query did not reach the tunnel upstream"
                 }
                 output.write(InstalledDnsProbe.response)
                 output.flush()
+                report("dns-response-sent")
                 return
             }
             val httpRequest = readHttpHeaders(input)
+            report("http-request-received")
             check(
                 httpRequest.startsWith("GET /ozero-vpn-smoke HTTP/1.1\r\n") &&
                     "\r\nHost: ozero.test\r\n" in httpRequest,
@@ -100,7 +107,12 @@ internal class ControlledSocksUpstream(
             )
             output.write(body)
             output.flush()
+            report("http-response-sent")
         }
+    }
+
+    private fun report(stage: String) {
+        runCatching { reportProgress(stage) }
     }
 
     override fun close() {
