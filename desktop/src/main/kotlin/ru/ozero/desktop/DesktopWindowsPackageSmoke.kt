@@ -155,13 +155,17 @@ internal object DesktopWindowsPackageSmoke {
             "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
         }
         val connection = DesktopWarpConnection()
+        connection.windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") }
         val productionStartup = connection.startupOutcomeProvider
         val injectedFailure = IllegalStateException("Installed WARP rollback smoke failure")
         var failureInjectedAfterLease = false
         var installedTunnelName: String? = null
         connection.startupOutcomeProvider = { runtimeProfile, bypassLan ->
             when (val outcome = productionStartup(runtimeProfile, bypassLan)) {
-                is DesktopWarpConnection.StartupOutcome.Failed -> outcome
+                is DesktopWarpConnection.StartupOutcome.Failed -> {
+                    runCatching { reportStage("package:warp-rollback-production-start-failed") }
+                    outcome
+                }
                 is DesktopWarpConnection.StartupOutcome.Started -> {
                     val tunnelName = outcome.interfaceName
                     val verificationFailure = runCatching {
@@ -173,11 +177,13 @@ internal object DesktopWindowsPackageSmoke {
                         }
                     }.exceptionOrNull()
                     if (verificationFailure != null) {
+                        runCatching { reportStage("package:warp-rollback-service-verification-failed") }
                         DesktopWarpConnection.StartupOutcome.Failed(
                             failure = verificationFailure,
                             pendingCleanup = outcome.session,
                         )
                     } else {
+                        runCatching { reportStage("package:warp-rollback-failure-injected") }
                         installedTunnelName = requireNotNull(tunnelName)
                         failureInjectedAfterLease = true
                         DesktopWarpConnection.StartupOutcome.Failed(
@@ -192,11 +198,17 @@ internal object DesktopWindowsPackageSmoke {
             reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
                 .get(120, TimeUnit.SECONDS)
-            check(result == DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
-                "The installed WARP connection did not expose the injected post-lease failure: $result"
+            if (result != DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending) {
+                throw IllegalStateException(
+                    "The installed WARP connection did not expose the injected post-lease failure: $result",
+                    connection.snapshot().diagnosticFailure,
+                )
             }
-            check(failureInjectedAfterLease) {
-                "The controlled WARP error was not injected after the installed service lease began"
+            if (!failureInjectedAfterLease) {
+                throw IllegalStateException(
+                    "The controlled WARP error was not injected after the installed service lease began",
+                    connection.snapshot().diagnosticFailure,
+                )
             }
             check(connection.snapshot().diagnosticFailure === injectedFailure) {
                 "The installed WARP connection did not retain the controlled startup failure"

@@ -1962,7 +1962,7 @@ jobs:
               throw 'Installed Windows application returned an unexpected WARP smoke result.'
             }
             $tunnelServices = Get-Service | Where-Object {
-              $_.Name -like 'AmneziaWG$ozero*' -or $_.Name -like 'WireGuardTunnel$ozero*'
+              $_.Name -match '^(AmneziaWGTunnel|WireGuardTunnel)\$ozero[A-Za-z0-9]{9}$'
             }
             if ($tunnelServices) { throw 'Installed WARP smoke left an AmneziaWG tunnel service registered.' }
             $warpRuntime = Join-Path $env:ProgramData 'Ozero/WarpRuntime'
