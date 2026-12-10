@@ -1,20 +1,16 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -81,9 +77,9 @@ class DesktopAppIpv6PreferenceTest {
                     "Выбранный движок не маршрутизирует IPv6 через VPN. " +
                         "Переключатель сохраняет настройку только для движков с поддержкой IPv6.",
                 )
-                scrollTo(warning)
+                scrollTo(settingsScroll, warning)
                 warning.assertIsDisplayed()
-                scrollTo(onNodeWithTag("desktop-ipv6-toggle"))
+                scrollTo(settingsScroll, onNodeWithTag("desktop-ipv6-toggle"))
                 val toggle = onNodeWithTag("desktop-ipv6-toggle")
                 toggle.assertIsOn().performClick()
                 settle()
@@ -99,7 +95,7 @@ class DesktopAppIpv6PreferenceTest {
                     Files.writeString(settingsDirectory, "blocked preferences directory")
                     toggle.performClick()
                     settle()
-                    scrollTo(onNodeWithText("Не удалось сохранить настройку IPv6."))
+                    scrollTo(settingsScroll, onNodeWithText("Не удалось сохранить настройку IPv6."))
                     onNodeWithText("Не удалось сохранить настройку IPv6.").assertIsDisplayed()
                     toggle.assertIsOn()
                     assertArrayEquals(
@@ -118,19 +114,24 @@ class DesktopAppIpv6PreferenceTest {
     }
 
     private fun ComposeUiTest.openSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+            .performClick()
         settle()
     }
 
-    private fun ComposeUiTest.scrollTo(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            node.performScrollTo()
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
+    private fun ComposeUiTest.scrollTo(
+        scrollState: ScrollState,
+        node: androidx.compose.ui.test.SemanticsNodeInteraction,
+    ) {
+        while (true) {
+            if (runCatching { node.assertIsDisplayed() }.isSuccess) return
+            val remaining = scrollState.maxValue - scrollState.value
+            if (remaining <= 0) break
+            val delta = minOf(200, remaining).toFloat()
+            runOnIdle { scrollState.dispatchRawDelta(delta) }
+            mainClock.advanceTimeBy(16)
         }
+        node.assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {
