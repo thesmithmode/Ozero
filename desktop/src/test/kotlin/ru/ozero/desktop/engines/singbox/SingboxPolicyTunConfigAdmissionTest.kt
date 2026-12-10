@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.singbox
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -79,6 +80,69 @@ class SingboxPolicyTunConfigAdmissionTest {
         assertTrue(failure.message.orEmpty().contains("size limit"))
     }
 
+    @Test
+    fun `parser rejects malformed structural section and outbound matrices`() {
+        val target = socks("opera")
+        val valid = JSONObject(build(target))
+        val inbound = valid.getJSONArray("inbounds").getJSONObject(0)
+        val outbounds = valid.getJSONArray("outbounds")
+        val route = valid.getJSONObject("route")
+        val dns = valid.getJSONObject("dns")
+        val realDns = dns.getJSONArray("servers").getJSONObject(1)
+        val invalidConfigs = listOf(
+            "",
+            "not-json",
+            mutate(valid) { remove("log") },
+            mutate(valid) { put("log", JSONObject().put("level", "debug")) },
+            mutate(valid) { put("log", JSONObject().put("level", "warn").put("output", "file")) },
+            mutate(valid) { remove("inbounds") },
+            mutate(valid) { put("inbounds", JSONArray()) },
+            mutate(valid) { put("inbounds", JSONArray().put("tun")) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("type", "mixed") },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("interface_name", "eth0") },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("address", JSONArray().put("bad")) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("mtu", 1500) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("auto_route", true) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("strict_route", false) },
+            mutate(valid) { remove("outbounds") },
+            mutate(valid) { put("outbounds", JSONArray().put(JSONObject())) },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("tag", " engine") },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("tag", "direct") },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("server", "192.0.2.1") },
+            mutate(valid) { remove("route") },
+            mutate(valid) { getJSONObject("route").put("auto_detect_interface", false) },
+            mutate(valid) { getJSONObject("route").put("find_process", false) },
+            mutate(valid) { getJSONObject("route").put("final", "missing") },
+            mutate(valid) { getJSONObject("route").getJSONArray("rules").put("bad-rule") },
+            mutate(valid) {
+                getJSONObject("route").getJSONArray("rules").getJSONObject(0).put("outbound", 7)
+            },
+            mutate(valid) { remove("dns") },
+            mutate(valid) { getJSONObject("dns").put("servers", "bad") },
+            mutate(valid) {
+                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "not-ip")
+            },
+            mutate(valid) {
+                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server_port", 54)
+            },
+            mutate(valid) { getJSONObject("dns").put("final", "ozero-fakeip") },
+            mutate(valid) {
+                getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+                    .put("detour", "direct")
+            },
+        )
+
+        assertEquals(1, inbound.getJSONArray("address").length())
+        assertTrue(outbounds.length() >= 3)
+        assertEquals("engine", route.getString("final"))
+        assertEquals("engine", realDns.getString("detour"))
+        invalidConfigs.forEach { config ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(config, target)
+            }
+        }
+    }
+
     private fun build(
         active: DesktopPolicyTunOutboundTarget,
         available: List<DesktopPolicyTunOutboundTarget> = listOf(active),
@@ -89,6 +153,9 @@ class SingboxPolicyTunConfigAdmissionTest {
         availableTargets = available,
         dnsServerAddress = dnsServerAddress,
     )
+
+    private fun mutate(source: JSONObject, transform: JSONObject.() -> Unit): String =
+        JSONObject(source.toString()).apply(transform).toString()
 
     private fun socks(
         id: String,

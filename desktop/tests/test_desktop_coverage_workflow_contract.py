@@ -12,7 +12,8 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
 
         self.assertIn('if [[ -n "$COVERAGE_MODE" && "$COVERAGE_MODE" != "final" ]]; then', workflow)
         self.assertIn('if [[ -z "$DESKTOP_REF" || -z "$PACKAGE_VERSION" ]]; then', workflow)
-        self.assertIn('if: needs.desktop-coverage-scope.outputs.required == \'true\'', workflow)
+        self.assertIn("needs.desktop-coverage-scope.outputs.required == 'true'", workflow)
+        self.assertIn("needs.native-artifact-reuse.outputs.reuse == 'true'", workflow)
         self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', workflow)
         self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
         self.assertNotIn("Enforce interim Kotlin no-regression baseline", workflow)

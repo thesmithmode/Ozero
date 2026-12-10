@@ -102,6 +102,77 @@ class DesktopPolicyEnginePlanTest {
         )
     }
 
+    @Test
+    fun `required target set ignores direct block disabled and missing-engine rules`() {
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            defaultEngineId = "ignored-default",
+            rules = listOf(
+                rule("direct", DesktopRoutingAction.DIRECT, "ignored-direct"),
+                rule("block", DesktopRoutingAction.BLOCK, "ignored-block"),
+                rule("disabled", DesktopRoutingAction.ENGINE, "disabled-engine", enabled = false),
+                rule("missing-engine", DesktopRoutingAction.ENGINE),
+            ),
+        )
+
+        assertEquals(setOf("active"), DesktopPolicyEnginePlan.requiredTargetIds("active", policy))
+        assertEquals(
+            setOf("active"),
+            DesktopPolicyEnginePlan.requiredTargetIds(
+                "active",
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            ),
+        )
+    }
+
+    @Test
+    fun `availability matrix keeps the declared order for each configured proxy target`() {
+        val cases = listOf(
+            DesktopProxyTargetAvailability(singbox = true) to listOf("singbox"),
+            DesktopProxyTargetAvailability(byeDpiSingbox = true) to listOf("byedpi-singbox"),
+            DesktopProxyTargetAvailability(opera = true) to listOf("opera"),
+            DesktopProxyTargetAvailability(masque = true) to listOf("masque"),
+            DesktopProxyTargetAvailability(masterDns = true) to listOf("masterdns"),
+        )
+
+        cases.forEach { (availability, expected) ->
+            assertEquals(expected, DesktopPolicyEnginePlan.configuredProxyTargetIds(availability))
+        }
+    }
+
+    @Test
+    fun `additional targets reject both prepared and required fixed-port conflicts`() {
+        listOf(
+            setOf("singbox") to setOf("byedpi-singbox"),
+            setOf("byedpi-singbox") to setOf("singbox"),
+        ).forEach { (required, prepared) ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopPolicyEnginePlan.additionalTargetIds(
+                    required,
+                    prepared,
+                    listOf("singbox", "byedpi-singbox"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `missing required target diagnostics sort every unavailable id`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            DesktopPolicyEnginePlan.additionalTargetIds(
+                required = setOf("zeta", "alpha", "already"),
+                alreadyPrepared = setOf("already"),
+                configured = emptyList(),
+            )
+        }
+
+        assertEquals(
+            "Routing policy references unavailable live targets: alpha, zeta. " +
+                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+            failure.message,
+        )
+    }
+
     private fun rule(
         id: String,
         action: DesktopRoutingAction,

@@ -3,6 +3,8 @@ package ru.ozero.desktop.engines.urnetwork
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -220,5 +222,56 @@ class UrnetworkDesktopAuthBootstrapperTest {
         assertEquals(listOf(3L, 2L, 1L), native.released)
         assertEquals(listOf(2L), native.closedSpaces)
         assertEquals(listOf(1L), native.closedManagers)
+    }
+
+    @Test
+    fun `stored identity parser rejects truncated and inconsistent key records with cleanup`() {
+        val identityPath = storage.resolve("device-keypair.bin")
+        val malformedRecords = listOf(
+            byteArrayOf(0, 0, 0),
+            ByteBuffer.allocate(5).putInt(0).put(1.toByte()).array(),
+            ByteBuffer.allocate(6).putInt(1).put(0.toByte()).put(0.toByte()).array(),
+        )
+
+        malformedRecords.forEach { bytes ->
+            Files.write(identityPath, bytes)
+            val native = FakeNative()
+
+            assertThrows(Exception::class.java) {
+                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+            }
+            assertEquals(listOf(3L, 2L, 1L), native.released)
+            assertEquals(listOf(2L), native.closedSpaces)
+            assertEquals(listOf(1L), native.closedManagers)
+        }
+    }
+
+    @Test
+    fun `stored identity over size limit is rejected before wallet authentication`() {
+        Files.write(storage.resolve("device-keypair.bin"), ByteArray(8_197))
+        val native = FakeNative()
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
+        }
+
+        assertEquals("Stored URnetwork identity is too large", error.message)
+        assertTrue(native.loginArgs.isEmpty())
+        assertEquals(listOf(3L, 2L, 1L), native.released)
+    }
+
+    @Test
+    fun `bootstrap reuses the saved device identity and deterministic wallet signature`() {
+        val firstNative = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(firstNative.api, storage, "1.0").bootstrap(termsAccepted = true)
+        val firstWallet = firstNative.loginArgs.single().getJSONObject("wallet_auth")
+
+        val secondNative = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+        UrnetworkDesktopAuthBootstrapper(secondNative.api, storage, "1.0").bootstrap(termsAccepted = true)
+        val secondWallet = secondNative.loginArgs.single().getJSONObject("wallet_auth")
+
+        assertEquals(firstWallet.getString("public_key"), secondWallet.getString("public_key"))
+        assertEquals(firstWallet.getString("signature"), secondWallet.getString("signature"))
+        assertTrue(Files.size(storage.resolve("device-keypair.bin")) > 0)
     }
 }

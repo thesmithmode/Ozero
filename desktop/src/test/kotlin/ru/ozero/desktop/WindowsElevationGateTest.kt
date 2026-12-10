@@ -44,6 +44,32 @@ class WindowsElevationGateTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `current status returns unelevated without loading Windows libraries on Linux`() {
+        assertEquals(WindowsElevationStatus.UNELEVATED, WindowsElevationGate.currentStatus())
+    }
+
+    @Test
+    fun `unknown status blocks Windows UI but allows non-Windows UI`() {
+        val events = mutableListOf<String>()
+
+        launchDesktopUi(
+            isWindows = true,
+            status = WindowsElevationStatus.UNKNOWN,
+            showBlockedMessage = { events += "blocked" },
+            launch = { events += "windows-ui" },
+        )
+        launchDesktopUi(
+            isWindows = false,
+            status = WindowsElevationStatus.UNKNOWN,
+            showBlockedMessage = { events += "blocked-non-windows" },
+            launch = { events += "other-ui" },
+        )
+
+        assertEquals(listOf("blocked", "other-ui"), events)
+    }
+
+    @Test
     fun `elevated startup reports the block without invoking Compose`() {
         val events = mutableListOf<String>()
 

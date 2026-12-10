@@ -1,0 +1,284 @@
+package ru.ozero.desktop.vpn.core
+
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
+import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
+import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
+import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+class DesktopVpnControllerLifecycleMatrixTest {
+    @Test
+    fun `connect marks verified and closes tunnel before route lease`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events)
+
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.connect())
+        assertTrue(fixture.controller.markVerified())
+        assertFalse(fixture.controller.markVerified())
+        assertEquals(DesktopVpnController.State.VERIFIED, fixture.controller.state)
+        assertEquals(1, fixture.routeActivations())
+
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(
+            listOf("engine-start", "hev-start", "route-activate", "hev-close", "proxy-close", "route-close"),
+            events,
+        )
+        assertEquals(null, fixture.controller.failure)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.closeAndState())
+    }
+
+    @Test
+    fun `route plan mismatch is rejected before replacing the active session`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events)
+        fixture.connect()
+        val mismatched = fixture.routePlan.copy(interfaceName = "ozero-other")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            fixture.controller.connect(
+                fixture.engine,
+                "{}",
+                fixture.tunnelConfig,
+                mismatched,
+                fixture.provider,
+            )
+        }
+
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.controller.state)
+        assertEquals(1, fixture.engineStarts())
+        assertEquals(1, fixture.processStarts())
+        assertEquals(listOf("engine-start", "hev-start", "route-activate"), events)
+        fixture.controller.stop()
+        assertTrue(events.indexOf("hev-close") < events.indexOf("route-close"))
+        assertEquals("route-close", events.last())
+    }
+
+    @Test
+    fun `engine startup failure is retained and stop resets the failed state`() {
+        val events = mutableListOf<String>()
+        val failure = IllegalStateException("engine did not start")
+        val fixture = fixture(events, engineFailure = failure)
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { fixture.connect() })
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertSame(failure, fixture.controller.failure)
+        assertFalse(fixture.controller.markVerified())
+        assertEquals(0, fixture.processStarts())
+
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(null, fixture.controller.failure)
+        assertEquals(listOf("engine-start"), events)
+    }
+
+    @Test
+    fun `process that exits before activation releases process and engine exactly once`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, processInitiallyAlive = false)
+
+        val failure = assertThrows(IOException::class.java) { fixture.connect() }
+
+        assertTrue(failure.message.orEmpty().contains("did not keep HEV running"))
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertSame(failure, fixture.controller.failure)
+        assertEquals(listOf("engine-start", "hev-start", "hev-close", "proxy-close"), events)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(1, fixture.processCloseAttempts())
+        assertEquals(1, fixture.proxyCloseAttempts())
+    }
+
+    @Test
+    fun `engine that exits before route activation releases the newly created tunnel`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, engineExitsBeforeRouteActivation = true)
+
+        val failure = assertThrows(IllegalStateException::class.java) { fixture.connect() }
+
+        assertTrue(failure.message.orEmpty().contains("Proxy engine exited before route activation"))
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertEquals(listOf("engine-start", "hev-start", "hev-close", "proxy-close"), events)
+        assertFalse(events.contains("route-activate"))
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+    }
+
+    @Test
+    fun `unexpected process exit fails closed and keeps route lease until stop`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events)
+        fixture.connect()
+
+        fixture.processExit.complete(17)
+
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertTrue(fixture.controller.failure?.message.orEmpty().contains("HEV process exited unexpectedly"))
+        assertFalse(fixture.controller.markVerified())
+        assertFalse(events.contains("route-close"))
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertTrue(events.indexOf("hev-close") < events.indexOf("route-close"))
+        assertEquals("route-close", events.last())
+    }
+
+    @Test
+    fun `stale exit from a previous generation cannot fail the replacement session`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, processCount = 2)
+        fixture.connect()
+        val staleExit = fixture.processExit
+        fixture.controller.stop()
+        fixture.connect()
+
+        staleExit.completeExceptionally(IllegalStateException("old HEV wait failed"))
+
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.controller.state)
+        assertEquals(null, fixture.controller.failure)
+        assertTrue(fixture.controller.markVerified())
+        fixture.controller.stop()
+    }
+
+    @Test
+    fun `route cleanup stays pending when tunnel close fails and succeeds on retry`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, processCloseFailures = 1)
+        fixture.connect()
+
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.stop())
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertFalse(events.contains("route-close"))
+
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(2, fixture.processCloseAttempts())
+        assertEquals(1, fixture.proxyCloseAttempts())
+        assertEquals(1, events.count { it == "route-close" })
+    }
+
+    private fun fixture(
+        events: MutableList<String>,
+        engineFailure: Throwable? = null,
+        processInitiallyAlive: Boolean = true,
+        processCloseFailures: Int = 0,
+        processCount: Int = 1,
+        engineExitsBeforeRouteActivation: Boolean = false,
+    ): Fixture {
+        val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
+        val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
+        var routeActivations = 0
+        val controller = DesktopVpnController(
+            routeConfigurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    routeActivations++
+                    events += "route-activate"
+                    return AutoCloseable { events += "route-close" }
+                }
+            },
+            runtimeIdentityProvider = ::runtimeIdentity,
+        )
+        var engineStarts = 0
+        var proxyCloseAttempts = 0
+        val engine = object : DesktopProxyEngine {
+            override val id = "controller-lifecycle-test"
+
+            override fun start(configJson: String): ProxyEngineSession {
+                engineStarts++
+                events += "engine-start"
+                engineFailure?.let { throw it }
+                val exit = if (engineExitsBeforeRouteActivation) CompletableFuture<Int>() else null
+                if (exit != null) exit.completeExceptionally(IllegalStateException("engine exited"))
+                return ProxyEngineSession("127.0.0.1", 10_801, onExit = exit) {
+                    proxyCloseAttempts++
+                    events += "proxy-close"
+                }
+            }
+        }
+        var processStarts = 0
+        var processCloseAttempts = 0
+        val processExitSignals = List(processCount) { CompletableFuture<Int>() }
+        val processes = List(processCount) { index ->
+            object : HevProcessHandle {
+                override val onExit = processExitSignals[index]
+                private var alive = processInitiallyAlive
+
+                override fun isAlive(): Boolean = alive
+
+                override fun awaitExit(timeoutMillis: Long): Boolean = false
+
+                override fun exitCodeOrNull(): Int? = onExit.getNow(null)
+
+                override fun close() {
+                    processCloseAttempts++
+                    events += "hev-close"
+                    if (processCloseAttempts <= processCloseFailures) {
+                        throw IllegalStateException("temporary tunnel close failure $index")
+                    }
+                    alive = false
+                }
+            }
+        }
+        val provider = HevPrivilegedProvider {
+            events += "hev-start"
+            processes[processStarts++]
+        }
+        return Fixture(
+            controller = controller,
+            engine = engine,
+            tunnelConfig = tunnelConfig,
+            routePlan = routePlan,
+            provider = provider,
+            processExit = processExitSignals.first(),
+            events = events,
+            routeActivations = { routeActivations },
+            engineStarts = { engineStarts },
+            processStarts = { processStarts },
+            processCloseAttempts = { processCloseAttempts },
+            proxyCloseAttempts = { proxyCloseAttempts },
+        )
+    }
+
+    private fun runtimeIdentity(): HevRuntimeIdentity =
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            HevRuntimeIdentity(
+                version = "2.20.0",
+                platform = HevRuntimePlatform.WINDOWS_X86_64,
+                executableSha256 = "0".repeat(64),
+                wintunDllSha256 = "1".repeat(64),
+            )
+        } else {
+            HevRuntimeIdentity(
+                version = "2.20.0-ozero.1",
+                platform = HevRuntimePlatform.LINUX_X86_64,
+                executableSha256 = "0".repeat(64),
+                wintunDllSha256 = null,
+            )
+        }
+
+    private data class Fixture(
+        val controller: DesktopVpnController,
+        val engine: DesktopProxyEngine,
+        val tunnelConfig: HevSocksTunnelConfig,
+        val routePlan: RoutePlan,
+        val provider: HevPrivilegedProvider,
+        val processExit: CompletableFuture<Int>,
+        val events: MutableList<String>,
+        val routeActivations: () -> Int,
+        val engineStarts: () -> Int,
+        val processStarts: () -> Int,
+        val processCloseAttempts: () -> Int,
+        val proxyCloseAttempts: () -> Int,
+    ) {
+        fun connect() = controller.connect(engine, "{}", tunnelConfig, routePlan, provider)
+
+        fun closeAndState(): DesktopVpnController.State {
+            controller.close()
+            return controller.state
+        }
+    }
+}

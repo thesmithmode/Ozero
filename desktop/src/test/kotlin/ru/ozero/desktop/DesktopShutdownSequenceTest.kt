@@ -116,4 +116,51 @@ class DesktopShutdownSequenceTest {
         assertTrue(engineStopped)
         assertEquals(true, historyFailed)
     }
+
+    @Test
+    fun `thrown policy and engine failures do not skip later cleanup`() {
+        val events = mutableListOf<String>()
+        val sequence = DesktopShutdownSequence(
+            stopPolicy = {
+                events += "policy"
+                error("policy cleanup failed")
+            },
+            stopEngines = listOf(
+                {
+                    events += "first"
+                    throw IllegalStateException("engine cleanup failed")
+                },
+                {
+                    events += "second"
+                    true
+                },
+            ),
+            finishTrafficHistory = { stopped -> events += "history:$stopped" },
+        )
+
+        assertFalse(sequence.stop())
+        assertEquals(listOf("policy", "first", "second", "history:false"), events)
+    }
+
+    @Test
+    fun `traffic history exception makes shutdown incomplete after other cleanup succeeds`() {
+        val events = mutableListOf<String>()
+        val sequence = DesktopShutdownSequence(
+            stopPolicy = {
+                events += "policy"
+                true
+            },
+            stopEngines = listOf({
+                events += "engine"
+                true
+            }),
+            finishTrafficHistory = {
+                events += "history:true"
+                throw IllegalStateException("history cleanup failed")
+            },
+        )
+
+        assertFalse(sequence.stop())
+        assertEquals(listOf("policy", "engine", "history:true"), events)
+    }
 }
