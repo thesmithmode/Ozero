@@ -45,6 +45,56 @@ class LinuxDebReplayTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn('self.record("app-vpn-lifecycle"', inspect.getsource(replay.Replay.run))
 
+    def test_benign_and_ipv6_effective_rpdb_fixtures_are_isolated_and_precise(self):
+        with mock.patch.object(replay, "run_privileged") as run_privileged:
+            replay.install_policy_fixture("test-ns", "harmless-empty-and-nop")
+        commands = [call.args for call in run_privileged.call_args_list]
+        prefix = (replay.IP, "netns", "exec", "test-ns", replay.IP)
+        for family in ("-4", "-6"):
+            self.assertIn(prefix + (family, "rule", "add", "priority", "9000", "table", "2022"), commands)
+            self.assertIn(prefix + (family, "rule", "add", "priority", "9010", "nop"), commands)
+
+        with mock.patch.object(replay, "run_privileged") as run_privileged:
+            replay.install_policy_fixture("test-ns", "effective-ipv6")
+        commands = [call.args for call in run_privileged.call_args_list]
+        self.assertEqual(len(commands), 2)
+        self.assertIn(prefix + ("-6", "rule", "add", "priority", "9000", "table", "2022"), commands)
+        self.assertIn(
+            prefix + ("-6", "route", "add", "2001:db8:ffff::/48", "dev", "lo", "table", "2022"),
+            commands,
+        )
+
+    def test_policy_refusal_requires_helper_diagnostic_and_persistent_typed_error(self):
+        output = "\n".join((
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured",
+            replay.EXPECTED_POLICY_DIAGNOSTIC,
+            "errorCode=ROUTING_POLICY_UNVERIFIED",
+        ))
+        raw_error = "2026-01-01 ERROR [Installed Linux VPN smoke] errorCode=ROUTING_POLICY_UNVERIFIED"
+
+        replay.assess_policy_refusal(1, output, [raw_error])
+        with self.assertRaisesRegex(RuntimeError, "persist the typed policy refusal as an ERROR log"):
+            replay.assess_policy_refusal(1, output, [])
+        ipv6_detail = "No active tunnel was identified for IPv6 priority 9000"
+        with self.assertRaisesRegex(RuntimeError, "expected IPv6 effective lookup"):
+            replay.assess_policy_refusal(1, output, [raw_error], expected_detail=ipv6_detail)
+        replay.assess_policy_refusal(
+            1,
+            output + "\n" + ipv6_detail,
+            [raw_error],
+            expected_detail=ipv6_detail,
+        )
+
+    def test_app_rpdb_scenarios_are_separate_from_independent_clean_traffic(self):
+        source = inspect.getsource(replay.Replay.run)
+        names = (
+            '"app-harmless-policy-traffic"',
+            '"app-ipv6-effective-policy-refusal"',
+            '"app-vpn-lifecycle"',
+        )
+        positions = [source.index(name) for name in names]
+        self.assertEqual(positions, sorted(positions))
+
     def test_sanitized_output_redacts_paths_and_disables_workflow_commands(self):
         value = replay.sanitized(
             "::error::token=private\n/run/user/1000/ozero",
@@ -135,16 +185,19 @@ class LinuxDebReplayTest(unittest.TestCase):
                 mock.patch.object(
                     instance,
                     "launcher_stage",
-                    side_effect=lambda log, *, policy_conflict: later.append("policy" if policy_conflict else "clean")
+                    side_effect=lambda log, *, policy_fixture=None: later.append(policy_fixture or "clean")
                     or "launcher stage completed",
                 ),
             ):
                 self.assertFalse(instance.run())
 
-        self.assertEqual(later, ["managed", "policy", "clean"])
+        self.assertEqual(
+            later,
+            ["managed", "effective-ipv4", "harmless-empty-and-nop", "effective-ipv6", "clean"],
+        )
         self.assertEqual(
             [result["status"] for result in instance.results],
-            ["failed", "passed", "passed", "passed"],
+            ["failed", "passed", "passed", "passed", "passed", "passed"],
         )
 
     def _write_log(self, line):
