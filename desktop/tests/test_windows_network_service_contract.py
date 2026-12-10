@@ -481,7 +481,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "package:warp-rollback-route-query-launch-failed-unknown",
             "package:warp-client-broker-scm-config-size-win32-5",
             "package:broker-health-broker-scm-open-failed-win32-5",
-            "package:failed type=java.lang.IllegalStateException",
+            "package:failed type=IllegalStateException",
+            "package:hev-upstream-client-accepted",
+            "package:hev-upstream-socks-methods-received",
+            "package:hev-upstream-socks-connect-received",
+            "package:hev-upstream-socks-connect-accepted",
+            "package:hev-upstream-http-request-received",
+            "package:hev-upstream-http-response-sent",
+            "package:hev-http-request-sent",
+            "package:hev-http-response-headers-received",
             "main-entered",
         ):
             self.assertTrue(accepted(line), line)
@@ -495,7 +503,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "package:warp-rollback-route-query-launch-failed-createprocess-error-12345678901",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-5-C:\\Users\\runner\\secret.exe",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-5-private-text",
-            "package:failed type=java.lang.IllegalStateException; read secret",
+            "package:failed type=IllegalStateException; read secret",
         ):
             self.assertFalse(accepted(line), line)
         self.assertIn("$safeStages.Add($safeStage)", sanitizer)
@@ -522,7 +530,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
                         "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
-                        "package:failed type=java.lang.IllegalStateException",
+                        "package:failed type=IllegalStateException",
                         r"C:\\Users\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
                     ),
@@ -557,6 +565,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
+        self.assertIn("package:failed type=IllegalStateException", summary)
         self.assertNotIn("secret", summary)
         self.assertNotIn("https://", summary)
 
@@ -566,7 +575,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
         self.assertIn("repeat(cycles)", smoke)
-        self.assertIn("requestInstalledHttpMarker(destination, port) {", smoke)
+        self.assertIn("requestInstalledHttpMarker(", smoke)
+        self.assertIn('onConnected = { reportStage("package:hev-http-connected") }', smoke)
+        self.assertIn('reportStage = { stage -> reportStage("package:hev-$stage") }', smoke)
         self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
         self.assertIn("val observedPrefixes = setOf(prefix, bypassPrefix)", smoke)
         self.assertIn("bypassRoutes = listOf(bypassPrefix)", smoke)

@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertIterableEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import kotlin.concurrent.thread
 
 class DesktopWindowsPackageSmokeTest {
     @Test
@@ -86,6 +89,51 @@ class DesktopWindowsPackageSmokeTest {
         }
 
         assertEquals("marker", readInstalledHttpMarker(input))
+    }
+
+    @Test
+    fun `HTTP smoke reports request and response stages separately`() {
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        server.soTimeout = 2_000
+        val serverThread = thread(name = "desktop-http-smoke-stage-test") {
+            server.use { listener ->
+                listener.accept().use { client ->
+                    client.soTimeout = 2_000
+                    val request = client.getInputStream().bufferedReader().readLine()
+                    assertEquals("GET /ozero-vpn-smoke HTTP/1.1", request)
+                    client.getOutputStream().write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nmarker"
+                            .toByteArray(),
+                    )
+                    client.getOutputStream().flush()
+                }
+            }
+        }
+        val stages = mutableListOf<String>()
+
+        try {
+            assertEquals(
+                "marker",
+                requestInstalledHttpMarker(
+                    destination = "127.0.0.1",
+                    port = server.localPort,
+                    reportStage = stages::add,
+                ),
+            )
+        } finally {
+            serverThread.join(2_000)
+            server.close()
+        }
+
+        assertIterableEquals(
+            listOf(
+                "http-request-sent",
+                "http-response-headers-received",
+                "http-response-status-verified",
+                "http-response-body-received",
+            ),
+            stages,
+        )
     }
 
     @Test

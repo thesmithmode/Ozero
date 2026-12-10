@@ -12,7 +12,7 @@ function Get-SafeSmokeStages {
     $healthEnteredPattern = '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
     $healthReturnedPattern = '^health-rpc-returned(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
     $healthClientPattern = '^request=[0-9a-fA-F-]{36} clientPid=[0-9]+ client:([A-Za-z0-9-]+)(?: [A-Za-z0-9]+=(?:true|false|[0-9]+))*$'
-    $packageFailurePattern = '^package:failed type=[A-Za-z0-9.$]+$'
+    $packageFailurePattern = '^package:failed type=([A-Za-z0-9]{1,64})$'
     $processCreatedPattern = '^process-created pid=[0-9]+$'
     $processLifecyclePattern = '^(process-resumed|process-exited|process-wait-timeout|deadline-expired)$'
     $packageStages = @(
@@ -22,13 +22,19 @@ function Get-SafeSmokeStages {
         'warp-rollback-production-start-failed', 'warp-rollback-service-verification-failed',
         'warp-rollback-failure-injected',
         'hev-started', 'hev-first-start', 'hev-reconnect', 'hev-routes-installed',
-        'hev-http-connected', 'hev-http-verified', 'hev-http-dns-verified',
+        'hev-http-connected', 'hev-http-request-sent', 'hev-http-response-headers-received',
+        'hev-http-response-status-verified', 'hev-http-response-body-received',
+        'hev-http-verified', 'hev-http-dns-verified',
         'hev-route-restored', 'hev-reconnect-verified', 'warp-egress-plan-verified',
         'warp-synthetic-connect-started', 'warp-synthetic-session-verified',
         'warp-synthetic-cleanup-verified', 'warp-installed-connect-started',
         'warp-installed-connect-verified', 'warp-installed-snapshot-verified',
         'warp-installed-egress-verified', 'warp-installed-cleanup-verified',
-        'broker-health-check-started', 'broker-health-check-failed', 'broker-health-verified'
+        'broker-health-check-started', 'broker-health-check-failed', 'broker-health-verified',
+        'hev-upstream-client-accepted', 'hev-upstream-socks-methods-received',
+        'hev-upstream-socks-connect-received', 'hev-upstream-socks-connect-accepted',
+        'hev-upstream-http-request-received', 'hev-upstream-http-response-sent',
+        'hev-upstream-dns-response-sent'
     )
     $packagePatterns = @(
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
@@ -75,7 +81,7 @@ function Get-SafeSmokeStages {
             $clientStage = $Matches[1]
             if ($clientStage -in $healthClientStages) { $safeStage = "health-rpc:$clientStage" }
         } elseif ($line -match $packageFailurePattern) {
-            $safeStage = 'package:failed'
+            $safeStage = "package:failed type=$($Matches[1])"
         } elseif ($line -match $processCreatedPattern) {
             $safeStage = 'process-created'
         } elseif ($line -match $processLifecyclePattern) {
