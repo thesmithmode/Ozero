@@ -81,6 +81,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "native-windows-fptn:",
             "linux-routing-smokes:",
             "linux-functional-smokes:",
+            "linux-engine-contract-ci:",
             "linux-deb:",
             "windows-routing-smokes:",
             "windows-functional-smokes:",
@@ -91,6 +92,23 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         ):
             with self.subTest(job=required_job):
                 self.assertIn(required_job, workflow)
+
+    def test_linux_engine_contract_ci_is_pc_only_and_keeps_native_traffic_gates_distinct(self):
+        workflow = ".github/workflows/desktop.yml"
+        job = job_block(workflow, "linux-engine-contract-ci")
+        script = (REPOSITORY_ROOT / "desktop/scripts/run_engine_contract_ci.py").read_text(encoding="utf-8")
+
+        self.assertIn("github.ref == 'refs/heads/PC'", job)
+        self.assertIn("github.event.pull_request.base.ref == 'PC'", job)
+        self.assertIn("Run deterministic offline Kotlin engine contracts", job)
+        self.assertIn("run_engine_contract_ci.py", job)
+        self.assertIn("if: always()", job)
+        self.assertIn("Upload per-engine outcomes and test diagnostics", job)
+        self.assertIn("desktop/build/test-results/test/**/*.xml", job)
+        self.assertIn("len(ENGINES)", script)
+        self.assertIn("do not prove VPN connectivity or routed traffic", script)
+        self.assertIn("failFast = false", script)
+        self.assertIn("--continue", script)
 
     def test_desktop_kotlin_coverage_downloads_runtime_required_by_bundled_config_tests(self):
         workflow = ".github/workflows/desktop.yml"
