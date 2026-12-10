@@ -91,7 +91,7 @@ def classify_logged_errors(lines):
     return classified
 
 
-def assess_policy_refusal(status, output, lines):
+def assess_policy_refusal(status, output, lines, *, expected_detail=None):
     if status == 0:
         raise RuntimeError("Expected the installed app to refuse the unmanaged routing policy")
     if "OZERO_INSTALLED_LINUX_VPN_STAGE=helper-diagnostic-captured" not in output:
@@ -109,6 +109,10 @@ def assess_policy_refusal(status, output, lines):
             "Expected ROUTING_POLICY_UNVERIFIED helper refusal reached the app, "
             "but the app did not surface errorCode=ROUTING_POLICY_UNVERIFIED"
         )
+    if not any("ERROR" in line and "errorCode=ROUTING_POLICY_UNVERIFIED" in line for line in lines):
+        raise RuntimeError("Installed app did not persist the typed policy refusal as an ERROR log")
+    if expected_detail is not None and expected_detail not in all_diagnostics:
+        raise RuntimeError("Installed app refusal did not identify the expected IPv6 effective lookup")
     unexpected = [line for label, line in classify_policy_errors(lines) if label == "unexpected"]
     if unexpected:
         raise RuntimeError("Policy refusal stage had unexpected persistent ERROR entries")
@@ -206,17 +210,32 @@ def install_unmanaged_policy_fixture(namespace):
     )
 
 
-def remove_unmanaged_policy_fixture(namespace):
-    run_capture(
-        sudo(IP, "netns", "exec", namespace, IP, "-4", "route", "del",
-             POLICY_PREFIX, "dev", "lo", "table", POLICY_TABLE),
-        timeout=10,
-    )
-    run_capture(
-        sudo(IP, "netns", "exec", namespace, IP, "-4", "rule", "del",
-             "priority", POLICY_PRIORITY, "table", POLICY_TABLE),
-        timeout=10,
-    )
+def install_policy_fixture(namespace, fixture):
+    if fixture == "effective-ipv4":
+        install_unmanaged_policy_fixture(namespace)
+        return
+    if fixture == "harmless-empty-and-nop":
+        for family in ("-4", "-6"):
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "9000", "table", "2022",
+            )
+            run_privileged(
+                IP, "netns", "exec", namespace, IP, family, "rule", "add",
+                "priority", "9010", "nop",
+            )
+        return
+    if fixture == "effective-ipv6":
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-6", "rule", "add",
+            "priority", "9000", "table", "2022",
+        )
+        run_privileged(
+            IP, "netns", "exec", namespace, IP, "-6", "route", "add",
+            "2001:db8:ffff::/48", "dev", "lo", "table", "2022",
+        )
+        return
+    raise ValueError("Unknown installed app policy fixture")
 
 
 def write_nmcli_shim(directory):
@@ -341,6 +360,16 @@ def assert_dns_handover_failure(response):
 
 def managed_ip(namespace, *arguments):
     return run_privileged(IP, "netns", "exec", namespace, IP, *arguments).strip()
+
+
+def routing_policy_snapshot(namespace):
+    return {
+        family: {
+            "rules": json.loads(managed_ip(namespace, "-j", family, "rule", "show")),
+            "routes": json.loads(managed_ip(namespace, "-j", family, "route", "show", "table", "all")),
+        }
+        for family in ("-4", "-6")
+    }
 
 
 def managed_route_table(namespace, family, table):
@@ -669,9 +698,10 @@ class Replay:
                 )
                 raise RuntimeError("Managed handover cleanup was incomplete" + original)
 
-    def launcher_stage(self, log, *, policy_conflict):
+    def launcher_stage(self, log, *, policy_fixture=None):
         namespace = None
-        stage_home = self.stage_home_root / ("policy" if policy_conflict else "clean")
+        stage_name = policy_fixture or "clean"
+        stage_home = self.stage_home_root / stage_name
         stage_home.mkdir(mode=0o700, parents=True, exist_ok=True)
         (stage_home / "tmp").mkdir(mode=0o700, exist_ok=True)
         replacements = (
@@ -683,18 +713,21 @@ class Replay:
         status = 1
         timed_out = False
         copied_logs = []
+        baseline_policy = None
+        final_policy = None
         try:
             namespace = create_namespace()
             setup_loopback_namespace(namespace)
-            if policy_conflict:
-                install_unmanaged_policy_fixture(namespace)
+            if policy_fixture is not None:
+                install_policy_fixture(namespace, policy_fixture)
+            baseline_policy = routing_policy_snapshot(namespace)
             command = launcher_command(namespace, self.launcher, stage_home, self.user_name)
             status, command_output, timed_out = run_capture(command, timeout=180)
         finally:
             log.write_text(sanitized(command_output, replacements), encoding="utf-8")
             try:
-                if policy_conflict and namespace is not None:
-                    remove_unmanaged_policy_fixture(namespace)
+                if namespace is not None and baseline_policy is not None:
+                    final_policy = routing_policy_snapshot(namespace)
             finally:
                 try:
                     if namespace is not None:
@@ -702,16 +735,27 @@ class Replay:
                 finally:
                     copied_logs = copy_desktop_logs(
                         stage_home,
-                        self.output_dir / "logs" / ("policy-conflict" if policy_conflict else "vpn-lifecycle"),
+                        self.output_dir / "logs" / stage_name,
                         replacements,
                     )
         lines = error_lines(copied_logs)
-        report_errors(self.output_dir, "policy-conflict" if policy_conflict else "vpn-lifecycle", lines)
+        report_errors(
+            self.output_dir,
+            stage_name,
+            lines,
+            policy_conflict=policy_fixture in {"effective-ipv4", "effective-ipv6"},
+        )
+        if baseline_policy is not None and final_policy != baseline_policy:
+            raise RuntimeError("Installed app changed pre-existing IPv4 or IPv6 routing policy")
 
         if timed_out:
             raise RuntimeError("Installed launcher scenario timed out")
-        if policy_conflict:
-            return assess_policy_refusal(status, command_output, lines)
+        if policy_fixture in {"effective-ipv4", "effective-ipv6"}:
+            expected_detail = (
+                "No active tunnel was identified for IPv6 priority 9000"
+                if policy_fixture == "effective-ipv6" else None
+            )
+            return assess_policy_refusal(status, command_output, lines, expected_detail=expected_detail)
 
         if status != 0 or VPN_MARKER not in command_output:
             raise RuntimeError("Installed app VPN lifecycle and traffic smoke did not complete")
@@ -719,6 +763,11 @@ class Replay:
         unexpected = [line for label, line in classified if label == "unexpected"]
         if unexpected:
             raise RuntimeError("Successful installed VPN lifecycle logged unexpected ERROR entries")
+        if policy_fixture == "harmless-empty-and-nop":
+            return (
+                "installed app routed controlled IPv4 and IPv6 traffic while preserving empty custom lookups "
+                "and inert nop rules"
+            )
         return "installed app connected, routed IPv4/IPv6 traffic, disconnected, and restored namespace; " + \
             str(sum(label == "expected_loopback_baseline" for label, _ in classified)) + \
             " loopback-only sing-box ERROR logged as expected baseline"
@@ -728,8 +777,19 @@ class Replay:
             self.stage_home_root = Path(temporary)
             self.record("helper-cleanup", self.helper_cleanup)
             self.record("managed-handover", self.managed_handover)
-            self.record("app-policy-conflict", lambda log: self.launcher_stage(log, policy_conflict=True))
-            self.record("app-vpn-lifecycle", lambda log: self.launcher_stage(log, policy_conflict=False))
+            self.record(
+                "app-policy-conflict",
+                lambda log: self.launcher_stage(log, policy_fixture="effective-ipv4"),
+            )
+            self.record(
+                "app-harmless-policy-traffic",
+                lambda log: self.launcher_stage(log, policy_fixture="harmless-empty-and-nop"),
+            )
+            self.record(
+                "app-ipv6-effective-policy-refusal",
+                lambda log: self.launcher_stage(log, policy_fixture="effective-ipv6"),
+            )
+            self.record("app-vpn-lifecycle", lambda log: self.launcher_stage(log))
         return self.write_summary()
 
     def write_summary(self):
