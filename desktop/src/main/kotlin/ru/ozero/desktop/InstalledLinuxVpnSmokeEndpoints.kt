@@ -182,6 +182,7 @@ internal fun requestInstalledHttpMarker(
     destination: String,
     port: Int,
     onConnected: () -> Unit = {},
+    reportStage: (String) -> Unit = {},
 ): String = Socket().use { socket ->
     socket.connect(InetSocketAddress(destination, port), 8_000)
     onConnected()
@@ -190,18 +191,22 @@ internal fun requestInstalledHttpMarker(
         "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
             .toByteArray(StandardCharsets.US_ASCII),
     )
-    readInstalledHttpMarker(socket.getInputStream())
+    reportStage("http-request-sent")
+    readInstalledHttpMarker(socket.getInputStream(), reportStage)
 }
 
-internal fun readInstalledHttpMarker(input: InputStream): String {
+internal fun readInstalledHttpMarker(input: InputStream, reportStage: (String) -> Unit = {}): String {
     val headers = readHttpHeaders(input).split("\r\n")
+    reportStage("http-response-headers-received")
     check(headers.first() == "HTTP/1.1 200 OK") { "The smoke HTTP response did not return 200" }
+    reportStage("http-response-status-verified")
     val length = headers.drop(1)
         .singleOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
         ?.substringAfter(':')?.trim()?.toIntOrNull()
     check(length != null && length in 1..16_384) { "The smoke HTTP response has an invalid Content-Length" }
     val body = input.readNBytes(length)
     check(body.size == length) { "The smoke HTTP response ended before its marker" }
+    reportStage("http-response-body-received")
     return body.toString(StandardCharsets.US_ASCII)
 }
 

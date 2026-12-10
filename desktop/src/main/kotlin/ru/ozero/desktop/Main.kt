@@ -350,7 +350,10 @@ fun main(args: Array<String>) {
         try {
             DesktopWindowsPackageSmoke.run(::recordWindowsHealthcheckStage)
         } catch (failure: Throwable) {
-            recordWindowsHealthcheckStage("package:failed type=${failure.javaClass.name}")
+            val failureType = failure.javaClass.simpleName
+                .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
+                ?: "Unknown"
+            recordWindowsHealthcheckStage("package:failed type=$failureType")
             DesktopApplicationExceptionLogging.recordCaught("Windows installed VPN", "Package smoke", failure)
             kotlin.system.exitProcess(1)
         }
@@ -417,16 +420,20 @@ fun main(args: Array<String>) {
 
 private fun recordWindowsHealthcheckStage(stage: String) {
     val path = System.getenv("OZERO_WINDOWS_HEALTHCHECK_STAGE") ?: return
-    runCatching {
-        java.nio.file.Files.writeString(
-            java.nio.file.Path.of(path),
-            stage + System.lineSeparator(),
-            Charsets.UTF_8,
-            java.nio.file.StandardOpenOption.CREATE,
-            java.nio.file.StandardOpenOption.APPEND,
-        )
+    synchronized(windowsHealthcheckStageLock) {
+        runCatching {
+            java.nio.file.Files.writeString(
+                java.nio.file.Path.of(path),
+                stage + System.lineSeparator(),
+                Charsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.APPEND,
+            )
+        }
     }
 }
+
+private val windowsHealthcheckStageLock = Any()
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun runDesktopApplication() = application {

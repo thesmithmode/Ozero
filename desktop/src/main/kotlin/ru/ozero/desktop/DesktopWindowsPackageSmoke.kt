@@ -107,9 +107,12 @@ internal object DesktopWindowsPackageSmoke {
                         "Installed HEV did not install its controlled tunnel and bypass routes"
                     }
                     reportStage("package:hev-routes-installed")
-                    val response = requestInstalledHttpMarker(destination, port) {
-                        reportStage("package:hev-http-connected")
-                    }
+                    val response = requestInstalledHttpMarker(
+                        destination = destination,
+                        port = port,
+                        onConnected = { reportStage("package:hev-http-connected") },
+                        reportStage = { stage -> reportStage("package:hev-$stage") },
+                    )
                     check(response.contains(marker)) {
                         "HTTP marker did not return through the installed Windows tunnel"
                     }
