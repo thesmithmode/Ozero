@@ -46,6 +46,7 @@ internal class DesktopAutoConnectCoordinator(
         priority: List<String>,
         eligible: (String) -> Boolean,
         allowFallback: Boolean,
+        noEligibleEngineMessage: String = NO_CONFIGURED_ENGINE,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
         cancelEngine: (String) -> Boolean = { false },
     ): CompletableFuture<Result> {
@@ -60,7 +61,7 @@ internal class DesktopAutoConnectCoordinator(
         try {
             worker.execute {
                 val result = try {
-                    runAttempt(attempt, priority, eligible, allowFallback, start)
+                    runAttempt(attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start)
                 } catch (failure: Throwable) {
                     if (isCancellationRequested(attempt)) {
                         Result.Cancelled
@@ -111,11 +112,12 @@ internal class DesktopAutoConnectCoordinator(
         priority: List<String>,
         eligible: (String) -> Boolean,
         allowFallback: Boolean,
+        noEligibleEngineMessage: String,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
     ): Result {
         val candidates = priority.distinct().filter(eligible)
         if (isCancellationRequested(attempt)) return Result.Cancelled
-        if (candidates.isEmpty()) return Result.Exhausted(NO_CONFIGURED_ENGINE)
+        if (candidates.isEmpty()) return Result.Exhausted(noEligibleEngineMessage)
 
         var lastFailure = ENGINE_DID_NOT_START
         for ((index, engineId) in candidates.withIndex()) {
@@ -230,6 +232,22 @@ internal class DesktopAutoConnectCoordinator(
     }
 
     companion object {
+        fun noEligibleEngineMessage(
+            priority: List<String>,
+            manualEngineId: String?,
+            warpCanConnect: Boolean,
+            warpUnavailableReason: String,
+        ): String = if (
+            manualEngineId == null &&
+            "WARP" in priority &&
+            !warpCanConnect
+        ) {
+            "WARP сейчас недоступен: $warpUnavailableReason. " +
+                "Установите требуемый системный компонент или устраните указанную причину."
+        } else {
+            NO_CONFIGURED_ENGINE
+        }
+
         const val NO_CONFIGURED_ENGINE =
             "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
                 "либо импортируйте профиль."

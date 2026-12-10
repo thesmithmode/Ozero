@@ -70,11 +70,14 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 generated_entry.write_text("[Desktop Entry]\nType=Application\nName=Ozero\n")
                 package = desktop / "build/compose/binaries/main/deb/ozero-fixture.deb"
                 package.parent.mkdir(parents=True)
+                package_environment = os.environ.copy()
+                package_environment.pop("RUNNER_TEMP", None)
+                package_environment.update({"TMPDIR": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C"})
 
                 subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True)
                 subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
-                    env={**os.environ, "RUNNER_TEMP": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C"},
+                    env=package_environment,
                     check=True,
                     capture_output=True,
                 )
@@ -83,7 +86,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 protocol_source.write_bytes(protocol_source.read_bytes() + b"# stale source\n")
                 stale_repack = subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
-                    env={**os.environ, "RUNNER_TEMP": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C"},
+                    env=package_environment,
                     capture_output=True,
                     text=True,
                 )

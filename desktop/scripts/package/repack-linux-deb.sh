@@ -25,8 +25,8 @@ singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_6
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
 
-: "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
-[[ -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]] || fail "RUNNER_TEMP is not a writable directory"
+temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+[[ -d "$temporary_root" && -w "$temporary_root" ]] || fail "temporary directory is not writable: $temporary_root"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
@@ -57,7 +57,7 @@ PY
 )" || fail "SOURCE_DATE_EPOCH is invalid"
 export SOURCE_DATE_EPOCH="$source_date_epoch"
 
-scratch="$(mktemp -d "$RUNNER_TEMP/ozero-deb-repack.XXXXXX")"
+scratch="$(mktemp -d "$temporary_root/ozero-deb-repack.XXXXXX")"
 replacement=''
 cleanup() {
   rm -rf -- "$scratch"

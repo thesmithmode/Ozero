@@ -630,6 +630,7 @@ internal fun OzeroDesktopApp(
     var settingsDestination by navigationState.settingsDestinationState
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
+    var singboxImportError by remember { mutableStateOf<String?>(null) }
     var handoverPrompt by remember { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
     var handoverRetryInProgress by remember { mutableStateOf(false) }
     var handoverRetryError by remember { mutableStateOf<String?>(null) }
@@ -1079,15 +1080,15 @@ internal fun OzeroDesktopApp(
         val selectedFile = chooseSingboxProfileFile()
         if (selectedFile != null) {
             profile = null
-            profileError = null
+            singboxImportError = null
             profileSaveError = null
             try {
                 profile = SingboxDesktopProfile.read(selectedFile.toPath())
             } catch (failure: IllegalArgumentException) {
-                profileError = failure.message ?: "Профиль sing-box не поддерживается."
+                singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
             } catch (failure: Exception) {
                 DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
-                profileError = "Не удалось прочитать JSON-файл профиля."
+                singboxImportError = "Не удалось прочитать JSON-файл профиля."
             }
         }
     }
@@ -3456,6 +3457,12 @@ internal fun OzeroDesktopApp(
                         (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
                 },
                 allowFallback = manualEngineId == null,
+                noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
+                    priority = priority,
+                    manualEngineId = manualEngineId,
+                    warpCanConnect = warpRuntimeSupport.canConnect,
+                    warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
+                ),
                 start = startDesktopEngine,
                 cancelEngine = { engineId ->
                     val cleanupCancelled = engineSwitch.cancelDuringCleanup()
@@ -3964,7 +3971,7 @@ internal fun OzeroDesktopApp(
                                 profile = profile,
                                 profileId = profileId,
                                 savedProfileId = savedProfileId,
-                                importError = profileError,
+                                importError = singboxImportError,
                                 preferencesError = profileSaveError,
                                 connectionSnapshot = connectionSnapshot,
                                 subscriptions = subscriptionGroups,
