@@ -62,6 +62,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 val attempt = connection.connectWithOutcome(profile)
                 val outcome = attempt.get(75, TimeUnit.SECONDS)
                 if (outcome != DesktopEngineStartOutcome.Started) {
+                    typedFailureCodeMarker(outcome)?.let(::println)
+                    System.out.flush()
                     reportStage("connect-failed")
                     if (helperDiagnostics.await()) {
                         reportStage("helper-diagnostic-captured")
@@ -165,6 +167,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private fun reportStage(stage: String) {
         println("OZERO_INSTALLED_LINUX_VPN_STAGE=$stage")
         System.out.flush()
+    }
+
+    internal fun typedFailureCodeMarker(outcome: DesktopEngineStartOutcome): String? {
+        val errorCode = (outcome as? DesktopEngineStartOutcome.Failed)?.errorCode
+        return errorCode
+            ?.takeIf { it == "ROUTING_POLICY_UNVERIFIED" }
+            ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
     }
 
     private fun socksProfile(upstreamPort: Int): String =

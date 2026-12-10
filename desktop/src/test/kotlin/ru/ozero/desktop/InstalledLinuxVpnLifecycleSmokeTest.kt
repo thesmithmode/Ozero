@@ -4,15 +4,38 @@ import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleSmokeTest {
+    @Test
+    fun `failure marker exposes only allowlisted typed routing policy code`() {
+        val failure = DesktopEngineStartOutcome.Failed(
+            cleanupComplete = true,
+            message = "secret exception details",
+            errorCode = "ROUTING_POLICY_UNVERIFIED",
+        )
+
+        assertEquals(
+            "OZERO_INSTALLED_VPN_CODE ROUTING_POLICY_UNVERIFIED",
+            InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(failure),
+        )
+        assertNull(
+            InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(
+                failure.copy(errorCode = "secret-token-value"),
+            ),
+        )
+        assertNull(InstalledLinuxVpnLifecycleSmoke.typedFailureCodeMarker(DesktopEngineStartOutcome.Started))
+    }
+
     @Test
     fun `installed lifecycle smoke refuses to run outside Linux before probing the helper`() {
         assumeFalse(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
