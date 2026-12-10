@@ -5,18 +5,20 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertIterableEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.concurrent.thread
 
 class DesktopWindowsPackageSmokeTest {
     @Test
     fun `controlled upstream reports SOCKS and HTTP progress for installed smoke diagnostics`() {
-        val stages = mutableListOf<String>()
+        val stages = CopyOnWriteArrayList<String>()
         ControlledSocksUpstream("203.0.113.7", 18_080, "marker", cycles = 1, reportProgress = stages::add)
             .use { upstream ->
                 fun socksRequest(
@@ -46,33 +48,37 @@ class DesktopWindowsPackageSmokeTest {
                     output.write(request)
                     input.readBytes()
                 }
-                val httpResponse = socksRequest(
-                    18_080,
-                    "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n".toByteArray(),
-                )
-                assertEquals("marker", httpResponse.decodeToString().substringAfter("\r\n\r\n"))
-                assertArrayEquals(
-                    InstalledDnsProbe.response,
-                    socksRequest(InstalledDnsProbe.PORT, InstalledDnsProbe.query),
-                )
+                Socket("127.0.0.1", upstream.port).use { idleClient ->
+                    idleClient.soTimeout = 2_000
+                    val input = idleClient.getInputStream()
+                    idleClient.getOutputStream().write(byteArrayOf(5, 1, 0))
+                    assertEquals(0, input.readNBytes(2)[1].toInt())
+                    val httpResponse = socksRequest(
+                        18_080,
+                        "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n".toByteArray(),
+                    )
+                    assertEquals("marker", httpResponse.decodeToString().substringAfter("\r\n\r\n"))
+                    assertArrayEquals(
+                        InstalledDnsProbe.response,
+                        socksRequest(InstalledDnsProbe.PORT, InstalledDnsProbe.query),
+                    )
+                }
                 upstream.awaitRequests()
             }
 
-        assertIterableEquals(
-            listOf(
-                "client-accepted",
-                "socks-methods-received",
-                "socks-connect-received",
-                "socks-connect-accepted",
-                "http-request-received",
-                "http-response-sent",
-                "client-accepted",
-                "socks-methods-received",
-                "socks-connect-received",
-                "socks-connect-accepted",
-                "dns-response-sent",
+        assertEquals(3, stages.count { it == "client-accepted" })
+        assertEquals(3, stages.count { it == "socks-no-auth-response-sent" })
+        assertTrue(
+            stages.containsAll(
+                listOf(
+                    "socks-command-connect",
+                    "socks-connect-received",
+                    "socks-connect-accepted",
+                    "http-request-received",
+                    "http-response-sent",
+                    "dns-response-sent",
+                ),
             ),
-            stages,
         )
     }
 
