@@ -465,4 +465,25 @@ class SingboxProfileSettingsScreenTest {
         update(Model(snapshot = stopped, anotherSession = true))
         onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
     }
+
+    @Test
+    fun `disconnecting session disables manual import and share-link parsing`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val update = render(
+            Model(
+                snapshot = stopped.copy(state = DesktopVpnController.State.STOPPING, disconnecting = true),
+            ),
+            events,
+        )
+
+        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        onNodeWithText("Ссылки серверов").assertIsNotEnabled()
+        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
+        assertTrue(events.isEmpty(), events.toString())
+
+        update(Model(snapshot = stopped))
+        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        onNodeWithText("Ссылки серверов").assertIsEnabled()
+    }
 }

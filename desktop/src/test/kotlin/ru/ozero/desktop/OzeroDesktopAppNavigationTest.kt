@@ -39,6 +39,7 @@ import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -302,6 +303,29 @@ class OzeroDesktopAppNavigationTest {
             clickDock("Настройки")
             assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
             assertTrue(onAllNodesWithText("Экспертный").fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `color theme selection persists and is restored by the app root`() {
+        withApp {
+            clickDock("Настройки")
+            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
+                .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(it) }
+        }
+
+        assertEquals(DesktopColorMode.LIGHT, DesktopPreferencesStore().load().colorMode)
+
+        withApp {
+            clickDock("Настройки")
+            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
+                .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(it) }
+            onAllNodesWithText(DesktopColorMode.DARK.title).filterToOne(isSelectable())
+                .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(!it) }
         }
     }
 }

@@ -1,9 +1,16 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -104,4 +111,159 @@ class LinuxTelegramUnderlayRelayTest {
             )
         }
     }
+
+    @Test
+    fun `authenticated WARP socket request negotiates only the Telegram endpoint and accepts IPv4 reply`() {
+        val token = ByteArray(32) { (it + 1).toByte() }
+        val handshake = runSocksHandshake(
+            reply = byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0),
+        ) { session ->
+            session.connectWarpTarget(
+                InetSocketAddress(InetAddress.getByName("149.154.175.50"), 443),
+                timeoutMillis = 0,
+            ).use { socket ->
+                assertEquals(0, socket.soTimeout)
+            }
+        }
+
+        assertArrayEquals(byteArrayOf(5, 1, 2), handshake.greeting)
+        assertEquals(1, handshake.authentication[0].toInt())
+        assertEquals("ozero-tgwss".length, handshake.authentication[1].toInt() and 0xff)
+        assertArrayEquals("ozero-tgwss".toByteArray(), handshake.authentication.copyOfRange(2, 13))
+        assertEquals(token.toList(), handshake.authentication.copyOfRange(14, 46).toList())
+        assertArrayEquals(
+            byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 175.toByte(), 50, 1, 0xBB.toByte()),
+            handshake.connectRequest,
+        )
+    }
+
+    @Test
+    fun `SOCKS negotiation rejects an invalid address type and closes the socket`() {
+        val serverFailure = runSocksHandshake(
+            reply = byteArrayOf(5, 0, 0, 2),
+            expectConnectFailure = true,
+        ) { session ->
+            val failure = assertThrows(IOException::class.java) {
+                session.connectWarpTarget(
+                    InetSocketAddress(InetAddress.getByName("149.154.175.50"), 443),
+                    timeoutMillis = 100,
+                )
+            }
+            assertEquals("Linux TGWSS helper returned an invalid SOCKS address", failure.message)
+        }
+
+        assertArrayEquals(byteArrayOf(5, 1, 2), serverFailure.greeting)
+        assertEquals(1, serverFailure.authentication[0].toInt())
+        assertEquals(32, serverFailure.authentication[13].toInt() and 0xff)
+    }
+
+    @Test
+    fun `SOCKS negotiation reports an early helper close while reading the reply header`() {
+        runSocksHandshake(reply = byteArrayOf(), expectConnectFailure = true) { session ->
+            val failure = assertThrows(IOException::class.java) {
+                session.connectWarpTarget(
+                    InetSocketAddress(InetAddress.getByName("149.154.175.50"), 443),
+                    timeoutMillis = 100,
+                )
+            }
+
+            assertEquals("Linux TGWSS helper closed during SOCKS negotiation", failure.message)
+        }
+    }
+
+    @Test
+    fun `WARP target validation rejects unresolved non Telegram and non TLS destinations before connecting`() {
+        val session = newSession(12345)
+
+        listOf(
+            InetSocketAddress.createUnresolved("149.154.175.50", 443),
+            InetSocketAddress(InetAddress.getByName("149.154.175.50"), 80),
+            InetSocketAddress(InetAddress.getByName("1.1.1.1"), 443),
+            InetSocketAddress(InetAddress.getByName("2001:4860:4860::8888"), 443),
+        ).forEach { target ->
+            assertThrows(IOException::class.java) { session.connectWarpTarget(target, 100) }
+        }
+    }
+
+    private fun runSocksHandshake(
+        reply: ByteArray,
+        expectConnectFailure: Boolean = false,
+        connect: (LinuxTelegramUnderlayRelay.Session) -> Unit,
+    ): SocksHandshake {
+        val token = ByteArray(32) { (it + 1).toByte() }
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val executor = Executors.newSingleThreadExecutor()
+        val future = executor.submit<SocksHandshake> {
+            server.accept().use { socket ->
+                socket.soTimeout = 2_000
+                val input = DataInputStream(socket.getInputStream())
+                val output = socket.getOutputStream()
+                val greeting = input.readNBytes(3)
+                output.write(byteArrayOf(5, 2))
+                output.flush()
+
+                val authenticationVersion = input.readUnsignedByte()
+                val userNameLength = input.readUnsignedByte()
+                val username = input.readNBytes(userNameLength)
+                val passwordLength = input.readUnsignedByte()
+                val password = input.readNBytes(passwordLength)
+                val authentication = byteArrayOf(authenticationVersion.toByte(), userNameLength.toByte()) + username +
+                    byteArrayOf(passwordLength.toByte()) + password
+                output.write(byteArrayOf(1, 0))
+                output.flush()
+
+                val connectRequest = ByteArrayOutputStream().apply {
+                    val header = input.readNBytes(4)
+                    write(header)
+                    when (header.getOrNull(3)?.toInt()?.and(0xff)) {
+                        1 -> write(input.readNBytes(4))
+                        4 -> write(input.readNBytes(16))
+                        3 -> {
+                            val nameLength = input.readUnsignedByte()
+                            write(nameLength)
+                            write(input.readNBytes(nameLength))
+                        }
+                        else -> Unit
+                    }
+                    write(input.readNBytes(2))
+                }.toByteArray()
+                output.write(reply)
+                output.flush()
+                if (!expectConnectFailure) socket.getInputStream().read()
+                SocksHandshake(greeting, authentication, connectRequest)
+            }
+        }
+        try {
+            val session = LinuxTelegramUnderlayRelay.Session(
+                lease = LinuxHelperSessionLease(
+                    leaseId = "12345678-1234-4234-8234-123456789abc",
+                    ready = LinuxHelperReady(ready = "READY", port = server.localPort, token = token),
+                    exitSignal = CompletableFuture(),
+                ) {},
+                port = server.localPort,
+                token = token,
+            )
+            connect(session)
+            return future.get(3, TimeUnit.SECONDS)
+        } finally {
+            server.close()
+            executor.shutdownNow()
+        }
+    }
+
+    private fun newSession(port: Int): LinuxTelegramUnderlayRelay.Session = LinuxTelegramUnderlayRelay.Session(
+        lease = LinuxHelperSessionLease(
+            leaseId = "12345678-1234-4234-8234-123456789abc",
+            ready = LinuxHelperReady(ready = "READY", port = port, token = ByteArray(32)),
+            exitSignal = CompletableFuture(),
+        ) {},
+        port = port,
+        token = ByteArray(32),
+    )
+
+    private data class SocksHandshake(
+        val greeting: ByteArray,
+        val authentication: ByteArray,
+        val connectRequest: ByteArray,
+    )
 }

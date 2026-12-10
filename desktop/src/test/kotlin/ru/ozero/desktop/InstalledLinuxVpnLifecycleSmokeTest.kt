@@ -7,11 +7,23 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleSmokeTest {
+    @Test
+    fun `installed lifecycle smoke refuses to run outside Linux before probing the helper`() {
+        assumeFalse(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run()
+        }
+
+        assertTrue(failure.message.orEmpty().contains("available only on Linux"))
+    }
+
     @Test
     fun `disconnect failure is terminal only after asynchronous cleanup completes`() {
         val pendingFailure = snapshot(DesktopVpnController.State.FAILED, operationPending = true)

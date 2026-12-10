@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -82,5 +83,30 @@ class DesktopAutoModeSettingsScreenTest {
         onNodeWithText("По умолчанию ByeDPI работает отдельно.", substring = true).assertExists()
         onNode(isToggleable()).performClick()
         assertEquals(true, chainEnabled)
+    }
+
+    @Test
+    fun `unknown priority ids are omitted while valid row callbacks keep their ids`() = runComposeUiTest {
+        val moves = mutableListOf<Pair<String, Int>>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 900.dp)) {
+                    DesktopAutoModeSettingsScreen(
+                        priority = listOf("REMOVED_ENGINE", DesktopEngineOption.SINGBOX.name),
+                        manualEngineId = null,
+                        onMove = { id, delta -> moves += id to delta },
+                        proxyChainEnabled = true,
+                        onProxyChainEnabledChange = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("1. Sing-box").assertDoesNotExist()
+        onNodeWithText("2. Sing-box").assertIsDisplayed()
+        onAllNodesWithContentDescription("Выше")[0]
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        runOnIdle { assertEquals(listOf(DesktopEngineOption.SINGBOX.name to -1), moves) }
+        onNode(isToggleable()).assertIsOn()
     }
 }

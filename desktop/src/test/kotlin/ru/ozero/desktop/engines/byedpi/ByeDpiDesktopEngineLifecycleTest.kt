@@ -106,6 +106,45 @@ class ByeDpiDesktopEngineLifecycleTest {
     }
 
     @Test
+    fun `exceptional process exit retains the lease and reports unavailable exit status`() =
+        withExecutable { executable ->
+            val process = FakeManagedProcess(terminateResults = listOf(true))
+            val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
+                .also { it.readinessProbe = { true } }
+            engine.start("{\"socksPort\":0}")
+
+            process.exitUnexpectedly(IllegalStateException("exit observation failed"))
+
+            assertEquals(
+                ByeDpiDesktopEngine.State.Failed("ByeDPI process exit could not be observed"),
+                engine.state(),
+            )
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+            assertEquals(1, process.terminateCalls)
+        }
+
+    @Test
+    fun `late exit signal from a replaced process does not fail the current session`() =
+        withExecutable { executable ->
+            val oldProcess = FakeManagedProcess(terminateResults = listOf(true), signalOnTerminate = false)
+            val currentProcess = FakeManagedProcess(terminateResults = listOf(true))
+            val processes = ArrayDeque(listOf(oldProcess, currentProcess))
+            val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() })
+                .also { it.readinessProbe = { true } }
+
+            engine.start("{\"socksPort\":0}").close()
+            val currentSession = engine.start("{\"socksPort\":0}")
+            oldProcess.exitUnexpectedly(IllegalStateException("late exit"))
+
+            assertEquals(
+                ByeDpiDesktopEngine.State.Running(currentProcess.pid, currentSession.port),
+                engine.state(),
+            )
+            currentSession.close()
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+        }
+
+    @Test
     fun `reconnect after unexpected exit cleans the old helper lease first`() = withExecutable { executable ->
         val oldProcess = FakeManagedProcess(terminateResults = listOf(true))
         val newProcess = FakeManagedProcess(terminateResults = listOf(true))
@@ -156,6 +195,7 @@ class ByeDpiDesktopEngineLifecycleTest {
 
     private class FakeManagedProcess(
         private val terminateResults: List<Boolean>,
+        private val signalOnTerminate: Boolean = true,
     ) : ByeDpiManagedProcess {
         override val pid: Long = 42
         override val exitSignal = CompletableFuture<Int>()
@@ -171,12 +211,17 @@ class ByeDpiDesktopEngineLifecycleTest {
             exitSignal.complete(exitCode)
         }
 
+        fun exitUnexpectedly(failure: Throwable) {
+            alive = false
+            exitSignal.completeExceptionally(failure)
+        }
+
         override fun terminate(timeoutMillis: Long): Boolean {
             terminateCalls++
             val stopped = terminateResults.getOrElse(terminateCalls - 1) { false }
             if (stopped) {
                 alive = false
-                exitSignal.complete(0)
+                if (signalOnTerminate) exitSignal.complete(0)
             }
             return stopped
         }

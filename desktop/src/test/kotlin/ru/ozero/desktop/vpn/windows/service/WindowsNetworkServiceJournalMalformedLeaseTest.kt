@@ -1,0 +1,148 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.nio.charset.CharacterCodingException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
+
+class WindowsNetworkServiceJournalMalformedLeaseTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `lease journal rejects invalid magic state owner length operation and truncation`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val leaseId = UUID.randomUUID()
+        val payload = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Request.Start(UUID.randomUUID(), leaseId, plan()),
+        )
+        val validRecord = record(LEASE_MAGIC, 1, OWNER_SID, payload)
+        val stopPayload = WindowsNetworkBrokerProtocol.encode(
+            WindowsNetworkBrokerProtocol.Request.Stop(UUID.randomUUID(), leaseId),
+        )
+
+        assertRejected(journal, leaseId, validRecord.copyOf().also { it[0] = 0 })
+        assertRejected(journal, leaseId, validRecord.copyOf().also { it[4] = 3 })
+        assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, "not-a-sid", payload))
+        assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, OWNER_SID, stopPayload))
+        assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, OWNER_SID, byteArrayOf(1, 2, 3), declaredLength = 0))
+
+        val truncated = validRecord.copyOf(validRecord.size - 1)
+        Files.write(temp.resolve("network-lease.bin"), truncated)
+        assertThrows(EOFException::class.java) { journal.markActive(leaseId) }
+        assertTrue(Files.readAllBytes(temp.resolve("network-lease.bin")).contentEquals(truncated))
+    }
+
+    @Test
+    fun `lease journal rejects empty oversized directory and symbolic link paths`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val file = temp.resolve("network-lease.bin")
+
+        Files.write(file, byteArrayOf())
+        assertThrows(IllegalArgumentException::class.java) { journal.markActive(UUID.randomUUID()) }
+        Files.write(file, ByteArray(128 * 1024 + 1))
+        assertThrows(IllegalArgumentException::class.java) { journal.markActive(UUID.randomUUID()) }
+        Files.delete(file)
+        Files.createDirectory(file)
+        assertThrows(IllegalArgumentException::class.java) { journal.markActive(UUID.randomUUID()) }
+        Files.delete(file)
+
+        val target = temp.resolve("journal-target")
+        Files.write(target, byteArrayOf(1))
+        val symlinkCreated = runCatching { Files.createSymbolicLink(file, target.fileName) }.isSuccess
+        if (symlinkCreated) {
+            assertThrows(IllegalArgumentException::class.java) { journal.markActive(UUID.randomUUID()) }
+        }
+    }
+
+    @Test
+    fun `DNS journal rejects invalid list bounds UTF8 and truncation without calling backend`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val backend = object : WindowsDnsBackend {
+            override fun snapshot(interfaceIndex: Int) = error("malformed records must not query DNS")
+            override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) =
+                error("malformed records must not change DNS")
+        }
+        val invalidCount = dnsRecord(0xff, 0, byteArrayOf())
+        assertDnsRejected(journal, backend, invalidCount, IllegalArgumentException::class.java)
+        val invalidLength = dnsRecord(1, 0, byteArrayOf())
+        assertDnsRejected(journal, backend, invalidLength, IllegalArgumentException::class.java)
+        val invalidUtf8 = dnsRecord(1, 1, byteArrayOf(0xff.toByte()))
+        assertDnsRejected(journal, backend, invalidUtf8, CharacterCodingException::class.java)
+        val truncated = dnsRecord(1, 3, byteArrayOf(0x31))
+        assertDnsRejected(journal, backend, truncated, EOFException::class.java)
+    }
+
+    private fun assertDnsRejected(
+        journal: WindowsNetworkServiceJournal,
+        backend: WindowsDnsBackend,
+        bytes: ByteArray,
+        failureType: Class<out Throwable>,
+    ) {
+        val file = temp.resolve("dns-recovery.bin")
+        Files.write(file, bytes)
+        assertThrows(failureType) { journal.recover(backend) }
+        assertTrue(Files.readAllBytes(file).contentEquals(bytes))
+    }
+
+    private fun dnsRecord(ipv4Count: Int, addressLength: Int, address: ByteArray): ByteArray =
+        ByteArrayOutputStream().use { buffer ->
+            DataOutputStream(buffer).use { output ->
+                output.writeInt(DNS_MAGIC)
+                output.writeInt(7)
+                output.writeByte(ipv4Count)
+                if (ipv4Count == 1) {
+                    output.writeByte(addressLength)
+                    output.write(address)
+                }
+                output.writeByte(0)
+            }
+            buffer.toByteArray()
+        }
+
+    private fun assertRejected(journal: WindowsNetworkServiceJournal, leaseId: UUID, bytes: ByteArray) {
+        val file = temp.resolve("network-lease.bin")
+        Files.write(file, bytes)
+        assertThrows(IllegalArgumentException::class.java) { journal.markActive(leaseId) }
+        assertTrue(Files.readAllBytes(file).contentEquals(bytes))
+    }
+
+    private fun record(
+        magic: Int,
+        state: Int,
+        ownerSid: String,
+        payload: ByteArray,
+        declaredLength: Int = payload.size,
+    ): ByteArray = ByteArrayOutputStream().use { buffer ->
+        DataOutputStream(buffer).use { output ->
+            output.writeInt(magic)
+            output.writeByte(state)
+            output.writeUTF(ownerSid)
+            output.writeInt(declaredLength)
+            output.write(payload)
+        }
+        buffer.toByteArray()
+    }
+
+    private fun plan() = RoutePlan(
+        interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+        fwmark = null,
+        tunnelRoutes = listOf("0.0.0.0/0"),
+        bypassRoutes = emptyList(),
+    )
+
+    private companion object {
+        const val LEASE_MAGIC = 0x4f5a4c31
+        const val DNS_MAGIC = 0x4f5a4431
+        const val OWNER_SID = "S-1-5-21-1-2-3-1001"
+    }
+}
