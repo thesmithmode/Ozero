@@ -839,7 +839,7 @@ class LinuxHelperSessionBrokerTest {
 
     @Test
     fun `blocked broker write is bounded and does not hold the state lock`() {
-        val process = FakeBrokerProcess(blockRequestWrites = true)
+        val process = FakeBrokerProcess().apply { blockRequestWritesWithFullPipe() }
         val failed = CountDownLatch(1)
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
@@ -875,9 +875,8 @@ class LinuxHelperSessionBrokerTest {
             start.join(2_000)
             assertFalse(start.isAlive)
             assertTrue(failure.get() is LinuxHelperBrokerException)
-            assertTrue(
-                (failure.get() as LinuxHelperBrokerException).message.orEmpty().contains("request write timed out"),
-            )
+            val startFailure = failure.get() as LinuxHelperBrokerException
+            assertTrue(startFailure.message.orEmpty().contains("request write timed out"))
             assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
             assertTrue(process.destroyCalls.get() > 0)
         } finally {
@@ -1085,7 +1084,6 @@ class LinuxHelperSessionBrokerTest {
         private val authorizationEventOverride: JSONObject? = null,
         private val readyEventOverride: JSONObject? = null,
         private val responseOverride: ((JSONObject) -> JSONObject)? = null,
-        private val blockRequestWrites: Boolean = false,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -1129,6 +1127,7 @@ class LinuxHelperSessionBrokerTest {
         private val blockedPipeInput = PipedInputStream(1_024)
         private val blockedPipeOutput = PipedOutputStream(blockedPipeInput)
         private val releaseBlockedPipeReader = CountDownLatch(1)
+        private var blockRequestWrites = false
         private val exited = CountDownLatch(1)
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
@@ -1179,20 +1178,6 @@ class LinuxHelperSessionBrokerTest {
             }, "fake-linux-helper-input").apply {
                 isDaemon = true
                 start()
-            }
-            if (blockRequestWrites) {
-                val initialReadCompleted = CountDownLatch(1)
-                Thread {
-                    runCatching { blockedPipeInput.read() }
-                    initialReadCompleted.countDown()
-                    releaseBlockedPipeReader.await()
-                }.apply {
-                    isDaemon = true
-                    start()
-                }
-                blockedPipeOutput.write(0)
-                check(initialReadCompleted.await(1, TimeUnit.SECONDS))
-                blockedPipeOutput.write(ByteArray(1_024))
             }
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
@@ -1312,6 +1297,22 @@ class LinuxHelperSessionBrokerTest {
 
         fun closeStdin() {
             if (requestOutputClosed.compareAndSet(false, true)) requestFrames.offer(requestOutputEnd)
+        }
+
+        fun blockRequestWritesWithFullPipe() {
+            blockRequestWrites = true
+            val initialReadCompleted = CountDownLatch(1)
+            Thread {
+                runCatching { blockedPipeInput.read() }
+                initialReadCompleted.countDown()
+                releaseBlockedPipeReader.await()
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            blockedPipeOutput.write(0)
+            check(initialReadCompleted.await(1, TimeUnit.SECONDS))
+            blockedPipeOutput.write(ByteArray(1_024))
         }
 
         override fun waitFor(): Int {
