@@ -1,3 +1,4 @@
+import inspect
 import json
 from pathlib import Path
 import tempfile
@@ -8,6 +9,42 @@ import smoke_linux_deb_replay as replay
 
 
 class LinuxDebReplayTest(unittest.TestCase):
+    def test_managed_route_plan_requires_explicit_handover_consent(self):
+        declined = replay.managed_route_plan(consent=False)
+        accepted = replay.managed_route_plan(consent=True)
+
+        self.assertIs(declined["consentHandover"], False)
+        self.assertIs(accepted["consentHandover"], True)
+        for plan in (declined, accepted):
+            self.assertEqual(plan["mode"], "routes")
+            self.assertEqual(plan["dnsServers"], ["192.0.2.53"])
+            self.assertEqual(plan["tunnelRoutes"], ["198.18.0.0/15"])
+
+    def test_managed_handover_rejects_decline_and_requires_typed_dns_failure(self):
+        replay.assert_handover_declined({"ok": False, "error_code": "ROUTE_CONFLICT"})
+        replay.assert_dns_handover_failure({"ok": False, "error_code": "RESOLVER_UNAVAILABLE"})
+
+        with self.assertRaisesRegex(RuntimeError, "did not return ROUTE_CONFLICT"):
+            replay.assert_handover_declined({"ok": True})
+        with self.assertRaisesRegex(RuntimeError, "did not return RESOLVER_UNAVAILABLE"):
+            replay.assert_dns_handover_failure({"ok": False, "error_code": "HELPER_FAILED"})
+
+    def test_installed_managed_handover_decline_failure_and_retry_are_ordered(self):
+        source = inspect.getsource(replay.Replay.managed_handover)
+        stages = (
+            "managed_route_plan(consent=False)",
+            "assert_handover_declined(declined)",
+            "fail_domain.touch()",
+            "managed_route_plan(consent=True)",
+            "assert_dns_handover_failure(failed)",
+            "fail_domain.unlink()",
+            "Clean retry did not connect after managed handover DNS rollback",
+            "managed VPN fixture was not restored after Ozero stopped",
+        )
+        positions = [source.index(stage) for stage in stages]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('self.record("app-vpn-lifecycle"', inspect.getsource(replay.Replay.run))
+
     def test_sanitized_output_redacts_paths_and_disables_workflow_commands(self):
         value = replay.sanitized(
             "::error::token=private\n/run/user/1000/ozero",
