@@ -338,8 +338,9 @@ internal object WindowsNetworkServiceHost {
                             ok = false,
                             errorCode = failureCode(2),
                         )
-                    } catch (_: IllegalArgumentException) {
+                    } catch (failure: IllegalArgumentException) {
                         if (healthRequest) trace("request-handler-failed")
+                        if (warpFailureCode != 0) runCatching { journal.recordFailure("WARP_START", failure) }
                         WindowsNetworkBrokerProtocol.Response(
                             request.requestId,
                             ok = false,
@@ -347,7 +348,8 @@ internal object WindowsNetworkServiceHost {
                         )
                     } catch (failure: Throwable) {
                         if (healthRequest) trace("request-handler-failed")
-                        runCatching { journal.recordFailure("REQUEST", failure) }
+                        val category = if (warpFailureCode != 0) "WARP_START" else "REQUEST"
+                        runCatching { journal.recordFailure(category, failure) }
                         WindowsNetworkBrokerProtocol.Response(
                             request.requestId,
                             ok = false,

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -67,6 +68,20 @@ class WindowsNetworkServiceJournalDiagnosticTest {
         assertThrows(IllegalArgumentException::class.java) {
             journal.recordFailure("invalid category", IllegalStateException("detail"))
         }
+    }
+
+    @Test
+    fun `a failed diagnostic write does not suppress the next failure`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val active = Files.createDirectory(temp.resolve("service-diagnostics.log"))
+
+        assertThrows(IOException::class.java) {
+            journal.recordFailure("WARP_START", IllegalStateException("blocked write"))
+        }
+        Files.delete(active)
+        journal.recordFailure("WARP_START", IllegalStateException("route install failure"))
+
+        assertTrue(Files.readString(active).contains("route install failure"))
     }
 
     private fun Any.invokePrivate(name: String, vararg args: Any): Any? {

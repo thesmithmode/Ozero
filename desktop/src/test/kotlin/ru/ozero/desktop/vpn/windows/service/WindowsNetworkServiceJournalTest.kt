@@ -35,6 +35,8 @@ class WindowsNetworkServiceJournalTest {
         val journal = WindowsNetworkServiceJournal(temp)
         val trace = temp.resolve("warp-startup-stage.txt")
         journal.beginWarpStartupTrace()
+        journal.recordWarpStartupStage(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
+        journal.beginWarpStartupTrace()
         journal.recordWarpStartupStage(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
         journal.recordWarpStartupStage(WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL)
         journal.recordWarpStartupStage(WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE)
