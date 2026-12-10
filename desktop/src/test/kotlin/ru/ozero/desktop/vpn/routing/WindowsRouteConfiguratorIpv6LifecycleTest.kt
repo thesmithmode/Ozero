@@ -25,19 +25,9 @@ class WindowsRouteConfiguratorIpv6LifecycleTest {
             "Could not prove bypass endpoint 2001:db8:ffff::8 still uses its upstream route",
             failure.message,
         )
-        assertEquals(
-            listOf(
-                "guard-open",
-                "route-add:2001:db8:ffff::8/128",
-                "route-add:2001:db8:1::/48",
-                "route-remove:2001:db8:1::/48",
-                "route-remove:2001:db8:ffff::8/128",
-                "guard-close",
-            ),
-            events,
-        )
-        assertEquals("::", backend.added.single { it.destinationPrefix == "2001:db8:1::/48" }.nextHop)
-        assertEquals(listOf("2001:db8:1::/48"), guardRequests.single().protectedNetworks)
+        assertEquals(routeRollbackEvents(plan()), events)
+        assertEquals("::", backend.added.single { it.destinationPrefix == "2000::/3" }.nextHop)
+        assertEquals(plan().tunnelRoutes, guardRequests.single().protectedNetworks)
         assertFalse(backend.installed.isNotEmpty())
     }
 
@@ -79,32 +69,12 @@ class WindowsRouteConfiguratorIpv6LifecycleTest {
         }
         val cleanup = checkNotNull(failure.pendingCleanup)
 
-        assertEquals(
-            listOf(
-                "guard-open",
-                "route-add:2001:db8:ffff::8/128",
-                "route-add:2001:db8:1::/48",
-                "route-remove:2001:db8:1::/48",
-                "route-remove:2001:db8:ffff::8/128",
-            ),
-            events,
-        )
+        assertEquals(routeRollbackEvents(plan(), retryFailedRemoval = true).dropLast(2), events)
         assertFalse("guard-close" in events)
 
         cleanup.close()
 
-        assertEquals(
-            listOf(
-                "guard-open",
-                "route-add:2001:db8:ffff::8/128",
-                "route-add:2001:db8:1::/48",
-                "route-remove:2001:db8:1::/48",
-                "route-remove:2001:db8:ffff::8/128",
-                "route-remove:2001:db8:ffff::8/128",
-                "guard-close",
-            ),
-            events,
-        )
+        assertEquals(routeRollbackEvents(plan(), retryFailedRemoval = true), events)
         assertFalse(backend.installed.isNotEmpty())
     }
 
@@ -126,10 +96,20 @@ class WindowsRouteConfiguratorIpv6LifecycleTest {
     private fun plan() = RoutePlan(
         interfaceName = "ozero-ipv6",
         fwmark = null,
-        tunnelRoutes = listOf("2001:db8:1::/48"),
+        tunnelRoutes = DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = true),
         bypassRoutes = listOf("2001:db8:ffff::8/128"),
         bypassLan = true,
     )
+
+    private fun routeRollbackEvents(plan: RoutePlan, retryFailedRemoval: Boolean = false): List<String> {
+        val bypassRoute = plan.bypassRoutes.single()
+        val addEvents = listOf("route-add:$bypassRoute") + plan.tunnelRoutes.map { "route-add:$it" }
+        val removeEvents = plan.tunnelRoutes.asReversed().map { "route-remove:$it" } +
+            listOf("route-remove:$bypassRoute")
+        return listOf("guard-open") + addEvents + removeEvents +
+            (if (retryFailedRemoval) listOf("route-remove:$bypassRoute") else emptyList()) +
+            listOf("guard-close")
+    }
 
     private class Ipv6Backend(
         private val events: MutableList<String>,

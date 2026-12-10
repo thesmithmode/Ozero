@@ -248,8 +248,10 @@ class WindowsRouteConfigurator internal constructor(
             }
 
             val tunnelIfIndex = upstreams.first().tunnelIfIndex
-            require(tunnelIfIndex > 0 && upstreams.all { it.tunnelIfIndex == tunnelIfIndex }) {
-                "Windows tunnel adapter identity changed while taking the route snapshot"
+            if (tunnelIfIndex <= 0 || upstreams.any { it.tunnelIfIndex != tunnelIfIndex }) {
+                throw RouteConfigurationException(
+                    "Windows tunnel adapter identity changed while taking the route snapshot",
+                )
             }
             val plannedTunnelRoutes = mutableListOf<RouteEntry>()
             for (network in tunnelRoutes) {
