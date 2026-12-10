@@ -104,6 +104,44 @@ class LinuxHevPrivilegedProviderTest {
     }
 
     @Test
+    fun `provider rejects unsafe ports and tunnel addresses before launching a broker`() {
+        assumeLinuxX64()
+        val launches = intArrayOf(0)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches[0]++
+                LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+            },
+            expectedUid = { 1000L },
+        )
+        val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
+        val invalidRequests = listOf(
+            validRequest().copy(
+                proxyEndpoint = ru.ozero.desktop.vpn.forwarder.SocksEndpoint("127.0.0.1", 1023),
+            ),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv4Address = "0.0.0.0")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv4Address = "127.0.0.1")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv4Address = "224.0.0.1")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "::")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "::1")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "ff02::1")),
+            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "fe80::1%1")),
+        )
+
+        try {
+            invalidRequests.forEach { request ->
+                assertThrows(IllegalArgumentException::class.java) {
+                    LinuxHevPrivilegedProvider().start(request)
+                }
+            }
+            assertEquals(0, launches[0])
+        } finally {
+            client.close()
+            installed.close()
+        }
+    }
+
+    @Test
     fun `invalid readiness response is stopped before provider start returns`() {
         assumeLinuxX64()
         val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -7,6 +8,25 @@ import java.math.BigInteger
 import java.net.InetAddress
 
 class DesktopLanRoutePolicyTest {
+    @Test
+    fun `IPv6 lan bypass routes public unicast through tunnel and keeps reserved blocks outside`() {
+        val tunnel = DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = true)
+        val bypass = DesktopLanRoutePolicy.bypassRoutes(includeIpv6 = true)
+
+        assertTrue(tunnel.contains("2000::/3"))
+        assertEquals(listOf("::/3", "4000::/2", "8000::/1"), bypass.takeLast(3))
+        assertFalse(bypass.any { it == "2000::/3" })
+        assertFalse(tunnel.any { it in listOf("::/3", "4000::/2", "8000::/1") })
+    }
+
+    @Test
+    fun `IPv4-only lan bypass retains local IPv6 bypass and excludes public IPv6 routes`() {
+        assertTrue(DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = false).none { ':' in it })
+        val bypass = DesktopLanRoutePolicy.bypassRoutes(includeIpv6 = false)
+        assertEquals(listOf("fc00::/7", "fe80::/10"), bypass.takeLast(2))
+        assertFalse(bypass.any { it in listOf("::/3", "4000::/2", "8000::/1") })
+    }
+
     @Test
     fun `public address routes and bypass ranges are disjoint and cover IPv4`() {
         val tunnel = DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = false).map(RouteInputs::network)

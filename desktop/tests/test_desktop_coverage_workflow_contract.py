@@ -7,26 +7,16 @@ GRADLE_BUILD = WORKFLOW.parents[2] / "desktop" / "build.gradle.kts"
 
 
 class DesktopCoverageWorkflowContractTest(unittest.TestCase):
-    def test_manual_and_reusable_runs_enforce_the_full_final_gate(self):
+    def test_every_run_enforces_the_full_final_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
-        self.assertIn(
-            'if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then',
-            workflow,
-        )
-        self.assertIn(
-            'elif [[ -n "$COVERAGE_MODE" || -n "$DESKTOP_REF" || -n "$PACKAGE_VERSION" ]]; then',
-            workflow,
-        )
         self.assertIn('if [[ -n "$COVERAGE_MODE" && "$COVERAGE_MODE" != "final" ]]; then', workflow)
         self.assertIn('if [[ -z "$DESKTOP_REF" || -z "$PACKAGE_VERSION" ]]; then', workflow)
         self.assertIn('if: needs.desktop-coverage-scope.outputs.required == \'true\'', workflow)
-        self.assertIn('required=true', workflow)
-        self.assertIn("Enforce final Kotlin coverage gate", workflow)
-        self.assertIn(
-            "if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode != '' || inputs.desktop-ref != '' || inputs.package-version != ''",
-            workflow,
-        )
+        self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', workflow)
+        self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
+        self.assertNotIn("Enforce interim Kotlin no-regression baseline", workflow)
+        self.assertNotIn("if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode", workflow)
         self.assertIn("jacocoTestCoverageVerification --console=plain", workflow)
         self.assertIn("desktop-ref:\n        description: Commit SHA from the desktop branch to build\n        required: true", workflow)
         self.assertIn("package-version:\n        description: Release version to use for desktop installer metadata\n        required: true", workflow)
@@ -42,19 +32,12 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn('counter = "BRANCH"', build)
         self.assertEqual(2, build.count('minimum = BigDecimal("0.95")'))
 
-    def test_push_and_pull_request_runs_enforce_the_measured_baseline(self):
+    def test_push_and_pull_request_runs_enforce_the_final_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('changed_paths="$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")"', workflow)
-        self.assertIn('changed_paths="$(git diff --name-only "$PUSH_BEFORE_SHA" "$HEAD_SHA")"', workflow)
-        self.assertNotIn("outputs.enforce", workflow)
-        self.assertIn(
-            "verify_coverage_baseline.py desktop/build/reports/jacoco/test/jacocoTestReport.xml",
-            workflow,
-        )
-        self.assertIn(
-            "if: github.event_name != 'workflow_dispatch' && inputs.coverage-mode == '' && inputs.desktop-ref == '' && inputs.package-version == ''",
-            workflow,
-        )
+        self.assertNotIn("changed_paths=", workflow)
+        self.assertNotIn("coverage_scope.py)", workflow)
+        self.assertIn("jacocoTestCoverageVerification --console=plain", workflow)
+        self.assertNotIn("verify_coverage_baseline.py", workflow)
         self.assertIn("test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport", workflow)
 
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):

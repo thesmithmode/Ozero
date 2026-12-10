@@ -237,4 +237,58 @@ class ConfigBuilderDnsTest {
         assertContains(enabled, "\"server\":\"2001:4860:4860::8888\"")
         assertFalse(enabled.contains("\"strategy\":\"ipv4_only\""))
     }
+
+    @Test
+    fun `plain DNS validator accepts address boundaries and rejects malformed literals`() {
+        val json = ConfigBuilder.buildSingboxConfig(
+            bean(),
+            dnsServers = listOf(
+                "0.0.0.0",
+                "255.255.255.255",
+                "256.0.0.1",
+                "1..2.3",
+                "1.2.3.x",
+                "1:2:3:4:5:6:7:8",
+                "1:2:3:4:5:6:7:8:9",
+                "12345:2:3:4:5:6:7:8",
+                "gggg::1",
+                "1::2::3",
+                ":1:2:3:4:5:6:7",
+                "1:2:3:4:5:6:7:",
+                "fe80::1%eth0",
+            ),
+        )
+
+        listOf("0.0.0.0", "255.255.255.255", "1:2:3:4:5:6:7:8").forEach {
+            assertContains(json, "\"server\":\"$it\"")
+        }
+        listOf(
+            "256.0.0.1", "1..2.3", "1.2.3.x", "1:2:3:4:5:6:7:8:9", "12345:2:3:4:5:6:7:8",
+            "gggg::1", "1::2::3", ":1:2:3:4:5:6:7", "1:2:3:4:5:6:7:", "fe80::1%eth0",
+        ).forEach { assertFalse(json.contains(it), "malformed literal should be ignored: $it") }
+    }
+
+    @Test
+    fun `URI DNS accepts default HTTPS path and rejects unsupported schemes and invalid ports`() {
+        val json = ConfigBuilder.buildSingboxConfig(
+            bean(),
+            dnsServers = listOf(
+                "https://dns.example",
+                "udp://dns.example:1",
+                "tls://dns.example:65535",
+                "tcp://dns.example:53",
+                "https://dns.example:0/dns-query",
+                "tls://dns.example:65536",
+                "https://dns.example:-1/dns-query",
+                "https:///missing-host",
+            ),
+        )
+
+        assertContains(json, "\"type\":\"https\",\"server\":\"dns.example\",\"path\":\"/dns-query\"")
+        assertContains(json, "\"type\":\"udp\",\"server\":\"dns.example\",\"server_port\":1")
+        assertContains(json, "\"type\":\"tls\",\"server\":\"dns.example\",\"server_port\":65535")
+        assertFalse(json.contains("tcp://"))
+        assertFalse(json.contains("65536"))
+        assertFalse(json.contains("missing-host"))
+    }
 }

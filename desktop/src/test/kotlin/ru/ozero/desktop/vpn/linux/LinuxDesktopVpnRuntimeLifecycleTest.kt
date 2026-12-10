@@ -4,7 +4,9 @@ import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -18,6 +20,34 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class LinuxDesktopVpnRuntimeLifecycleTest {
+    @Test
+    fun `engine factory failure is retained and can be reset by stop`() {
+        assumeLinuxX64()
+        val failure = IllegalStateException("engine unavailable")
+        val runtime = LinuxDesktopVpnRuntime(engineFactory = { throw failure })
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            runtime.connect("byedpi", "{}")
+        }
+
+        assertSame(failure, thrown)
+        assertSame(failure, runtime.failure)
+        assertEquals(DesktopVpnController.State.FAILED, runtime.state)
+        assertNull(runtime.selectedEngineId)
+        assertEquals(DesktopVpnController.State.STOPPED, runtime.stop())
+        assertNull(runtime.failure)
+        runtime.close()
+    }
+
+    @Test
+    fun `verification is rejected before a tunnel becomes active`() {
+        val runtime = LinuxDesktopVpnRuntime()
+
+        assertFalse(runtime.markVerified())
+        assertEquals(DesktopVpnController.State.STOPPED, runtime.state)
+        runtime.close()
+    }
+
     @Test
     fun `successful connect verifies tunnel and stops process routes proxy and engine in order`() {
         assumeLinuxX64()
