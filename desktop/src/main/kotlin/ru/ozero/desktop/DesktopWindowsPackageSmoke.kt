@@ -87,7 +87,7 @@ internal object DesktopWindowsPackageSmoke {
                     mtu = 1500,
                     ipv4Address = "198.18.0.1",
                     ipv6Address = "fc00::1",
-                    udpMode = true,
+                    udpMode = false,
                     wintunRingCapacityBytes = 4_194_304,
                     startupGraceMillis = 250,
                     routePlan = RoutePlan(
