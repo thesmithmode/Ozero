@@ -23,7 +23,7 @@ class DesktopDebReplayWorkflowContractTest(unittest.TestCase):
             '.head_branch == "PC"',
             '(.head_branch | startswith("deb-build/"))',
             '.event == "push"',
-            '.status == "completed"',
+            '(.status == "in_progress" or .status == "completed")',
             '.head_repository.full_name == $repository',
             '.name == "linux-deb" and .conclusion == "success"',
             '.name == "ozero-linux-deb"',

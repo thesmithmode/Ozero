@@ -358,6 +358,19 @@ def assert_dns_handover_failure(response):
         raise RuntimeError("DNS setup failure did not return RESOLVER_UNAVAILABLE")
 
 
+def assert_dns_rollback_calls(resolver_calls):
+    expected = (
+        ["dns", "ozero-fptn", "192.0.2.53"],
+        ["domain", "ozero-fptn", "~."],
+        ["revert", "ozero-fptn"],
+    )
+    if any(operation not in resolver_calls for operation in expected):
+        raise RuntimeError("DNS handover failure did not apply, fail, and revert resolver settings")
+    positions = [resolver_calls.index(operation) for operation in expected]
+    if positions != sorted(positions):
+        raise RuntimeError("DNS handover failure did not revert resolver settings after the failed operation")
+
+
 def managed_ip(namespace, *arguments):
     return run_privileged(IP, "netns", "exec", namespace, IP, *arguments).strip()
 
@@ -552,9 +565,9 @@ class Replay:
             os.chmod(fixture_dir, 0o755)
             overlay_root.mkdir(mode=0o755, parents=True, exist_ok=True)
             os.chmod(overlay_root, 0o755)
-            calls, nmcli_shim = write_nmcli_shim(fixture_dir)
+            nmcli_calls, nmcli_shim = write_nmcli_shim(fixture_dir)
             resolver_files = helper_smoke.write_resolvectl_shim(fixture_dir)
-            _, _, _, _, fail_domain, dns_state, resolvectl_shim = resolver_files
+            resolver_calls, _, _, _, fail_domain, dns_state, resolvectl_shim = resolver_files
             overlay_upper.mkdir(mode=0o755)
             run_privileged("chown", "-R", "0:0", overlay_root)
             run_privileged("install", "-o", "root", "-g", "root", "-m", "0755", nmcli_shim, overlay_upper / "nmcli")
@@ -592,7 +605,7 @@ class Replay:
             assert_managed_state_absent(route_id)
             if dns_state.exists():
                 raise RuntimeError("Declined managed VPN handover changed DNS state")
-            nm_calls = helper_smoke.read_dns_calls(calls)
+            nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
             if ["connection", "down", "uuid", MANAGED_UUID] in nm_calls:
                 raise RuntimeError("Declined managed VPN handover disconnected the active connection")
 
@@ -605,17 +618,12 @@ class Replay:
                 raise RuntimeError("DNS failure did not restore the managed VPN interface, route, and rule")
             if dns_state.exists():
                 raise RuntimeError("DNS failure left the Ozero resolver state applied")
-            failed_calls = helper_smoke.read_dns_calls(calls)
+            failed_calls = helper_smoke.read_dns_calls(nmcli_calls)
             if ["connection", "down", "uuid", MANAGED_UUID] not in failed_calls:
                 raise RuntimeError("DNS failure was injected before managed handover")
             if ["connection", "up", "uuid", MANAGED_UUID] not in failed_calls:
                 raise RuntimeError("DNS failure did not restore the managed VPN connection")
-            if ["dns", "ozero-fptn", "192.0.2.53"] not in failed_calls:
-                raise RuntimeError("DNS rollback scenario did not apply the resolver server first")
-            if ["domain", "ozero-fptn", "~."] not in failed_calls:
-                raise RuntimeError("DNS rollback scenario did not reach the injected domain failure")
-            if ["revert", "ozero-fptn"] not in failed_calls:
-                raise RuntimeError("DNS failure did not revert the partially applied resolver state")
+            assert_dns_rollback_calls(helper_smoke.read_dns_calls(resolver_calls))
 
             fail_domain.unlink()
             started = broker.request("start", route_id, managed_route_plan(consent=True))
@@ -627,7 +635,7 @@ class Replay:
                 raise RuntimeError("Managed VPN routes remained after successful handover")
             if managed_route_table(namespace, "-4", helper_smoke.ROUTE_TABLE) == []:
                 raise RuntimeError("Ozero tunnel routes were not activated after managed handover")
-            nm_down = helper_smoke.read_dns_calls(calls)
+            nm_down = helper_smoke.read_dns_calls(nmcli_calls)
             if ["connection", "down", "uuid", MANAGED_UUID] not in nm_down:
                 raise RuntimeError("The installed helper did not disconnect the managed VPN fixture")
 
@@ -638,7 +646,7 @@ class Replay:
             assert_managed_network_state(namespace, clean=True)
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("The managed VPN fixture was not restored after Ozero stopped")
-            nm_calls = helper_smoke.read_dns_calls(calls)
+            nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
             if ["connection", "up", "uuid", MANAGED_UUID] not in nm_calls:
                 raise RuntimeError("The installed helper did not restore the managed VPN fixture")
             restored = managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE)
@@ -801,7 +809,8 @@ class Replay:
                 "Installed helper non-destructive conflict with a real unmanaged TUN",
                 "Installed helper refused managed VPN handover without consent, restored after DNS rollback, "
                 "and retried",
-                "Installed app policy refusal with a loopback-only unmanaged RPDB fixture",
+                "Installed app routed IPv4 and IPv6 with empty custom lookup and inert nop rules preserved",
+                "Installed app refused an effective IPv6 lookup without mutating foreign policy",
                 "Installed app clean traffic and lifecycle in a fresh loopback-only namespace",
                 "Full Karing UI integration is not exercised",
             ],
