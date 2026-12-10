@@ -25,7 +25,10 @@ NATIVE_PAYLOAD = (
 @unittest.skipUnless(shutil.which("dpkg-deb"), "requires a Debian package tool")
 class LinuxDebRecommendationsTest(unittest.TestCase):
     def test_repack_retains_existing_metadata_and_recommends_vpn_integration_tools(self):
-        for recommendations in ("", "recommends: xdg-utils,\n network-manager (>= 1.20)\n"):
+        for recommendations in (
+            "",
+            "recommends: xdg-utils,\n network-manager (>= 1.20),\n systemd-resolved | systemd\n",
+        ):
             with self.subTest(recommendations=recommendations), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 desktop = directory / "desktop"
@@ -157,9 +160,23 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux"}, set(depends))
                 expected_nm = "network-manager (>= 1.20)" if recommendations else "network-manager"
                 self.assertEqual(1, recommends.count(expected_nm))
-                self.assertIn("systemd-resolved | systemd", recommends)
+                self.assertIn("systemd-resolved | systemd (<< 252~)", recommends)
+                self.assertNotIn("systemd-resolved | systemd", recommends)
                 if recommendations:
                     self.assertIn("xdg-utils", recommends)
+
+    def test_resolver_recommendation_matches_jammy_but_not_split_systemd_packages(self):
+        jammy_systemd = subprocess.run(
+            ["dpkg", "--compare-versions", "249.11-0ubuntu3.23", "lt", "252~"],
+            check=False,
+        )
+        bookworm_systemd = subprocess.run(
+            ["dpkg", "--compare-versions", "252.39-1~deb12u2", "lt", "252~"],
+            check=False,
+        )
+
+        self.assertEqual(0, jammy_systemd.returncode)
+        self.assertNotEqual(0, bookworm_systemd.returncode)
 
     def package_entries(self, package, field):
         value = subprocess.check_output(["dpkg-deb", "--field", str(package), field], text=True)

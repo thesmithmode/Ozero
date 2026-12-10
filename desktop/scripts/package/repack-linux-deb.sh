@@ -151,12 +151,14 @@ recommendations = [
 ]
 if not any(is_direct_dependency(item, "network-manager") for item in recommendations):
     recommendations.append("network-manager")
+resolver_recommendation = "systemd-resolved | systemd (<< 252~)"
+recommendations = [item for item in recommendations if item != "systemd-resolved | systemd"]
 if not any(
     is_direct_dependency(item, "systemd-resolved")
-    or [part.strip() for part in item.split("|")] == ["systemd-resolved", "systemd"]
+    or item == resolver_recommendation
     for item in recommendations
 ):
-    recommendations.append("systemd-resolved | systemd")
+    recommendations.append(resolver_recommendation)
 
 def format_dependencies(field, items):
     # Fold only at dependency boundaries, which keeps the control syntax clear.
