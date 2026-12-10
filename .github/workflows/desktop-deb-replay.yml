@@ -65,10 +65,10 @@ jobs:
               (.path | startswith(".github/workflows/desktop.yml@"))) and
             (.head_branch == "PC" or (.head_branch | startswith("deb-build/"))) and
             .event == "push" and
-            .status == "completed" and
+            (.status == "in_progress" or .status == "completed") and
             .head_repository.full_name == $repository
           ' <<<"$run_json" >/dev/null || {
-            echo '::error::Source run must be a completed same-repository push from PC or a deb-build/* tag using desktop.yml.'
+            echo '::error::Source run must be an in-progress or completed same-repository push from PC or a deb-build/* tag using desktop.yml.'
             exit 1
           }
 

@@ -29,6 +29,18 @@ class LinuxDebReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "did not return RESOLVER_UNAVAILABLE"):
             replay.assert_dns_handover_failure({"ok": False, "error_code": "HELPER_FAILED"})
 
+    def test_dns_handover_failure_checks_resolver_log_not_nmcli_log(self):
+        resolver_calls = [
+            ["dns", "ozero-fptn", "192.0.2.53"],
+            ["domain", "ozero-fptn", "~."],
+            ["revert", "ozero-fptn"],
+        ]
+        replay.assert_dns_rollback_calls(resolver_calls)
+        with self.assertRaisesRegex(RuntimeError, "did not apply, fail, and revert"):
+            replay.assert_dns_rollback_calls([["connection", "down", "uuid", replay.MANAGED_UUID]])
+        with self.assertRaisesRegex(RuntimeError, "did not revert resolver settings"):
+            replay.assert_dns_rollback_calls(list(reversed(resolver_calls)))
+
     def test_installed_managed_handover_decline_failure_and_retry_are_ordered(self):
         source = inspect.getsource(replay.Replay.managed_handover)
         stages = (
@@ -156,14 +168,21 @@ class LinuxDebReplayTest(unittest.TestCase):
             instance = replay.Replay(launcher, output)
             instance.results = [
                 {"name": "first", "status": "passed", "details": "done"},
-                {"name": "second", "status": "failed", "details": "expected marker missing"},
+                {"name": "app-harmless-policy-traffic", "status": "passed", "details": "done"},
+                {
+                    "name": "app-ipv6-effective-policy-refusal",
+                    "status": "failed",
+                    "details": "expected marker missing",
+                },
             ]
 
             self.assertFalse(instance.write_summary())
             result = json.loads((output / "summary.json").read_text(encoding="utf-8"))
 
-        self.assertEqual((result["passed"], result["failed"]), (1, 1))
+        self.assertEqual((result["passed"], result["failed"]), (2, 1))
         self.assertTrue(any("Full Karing UI integration" in item for item in result["scope"]))
+        self.assertIn("app-harmless-policy-traffic", {entry["name"] for entry in result["scenarios"]})
+        self.assertIn("app-ipv6-effective-policy-refusal", {entry["name"] for entry in result["scenarios"]})
 
     def test_failed_scenario_does_not_skip_later_replays(self):
         with tempfile.TemporaryDirectory() as temporary:
