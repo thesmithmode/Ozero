@@ -95,8 +95,9 @@ class DesktopAppIpv6PreferenceTest {
                     Files.writeString(settingsDirectory, "blocked preferences directory")
                     toggle.performClick()
                     settle()
-                    scrollTo(settingsScroll, onNodeWithText("Не удалось сохранить настройку IPv6."))
-                    onNodeWithText("Не удалось сохранить настройку IPv6.").assertIsDisplayed()
+                    val saveError = onNodeWithText("Не удалось сохранить настройку IPv6.")
+                    scrollTo(settingsScroll, saveError)
+                    saveError.assertIsDisplayed()
                     toggle.assertIsOn()
                     assertArrayEquals(
                         requireNotNull(lastSuccessfulBytes),
