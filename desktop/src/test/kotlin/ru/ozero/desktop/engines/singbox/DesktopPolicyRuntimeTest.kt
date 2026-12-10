@@ -235,6 +235,49 @@ class DesktopPolicyRuntimeTest {
     }
 
     @Test
+    fun `duplicate and mismatched target factories fail before runner creation and close owned targets`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-target-identity-test-")
+        val events = mutableListOf<String>()
+        val runnerCreations = AtomicInteger()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                runnerCreations.incrementAndGet()
+                fakeRunner(directory, events)
+            },
+        )
+        val initial = TestTarget("masque", 24001, events)
+        val unexpected = TestTarget("opera", 24002, events)
+
+        try {
+            val duplicate = runtime.startTargets(
+                targets = listOf(initial),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("masque") {
+                    error("Duplicate target factory must not be invoked")
+                }),
+            ).get(5, TimeUnit.SECONDS)
+            assertTrue(duplicate is DesktopProxyConnection.StartOutcome.Failed)
+            assertEquals(0, runnerCreations.get())
+            assertEquals(1, initial.closeCount.get())
+
+            val mismatched = runtime.startTargets(
+                targets = listOf(initial),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("tgwss") { unexpected }),
+            ).get(5, TimeUnit.SECONDS)
+            assertTrue(mismatched is DesktopProxyConnection.StartOutcome.Failed)
+            assertEquals(0, runnerCreations.get())
+            assertEquals(2, initial.closeCount.get())
+            assertEquals(1, unexpected.closeCount.get())
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
     fun `failed target preparation preserves its diagnostic cause and clears pending state`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-diagnostics-test-")
         val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("routing.json")))
@@ -444,6 +487,80 @@ class DesktopPolicyRuntimeTest {
             assertTrue(events.indexOf("routes:close") > events.indexOf("routes:activate"))
             assertTrue(events.indexOf("device:close") > events.indexOf("routes:close"))
             assertTrue(events.indexOf("target:masque") > events.indexOf("device:close"))
+        } finally {
+            finishRunnerStart.countDown()
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
+    fun `empty and overlapping starts are rejected and disconnect cannot race startup`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-admission-test-")
+        val events = mutableListOf<String>()
+        val runnerEntered = CountDownLatch(1)
+        val finishRunnerStart = CountDownLatch(1)
+        val process = object : PolicyTunProcess {
+            @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+
+            override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
+                runnerEntered.countDown()
+                try {
+                    check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                } catch (_: InterruptedException) {
+                    check(finishRunnerStart.await(5, TimeUnit.SECONDS))
+                }
+                return PolicyTunProcess.State.Running(88).also { current = it }
+            }
+
+            override fun state(): PolicyTunProcess.State = current
+            override fun exitSignal(): CompletableFuture<Int>? = null
+            override fun stop(): PolicyTunProcess.State {
+                events += "process:stop"
+                return PolicyTunProcess.State.Stopped.also { current = it }
+            }
+        }
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = process,
+                    deviceFactory = PolicyTunDeviceLeaseFactory {
+                        AutoCloseable { events += "device:close" }
+                    },
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                        AutoCloseable { events += "routes:close" }
+                    },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
+        val target = TestTarget("masque", 24001, events)
+
+        try {
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Rejected,
+                runtime.startTargets(emptyList(), bypassLan = false).get(1, TimeUnit.SECONDS),
+            )
+            val attempt = runtime.startTargets(listOf(target), bypassLan = false)
+            assertTrue(runnerEntered.await(5, TimeUnit.SECONDS))
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Rejected,
+                runtime.startTargets(listOf(target), bypassLan = false).get(1, TimeUnit.SECONDS),
+            )
+            assertFalse(runtime.disconnect().get(1, TimeUnit.SECONDS))
+            assertTrue(runtime.cancelConnect())
+            finishRunnerStart.countDown()
+
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            assertTrue(runtime.stopAndClose())
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Rejected,
+                runtime.startTargets(listOf(target), bypassLan = false).get(1, TimeUnit.SECONDS),
+            )
+            assertEquals(1, target.closeCount.get())
         } finally {
             finishRunnerStart.countDown()
             runtime.close()

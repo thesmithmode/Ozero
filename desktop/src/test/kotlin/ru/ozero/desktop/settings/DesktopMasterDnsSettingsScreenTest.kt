@@ -138,4 +138,32 @@ class DesktopMasterDnsSettingsScreenTest {
         onNodeWithText("Отключить MasterDNS").performClick()
         assertEquals(1, disconnectCalls)
     }
+
+    @Test
+    fun `failed connection presents cleanup action and keeps failure visible`() = runComposeUiTest {
+        var cleanupCalls = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopMasterDnsSettingsScreen(
+                        configToml = "server = true",
+                        resolvers = listOf("1.1.1.1"),
+                        autoEnabled = false,
+                        error = "Маршрут туннеля не создан",
+                        state = DesktopVpnController.State.FAILED,
+                        operationPending = false,
+                        onSave = { _, _ -> },
+                        onAutoEnabled = {},
+                        onConnect = {},
+                        onDisconnect = { cleanupCalls++ },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Ошибка соединения").assertExists()
+        onNodeWithText("Маршрут туннеля не создан").assertExists()
+        onNodeWithText("Повторить очистку").assertIsEnabled().performClick()
+        assertEquals(1, cleanupCalls)
+    }
 }

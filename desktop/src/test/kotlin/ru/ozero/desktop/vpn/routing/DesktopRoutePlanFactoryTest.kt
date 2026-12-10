@@ -2,6 +2,8 @@ package ru.ozero.desktop.vpn.routing
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
@@ -61,6 +63,63 @@ class DesktopRoutePlanFactoryTest {
             )
             assertTrue(plan.bypassRoutes.isEmpty())
             assertEquals(RoutePlan.MARKED_PROXY_FWMARK, plan.fwmark)
+        } finally {
+            if (originalOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", originalOsName)
+            }
+        }
+    }
+
+    @Test
+    fun `Windows route plan uses an unmarked full tunnel and preserves every upstream host route`() {
+        withOsName("Windows 11") {
+            val plan = DesktopRoutePlanFactory.create(
+                tunnelConfig = HevSocksTunnelConfig(),
+                upstreamHosts = listOf("1.1.1.1", "2606:4700:4700::1111"),
+            )
+
+            assertNull(plan.fwmark)
+            assertEquals(
+                listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+                plan.tunnelRoutes,
+            )
+            assertEquals(setOf("1.1.1.1/32", "2606:4700:4700::1111/128"), plan.bypassRoutes.toSet())
+        }
+    }
+
+    @Test
+    fun `route plan rejects unsupported operating systems before resolving upstreams`() {
+        withOsName("FreeBSD") {
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                DesktopRoutePlanFactory.create(
+                    tunnelConfig = HevSocksTunnelConfig(),
+                    upstreamHosts = emptyList(),
+                )
+            }
+
+            assertEquals("Routing is not supported on this operating system", failure.message)
+        }
+    }
+
+    @Test
+    fun `Windows plans require explicit upstream endpoints for protected bypass routes`() {
+        withOsName("Windows 11") {
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopRoutePlanFactory.create(
+                    tunnelConfig = HevSocksTunnelConfig(),
+                    upstreamHosts = emptyList(),
+                )
+            }
+        }
+    }
+
+    private fun withOsName(osName: String, action: () -> Unit) {
+        val originalOsName = System.getProperty("os.name")
+        try {
+            System.setProperty("os.name", osName)
+            action()
         } finally {
             if (originalOsName == null) {
                 System.clearProperty("os.name")

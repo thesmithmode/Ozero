@@ -413,6 +413,53 @@ class WarpProfileSettingsScreenTest {
         )
     }
 
+    @Test
+    fun `failed runtime with a lingering session requires cleanup and locks profile management`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = false)
+        render(
+            State(
+                listOf(profile),
+                "only",
+                stopped.copy(
+                    state = DesktopWarpConnection.State.FAILED,
+                    sessionPresent = true,
+                    errorMessage = "Не удалось остановить интерфейс",
+                ),
+            ),
+            calls,
+        )
+
+        onNodeWithText("Состояние: требуется очистка").assertIsDisplayed()
+        onNodeWithText("Не удалось остановить интерфейс").assertIsDisplayed()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Создать копию").assertIsNotEnabled()
+        assertEquals(listOf("disconnect"), calls.events)
+    }
+
+    @Test
+    fun `registration without progress details uses indeterminate feedback and can be cancelled`() = runComposeUiTest {
+        val calls = Calls()
+        render(
+            State(
+                emptyList(),
+                null,
+                stopped,
+                registering = true,
+                progress = null,
+                current = 0,
+                total = 0,
+            ),
+            calls,
+        )
+
+        onNodeWithText("Получаем конфиг WARP с зеркал… (до 90 секунд)").assertIsDisplayed()
+        click("Отменить генерацию")
+        assertEquals(listOf("cancel"), calls.events)
+    }
+
     private fun slot(
         id: String,
         name: String,

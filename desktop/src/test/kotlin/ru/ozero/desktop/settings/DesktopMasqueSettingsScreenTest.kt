@@ -112,4 +112,73 @@ class DesktopMasqueSettingsScreenTest {
         onNodeWithText("Регистрация MASQUE").assertDoesNotExist()
         assertEquals(listOf(Unit), registrations)
     }
+
+    @Test
+    fun `clear confirmation invokes removal and transport selection reports its choice`() = runComposeUiTest {
+        val transports = mutableListOf<MasqueTransport>()
+        var clearCalls = 0
+        var autoEnabled: Boolean? = null
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopMasqueSettingsScreen(
+                        registered = true,
+                        transport = MasqueTransport.AUTO,
+                        autoEnabled = false,
+                        canClear = true,
+                        active = false,
+                        busy = false,
+                        error = null,
+                        onRegister = {},
+                        onClear = { clearCalls++ },
+                        onTransport = transports::add,
+                        onAutoEnabled = { autoEnabled = it },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("HTTP/2").performClick()
+        onNode(isToggleable()).performClick()
+        onNodeWithText("Удалить профиль").performClick()
+        onNodeWithText("Удалить MASQUE-профиль?").assertIsDisplayed()
+        onNodeWithText("Удалить").performClick()
+
+        assertEquals(listOf(MasqueTransport.H2), transports)
+        assertEquals(true, autoEnabled)
+        assertEquals(1, clearCalls)
+    }
+
+    @Test
+    fun `busy registration disables profile and transport actions`() = runComposeUiTest {
+        var registrations = 0
+        var clears = 0
+        var transportChanges = 0
+        setContent {
+            Box(Modifier.size(460.dp, 700.dp)) {
+                OzeroDesktopTheme {
+                    DesktopMasqueSettingsScreen(
+                        registered = false,
+                        transport = MasqueTransport.AUTO,
+                        autoEnabled = false,
+                        canClear = true,
+                        active = false,
+                        busy = true,
+                        error = "Регистрация ещё выполняется",
+                        onRegister = { registrations++ },
+                        onClear = { clears++ },
+                        onTransport = { transportChanges++ },
+                        onAutoEnabled = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Регистрация ещё выполняется").assertIsDisplayed()
+        onNodeWithText("Регистрация…").assertIsNotEnabled()
+        onNodeWithText("Удалить профиль").assertIsNotEnabled()
+        onNodeWithText("HTTP/2").assertIsNotEnabled()
+        onNode(isToggleable()).assertIsNotEnabled()
+        assertEquals(0, registrations + clears + transportChanges)
+    }
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -232,5 +233,39 @@ class DesktopOperaSettingsScreenTest {
         onNodeWithText("vpn.example").assertDoesNotExist()
         onNodeWithText("198.51.100.8").assertDoesNotExist()
         onNodeWithText("443").assertDoesNotExist()
+    }
+
+    @Test
+    fun `save error remains visible while auto mode callback and selected mode are applied`() = runComposeUiTest {
+        var autoEnabled: Boolean? = null
+        val saved = mutableStateOf<Triple<String, String, String?>?>(null)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FASTEST",
+                        serverAddress = null,
+                        serverList = OperaDesktopServerListState(),
+                        autoEnabled = false,
+                        saveError = "Не удалось сохранить настройки Opera Proxy.",
+                        onAutoEnabledChange = { autoEnabled = it },
+                        onCheckServers = {},
+                        onSave = { region, selection, address ->
+                            saved.value = Triple(region, selection, address)
+                            true
+                        },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Не удалось сохранить настройки Opera Proxy.").assertIsDisplayed()
+        onNode(isToggleable()).performClick()
+        onNodeWithText("Случайный").performClick()
+        onNodeWithText("Сохранить").performClick()
+
+        assertEquals(true, autoEnabled)
+        assertEquals(Triple("EU", "RANDOM", null), saved.value)
     }
 }

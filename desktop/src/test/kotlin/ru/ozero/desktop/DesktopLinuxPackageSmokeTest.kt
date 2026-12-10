@@ -101,6 +101,15 @@ class DesktopLinuxPackageSmokeTest {
     }
 
     @Test
+    fun `failure diagnostic handles message-less failures without local log entries`() {
+        val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(IllegalStateException(), emptyList())
+
+        assertTrue(diagnostic.startsWith("java.lang.IllegalStateException"))
+        assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
+        assertFalse(diagnostic.contains("IllegalStateException: null"))
+    }
+
+    @Test
     fun `route validation smoke waits for both the rejection and its persisted remote stack`() {
         assertFalse(
             DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(

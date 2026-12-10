@@ -140,4 +140,39 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Подождите…").assertIsNotEnabled()
         onNodeWithText("Сохранить SNI").assertIsNotEnabled()
     }
+
+    @Test
+    fun `failed FPTN session exposes cleanup and reports runtime failure`() = runComposeUiTest {
+        var disconnectCalls = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    FptnDesktopSettingsScreen(
+                        servers = emptyList(),
+                        selectedServer = null,
+                        sniEditorState = FptnSniEditorUiState(
+                            saved = DEFAULT_FPTN_SNI_DOMAIN,
+                            draft = DEFAULT_FPTN_SNI_DOMAIN,
+                            error = null,
+                        ),
+                        sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                        state = DesktopVpnController.State.FAILED,
+                        operationPending = false,
+                        failure = "Не удалось поднять системный TUN",
+                        importError = null,
+                        onImport = {},
+                        onSelectServer = {},
+                        onConnect = {},
+                        onDisconnect = { disconnectCalls++ },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Не удалось поднять системный TUN").assertIsDisplayed()
+        onNodeWithText("Импортировать токен").assertIsEnabled()
+        onNodeWithText("Отключить FPTN").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(1, disconnectCalls)
+    }
 }

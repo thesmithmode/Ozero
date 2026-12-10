@@ -94,6 +94,63 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `compact home disconnects an active other engine from the power control`() = runComposeUiTest {
+        var connectCount = 0
+        var disconnectOtherCount = 0
+        setContent {
+            home(
+                compact = true,
+                otherSessionActive = true,
+                otherSessionLabel = "Другой движок",
+                otherSessionState = DesktopVpnController.State.CONNECTED,
+                onConnect = { connectCount++ },
+                onDisconnectOther = { disconnectOtherCount++ },
+            )
+        }
+
+        onNodeWithText("Другой движок").assertIsDisplayed()
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
+
+        assertEquals(0, connectCount)
+        assertEquals(1, disconnectOtherCount)
+    }
+
+    @Test
+    fun `compact home prioritizes cancel over disconnecting another engine`() = runComposeUiTest {
+        var cancelCount = 0
+        var disconnectOtherCount = 0
+        setContent {
+            home(
+                compact = true,
+                showCancelConnect = true,
+                otherSessionActive = true,
+                otherSessionLabel = "Другой движок",
+                otherSessionState = DesktopVpnController.State.CONNECTED,
+                onCancelConnect = { cancelCount++ },
+                onDisconnectOther = { disconnectOtherCount++ },
+            )
+        }
+
+        onNodeWithContentDescription("Отменить подключение").assertIsEnabled().performClick()
+        assertEquals(1, cancelCount)
+        assertEquals(0, disconnectOtherCount)
+    }
+
+    @Test
+    fun `compact home disables power while another engine operation is pending`() = runComposeUiTest {
+        setContent {
+            home(
+                compact = true,
+                otherSessionActive = true,
+                otherSessionLabel = "Другой движок",
+                otherSessionState = DesktopVpnController.State.CONNECTED,
+                otherSessionOperationPending = true,
+            )
+        }
+        onNodeWithContentDescription("Отключить VPN").assertIsNotEnabled()
+    }
+
+    @Test
     fun `supported unconfigured engine keeps power clickable and exposes its settings action`() = runComposeUiTest {
         var connectCount = 0
         var settingsCount = 0
@@ -621,6 +678,8 @@ class DesktopHomeScreenTest {
         selectedEngineAvailable: Boolean = true,
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
+        compact: Boolean = false,
+        otherSessionActive: Boolean = false,
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         otherSessionOperationPending: Boolean = false,
@@ -635,8 +694,9 @@ class DesktopHomeScreenTest {
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
+        onDisconnectOther: () -> Unit = {},
     ) {
-        Box(Modifier.size(460.dp, 800.dp)) {
+        Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
                     model = DesktopHomePageModel(
@@ -662,7 +722,7 @@ class DesktopHomeScreenTest {
                                 sentBytes = sentBytes,
                             ),
                             otherSession = DesktopHomeOtherSession(
-                                active = false,
+                                active = otherSessionActive,
                                 label = otherSessionLabel,
                                 state = otherSessionState,
                                 operationPending = otherSessionOperationPending,
@@ -692,7 +752,7 @@ class DesktopHomeScreenTest {
                         onCancelConnect = onCancelConnect,
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
-                        onDisconnectOther = {},
+                        onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = unconfiguredEngineFixture.onOpenSettings,
                     ),
                 )

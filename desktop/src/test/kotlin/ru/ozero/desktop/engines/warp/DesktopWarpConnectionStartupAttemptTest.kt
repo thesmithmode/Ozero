@@ -573,6 +573,50 @@ class DesktopWarpConnectionStartupAttemptTest {
     }
 
     @Test
+    fun `cancelled startup retains a lease when cancellation cleanup fails and disconnect retries it`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closeAttempts = AtomicInteger()
+        val closeFailure = IllegalStateException("private cancellation cleanup detail")
+        val session = AutoCloseable {
+            if (closeAttempts.incrementAndGet() == 1) throw closeFailure
+        }
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                DesktopWarpConnection.StartupOutcome.Started(session)
+            }
+        }
+
+        try {
+            val attempt = connection.connect(profile(), "Primary")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(connection.cancelConnect())
+            release.countDown()
+
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                attempt.get(5, TimeUnit.SECONDS),
+            )
+            val pending = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.FAILED, pending.state)
+            assertFalse(pending.operationPending)
+            assertTrue(pending.sessionPresent)
+            assertEquals(closeFailure, pending.diagnosticFailure)
+            assertFalse(pending.errorMessage.orEmpty().contains("private cancellation cleanup detail"))
+
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            assertEquals(2, closeAttempts.get())
+            assertFalse(connection.snapshot().sessionPresent)
+        } finally {
+            release.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `already exited native session settles failure before startup future completes`() {
         val exited = CompletableFuture<Int>().apply { complete(1) }
         val connection = DesktopWarpConnection().apply {
@@ -706,6 +750,42 @@ class DesktopWarpConnectionStartupAttemptTest {
             )
         } finally {
             assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `failed close retains the WARP lease and a later close can complete cleanup`() {
+        val closeAttempts = AtomicInteger()
+        val closeFailure = IllegalStateException("private helper cleanup detail")
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = AutoCloseable {
+                        if (closeAttempts.incrementAndGet() == 1) throw closeFailure
+                    },
+                )
+            }
+        }
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            )
+            assertFalse(connection.stopAndClose())
+            val failedCleanup = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.FAILED, failedCleanup.state)
+            assertTrue(failedCleanup.sessionPresent)
+            assertEquals(closeFailure, failedCleanup.diagnosticFailure)
+            assertFalse(failedCleanup.errorMessage.orEmpty().contains("private helper cleanup detail"))
+
+            assertTrue(connection.stopAndClose())
+            val cleaned = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.STOPPED, cleaned.state)
+            assertFalse(cleaned.sessionPresent)
+            assertEquals(2, closeAttempts.get())
+        } finally {
+            connection.stopAndClose()
         }
     }
 

@@ -1,0 +1,77 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class WindowsNetworkServiceJournalDiagnosticTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `failure rendering redacts credentials and URI and bounds cause chains`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        var failure: Throwable = IllegalStateException("credential=creds password:pw token=abc https://host/private")
+        repeat(6) { index -> failure = IllegalArgumentException("cause-$index", failure) }
+
+        val rendered = journal.invokePrivate("renderFailure", "HEV_NATIVE", failure) as String
+
+        assertTrue(rendered.contains(" HEV_NATIVE\n"))
+        assertTrue(rendered.contains("credential=<redacted>"))
+        assertTrue(rendered.contains("password=<redacted>"))
+        assertTrue(rendered.contains("token=<redacted>"))
+        assertTrue(rendered.contains("<uri-redacted>"))
+        assertFalse(rendered.contains("creds"))
+        assertFalse(rendered.contains("https://host"))
+        assertTrue(rendered.contains("cause-5"))
+        assertFalse(rendered.contains("cause-0"))
+        assertTrue(rendered.lines().count { it.startsWith("java.lang.") } <= 4)
+    }
+
+    @Test
+    fun `diagnostic rotation preserves previous file and starts a fresh active log`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val active = temp.resolve("service-diagnostics.log")
+        val previous = temp.resolve("service-diagnostics.previous.log")
+        val oldContents = "x".repeat(1024 * 1024)
+        Files.writeString(active, oldContents)
+
+        journal.invokePrivate("appendDiagnostic", "new failure record\n")
+
+        assertEquals(oldContents, Files.readString(previous))
+        assertEquals("new failure record\n", Files.readString(active))
+    }
+
+    @Test
+    fun `failure journal rate limits repeated category but records another category`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val active = temp.resolve("service-diagnostics.log")
+
+        journal.recordFailure("HEV_NATIVE", IllegalStateException("first detail"))
+        journal.recordFailure("HEV_NATIVE", IllegalStateException("suppressed duplicate"))
+        journal.recordFailure("DNS_RESTORE", IllegalStateException("different category"))
+
+        val contents = Files.readString(active)
+        assertTrue(contents.contains("first detail"))
+        assertFalse(contents.contains("suppressed duplicate"))
+        assertTrue(contents.contains("different category"))
+        assertThrows(IllegalArgumentException::class.java) {
+            journal.recordFailure("invalid category", IllegalStateException("detail"))
+        }
+    }
+
+    private fun Any.invokePrivate(name: String, vararg args: Any): Any? {
+        val method = javaClass.declaredMethods.single { it.name == name && it.parameterCount == args.size }
+        method.isAccessible = true
+        return try {
+            method.invoke(this, *args)
+        } catch (failure: java.lang.reflect.InvocationTargetException) {
+            throw failure.targetException
+        }
+    }
+}
