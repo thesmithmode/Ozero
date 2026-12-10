@@ -566,7 +566,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         )
         self.assertIn("verifyInstalledHevTraffic(reportStage)", smoke)
         self.assertIn("repeat(cycles)", smoke)
-        self.assertIn("requestInstalledHttpMarker(destination, port)", smoke)
+        self.assertIn("requestInstalledHttpMarker(destination, port) {", smoke)
         self.assertIn("InstalledDnsProbe.verify(destination)", smoke)
         self.assertIn("val observedPrefixes = setOf(prefix, bypassPrefix)", smoke)
         self.assertIn("bypassRoutes = listOf(bypassPrefix)", smoke)

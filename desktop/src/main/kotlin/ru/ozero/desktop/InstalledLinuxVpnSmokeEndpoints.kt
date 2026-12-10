@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -128,22 +129,6 @@ internal class ControlledSocksUpstream(
         }
         return bytes
     }
-
-    private fun readHttpHeaders(input: java.io.InputStream): String {
-        val bytes = ByteArrayOutputStream()
-        val tail = ByteArray(4)
-        while (bytes.size() < 16_384) {
-            val value = input.read()
-            if (value < 0) throw IOException("SOCKS connection closed before the marker request")
-            bytes.write(value)
-            System.arraycopy(tail, 1, tail, 0, 3)
-            tail[3] = value.toByte()
-            if (tail.contentEquals(byteArrayOf(13, 10, 13, 10))) {
-                return bytes.toByteArray().toString(StandardCharsets.US_ASCII)
-            }
-        }
-        throw IOException("The test HTTP request exceeded the header limit")
-    }
 }
 
 internal class DirectProbeServer(private val marker: String, private val probes: Int) : AutoCloseable {
@@ -181,14 +166,47 @@ internal class DirectProbeServer(private val marker: String, private val probes:
     }
 }
 
-internal fun requestInstalledHttpMarker(destination: String, port: Int): String = Socket().use { socket ->
+internal fun requestInstalledHttpMarker(
+    destination: String,
+    port: Int,
+    onConnected: () -> Unit = {},
+): String = Socket().use { socket ->
     socket.connect(InetSocketAddress(destination, port), 8_000)
+    onConnected()
     socket.soTimeout = 8_000
     socket.getOutputStream().write(
         "GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\nConnection: close\r\n\r\n"
             .toByteArray(StandardCharsets.US_ASCII),
     )
-    socket.getInputStream().readBytes().toString(StandardCharsets.US_ASCII)
+    readInstalledHttpMarker(socket.getInputStream())
+}
+
+internal fun readInstalledHttpMarker(input: InputStream): String {
+    val headers = readHttpHeaders(input).split("\r\n")
+    check(headers.first() == "HTTP/1.1 200 OK") { "The smoke HTTP response did not return 200" }
+    val length = headers.drop(1)
+        .singleOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+        ?.substringAfter(':')?.trim()?.toIntOrNull()
+    check(length != null && length in 1..16_384) { "The smoke HTTP response has an invalid Content-Length" }
+    val body = input.readNBytes(length)
+    check(body.size == length) { "The smoke HTTP response ended before its marker" }
+    return body.toString(StandardCharsets.US_ASCII)
+}
+
+private fun readHttpHeaders(input: InputStream): String {
+    val bytes = ByteArrayOutputStream()
+    val tail = ByteArray(4)
+    while (bytes.size() < 16_384) {
+        val value = input.read()
+        if (value < 0) throw IOException("The smoke HTTP stream closed before its headers ended")
+        bytes.write(value)
+        System.arraycopy(tail, 1, tail, 0, 3)
+        tail[3] = value.toByte()
+        if (tail.contentEquals(byteArrayOf(13, 10, 13, 10))) {
+            return bytes.toByteArray().toString(StandardCharsets.US_ASCII)
+        }
+    }
+    throw IOException("The smoke HTTP headers exceeded the limit")
 }
 
 internal object InstalledDnsProbe {
