@@ -199,8 +199,8 @@ internal class WindowsNetworkServiceJournal private constructor(
         require(category.matches(Regex("[A-Z_]{1,32}"))) { "Invalid diagnostic category" }
         val now = System.currentTimeMillis()
         if (now - (diagnosticRateLimit[category] ?: 0L) < DIAGNOSTIC_RATE_LIMIT_MILLIS) return@synchronized
-        diagnosticRateLimit[category] = now
         appendDiagnostic(renderFailure(category, failure).take(MAX_DIAGNOSTIC_RECORD_CHARS))
+        diagnosticRateLimit[category] = now
         Unit
     }
 
@@ -264,16 +264,8 @@ internal class WindowsNetworkServiceJournal private constructor(
     }
 
     override fun beginWarpStartupTrace(): Unit = synchronized(lock) {
-        requireProtectedPath(directory)
         requireProtectedPath(warpStartupTraceFile)
-        Files.writeString(
-            warpStartupTraceFile,
-            "",
-            Charsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE,
-        )
+        writeAtomically(warpStartupTraceFile) {}
         requireProtectedPath(warpStartupTraceFile)
         Unit
     }
@@ -285,12 +277,10 @@ internal class WindowsNetworkServiceJournal private constructor(
         val lineBytes = line.toByteArray(Charsets.UTF_8).size
         val currentBytes = if (Files.exists(warpStartupTraceFile)) Files.size(warpStartupTraceFile) else 0L
         if (currentBytes + lineBytes <= MAX_WARP_STARTUP_TRACE_BYTES) {
-            requireProtectedPath(warpStartupTraceFile)
             Files.writeString(
                 warpStartupTraceFile,
                 line,
                 Charsets.UTF_8,
-                StandardOpenOption.CREATE,
                 StandardOpenOption.APPEND,
                 StandardOpenOption.WRITE,
             )
@@ -301,9 +291,9 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     private fun appendDiagnostic(rendered: String) {
         requireProtectedPath(directory)
-        val renderedSize = rendered.toByteArray(Charsets.UTF_8).size
+        val bytes = rendered.toByteArray(Charsets.UTF_8)
         val currentSize = if (Files.exists(diagnosticFile)) Files.size(diagnosticFile) else 0L
-        if (currentSize + renderedSize > MAX_DIAGNOSTIC_FILE_BYTES) {
+        if (currentSize + bytes.size > MAX_DIAGNOSTIC_FILE_BYTES) {
             Files.move(
                 diagnosticFile,
                 previousDiagnosticFile,
@@ -312,13 +302,11 @@ internal class WindowsNetworkServiceJournal private constructor(
             )
         }
         requireProtectedPath(diagnosticFile)
-        Files.writeString(
-            diagnosticFile,
-            rendered,
-            Charsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.APPEND,
-        )
+        if (Files.exists(diagnosticFile)) {
+            Files.write(diagnosticFile, bytes, StandardOpenOption.APPEND)
+        } else {
+            writeAtomically(diagnosticFile) { it.write(bytes) }
+        }
     }
 
     private fun renderFailure(category: String, failure: Throwable): String = buildString {
