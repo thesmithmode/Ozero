@@ -122,9 +122,11 @@ class LinuxHelperSessionBrokerReadinessTest {
             assertThrows(LinuxHelperBrokerException::class.java) { lease.stop(timeoutMillis = 25) }
 
             assertFalse(lease.exitSignal.isDone)
+            assertTrue(process.awaitRequestCount(2, 2_000))
             assertEquals(2, process.requestCount.get())
             lease.stop(timeoutMillis = 2_000)
 
+            assertTrue(process.awaitRequestCount(3, 2_000))
             assertEquals(3, process.requestCount.get())
             assertEquals(0, lease.exitSignal.get(2, TimeUnit.SECONDS))
         } finally {

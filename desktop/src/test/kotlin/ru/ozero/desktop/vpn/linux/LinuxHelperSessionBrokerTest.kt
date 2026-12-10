@@ -11,6 +11,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -1131,6 +1132,7 @@ class LinuxHelperSessionBrokerTest {
         private val exited = CountDownLatch(1)
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
+        private val processedRequests = Semaphore(0)
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
@@ -1217,6 +1219,7 @@ class LinuxHelperSessionBrokerTest {
 
         private fun onRequest(line: String) {
             requestCount.incrementAndGet()
+            processedRequests.release()
             requestSeen.countDown()
             val request = JSONObject(line)
             responseOverride?.let { override ->
@@ -1313,6 +1316,21 @@ class LinuxHelperSessionBrokerTest {
             blockedPipeOutput.write(0)
             check(initialReadCompleted.await(1, TimeUnit.SECONDS))
             blockedPipeOutput.write(ByteArray(1_024))
+        }
+
+        fun awaitRequestCount(expectedCount: Int, timeoutMillis: Long): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+            while (requestCount.get() < expectedCount) {
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0) return false
+                try {
+                    if (!processedRequests.tryAcquire(remainingNanos, TimeUnit.NANOSECONDS)) return false
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+            return true
         }
 
         override fun waitFor(): Int {
