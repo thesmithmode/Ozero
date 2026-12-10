@@ -69,8 +69,9 @@ class WindowsNetworkServiceShutdownRecoveryTest {
                     egressOnly: Boolean,
                 ): RoutePlan = routePlan.copy(interfaceName = tunnelName)
 
-                override fun install(configIni: String, tunnelName: String): AutoCloseable = AutoCloseable {
-                    events += "tunnel-close"
+                override fun install(configIni: String, tunnelName: String): AutoCloseable {
+                    events += "tunnel-install"
+                    return AutoCloseable { events += "tunnel-close" }
                 }
 
                 override fun recover(tunnelName: String) = Unit
@@ -93,7 +94,7 @@ class WindowsNetworkServiceShutdownRecoveryTest {
         assertThrows(IllegalStateException::class.java) { service.stopForServiceShutdown() }
         assertEquals(
             listOf(
-                "warp-persist", "routes-persist", "routes-active", "warp-active", "flow-close-1",
+                "warp-persist", "tunnel-install", "routes-persist", "routes-active", "warp-active", "flow-close-1",
             ),
             events,
         )
@@ -103,7 +104,7 @@ class WindowsNetworkServiceShutdownRecoveryTest {
 
         assertEquals(
             listOf(
-                "warp-persist", "tunnel-close", "routes-persist", "routes-active", "warp-active",
+                "warp-persist", "tunnel-install", "routes-persist", "routes-active", "warp-active",
                 "flow-close-1", "flow-close-2", "tunnel-close", "routes-close", "routes-clear",
                 "warp-clear",
             ),

@@ -846,7 +846,7 @@ internal class LinuxHelperSessionBrokerClient(
     private fun handleEvent(frame: JSONObject) {
         when (frame.optString("event")) {
             "authorized" -> synchronized(stateLock) {
-                validateIdentityEvent(frame, "authorized")
+                validateIdentityEvent(frame, "authorized", "authorization")
                 if (authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid authorization metadata")
                 }
@@ -854,7 +854,7 @@ internal class LinuxHelperSessionBrokerClient(
                 authorizationReady.complete(Unit)
             }
             "ready" -> synchronized(stateLock) {
-                validateIdentityEvent(frame, "ready")
+                validateIdentityEvent(frame, "ready", "readiness")
                 if (!authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
                 }
@@ -877,7 +877,7 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
-    private fun validateIdentityEvent(frame: JSONObject, eventName: String) {
+    private fun validateIdentityEvent(frame: JSONObject, eventName: String, metadataName: String) {
         val version = frame.opt("version")
         val uid = frame.opt("uid")
         if (!hasExactFields(frame, setOf("event", "version", "uid")) ||
@@ -886,7 +886,10 @@ internal class LinuxHelperSessionBrokerClient(
             version != PROTOCOL_VERSION ||
             (uid !is Int && uid !is Long)
         ) {
-            throw LinuxHelperBrokerException("Linux helper returned invalid $eventName metadata")
+            throw LinuxHelperBrokerException(
+                "Linux helper returned invalid $metadataName metadata",
+                helperDidNotRun = metadataName == "readiness",
+            )
         }
         val expected = try {
             expectedUid()
@@ -894,7 +897,10 @@ internal class LinuxHelperSessionBrokerClient(
             throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
         }
         if (uid.toLong() != expected) {
-            throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
+            throw LinuxHelperBrokerException(
+                "Linux helper caller identity did not match the desktop user",
+                helperDidNotRun = metadataName == "readiness",
+            )
         }
     }
 

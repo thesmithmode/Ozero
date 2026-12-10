@@ -280,7 +280,7 @@ class LinuxTunNativeCallsTest {
 
     private class InaccessibleNativeLibrary {
         @Suppress("UnusedParameter")
-        fun getFunction(name: String, lastErrorEnabled: Int): TestNativeFunction =
+        private fun getFunction(name: String, lastErrorEnabled: Int): TestNativeFunction =
             TestNativeFunction(name) { _, _ -> 0 }
     }
 }
