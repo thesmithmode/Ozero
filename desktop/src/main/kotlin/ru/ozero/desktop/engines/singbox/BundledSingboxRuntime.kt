@@ -8,22 +8,25 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.Collections
 import java.util.EnumSet
+import java.util.IdentityHashMap
 import java.util.Locale
-import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
-import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
-import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHevPrivilegedProvider
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
-import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 
 class BundledSingboxRuntime private constructor(
     internal val executable: Path,
@@ -368,6 +371,8 @@ class SingboxDesktopConnection internal constructor(
                     }
                 } catch (failure: Throwable) {
                     diagnosticFailure = failure
+                    val helperFailure = structuredLinuxHelperFailure(failure)
+                    val failureMessage = safeConnectError(failure, helperFailure)
                     val stopState = if (controller.currentState == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
                     } else {
@@ -385,13 +390,17 @@ class SingboxDesktopConnection internal constructor(
                     } else {
                         diagnosticFailure = failure
                         errorMessage = if (cleaned) {
-                            safeConnectError(failure)
+                            failureMessage
                         } else {
-                            "${safeConnectError(failure)} Не удалось завершить очистку; нажмите «Отключить» повторно."
+                            "$failureMessage Не удалось завершить очистку; нажмите «Отключить» повторно."
                         }
                         startOutcome = DesktopEngineStartOutcome.Failed(
                             cleanupComplete = cleaned,
                             message = errorMessage.orEmpty(),
+                            errorCode = helperFailure?.errorCode,
+                            conflictInterface = helperFailure?.conflictInterface,
+                            conflictOwner = helperFailure?.conflictOwner,
+                            handoverManager = helperFailure?.handoverManager,
                         )
                     }
                 } finally {
@@ -514,20 +523,37 @@ class SingboxDesktopConnection internal constructor(
         else -> throw UnsupportedOperationException("The desktop tunnel supports Windows and Linux only.")
     }
 
-    private fun safeConnectError(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when (failure) {
-        is UnsupportedOperationException ->
-            failure.message
-                ?: "Подключение на этой платформе недоступно."
-        is IllegalArgumentException ->
-            failure.message
-                ?: "Профиль sing-box не поддерживается."
-        else -> when {
-            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
-                "Подключение не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
-            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
-                "Подключение не удалось. Проверьте права доступа к TUN и профиль sing-box."
-            else -> "Подключение на этой платформе недоступно."
+    private fun safeConnectError(
+        failure: Throwable,
+        helperFailure: LinuxHelperBrokerException?,
+    ): String {
+        helperFailure?.missingDependency?.installHint?.takeIf(String::isNotBlank)?.let { return it }
+        helperFailure?.message?.takeIf(String::isNotBlank)?.let { return it }
+        linuxHelperInstallHint(failure)?.let { return it }
+        return when (failure) {
+            is UnsupportedOperationException ->
+                failure.message ?: "Подключение на этой платформе недоступно."
+            is IllegalArgumentException ->
+                failure.message ?: "Профиль sing-box не поддерживается."
+            else -> when {
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true) ->
+                    "Подключение не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
+                System.getProperty("os.name").startsWith("Linux", ignoreCase = true) ->
+                    "Подключение не удалось. Проверьте права доступа к TUN и профиль sing-box."
+                else -> "Подключение на этой платформе недоступно."
+            }
         }
+    }
+
+    private fun structuredLinuxHelperFailure(failure: Throwable?): LinuxHelperBrokerException? {
+        val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        var current = failure
+        while (current != null && visited.add(current)) {
+            val helperFailure = current as? LinuxHelperBrokerException
+            if (helperFailure?.errorCode != null) return helperFailure
+            current = current.cause
+        }
+        return null
     }
 
     private class DesktopVpnControllerAdapter(

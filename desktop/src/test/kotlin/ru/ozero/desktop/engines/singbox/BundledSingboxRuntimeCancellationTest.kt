@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,9 +13,10 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
-import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class BundledSingboxRuntimeCancellationTest {
@@ -38,6 +40,78 @@ class BundledSingboxRuntimeCancellationTest {
             assertTrue(result is DesktopEngineStartOutcome.Failed)
             assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
             assertSame(failure, connection.snapshot().diagnosticFailure)
+            assertTrue(engine.closed)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `failed startup preserves structured Linux routing policy failure`() {
+        val helperMessage = "Обнаружено раннее правило маршрутизации без подтверждённого активного VPN."
+        val failure = IOException(
+            "Could not start the Linux HEV tunnel",
+            LinuxHelperBrokerException(
+                message = helperMessage,
+                errorCode = "ROUTING_POLICY_UNVERIFIED",
+            ),
+        )
+        val engine = StaticSessionEngine()
+        val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
+            engineFactoryOverride = { engine }
+        }
+
+        try {
+            val result = connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
+
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = true,
+                    message = helperMessage,
+                    errorCode = "ROUTING_POLICY_UNVERIFIED",
+                ),
+                result,
+            )
+            assertEquals(helperMessage, connection.snapshot().errorMessage)
+            assertSame(failure, connection.snapshot().diagnosticFailure)
+            assertTrue(engine.closed)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `failed startup preserves Linux route conflict metadata`() {
+        val helperMessage = "Обнаружен конфликт сетевых маршрутов через foreign0."
+        val failure = IOException(
+            "Could not start the Linux HEV tunnel",
+            LinuxHelperBrokerException(
+                message = helperMessage,
+                errorCode = "ROUTE_CONFLICT",
+                conflictInterface = "foreign0",
+                conflictOwner = "other-vpn",
+                handoverManager = "network-manager",
+            ),
+        )
+        val engine = StaticSessionEngine()
+        val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
+            engineFactoryOverride = { engine }
+        }
+
+        try {
+            val result = connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
+
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(
+                    cleanupComplete = true,
+                    message = helperMessage,
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = "foreign0",
+                    conflictOwner = "other-vpn",
+                    handoverManager = "network-manager",
+                ),
+                result,
+            )
             assertTrue(engine.closed)
         } finally {
             assertTrue(connection.stopAndClose())
@@ -76,6 +150,10 @@ class BundledSingboxRuntimeCancellationTest {
         }
     }
 
+    private fun profile() = SingboxDesktopProfile.parse(
+        """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"127.0.0.1","server_port":1080}]}""",
+    )
+
     private class BlockingFailureEngine(
         private val entered: CountDownLatch,
         private val release: CountDownLatch,
@@ -111,7 +189,22 @@ class BundledSingboxRuntimeCancellationTest {
         }
     }
 
-    private class BlockingController : DesktopProxyRuntimeController {
+    private class StaticSessionEngine : DesktopProxyEngine, AutoCloseable {
+        override val id = "singbox"
+
+        @Volatile var closed = false
+            private set
+
+        override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) {}
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private class BlockingController(
+        private val connectFailure: Throwable? = null,
+    ) : DesktopProxyRuntimeController {
         override var currentState = DesktopVpnController.State.STOPPED
             private set
 
@@ -133,6 +226,7 @@ class BundledSingboxRuntimeCancellationTest {
             currentState = DesktopVpnController.State.STARTING
             return try {
                 session = engine.start(configJson)
+                connectFailure?.let { throw it }
                 DesktopVpnController.State.ACTIVE_UNVERIFIED.also { currentState = it }
             } catch (failure: Throwable) {
                 currentState = DesktopVpnController.State.FAILED
