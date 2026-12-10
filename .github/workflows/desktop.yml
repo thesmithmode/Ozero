@@ -1016,6 +1016,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      candidate_artifact_id: ${{ steps.upload-linux-deb-candidate.outputs.artifact-id }}
     needs: [native-artifact-reuse, native-linux, native-linux-fptn]
     if: >-
       always() &&
@@ -1101,6 +1103,18 @@ jobs:
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Upload Linux Debian replay candidate
+        id: upload-linux-deb-candidate
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: ozero-linux-deb-candidate
+          path: desktop/build/compose/binaries/main/deb/*.deb
+          if-no-files-found: error
+          retention-days: 7
       - name: Install Debian package and verify its launcher opens
         timeout-minutes: 10
         shell: bash
@@ -1374,6 +1388,60 @@ jobs:
             desktop/build/compose/binaries/main/deb/*.deb
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
           if-no-files-found: error
+          retention-days: 7
+
+  linux-deb-replay:
+    name: Installed Linux Debian replay
+    runs-on: ubuntu-22.04
+    needs: [linux-deb]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.linux-deb.outputs.candidate_artifact_id != '' &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
+      )
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout replay harness
+        id: checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+          persist-credentials: false
+      - name: Download candidate from this workflow run
+        id: download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: ozero-linux-deb-candidate
+          path: ${{ runner.temp }}/ozero-linux-deb-candidate
+      - name: Install and replay the candidate package
+        id: replay
+        if: always() && !cancelled() && steps.checkout.outcome == 'success'
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/ozero-linux-deb-candidate
+          REPLAY_DIR: ${{ runner.temp }}/ozero-linux-deb-replay
+          SOURCE_RUN_ID: ${{ github.run_id }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_ARTIFACT_ID: ${{ needs.linux-deb.outputs.candidate_artifact_id }}
+          PROVENANCE_OUTCOME: success
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        run: bash .github/scripts/replay-linux-deb.sh
+      - name: Upload Linux Debian replay diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with:
+          name: linux-debian-replay-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/ozero-linux-deb-replay
+          if-no-files-found: warn
           retention-days: 7
 
   windows-routing-smokes:
