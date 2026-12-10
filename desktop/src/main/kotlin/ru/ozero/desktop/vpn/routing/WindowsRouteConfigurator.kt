@@ -480,6 +480,7 @@ class WindowsRouteConfigurator internal constructor(
             val output = run(
                 FIND_ROUTE,
                 mapOf("TUNNEL_ALIAS" to interfaceName, "REMOTE_IP" to address),
+                timeout = ROUTE_LOOKUP_TIMEOUT,
             )
             val fields = output.lineSequence().firstOrNull { it.startsWith("ROUTE|") }
                 ?.split('|')
@@ -602,7 +603,11 @@ class WindowsRouteConfigurator internal constructor(
             )
         }
 
-        private fun run(script: String, environment: Map<String, String>): String {
+        private fun run(
+            script: String,
+            environment: Map<String, String>,
+            timeout: Duration = COMMAND_TIMEOUT,
+        ): String {
             val hardenedScript = "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
             val encoded = Base64.getEncoder().encodeToString(hardenedScript.toByteArray(StandardCharsets.UTF_16LE))
             val builder = ProcessBuilder(
@@ -633,7 +638,7 @@ class WindowsRouteConfigurator internal constructor(
             val outputFuture = CompletableFuture.supplyAsync {
                 process.inputStream.reader(StandardCharsets.UTF_8).use(::readBoundedOutput)
             }
-            WindowsPowerShellProcess.awaitCompletion(process, COMMAND_TIMEOUT.seconds, TimeUnit.SECONDS) {
+            WindowsPowerShellProcess.awaitCompletion(process, timeout.seconds, TimeUnit.SECONDS) {
                 outputFuture.cancel(true)
             }
 
@@ -690,6 +695,7 @@ class WindowsRouteConfigurator internal constructor(
             private const val MAX_OUTPUT_CHARS = 4096
             private const val SYSTEM_DIRECTORY_BUFFER_CHARS = 32_768
             private val COMMAND_TIMEOUT = Duration.ofSeconds(12)
+            private val ROUTE_LOOKUP_TIMEOUT = Duration.ofSeconds(30)
 
             private val FIND_ROUTE = powershell(
                 """
