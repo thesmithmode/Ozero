@@ -5966,6 +5966,11 @@ def stop_session_lease(lease_id, uid, lease):
             stop_owned_lease(lease_id, uid)
 
 
+def log_session_startup_failure(failure):
+    broker = SessionBroker(0, 0, -1, None, error_output=sys.stderr, persistent_recovery=False)
+    broker._emit_diagnostic("request", failure)
+
+
 def main(arguments):
     global STOP_REQUESTED
     try:
@@ -5991,13 +5996,16 @@ def main(arguments):
         signal.signal(signal.SIGTERM, signal_stop_requested)
         signal.signal(signal.SIGINT, signal_stop_requested)
         return SessionBroker(uid, gid, sys.stdin.fileno(), sys.stdout).run()
-    except HelperError:
+    except HelperError as failure:
+        log_session_startup_failure(failure)
         sys.stderr.write("The network helper session could not be started\n")
         return 1
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as failure:
+        log_session_startup_failure(failure)
         sys.stderr.write("The network helper session could not be started\n")
         return 1
-    except Exception:
+    except Exception as failure:
+        log_session_startup_failure(failure)
         sys.stderr.write("The network helper session could not be started\n")
         return 1
 
