@@ -401,6 +401,10 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             with self.subTest(test_class=class_name):
                 self.assertIn(class_name, tests)
         self.assertIn("--init-script', '../.github/scripts/windows-test-remainder.init.gradle", tests)
+        junit_upload = tests.split("- name: Upload Windows JUnit results", 1)[1]
+        self.assertIn("if: always()", junit_upload)
+        self.assertIn("name: desktop-junit-windows-${{ matrix.shard }}", junit_upload)
+        self.assertIn("path: desktop/build/test-results/test/TEST-*.xml", junit_upload)
         remainder = (REPOSITORY_ROOT / ".github/scripts/windows-test-remainder.init.gradle").read_text()
         for class_name in (
             "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",

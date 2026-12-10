@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.hasClickAction
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -280,35 +283,30 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("История сессий", substring = true).performClick()
         waitForIdle()
 
-        fun rowTop(receivedBytesLabel: String): Float {
-            val historyHeaderTop = onNodeWithText("История сессий", substring = true)
-                .fetchSemanticsNode().boundsInRoot.top
-            return onAllNodesWithText(receivedBytesLabel, substring = true)
-                .fetchSemanticsNodes()
-                .map { it.boundsInRoot.top }
-                .filter { it > historyHeaderTop }
-                .minOrNull() ?: error("No session row found for $receivedBytesLabel")
-        }
-
         fun assertOrder(first: String, second: String, third: String) {
-            assertTrue(rowTop(first) < rowTop(second), "$first should appear before $second")
-            assertTrue(rowTop(second) < rowTop(third), "$second should appear before $third")
+            val indexForKey = onNode(hasScrollToIndexAction())
+                .fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            val indices = listOf(first, second, third).map { id ->
+                indexForKey(id).also { assertTrue(it >= 0, "Session row is missing: $id") }
+            }
+            assertEquals(listOf(indices[0], indices[0] + 1, indices[0] + 2), indices)
         }
 
-        assertOrder("↓ 100 B", "↓ 200 B", "↓ 300 B")
-        onNodeWithText("↕ Сортировка").performClick()
-        onNodeWithText("По объёму трафика").performClick()
-        waitForIdle()
-        assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
+        fun sortBy(label: String) {
+            scrollTo("↕ Сортировка")
+            onNodeWithText("↕ Сортировка").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
+            waitForIdle()
+        }
 
-        onNodeWithText("↕ Сортировка").performClick()
-        onNodeWithText("По длительности").performClick()
-        waitForIdle()
-        assertOrder("↓ 200 B", "↓ 100 B", "↓ 300 B")
+        assertOrder("new-warp", "long-singbox", "old-byedpi")
+        sortBy("По объёму трафика")
+        assertOrder("old-byedpi", "long-singbox", "new-warp")
 
-        onNodeWithText("↕ Сортировка").performClick()
-        onNodeWithText("Сначала старые").performClick()
-        waitForIdle()
-        assertOrder("↓ 300 B", "↓ 200 B", "↓ 100 B")
+        sortBy("По длительности")
+        assertOrder("long-singbox", "new-warp", "old-byedpi")
+
+        sortBy("Сначала старые")
+        assertOrder("old-byedpi", "long-singbox", "new-warp")
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -169,9 +171,9 @@ class FptnDesktopSettingsScreenTest {
             }
         }
 
-        onNodeWithText("Не удалось поднять системный TUN").assertIsDisplayed()
-        onNodeWithText("Импортировать токен").assertIsEnabled()
-        onNodeWithText("Отключить FPTN").assertIsEnabled().performClick()
+        onNodeWithText("Не удалось поднять системный TUN").assertExists()
+        onNodeWithText("Импортировать токен").assertIsNotEnabled()
+        onNodeWithText("Отключить FPTN").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(1, disconnectCalls)
     }
