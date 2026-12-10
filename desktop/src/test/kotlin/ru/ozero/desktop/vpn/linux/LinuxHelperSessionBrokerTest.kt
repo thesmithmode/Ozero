@@ -10,7 +10,9 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
@@ -836,6 +838,82 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `blocked broker write is bounded and does not hold the state lock`() {
+        val process = FakeBrokerProcess(blockRequestWrites = true)
+        val failed = CountDownLatch(1)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            defaultRequestTimeoutMillis = 200,
+            shutdownTimeoutMillis = 100,
+            onBrokerFailure = { failed.countDown() },
+        )
+        val failure = AtomicReference<Throwable?>()
+        val start = Thread {
+            runCatching { client.start(uuid(), JSONObject().put("mode", "hev"), 200) }
+                .onFailure(failure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        val cancelled = AtomicReference<Boolean>()
+        val cancellationFinished = CountDownLatch(1)
+        var cancellation: Thread? = null
+
+        try {
+            assertTrue(process.writeEntered.await(2, TimeUnit.SECONDS))
+            cancellation = Thread {
+                cancelled.set(client.cancelPendingStartsAsync(setOf("hev"), 200))
+                cancellationFinished.countDown()
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(cancellationFinished.await(1, TimeUnit.SECONDS))
+            assertEquals(true, cancelled.get())
+            assertTrue(failed.await(2, TimeUnit.SECONDS))
+            start.join(2_000)
+            assertFalse(start.isAlive)
+            assertTrue(failure.get() is LinuxHelperBrokerException)
+            assertTrue((failure.get() as LinuxHelperBrokerException).message.orEmpty().contains("request write timed out"))
+            assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
+            assertTrue(process.destroyCalls.get() > 0)
+        } finally {
+            process.destroy()
+            start.join(1_000)
+            cancellation?.join(1_000)
+            runCatching { client.close() }
+        }
+    }
+
+    @Test
+    fun `closed helper stdin fails request and terminates broker`() {
+        val process = FakeBrokerProcess()
+        val failed = CountDownLatch(1)
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            defaultRequestTimeoutMillis = 1_000,
+            shutdownTimeoutMillis = 100,
+            onBrokerFailure = { failed.countDown() },
+        )
+        process.closeStdin()
+
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), JSONObject().put("mode", "hev"), 1_000)
+            }
+            assertTrue(failure.message.orEmpty().contains("Could not write"))
+            assertTrue(failed.await(1, TimeUnit.SECONDS))
+            assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
+            assertTrue(process.destroyCalls.get() > 0)
+        } finally {
+            process.destroy()
+            runCatching { client.close() }
+        }
+    }
+
+    @Test
     fun `stop during pending start sends a concurrent lease cancellation`() {
         val process = FakeBrokerProcess(ignoreStarts = true)
         val client = newClient(process)
@@ -1005,17 +1083,45 @@ class LinuxHelperSessionBrokerTest {
         private val authorizationEventOverride: JSONObject? = null,
         private val readyEventOverride: JSONObject? = null,
         private val responseOverride: ((JSONObject) -> JSONObject)? = null,
+        private val blockRequestWrites: Boolean = false,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
+        private val serverFrames = LinkedBlockingQueue<Any>()
+        private val serverOutputEnd = Any()
+        private val serverOutputClosed = AtomicBoolean(false)
+        private val serverWriter = Thread({
+            try {
+                while (true) {
+                    val frame = serverFrames.take()
+                    if (frame === serverOutputEnd) break
+                    synchronized(serverOutput) {
+                        serverOutput.write((frame as String).toByteArray(Charsets.UTF_8))
+                        serverOutput.flush()
+                    }
+                }
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                runCatching { serverOutput.close() }
+            }
+        }, "fake-linux-helper-output")
         private val serverInput = PipedInputStream()
         private val clientInput = PipedOutputStream(serverInput)
+        private val blockedPipeInput = PipedInputStream(1_024)
+        private val blockedPipeOutput = PipedOutputStream(blockedPipeInput)
+        private val releaseBlockedPipeReader = CountDownLatch(1)
         private val exited = CountDownLatch(1)
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
         val requestBytes = java.io.ByteArrayOutputStream()
         private val requestOutput = object : OutputStream() {
             override fun write(value: Int) {
+                if (blockRequestWrites) {
+                    writeEntered.countDown()
+                    blockedPipeOutput.write(value)
+                    return
+                }
                 clientInput.write(value)
             }
 
@@ -1028,10 +1134,14 @@ class LinuxHelperSessionBrokerTest {
         }
         private var pendingStart: JSONObject? = null
         val requestSeen = CountDownLatch(1)
+        val writeEntered = CountDownLatch(1)
         val requestCount = AtomicInteger()
         val destroyCalls = AtomicInteger()
+        val destroyed = CountDownLatch(1)
 
         init {
+            serverWriter.isDaemon = true
+            serverWriter.start()
             Thread({
                 serverInput.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { line ->
@@ -1045,6 +1155,20 @@ class LinuxHelperSessionBrokerTest {
             }, "fake-linux-helper-input").apply {
                 isDaemon = true
                 start()
+            }
+            if (blockRequestWrites) {
+                val initialReadCompleted = CountDownLatch(1)
+                Thread {
+                    runCatching { blockedPipeInput.read() }
+                    initialReadCompleted.countDown()
+                    releaseBlockedPipeReader.await()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+                blockedPipeOutput.write(0)
+                check(initialReadCompleted.await(1, TimeUnit.SECONDS))
+                blockedPipeOutput.write(ByteArray(1_024))
             }
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
@@ -1155,14 +1279,15 @@ class LinuxHelperSessionBrokerTest {
         }
 
         fun send(frame: JSONObject) {
-            synchronized(serverOutput) {
-                serverOutput.write((frame.toString() + "\n").toByteArray(Charsets.UTF_8))
-                serverOutput.flush()
-            }
+            if (!serverOutputClosed.get()) serverFrames.offer(frame.toString() + "\n")
         }
 
         fun closeStdout() {
-            runCatching { serverOutput.close() }
+            if (serverOutputClosed.compareAndSet(false, true)) serverFrames.offer(serverOutputEnd)
+        }
+
+        fun closeStdin() {
+            runCatching { clientInput.close() }
         }
 
         override fun waitFor(): Int {
@@ -1176,8 +1301,12 @@ class LinuxHelperSessionBrokerTest {
 
         override fun destroy() {
             destroyCalls.incrementAndGet()
+            destroyed.countDown()
+            releaseBlockedPipeReader.countDown()
+            runCatching { blockedPipeInput.close() }
+            runCatching { blockedPipeOutput.close() }
             closeStdout()
-            runCatching { clientInput.close() }
+            closeStdin()
             exited.countDown()
         }
 

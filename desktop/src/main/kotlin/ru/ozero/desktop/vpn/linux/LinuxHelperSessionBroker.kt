@@ -418,6 +418,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val ready = CompletableFuture<Unit>()
     private val closed = AtomicBoolean(false)
     private val unreadyTerminationStarted = AtomicBoolean(false)
+    private val failedBrokerTerminationStarted = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>()
     private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
     private var process: Process? = null
@@ -659,40 +660,75 @@ internal class LinuxHelperSessionBrokerClient(
         val requestId = UUID.randomUUID().toString()
         val responseFuture = CompletableFuture<Response>()
         check(pending.putIfAbsent(requestId, responseFuture) == null)
+        val requestStartedAtNanos = System.nanoTime()
         val request = JSONObject()
             .put("requestId", requestId)
             .put("operation", operation)
             .put("leaseId", leaseId)
             .put("payload", payload ?: JSONObject.NULL)
-        var cancellationBeforeWrite: LinuxHelperBrokerException? = null
+        var requestWriter: Thread? = null
         try {
-            synchronized(writeLock) {
-                checkAvailable()
-                synchronized(stateLock) {
-                    cancellationBeforeWrite = leaseState?.cancellationFailure
-                    if (cancellationBeforeWrite == null) {
-                        val output = requireNotNull(process).outputStream
-                        output.write(request.toString().toByteArray(Charsets.UTF_8))
-                        output.write('\n'.code)
-                        output.flush()
-                        if (operation == "start" && leaseState != null) leaseState.startRequestSent = true
+            val writeFuture = CompletableFuture<Unit>()
+            requestWriter = Thread(
+                {
+                    try {
+                        synchronized(writeLock) {
+                            checkAvailable()
+                            val cancellationBeforeWrite = synchronized(stateLock) {
+                                leaseState?.cancellationFailure.also { cancellation ->
+                                    if (cancellation == null && operation == "start" && leaseState != null) {
+                                        leaseState.startRequestSent = true
+                                    }
+                                }
+                            }
+                            if (cancellationBeforeWrite != null) throw cancellationBeforeWrite
+                            val output = requireNotNull(process).outputStream
+                            output.write(request.toString().toByteArray(Charsets.UTF_8))
+                            output.write('\n'.code)
+                            output.flush()
+                        }
+                        writeFuture.complete(Unit)
+                    } catch (writeFailure: Throwable) {
+                        writeFuture.completeExceptionally(writeFailure)
                     }
-                }
+                },
+                "ozero-linux-helper-broker-write",
+            ).apply {
+                isDaemon = true
+                start()
             }
+            await(
+                writeFuture,
+                minOf(timeoutMillis, MAX_REQUEST_WRITE_TIMEOUT_MILLIS),
+                "Linux helper $operation request write",
+            )
         } catch (writeFailure: Throwable) {
             pending.remove(requestId, responseFuture)
             if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) throw writeFailure
-            val brokerFailure =
+            requestWriter?.interrupt()
+            val timedOut = writeFailure is LinuxHelperBrokerException &&
+                writeFailure.message?.contains("request write timed out") == true
+            val brokerFailure = if (timedOut) {
+                writeFailure
+            } else {
                 LinuxHelperBrokerException("Could not write to the Linux helper session broker", writeFailure)
-            if (!closed.get()) failBroker(brokerFailure)
+            }
+            if (!closed.get()) {
+                failBroker(brokerFailure)
+                terminateFailedBroker()
+            }
             throw brokerFailure
         }
-        cancellationBeforeWrite?.let {
-            pending.remove(requestId, responseFuture)
-            throw it
-        }
         return try {
-            await(responseFuture, timeoutMillis, "Linux helper $operation").result
+            val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
+                (System.nanoTime() - requestStartedAtNanos)
+            if (remainingNanos <= 0L) {
+                throw LinuxHelperBrokerException(
+                    "Linux helper $operation timed out",
+                    TimeoutException("Linux helper $operation timed out"),
+                )
+            }
+            awaitNanos(responseFuture, remainingNanos, "Linux helper $operation").result
         } catch (requestFailure: Throwable) {
             recordFailure("Linux helper $operation failed", requestFailure)
             throw requestFailure
@@ -807,6 +843,39 @@ internal class LinuxHelperSessionBrokerClient(
         } catch (interrupted: InterruptedException) {
             launched.destroyForcibly()
             Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun terminateFailedBroker() {
+        val launched = process ?: return
+        if (!failedBrokerTerminationStarted.compareAndSet(false, true)) return
+        Thread(
+            {
+                try {
+                    launched.destroy()
+                    if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
+                        recordFailure(
+                            "Linux helper cleanup did not finish after a failed request write",
+                            LinuxHelperBrokerException("Linux helper cleanup is still running"),
+                        )
+                    }
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    recordFailure(
+                        "Linux helper cleanup was interrupted after a failed request write",
+                        LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
+                    )
+                } catch (terminationFailure: Throwable) {
+                    recordFailure(
+                        "Linux helper could not be signaled after a failed request write",
+                        terminationFailure,
+                    )
+                }
+            },
+            "ozero-linux-helper-broker-failed-shutdown",
+        ).apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -1069,7 +1138,11 @@ internal class LinuxHelperSessionBrokerClient(
         if (!closed.compareAndSet(false, true)) return
         val launched = process
         if (launched != null) {
-            runCatching { launched.outputStream.close() }
+            if (failure.get() == null) {
+                runCatching { launched.outputStream.close() }
+            } else {
+                terminateFailedBroker()
+            }
             try {
                 if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
                     val cleanupFailure = LinuxHelperBrokerException(
@@ -1124,6 +1197,21 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
+    private fun <T> awaitNanos(future: CompletableFuture<T>, timeoutNanos: Long, action: String): T {
+        return try {
+            future.get(timeoutNanos, TimeUnit.NANOSECONDS)
+        } catch (timeout: TimeoutException) {
+            throw LinuxHelperBrokerException("$action timed out", timeout)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException("$action was interrupted", interrupted)
+        } catch (failed: ExecutionException) {
+            val cause = failed.cause ?: failed
+            if (cause is LinuxHelperBrokerException) throw cause
+            throw LinuxHelperBrokerException("$action failed", cause)
+        }
+    }
+
     private companion object {
         const val PROTOCOL_VERSION = 1
         const val MAX_FRAME_BYTES = 1_048_576
@@ -1135,6 +1223,7 @@ internal class LinuxHelperSessionBrokerClient(
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
         const val STARTUP_TERMINATION_GRACE_MILLIS = 250L
+        const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
         val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
