@@ -762,9 +762,9 @@ internal class LinuxHelperSessionBrokerClient(
             throw authorizationFailure
         }
         synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-        checkAvailable()
 
         try {
+            checkAvailable()
             val readiness = if (leaseState == null) {
                 ready
             } else {
@@ -886,10 +886,7 @@ internal class LinuxHelperSessionBrokerClient(
             version != PROTOCOL_VERSION ||
             (uid !is Int && uid !is Long)
         ) {
-            throw LinuxHelperBrokerException(
-                "Linux helper returned invalid $metadataName metadata",
-                helperDidNotRun = metadataName == "readiness",
-            )
+            throw LinuxHelperBrokerException("Linux helper returned invalid $metadataName metadata")
         }
         val expected = try {
             expectedUid()
@@ -897,10 +894,7 @@ internal class LinuxHelperSessionBrokerClient(
             throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
         }
         if (uid.toLong() != expected) {
-            throw LinuxHelperBrokerException(
-                "Linux helper caller identity did not match the desktop user",
-                helperDidNotRun = metadataName == "readiness",
-            )
+            throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
         }
     }
 
