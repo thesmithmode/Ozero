@@ -1191,9 +1191,7 @@ internal class LinuxHelperSessionBrokerClient(
             Thread.currentThread().interrupt()
             throw LinuxHelperBrokerException("$action was interrupted", interrupted)
         } catch (failed: ExecutionException) {
-            val cause = failed.cause ?: failed
-            if (cause is LinuxHelperBrokerException) throw cause
-            throw LinuxHelperBrokerException("$action failed", cause)
+            throw executionFailure(action, failed)
         }
     }
 
@@ -1206,10 +1204,13 @@ internal class LinuxHelperSessionBrokerClient(
             Thread.currentThread().interrupt()
             throw LinuxHelperBrokerException("$action was interrupted", interrupted)
         } catch (failed: ExecutionException) {
-            val cause = failed.cause ?: failed
-            if (cause is LinuxHelperBrokerException) throw cause
-            throw LinuxHelperBrokerException("$action failed", cause)
+            throw executionFailure(action, failed)
         }
+    }
+
+    private fun executionFailure(action: String, failure: ExecutionException): LinuxHelperBrokerException {
+        val cause = failure.cause ?: failure
+        return cause as? LinuxHelperBrokerException ?: LinuxHelperBrokerException("$action failed", cause)
     }
 
     private companion object {
