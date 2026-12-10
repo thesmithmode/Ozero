@@ -52,10 +52,11 @@ def extract_job_block(workflow_text, job_name):
 
 
 def validate_run(run, repository):
+    run_path = run.get("path", "")
     if (
         run.get("repository", {}).get("full_name") != repository
         or run.get("head_repository", {}).get("full_name") != repository
-        or run.get("path") != WORKFLOW_PATH
+        or not (run_path == WORKFLOW_PATH or run_path.startswith(WORKFLOW_PATH + "@"))
         or run.get("head_branch") != "PC"
         or run.get("event") != "push"
         or run.get("status") not in {"in_progress", "completed"}
