@@ -52,6 +52,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         package = job_block(".github/workflows/desktop.yml", "linux-deb")
         self.assertNotIn("refs/tags/deb-build/", package)
         self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb"))
+        reuse_gate = job_block(".github/workflows/desktop.yml", "native-artifact-reuse")
+        self.assertIn("startsWith(github.ref, 'refs/tags/deb-build/reuse-')", reuse_gate)
+        self.assertIn("verify-native-artifact-reuse.py", reuse_gate)
 
     def test_desktop_validation_runs_once_for_a_pc_pull_request(self):
         for workflow_path in (
