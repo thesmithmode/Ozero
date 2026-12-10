@@ -238,7 +238,7 @@ internal class DesktopAutoConnectCoordinator(
             warpCanConnect: Boolean,
             warpUnavailableReason: String,
         ): String = if (
-            manualEngineId == null &&
+            (manualEngineId == null || manualEngineId == "WARP") &&
             "WARP" in priority &&
             !warpCanConnect
         ) {
