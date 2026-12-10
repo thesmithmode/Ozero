@@ -284,6 +284,7 @@ jobs:
 
   native-linux:
     name: Linux native — ${{ matrix.component }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
     runs-on: ubuntu-22.04
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -448,6 +449,7 @@ jobs:
 
   native-linux-fptn:
     name: Linux native — fptn
+    if: ${{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -983,10 +985,50 @@ jobs:
         timeout-minutes: 10
         run: sudo python desktop/tests/smoke_linux_tunnel_traffic.py --hev desktop/src/main/resources/native/linux-x86_64/hev-socks5-tunnel
 
+  native-artifact-reuse:
+    name: Verify reusable Linux native artifacts
+    if: ${{ startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.verify.outputs.reuse }}
+      source-run-id: ${{ steps.verify.outputs.source_run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Validate opt-in native artifact reuse
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ github.ref_name }}
+        run: python3 desktop/scripts/verify-native-artifact-reuse.py >> "$GITHUB_OUTPUT"
+
   linux-deb:
     name: linux-deb
     runs-on: ubuntu-22.04
-    needs: [native-linux, native-linux-fptn]
+    permissions:
+      actions: read
+      contents: read
+    needs: [native-artifact-reuse, native-linux, native-linux-fptn]
+    if: >-
+      always() &&
+      !cancelled() &&
+      (
+        (needs.native-artifact-reuse.result == 'success' &&
+          needs.native-artifact-reuse.outputs.reuse == 'true' &&
+          needs.native-linux.result == 'skipped' &&
+          needs.native-linux-fptn.result == 'skipped') ||
+        (needs.native-artifact-reuse.result == 'skipped' &&
+          needs.native-linux.result == 'success' &&
+          needs.native-linux-fptn.result == 'success')
+      )
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1017,13 +1059,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-      - name: Download Linux native runtimes
+      - name: Download Linux native runtimes from this build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
+        if: needs.native-artifact-reuse.result == 'skipped'
         with:
           pattern: native-linux-*
           path: desktop/src/main/resources/native
           merge-multiple: true
+
+      - name: Download verified Linux native runtimes from source build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        if: needs.native-artifact-reuse.result == 'success'
+        with:
+          pattern: native-linux-*
+          path: desktop/src/main/resources/native
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}
       - name: Verify Linux executables and restore execute permissions
         shell: bash
         run: |
