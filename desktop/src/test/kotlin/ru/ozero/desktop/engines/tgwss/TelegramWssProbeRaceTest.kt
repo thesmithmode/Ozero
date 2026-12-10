@@ -50,7 +50,8 @@ class TelegramWssProbeRaceTest {
 
         try {
             assertNull(proxy.probeRemote(timeoutMs = 500))
-            assertEquals(10, failed.sessions.size)
+            assertEquals(15, failed.sessions.size)
+            assertEquals(15, failed.sessions.map { it.request().url.host }.toSet().size)
             assertTrue(failed.sessions.all { it.cancelled })
         } finally {
             proxy.close()
@@ -69,8 +70,8 @@ class TelegramWssProbeRaceTest {
 
         try {
             assertNull(proxy.probeRemote(timeoutMs = 0))
-            assertEquals(10, direct.sessions.size)
-            assertEquals(10, fallback.sessions.size)
+            assertEquals(15, direct.sessions.size)
+            assertEquals(direct.sessions.map { it.request().url.host }, fallback.sessions.map { it.request().url.host })
             assertTrue(direct.sessions.all { it.cancelled })
             assertTrue(fallback.sessions.all { it.cancelled })
 
