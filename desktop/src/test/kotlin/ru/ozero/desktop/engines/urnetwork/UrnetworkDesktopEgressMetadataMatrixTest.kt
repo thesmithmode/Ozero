@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.urnetwork
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class UrnetworkDesktopEgressMetadataMatrixTest {
     @Test
@@ -94,7 +95,7 @@ class UrnetworkDesktopEgressMetadataMatrixTest {
         val tooManyRoutes = buildList {
             add(UrnetworkControlPlaneEndpoint("api.bringyour.com", "198.51.100.9"))
             add(UrnetworkControlPlaneEndpoint("connect.bringyour.com", "2001:db8::9"))
-            repeat(127) { index ->
+            repeat(RoutePlan.MAX_PLAN_ENTRIES - 1) { index ->
                 add(
                     UrnetworkControlPlaneEndpoint(
                         "node-$index.example",
