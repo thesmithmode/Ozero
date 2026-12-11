@@ -125,6 +125,9 @@ class DesktopSubscriptionStoreTest {
         writeGroups(path, listOf(groupJson(), groupJson().put("userOrder", 1)))
         assertThrows(IOException::class.java) { store.load() }
 
+        writeGroups(path, listOf(groupJson(), groupJson().put("id", "subscription-b").put("userOrder", 2)))
+        assertThrows(IOException::class.java) { store.load() }
+
         val invalidMutations = listOf<(JSONObject) -> Unit>(
             { it.put("id", "bad id") }, { it.put("name", " ") },
             { it.put("url", "file:///tmp/x") }, { it.put("url", "https://") },
