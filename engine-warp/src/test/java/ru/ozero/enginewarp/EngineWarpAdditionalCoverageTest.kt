@@ -491,6 +491,7 @@ class EngineWarpAdditionalCoverageTest {
             bridge = bridge,
             store = FakeStore(listOf(slot())),
             context = context,
+            scope = backgroundScope,
         )
         engine.start(EngineConfig.Warp, Upstream.None)
         assertIs<TunAttachResult.Success>(engine.attachTun(59))
@@ -498,6 +499,9 @@ class EngineWarpAdditionalCoverageTest {
 
         assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
         assertEquals(1, bridge.detachCalls)
+        verify(exactly = 1) {
+            connectivityManager.unregisterNetworkCallback(any<ConnectivityManager.NetworkCallback>())
+        }
     }
 
     @Test
