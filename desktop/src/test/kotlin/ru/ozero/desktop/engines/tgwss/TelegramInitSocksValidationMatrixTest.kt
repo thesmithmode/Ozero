@@ -19,21 +19,17 @@ class TelegramInitSocksValidationMatrixTest {
     @Test
     fun `init rewriting preserves source and writes each supported data center form`() {
         val sourceHeaders = mutableListOf<ByteArray>()
-        listOf(0xef, 0xee, 0xdd).forEach { marker ->
-            listOf(1, 2, 5).forEach { dc ->
-                listOf(false, true).forEach { media ->
-                    val expectedDc = if (media) -dc else dc
-                    val source = initHeader(marker, currentDc = expectedDc)
-                    sourceHeaders += source.copyOf()
+        supportedInitHeaderCases().forEach { (marker, dc, media) ->
+            val expectedDc = if (media) -dc else dc
+            val source = initHeader(marker, currentDc = expectedDc)
+            sourceHeaders += source.copyOf()
 
-                    val result = TelegramInit.prepare(source, TelegramDestination(dc, media))
+            val result = TelegramInit.prepare(source, TelegramDestination(dc, media))
 
-                    assertTrue(result != null, "marker=$marker dc=$dc media=$media")
-                    assertNotSame(source, result)
-                    assertArrayEquals(sourceHeaders.last(), source)
-                    assertEquals(expectedDc, readClearDc(checkNotNull(result)), "marker=$marker dc=$dc media=$media")
-                }
-            }
+            assertTrue(result != null, "marker=$marker dc=$dc media=$media")
+            assertNotSame(source, result)
+            assertArrayEquals(sourceHeaders.last(), source)
+            assertEquals(expectedDc, readClearDc(checkNotNull(result)), "marker=$marker dc=$dc media=$media")
         }
     }
 
@@ -163,6 +159,13 @@ class TelegramInitSocksValidationMatrixTest {
 
     private fun connectRequest(address: ByteArray, port: Int): ByteArray =
         SocksRequest(1, address, port, 1).encode()
+
+    private fun supportedInitHeaderCases(): List<Triple<Int, Int, Boolean>> =
+        listOf(0xef, 0xee, 0xdd).flatMap { marker ->
+            listOf(1, 2, 5).flatMap { dc ->
+                listOf(false, true).map { media -> Triple(marker, dc, media) }
+            }
+        }
 
     private fun reply(code: Int): ByteArray = byteArrayOf(5, code.toByte(), 0, 1, 0, 0, 0, 0, 0, 0)
 

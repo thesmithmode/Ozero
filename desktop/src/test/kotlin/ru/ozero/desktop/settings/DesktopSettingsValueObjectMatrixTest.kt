@@ -61,7 +61,11 @@ class DesktopSettingsValueObjectMatrixTest {
     fun `about link color policy maps all enabled and disabled colors exactly`() {
         listOf(DesktopPalette.Dark, DesktopPalette.Light).forEach { palette ->
             val policy = desktopAboutLinkButtonColorPolicy(palette)
-            val (container, content, disabledContainer, disabledContent, disabledBorder) = policy
+            val container = policy.component1()
+            val content = policy.component2()
+            val disabledContainer = policy.component3()
+            val disabledContent = policy.component4()
+            val disabledBorder = policy.component5()
             val copied = policy.copy()
 
             assertEquals(palette.StateConnected, container)

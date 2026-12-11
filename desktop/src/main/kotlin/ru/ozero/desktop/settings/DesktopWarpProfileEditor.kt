@@ -12,8 +12,9 @@ internal fun editDesktopWarpProfile(
     draft: WarpEditDraft,
 ): DesktopWarpProfileSlot? {
     val name = draft.name.trim()
-    if (draft.slotId != slot.id ||
-        !hasRequiredFields(draft) ||
+    if (draft.slotId != slot.id) return null
+
+    if (!hasRequiredFields(draft) ||
         !validNumericFields(draft) ||
         !validAddressFamilies(draft) ||
         !isSafeDesktopWarpProfileName(name)

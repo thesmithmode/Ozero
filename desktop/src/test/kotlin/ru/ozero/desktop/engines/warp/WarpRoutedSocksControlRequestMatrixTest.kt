@@ -27,31 +27,39 @@ class WarpRoutedSocksControlRequestMatrixTest {
         )
 
         try {
-            cases.forEach { case ->
-                Socket(endpoint.host, endpoint.port).use { client ->
-                    client.soTimeout = 2_000
-                    val input = DataInputStream(client.getInputStream())
-                    val output = client.getOutputStream()
-                    authenticate(input, output, endpoint)
-                    output.write(case.request)
-                    output.flush()
-                    if (case.expectedStatus == null) {
-                        client.shutdownOutput()
-                        assertEquals(-1, input.read(), case.label)
-                    } else {
-                        val reply = ByteArray(10).also(input::readFully).map { it.toInt() and 0xff }
-                        assertEquals(
-                            listOf(5, case.expectedStatus, 0, 1, 0, 0, 0, 0, 0, 0),
-                            reply,
-                            case.label,
-                        )
-                    }
-                }
-            }
+            cases.forEach { verifyRequestCase(endpoint, it) }
         } finally {
             server.close()
         }
         assertTrue(server.isClosed())
+    }
+
+    private fun verifyRequestCase(endpoint: WarpRoutedSocksEndpoint, case: RequestCase) {
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 2_000
+            val input = DataInputStream(client.getInputStream())
+            val output = client.getOutputStream()
+            authenticate(input, output, endpoint)
+            output.write(case.request)
+            output.flush()
+            assertRequestReply(client, input, case)
+        }
+    }
+
+    private fun assertRequestReply(client: Socket, input: DataInputStream, case: RequestCase) {
+        val expectedStatus = case.expectedStatus
+        if (expectedStatus == null) {
+            client.shutdownOutput()
+            assertEquals(-1, input.read(), case.label)
+            return
+        }
+
+        val reply = ByteArray(10).also(input::readFully).map { it.toInt() and 0xff }
+        assertEquals(
+            listOf(5, expectedStatus, 0, 1, 0, 0, 0, 0, 0, 0),
+            reply,
+            case.label,
+        )
     }
 
     private fun authenticate(input: DataInputStream, output: java.io.OutputStream, endpoint: WarpRoutedSocksEndpoint) {
