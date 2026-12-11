@@ -71,6 +71,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
+          include-hidden-files: true
           path: |
             .coverage
             coverage.xml
@@ -146,7 +147,7 @@ jobs:
           fi
       - name: Run Android modules and enforce JaCoCo thresholds
         run: |
-          xvfb-run -a ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
+          xvfb-run -a ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
             :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
             :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
             :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
@@ -289,17 +290,113 @@ jobs:
         with:
           name: coverage-gfvpn
           path: |
-            engine-gfvpn/build/reports/jacoco/**
-            engine-gfvpn/build/jacoco/**
-            engine-gfvpn/build/intermediates/javac/**/classes/**
-            engine-gfvpn/build/tmp/kotlin-classes/debug/**
-            engine-gfvpn/build/classes/kotlin/main/**
-            engine-gfvpn/build/classes/java/main/**
-            engine-gfvpn/build/test-results/**
+            **/engine-gfvpn/build/reports/jacoco/**
+            **/engine-gfvpn/build/jacoco/**
+            **/engine-gfvpn/build/intermediates/javac/**/classes/**
+            **/engine-gfvpn/build/tmp/kotlin-classes/debug/**
+            **/engine-gfvpn/build/classes/kotlin/main/**
+            **/engine-gfvpn/build/classes/java/main/**
+            **/engine-gfvpn/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
 
+  windows-go:
+    name: Go helper line and branch coverage
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.25.14'
+          cache: false
+      - name: Run Go helper coverage
+        run: go run scripts/coverage/go/main.go -out go.json
+      - name: Upload Go coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-go
+          path: go.json
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-tests:
+    name: Windows desktop tests (${{ matrix.shard }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: warp-profile-settings
+            test_class: ru.ozero.desktop.settings.WarpProfileSettingsScreenTest
+          - shard: home-error-card
+            test_class: ru.ozero.desktop.DesktopHomeErrorCardTest
+          - shard: singbox-profile-settings
+            test_class: ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest
+          - shard: remaining-tests
+            test_class: ''
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Stage sing-box Windows runtime for Desktop coverage tests
+        run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
+      - name: Run Windows desktop test shard
+        env:
+          WINDOWS_TEST_CLASS: ${{ matrix.test_class }}
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
+          $env:MSYS_NO_PATHCONV = '1'
+          $gradleArgs = @('cmd.exe', '/d', '/c', 'gradlew.bat', '-p', 'desktop', 'test')
+          if ($env:WINDOWS_TEST_CLASS) {
+            $gradleArgs += @('--tests', $env:WINDOWS_TEST_CLASS)
+          } else {
+            $gradleArgs += @('--init-script', '../.github/scripts/windows-test-remainder.init.gradle')
+          }
+          $gradleArgs += @('--project-prop', 'kotlin.compiler.execution.strategy=in-process', '--console=plain')
+          bash .github/scripts/gradle-retry.sh @gradleArgs 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows Gradle test failure::$escaped"
+            exit $gradleExit
+          }
+          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
+            throw 'Gradle wrapper returned success without reporting a successful Windows test shard.'
+          }
+      - name: Upload Windows JaCoCo execution data
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: desktop-jacoco-windows-${{ matrix.shard }}
+          path: desktop/build/jacoco/test.exec
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Windows JUnit results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: desktop-junit-windows-${{ matrix.shard }}
+          path: desktop/build/test-results/test/TEST-*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
   desktop:
+    needs: windows-tests
+    if: ${{ !cancelled() }}
     name: Desktop Kotlin line and branch coverage >= 95%
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -312,7 +409,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Stage sing-box Linux runtime for Desktop coverage tests
         run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
+      - name: Download Windows JaCoCo execution data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-jacoco-windows-*
+          path: ${{ runner.temp }}/windows-jacoco
+      - name: Collect and verify Windows execution data
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for shard in warp-profile-settings home-error-card singbox-profile-settings remaining-tests; do
+            source_file="$RUNNER_TEMP/windows-jacoco/desktop-jacoco-windows-$shard/test.exec"
+            if [[ -s "$source_file" ]]; then
+              install -Dm644 "$source_file" "desktop/build/jacoco/windows/$shard/test.exec"
+            else
+              echo "::error::Missing or empty Windows JaCoCo execution data for $shard"
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Run desktop Kotlin tests and enforce JaCoCo thresholds
+        if: ${{ !cancelled() }}
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
             test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
@@ -348,6 +465,7 @@ jobs:
             desktop/**/build/classes/**
             shared-routing-ui/build/jacoco/**
             shared-routing-ui/build/classes/**
+            shared-routing-ui/build/test-results/**
             desktop/**/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
@@ -355,7 +473,7 @@ jobs:
   whole-repository-coverage:
     name: Whole-repository line and branch coverage summary
     if: always()
-    needs: [android, gfvpn, desktop, python-helper, native-c]
+    needs: [android, gfvpn, desktop, python-helper, native-c, windows-go]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -364,7 +482,6 @@ jobs:
           pattern: coverage-*
           path: coverage-artifacts
           merge-multiple: false
-          if-no-artifact-found: warn
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin

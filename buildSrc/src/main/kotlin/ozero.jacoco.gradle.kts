@@ -55,11 +55,13 @@ if (isAndroid) {
         layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
     ).asFileTree.matching { exclude(excludedClasses) }
 
+    val androidProjectPath = project.path
+
     fun requireAndroidMainClasses() {
         val classFiles = androidMainClassDirectories.matching { include("**/*.class") }.files
         check(classFiles.isNotEmpty()) {
             "JaCoCo found no debug main class files in ${androidMainClassDirectories.files}; " +
-                "refusing to report or verify empty coverage for ${project.path}"
+                "refusing to report or verify empty coverage for $androidProjectPath"
         }
     }
 
@@ -70,7 +72,7 @@ if (isAndroid) {
         }
     }
 
-    val thresholds = coverageThresholdsFor(project.path)
+    val thresholds = coverageThresholdsFor(androidProjectPath)
     tasks.register<JacocoReport>("jacocoTestReport") {
         group = "verification"
         description = "Generate JaCoCo code coverage report"
