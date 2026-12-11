@@ -1,7 +1,11 @@
 package ru.ozero.corestorage
 
 import androidx.room.Room
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -91,6 +95,47 @@ class SessionStatsDaoQueryMatrixTest {
         assertEquals(emptyList(), servers.getAllServers())
         assertEquals(emptyList(), splitRules.observeAll().first())
         assertEquals(emptyList(), stats.observeAll().first())
+    }
+
+    @Test
+    fun `one recent subscription tracks completion eviction and deletion while hiding active sessions`() = runBlocking {
+        val dao = database.sessionStatsDao()
+        val previous = completed("older", startedAt = 10, endedAt = 15)
+        val previousId = dao.insertStart(previous)
+        val active = running("pending", startedAt = 20)
+        val activeId = dao.insertStart(active)
+        dao.insertStart(running("still running", startedAt = 30))
+
+        val updates = Channel<List<SessionStatsEntity>>(Channel.UNLIMITED)
+        val collector = launch {
+            dao.observeRecent(limit = 1).distinctUntilChanged().collect { updates.send(it) }
+        }
+        try {
+            withTimeout(10_000L) {
+                val previousRows = listOf(previous.copy(id = previousId))
+                assertEquals(previousRows, updates.receive())
+                val status = SessionStatsEntity.STATUS_FAILED
+                dao.updateEnd(activeId, endedAt = 28, rxBytes = 41, txBytes = 52, durationMs = 8, finalStatus = status)
+                val finished = active.copy(
+                    id = activeId,
+                    endedAt = 28,
+                    rxBytes = 41,
+                    txBytes = 52,
+                    durationMs = 8,
+                    finalStatus = status,
+                )
+                assertEquals(listOf(finished), updates.receive())
+                assertEquals(1, dao.deleteById(activeId))
+                assertEquals(previousRows, updates.receive())
+                assertEquals(1, dao.deleteCompleted())
+                assertEquals(emptyList(), updates.receive())
+                assertEquals(1, rowCount())
+            }
+        } finally {
+            collector.cancel()
+            collector.join()
+            updates.close()
+        }
     }
 
     private fun rowCount(): Int =
