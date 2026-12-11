@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
+import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
@@ -71,7 +72,7 @@ class DesktopSubscriptionStore(
         } catch (_: JSONException) {
             throw IOException("Desktop subscription store is malformed")
         }
-        if (root.keys().asSequence().toSet() != setOf("version", "groups") || root.optInt("version", -1) != VERSION) {
+        if (root.keys().asSequence().toSet() != setOf("version", "groups") || requiredInt(root, "version") != VERSION) {
             throw IOException("Desktop subscription store format is not supported")
         }
         val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")
@@ -239,11 +240,26 @@ class DesktopSubscriptionStore(
     private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
         ?: throw IOException("Desktop subscription boolean is invalid")
 
-    private fun requiredInt(value: JSONObject, key: String): Int = (value.opt(key) as? Number)?.toInt()
-        ?: throw IOException("Desktop subscription number is invalid")
+    private fun requiredInt(value: JSONObject, key: String): Int = try {
+        requiredNumber(value, key).intValueExact()
+    } catch (_: ArithmeticException) {
+        throw IOException("Desktop subscription number is invalid")
+    }
 
-    private fun requiredLong(value: JSONObject, key: String): Long = (value.opt(key) as? Number)?.toLong()
-        ?: throw IOException("Desktop subscription number is invalid")
+    private fun requiredLong(value: JSONObject, key: String): Long = try {
+        requiredNumber(value, key).longValueExact()
+    } catch (_: ArithmeticException) {
+        throw IOException("Desktop subscription number is invalid")
+    }
+
+    private fun requiredNumber(value: JSONObject, key: String): BigDecimal {
+        val number = value.opt(key) as? Number ?: throw IOException("Desktop subscription number is invalid")
+        return try {
+            BigDecimal(number.toString())
+        } catch (_: NumberFormatException) {
+            throw IOException("Desktop subscription number is invalid")
+        }
+    }
 
     private fun createPrivateTempFile(parent: Path): Path = try {
         Files.createTempFile(parent, ".ozero-subscriptions-", ".tmp", PRIVATE_FILE_ATTRIBUTES)
