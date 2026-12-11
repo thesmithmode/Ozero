@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -107,7 +106,7 @@ class DesktopAppGfVpnSelectionTest {
     }
 
     private fun ComposeUiTest.openServersSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onAllNodesWithText("Серверы / Double-hop").filterToOne(hasClickAction())

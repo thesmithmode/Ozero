@@ -136,8 +136,7 @@ class DesktopAppFptnServerPreferenceTest {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("FPTN").filterToOne(hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("SNI Reality туннель — обфускация TLS-handshake", substring = true).performClick()
         settle()
     }
 
