@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -73,7 +72,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.runOnIdle { locationState.value = UrnetworkSettingsUiState.NotConnected }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(connectFirst).assertIsDisplayed()
-        composeRule.onNodeWithText(sharedTraffic).performScrollTo().performClick()
+        composeRule.onNodeWithText(sharedTraffic).performClick()
         assert(sharedTrafficCalls.size == 1)
 
         composeRule.runOnIdle {
@@ -89,7 +88,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_location_best_available)).assertIsDisplayed()
         composeRule.onAllNodesWithText(connectFirst).assertCountEquals(0)
-        composeRule.onNodeWithText(sharedTraffic).performScrollTo().performClick()
+        composeRule.onNodeWithText(sharedTraffic).performClick()
         assert(sharedTrafficCalls.size == 2)
 
         composeRule.runOnIdle { insufficientBalance.value = true }
@@ -102,6 +101,9 @@ class EngineSettingsWrapperComposeMatrixTest {
         val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())
         every { viewModel.state } returns state
+        // The text field cursor uses an infinite animation; pause the Compose clock so
+        // Robolectric's idling strategy can inspect the dialog semantics.
+        composeRule.mainClock.autoAdvance = false
         every { viewModel.onShowAddMenu(any()) } answers {
             state.value = state.value.copy(showAddMenu = firstArg())
         }

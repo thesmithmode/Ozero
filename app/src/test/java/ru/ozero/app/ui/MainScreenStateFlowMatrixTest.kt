@@ -34,7 +34,7 @@ import ru.ozero.enginescore.settings.TrafficMode
 import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MainScreenStateFlowMatrixTest {
     @get:Rule
