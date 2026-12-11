@@ -29,6 +29,7 @@ jobs:
             -m unittest discover -s desktop/tests -p 'test_*.py'
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
           python -m coverage xml
+          python -m coverage json -o coverage.json
       - name: Print Python line and branch percentages from XML
         if: always()
         run: |
@@ -47,6 +48,15 @@ jobs:
                   seen = int(totals.get(covered, "0"))
                   pct = 100.0 * seen / count if count else 100.0
                   print(f"Python {kind}: {seen}/{count} ({pct:.2f}%)")
+              json_report = Path("coverage.json")
+              if json_report.exists():
+                  import json
+
+                  data = json.loads(json_report.read_text())
+                  for source, details in sorted(data.get("files", {}).items()):
+                      missing = details.get("missing_branches", [])
+                      if missing:
+                          print(f"Python missing branches in {source}: {missing}")
           else:
               print("coverage.xml unavailable")
           PY
@@ -58,6 +68,7 @@ jobs:
           path: |
             .coverage
             coverage.xml
+            coverage.json
           if-no-files-found: warn
           retention-days: 7
 
