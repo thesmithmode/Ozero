@@ -110,6 +110,7 @@ class TelegramWssEngineTest {
             assertIs<EnginePlugin.ReadyResult.Ready>(engine.awaitReady())
             ws.protocol = null
             assertIs<ProbeResult.Success>(engine.probe())
+            assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
             ws.protocol = "binary"
             assertIs<ProbeResult.Success>(engine.probe())
         } finally {
