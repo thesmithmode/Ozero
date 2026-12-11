@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -38,10 +39,18 @@ internal fun ComposeUiTest.scrollToTarget(
     viewportTag: String,
     target: SemanticsNodeInteraction,
 ) {
-    // Compose scroll semantics account for nested and lazy containers more reliably than
-    // estimating a raw delta from one ScrollState's maxValue.
-    target.performScrollTo()
-    mainClock.advanceTimeBy(500)
+    if (mainClock.autoAdvance) {
+        target.performScrollTo()
+    } else {
+        // performScrollTo retries before the paused app clock can lay out the next frame.
+        mainClock.advanceTimeByFrame()
+        val viewport = onNodeWithTag(viewportTag).fetchSemanticsNode().boundsInRoot
+        val node = target.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - viewport.center.y
+        runOnIdle { scrollState.dispatchRawDelta(delta) }
+        mainClock.advanceTimeBy(500)
+    }
+    target.assertIsDisplayed()
 }
 
 internal class DesktopAppTestFixture(
