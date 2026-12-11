@@ -135,8 +135,7 @@ class DesktopAppOperaSettingsPersistenceTest {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("Opera Proxy").filterToOne(hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("VPN и SOCKS5 через Opera", substring = true).performClick()
         settle()
     }
 

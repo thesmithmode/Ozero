@@ -79,7 +79,7 @@ class DesktopAppDnsPreferenceTest {
     }
 
     private fun ComposeUiTest.openSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         scrollTo(onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable()))

@@ -107,8 +107,7 @@ class DesktopAppMasterDnsConfigTest {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("MasterDNS").filterToOne(hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("DNS-туннель", substring = true).performClick()
         settle()
     }
 

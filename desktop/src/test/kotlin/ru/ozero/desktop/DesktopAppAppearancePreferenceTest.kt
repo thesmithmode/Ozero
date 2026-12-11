@@ -124,7 +124,7 @@ class DesktopAppAppearancePreferenceTest {
     }
 
     private fun ComposeUiTest.openSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

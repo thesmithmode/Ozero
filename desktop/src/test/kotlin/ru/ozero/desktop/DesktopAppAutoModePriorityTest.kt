@@ -166,7 +166,7 @@ class DesktopAppAutoModePriorityTest {
     }
 
     private fun ComposeUiTest.openAutoMode() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onAllNodesWithText("Auto-режим").filterToOne(hasClickAction() and !isSelectable())

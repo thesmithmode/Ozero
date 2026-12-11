@@ -101,6 +101,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")
+        .forEach { environment(it, "") }
 }
 
 evaluationDependsOn(":shared-routing-ui")
