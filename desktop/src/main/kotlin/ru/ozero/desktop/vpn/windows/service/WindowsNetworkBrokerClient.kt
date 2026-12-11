@@ -484,7 +484,7 @@ class WindowsNetworkBrokerClient : RouteConfigurator {
 
     companion object {
         val shared = WindowsNetworkBrokerClient()
-        private const val MAX_WIN32_ERROR_CODE = 0xFFFF_FFFFL
+        private const val MAX_WIN32_ERROR_CODE = 0xFFFF_FFFEL
 
         internal fun isTrustedServiceIdentity(
             pipeServerPid: Int,
