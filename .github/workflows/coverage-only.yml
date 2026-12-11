@@ -1,0 +1,106 @@
+name: Coverage only
+
+on:
+  push:
+    branches:
+      - pc/coverage-95
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  coverage:
+    name: Kotlin line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare URnetwork AAR
+        uses: ./.github/actions/prepare-urnetwork
+
+      - name: Cache Sing-box libraries
+        uses: actions/cache@v6
+        id: singbox-aar-cache
+        with:
+          path: |
+            singbox-core/libs
+            singbox-core/libs-stubs
+            singbox-core/src/main/jniLibs
+          key: singbox-libbox-1.13.12-exploded-v7-sha256-7a5fa900e73352a18d55ef7ae55427e3e60ba7208b5848ccf64ec5acdf154867
+
+      - name: Download and explode Sing-box AAR
+        if: steps.singbox-aar-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmpaar=/tmp/libbox.aar
+          .github/scripts/download-libbox-aar.sh "$tmpaar" "1.13.12"
+          .github/scripts/verify-libbox-aar.sh "$tmpaar" "1.13.12"
+          mkdir -p singbox-core/libs
+          unzip -o "$tmpaar" classes.jar -d /tmp
+          cp /tmp/classes.jar singbox-core/libs/libbox.jar
+          mkdir -p singbox-core/libs-stubs /tmp/go-stubs
+          unzip -o /tmp/classes.jar 'go/*.class' -d /tmp/go-stubs 2>/dev/null || true
+          jar cf singbox-core/libs-stubs/go-stubs.jar -C /tmp/go-stubs . 2>/dev/null || true
+          python3 scripts/patch-go-seq.py singbox-core/libs-stubs/go-stubs.jar
+          zip -d singbox-core/libs/libbox.jar 'go/*.class' || true
+          mkdir -p singbox-core/src/main/jniLibs
+          unzip -o "$tmpaar" 'jni/*' -d /tmp/aar-exploded || true
+          if [[ -d /tmp/aar-exploded/jni ]]; then
+            cp -r /tmp/aar-exploded/jni/* singbox-core/src/main/jniLibs/
+          fi
+
+      - name: Run all module tests and enforce JaCoCo thresholds
+        run: |
+          xvfb-run -a ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
+            -Pozero.gfvpn.unitTestsOnly=true \
+            :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
+            :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
+            :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
+            :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification \
+            :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification \
+            :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification \
+            :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification \
+            :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification \
+            :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification \
+            :core-storage:testDebugUnitTest :core-storage:jacocoTestReport :core-storage:jacocoTestCoverageVerification \
+            :core-backup:testDebugUnitTest :core-backup:jacocoTestReport :core-backup:jacocoTestCoverageVerification \
+            :engines-core:testDebugUnitTest :engines-core:jacocoTestReport :engines-core:jacocoTestCoverageVerification \
+            :common-dns:testDebugUnitTest :common-dns:jacocoTestReport :common-dns:jacocoTestCoverageVerification \
+            :common-crypto:testDebugUnitTest :common-crypto:jacocoTestReport :common-crypto:jacocoTestCoverageVerification \
+            :common-net:testDebugUnitTest :common-net:jacocoTestReport :common-net:jacocoTestCoverageVerification \
+            :engine-tgwss:testDebugUnitTest :engine-tgwss:jacocoTestReport :engine-tgwss:jacocoTestCoverageVerification \
+            :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification \
+            :engine-singbox:testDebugUnitTest :engine-singbox:jacocoTestReport :engine-singbox:jacocoTestCoverageVerification \
+            :singbox-process:testDebugUnitTest :singbox-process:jacocoTestReport :singbox-process:jacocoTestCoverageVerification \
+            :singbox-core:testDebugUnitTest :singbox-core:jacocoTestReport :singbox-core:jacocoTestCoverageVerification \
+            :singbox-fmt:testDebugUnitTest :singbox-fmt:jacocoTestReport :singbox-fmt:jacocoTestCoverageVerification \
+            :singbox-config:testDebugUnitTest :singbox-config:jacocoTestReport :singbox-config:jacocoTestCoverageVerification \
+            :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification \
+            :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification \
+            :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification \
+            :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification \
+            :shared-routing-ui:jvmTest :desktop:test :desktop:jacocoTestReport :desktop:jacocoTestCoverageVerification
+
+      - name: Upload JaCoCo reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-only-reports
+          path: '**/build/reports/jacoco/**'
+          if-no-files-found: warn
+          retention-days: 7

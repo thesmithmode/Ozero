@@ -4,9 +4,10 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
-import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import io.mockk.every
 import io.mockk.mockk
@@ -59,9 +60,13 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
 
     @Test
     fun `build attaches immutable launch PendingIntent when package has a launcher`() {
-        val context = RuntimeEnvironment.getApplication()
-        val launcher = ComponentName(context.packageName, "${context.packageName}.TestLauncherActivity")
-        shadowOf(context.packageManager).addActivityIfNotPresent(launcher)
+        val application = RuntimeEnvironment.getApplication()
+        val packageManager = mockk<PackageManager>()
+        every { packageManager.getLaunchIntentForPackage(application.packageName) } returns
+            Intent(Intent.ACTION_MAIN).setPackage(application.packageName)
+        val context = object : ContextWrapper(application) {
+            override fun getPackageManager(): PackageManager = packageManager
+        }
 
         val notification = OzeroNotificationFactory(context).build()
         val pendingIntent = notification.contentIntent
