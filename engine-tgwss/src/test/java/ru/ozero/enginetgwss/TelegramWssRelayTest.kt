@@ -1,9 +1,13 @@
 package ru.ozero.enginetgwss
 
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Test
 import java.io.DataInputStream
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -165,6 +169,157 @@ class TelegramWssRelayTest {
                 assertContentEquals(header, assertNotNull(accepted.sent.poll(2, TimeUnit.SECONDS)).toByteArray())
                 assertContentEquals(packet, assertNotNull(accepted.sent.poll(2, TimeUnit.SECONDS)).toByteArray())
             }
+        }
+    }
+
+    @Test
+    fun `truncated and inconsistent handshakes close without creating remote sessions`() {
+        val (header, _) = initAndPacket()
+        val inconsistent = header.copyOf().apply { this[59] = (this[59].toInt() xor 1).toByte() }
+        for (invalid in listOf(header.copyOf(63), inconsistent)) {
+            val endpoints = FakeTelegramWebSockets()
+            TelegramWssProxy(endpoints) {}.use { proxy ->
+                withClient(proxy, invalid) { input ->
+                    assertEquals(-1, input.read())
+                    assertTrue(endpoints.sessions.isEmpty())
+                    assertEquals(0L, proxy.bytesOut)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `failed protocol and refused init exhaust all candidates without counting bytes`() {
+        for (endpoints in listOf(FakeTelegramWebSockets(protocol = null), FakeTelegramWebSockets(sendLimit = 0))) {
+            TelegramWssProxy(endpoints) {}.use { proxy ->
+                withClient(proxy, initAndPacket().first) { input ->
+                    assertEquals(-1, input.read())
+                    assertEquals(TelegramDestination(2, false).hosts, endpoints.sessions.map { it.request().url.host })
+                    assertTrue(endpoints.sessions.all { it.sent.isEmpty() && it.cancelled.get() })
+                    assertEquals(0L, proxy.bytesOut)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `queue overflow and refusal after init close the stream without replaying on another host`() {
+        val (header, packet) = initAndPacket()
+        val limit = 8_388_608L - packet.size
+        for (endpoints in listOf(
+            FakeTelegramWebSockets(queuedBytes = limit + 1),
+            FakeTelegramWebSockets(sendLimit = 1),
+            FakeTelegramWebSockets(queuedBytes = limit),
+        )) {
+            TelegramWssProxy(endpoints) {}.use { proxy ->
+                withClient(proxy, header + packet) { input ->
+                    assertEquals(-1, input.read())
+                    val session = endpoints.sessions.single()
+                    assertTrue(session.cancelled.get())
+                    val accepted = session.queueSize() == limit
+                    val expected = buildList {
+                        add(header.toByteString())
+                        if (accepted) add(packet.toByteString())
+                    }
+                    assertEquals(expected, session.sent.toList())
+                    assertEquals(expected.sumOf { it.size.toLong() }, proxy.bytesOut)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `early binary messages and repeated callbacks cannot displace the winning session`() {
+        val endpoints = FakeTelegramWebSockets(deferOpen = true)
+        val (header, _) = initAndPacket()
+        TelegramWssProxy(endpoints) {}.use { proxy ->
+            Socket("127.0.0.1", proxy.start()).use { client ->
+                client.soTimeout = 3000
+                val input = DataInputStream(client.getInputStream())
+                client.getOutputStream().write(socksRequest(41) + header)
+                input.readFully(ByteArray(12))
+                val first = assertNotNull(endpoints.sessions.poll(3, TimeUnit.SECONDS))
+                val second = assertNotNull(endpoints.sessions.poll(3, TimeUnit.SECONDS))
+                val last = assertNotNull(endpoints.sessions.poll(3, TimeUnit.SECONDS))
+                first.listener.onMessage(first, byteArrayOf(99).toByteString())
+                first.open()
+                assertTrue(first.cancelled.get())
+                assertTrue(first.sent.isEmpty())
+                second.open()
+                assertEquals(header.toByteString(), second.sent.single())
+                last.open()
+                assertTrue(last.cancelled.get())
+                assertTrue(last.sent.isEmpty())
+                second.listener.onMessage(second, byteArrayOf(42).toByteString())
+                assertEquals(42, input.read())
+                second.listener.onClosing(second, 1000, "done")
+                second.listener.onClosed(second, 1000, "done")
+                second.listener.onMessage(second, byteArrayOf(7).toByteString())
+                assertEquals(-1, input.read())
+                assertEquals(1L, proxy.bytesIn)
+                assertTrue(second.cancelled.get())
+            }
+        }
+    }
+
+    @Test
+    fun `closing the proxy during a relay upgrade prevents init and further endpoint attempts`() {
+        val endpoints = FakeTelegramWebSockets(deferOpen = true)
+        val completed = CountDownLatch(1)
+        lateinit var proxy: TelegramWssProxy
+        val factory = object : WebSocket.Factory {
+            override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+                val session = endpoints.newWebSocket(request, listener)
+                proxy.close()
+                endpoints.sessions.single().open()
+                completed.countDown()
+                return session
+            }
+        }
+        proxy = TelegramWssProxy(factory) {}
+        proxy.use {
+            withClient(it, initAndPacket().first) { input ->
+                assertTrue(completed.await(3, TimeUnit.SECONDS))
+                assertEquals(-1, input.read())
+                val session = endpoints.sessions.single()
+                assertTrue(session.cancelled.get())
+                assertTrue(session.sent.isEmpty())
+                assertEquals(0L, proxy.bytesOut)
+            }
+        }
+    }
+
+    @Test
+    fun `simultaneous opens commit the init only to the first successful transport`() {
+        val direct = FakeTelegramWebSockets(deferOpen = true)
+        val fallback = FakeTelegramWebSockets()
+        val competing = object : WebSocket.Factory {
+            override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+                val winner = fallback.newWebSocket(request, listener)
+                direct.sessions.single().open()
+                return winner
+            }
+        }
+        val (header, packet) = initAndPacket()
+        TelegramWssProxy(direct, fallbackWebSockets = competing) {}.use { proxy ->
+            withClient(proxy, header + packet) { input ->
+                assertEquals(-1, input.read())
+                assertTrue(direct.sessions.single().cancelled.get())
+                assertTrue(direct.sessions.single().sent.isEmpty())
+                val expected = listOf(header.toByteString(), packet.toByteString())
+                assertEquals(expected, fallback.sessions.single().sent.toList())
+            }
+        }
+    }
+
+    private fun withClient(proxy: TelegramWssProxy, payload: ByteArray, check: (DataInputStream) -> Unit) {
+        Socket("127.0.0.1", proxy.start()).use { client ->
+            client.soTimeout = 3000
+            val input = DataInputStream(client.getInputStream())
+            client.getOutputStream().write(socksRequest(41) + payload)
+            client.shutdownOutput()
+            input.readFully(ByteArray(12))
+            check(input)
         }
     }
 

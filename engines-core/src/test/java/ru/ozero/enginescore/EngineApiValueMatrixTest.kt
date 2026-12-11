@@ -54,8 +54,17 @@ class EngineApiValueMatrixTest {
 
     @ParameterizedTest
     @MethodSource("statsCases")
-    fun `stats matrix preserves zero negative and maximum counters`(value: EngineStats, expected: List<Number>) {
-        assertEquals(expected, listOf(value.bytesIn, value.bytesOut, value.connectedSince, value.activeConnections))
+    fun `stats matrix preserves zero negative and maximum counters`(
+        value: EngineStats,
+        expectedBytesIn: Long,
+        expectedBytesOut: Long,
+        expectedConnectedSince: Long,
+        expectedActiveConnections: Int,
+    ) {
+        assertEquals(expectedBytesIn, value.bytesIn)
+        assertEquals(expectedBytesOut, value.bytesOut)
+        assertEquals(expectedConnectedSince, value.connectedSince)
+        assertEquals(expectedActiveConnections, value.activeConnections)
         assertEquals(value, value.copy())
         assertEquals(value.hashCode(), value.copy().hashCode())
         assertEquals(value.toString(), value.copy().toString())
@@ -296,14 +305,20 @@ class EngineApiValueMatrixTest {
 
         @JvmStatic
         fun statsCases() = listOf(
-            Arguments.of(EngineStats(), listOf(0L, 0L, 0L, 0)),
+            Arguments.of(EngineStats(), 0L, 0L, 0L, 0),
             Arguments.of(
                 EngineStats(Long.MAX_VALUE, Long.MIN_VALUE, -1L, Int.MAX_VALUE),
-                listOf(Long.MAX_VALUE, Long.MIN_VALUE, -1L, Int.MAX_VALUE),
+                Long.MAX_VALUE,
+                Long.MIN_VALUE,
+                -1L,
+                Int.MAX_VALUE,
             ),
             Arguments.of(
                 EngineStats(-1L, 1L, Long.MAX_VALUE, Int.MIN_VALUE),
-                listOf(-1L, 1L, Long.MAX_VALUE, Int.MIN_VALUE),
+                -1L,
+                1L,
+                Long.MAX_VALUE,
+                Int.MIN_VALUE,
             ),
         )
 

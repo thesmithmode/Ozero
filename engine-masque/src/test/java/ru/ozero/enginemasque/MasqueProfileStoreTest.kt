@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.commoncrypto.AesGcmAtRestCipher
 import ru.ozero.commoncrypto.AtRestSecrets
@@ -170,6 +171,19 @@ class MasqueProfileStoreTest {
         assertFalse(store.settings().first().corrupt)
     }
 
+    @Test
+    fun `write failures propagate from every profile store mutation`() = runTest {
+        val store = MasqueProfileStore(FailingPreferencesStore())
+        val profile = MasqueProfile.parse(PROFILE)
+
+        assertThrows<IllegalStateException> { store.save(profile) }
+        assertThrows<IllegalStateException> { store.setTransport(MasqueTransport.H2) }
+        assertThrows<IllegalStateException> { store.setAutoEnabled(false) }
+        assertThrows<IllegalStateException> { store.restore(profile, MasqueTransport.H3, true) }
+        assertThrows<IllegalStateException> { store.restore(null, MasqueTransport.AUTO, false) }
+        assertThrows<IllegalStateException> { store.clear() }
+    }
+
     private class ImmediatePreferencesStore : DataStore<Preferences> {
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
         override val data: Flow<Preferences> get() = state
@@ -178,6 +192,14 @@ class MasqueProfileStoreTest {
             val updated = transform(state.value)
             state.value = updated
             return updated
+        }
+    }
+
+    private class FailingPreferencesStore : DataStore<Preferences> {
+        override val data: Flow<Preferences> = MutableStateFlow(emptyPreferences())
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            throw IllegalStateException("storage unavailable")
         }
     }
 

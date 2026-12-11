@@ -106,6 +106,43 @@ class WarpSocksRelayTest {
         }
     }
 
+    @Test
+    fun `incompatible upstream greetings produce a single general failure reply`() {
+        val request = byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 1, 187.toByte())
+        for (greeting in listOf(byteArrayOf(4), byteArrayOf(5, 2))) {
+            withUpstream({ upstream ->
+                val input = DataInputStream(upstream.getInputStream())
+                assertContentEquals(byteArrayOf(5, 1, 0), ByteArray(3).also { input.readFully(it) })
+                upstream.getOutputStream().write(greeting)
+                assertEquals(-1, input.read())
+            }) { client ->
+                sendRequest(client, request)
+                val input = DataInputStream(client.getInputStream())
+                val reply = ByteArray(10).also { input.readFully(it) }
+                assertContentEquals(byteArrayOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0), reply)
+                assertEquals(-1, input.read())
+            }
+        }
+    }
+
+    @Test
+    fun `explicit connect refusal is forwarded unchanged before closing`() {
+        val request = byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 1, 187.toByte())
+        val refused = success.copyOf().apply { this[1] = 5 }
+        withUpstream({ upstream ->
+            greet(upstream)
+            val input = DataInputStream(upstream.getInputStream())
+            assertContentEquals(request, ByteArray(request.size).also { input.readFully(it) })
+            upstream.getOutputStream().write(refused)
+            assertEquals(-1, input.read())
+        }) { client ->
+            sendRequest(client, request)
+            val input = DataInputStream(client.getInputStream())
+            assertContentEquals(refused, ByteArray(10).also { input.readFully(it) })
+            assertEquals(-1, input.read())
+        }
+    }
+
     private fun greet(upstream: Socket) {
         val input = DataInputStream(upstream.getInputStream())
         assertContentEquals(byteArrayOf(5, 1, 0), ByteArray(3).also { input.readFully(it) })
