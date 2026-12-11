@@ -906,6 +906,29 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("HevRuntime", uninstall)
         self.assertIn("Refusing to remove service with unrecovered network state", uninstall)
 
+    def test_uninstaller_verifies_its_sibling_module_before_import_and_service_access(self):
+        uninstall = UNINSTALLER.read_text(encoding="utf-8")
+        sibling = "(Join-Path $PSScriptRoot 'NetworkServicePackage.psm1')"
+        checks = [
+            "Get-AuthenticodeSignature -LiteralPath $Path",
+            "$signature.Status -ne 'Valid'",
+            "$signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()",
+            "Assert-PinnedSignature $PSCommandPath",
+            f"Assert-PinnedSignature {sibling}",
+            f"Import-Module {sibling} -Force",
+            "Get-Service -Name 'OzeroNetworkBroker'",
+            "Stop-OzeroService -Name 'OzeroNetworkBroker'",
+            "Refusing to remove service with unrecovered network state",
+            "sc.exe delete OzeroNetworkBroker",
+            "Remove-Item -LiteralPath $installDir",
+        ]
+        positions = [uninstall.index(check) for check in checks]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(uninstall.count("Import-Module"), 1)
+        stage = PACKAGE_STAGER.read_text(encoding="utf-8")
+        for file in (UNINSTALLER, PACKAGE_MODULE):
+            self.assertIn(f"Copy-Item -LiteralPath (Join-Path $PSScriptRoot '{file.name}') -Destination $OutputRoot", stage)
+
     def test_installed_runtime_root_is_traversable_by_the_limited_ui_user(self):
         verifier = PACKAGE_MODULE.read_text(encoding="utf-8")
         acl_setup = verifier.split("function Set-OzeroInstallAcl", maxsplit=1)[1].split(

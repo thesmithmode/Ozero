@@ -1,15 +1,23 @@
 param([Parameter(Mandatory = $true)][string]$ExpectedThumbprint)
 $ErrorActionPreference = 'Stop'
 if ($ExpectedThumbprint -notmatch '^[A-Fa-f0-9]{40,64}$') { throw 'A pinned signing certificate thumbprint is required.' }
-$signature = Get-AuthenticodeSignature -LiteralPath $PSCommandPath
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
-    throw 'Uninstaller signature does not match the pinned publisher certificate.'
+
+function Assert-PinnedSignature([string]$Path) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $ExpectedThumbprint.ToUpperInvariant()) {
+        throw "Uninstaller component signature does not match the pinned publisher: $Path"
+    }
 }
+
+Assert-PinnedSignature $PSCommandPath
+Assert-PinnedSignature (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1')
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run service removal from an elevated administrator terminal.'
 }
+Import-Module (Join-Path $PSScriptRoot 'NetworkServicePackage.psm1') -Force
+
 $service = Get-Service -Name 'OzeroNetworkBroker' -ErrorAction SilentlyContinue
 if ($service -and $service.Status -ne 'Stopped') {
     Stop-OzeroService -Name 'OzeroNetworkBroker'
