@@ -79,7 +79,6 @@ jobs:
       - name: Run all module tests and enforce JaCoCo thresholds
         run: |
           xvfb-run -a ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
-            -Pozero.gfvpn.unitTestsOnly=true \
             :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
             :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
             :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
