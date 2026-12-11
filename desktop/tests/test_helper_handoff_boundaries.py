@@ -1,0 +1,113 @@
+import unittest
+from unittest import mock
+
+from desktop.tests.helper_source_module import load_helper_with_sources
+
+
+helper = load_helper_with_sources(module_name="helper_handoff_boundaries")
+VPN_ID = "12345678-1234-4234-8234-123456789abc"
+
+
+class HandoffIdentityTest(unittest.TestCase):
+    def test_incomplete_or_mismatched_unit_records_are_rejected(self):
+        for validator, record, message in (
+            (helper.validate_systemd_vpn_handoff, {"device": "tun0"}, "lease is invalid"),
+            (helper.validate_wgquick_handoff, None, "lease is invalid"),
+            (helper.validate_systemd_vpn_handoff,
+             {"unit": "wg-quick@wg0.service", "device": "wg1"}, "identity is invalid"),
+            (helper.validate_systemd_vpn_handoff,
+             {"unit": "openvpn-client@vpn.service", "device": "tun/0"}, "interface name is invalid"),
+        ):
+            with self.subTest(record=record), self.assertRaisesRegex(helper.HelperError, message):
+                validator(record)
+
+    def test_invalid_device_is_rejected_before_inspection(self):
+        with mock.patch.object(helper, "active_network_manager_vpns") as active, \
+                mock.patch.object(helper, "query_ip_json") as query:
+            for device in (None, "tun/0", "x" * 16):
+                with self.subTest(device=device):
+                    self.assertIsNone(helper.network_manager_vpn_for_device(device))
+                    self.assertIsNone(helper.describe_tunnel_device(100, device))
+            active.assert_not_called()
+            query.assert_not_called()
+
+    def test_disconnect_requires_bounded_output_and_confirmed_removal(self):
+        active = [(VPN_ID, "vpn", "tun0")]
+        for stderr, message in ((b"x" * 9, "excessive"), (b"", "still active")):
+            result = mock.Mock(returncode=0, stdout=b"", stderr=stderr)
+            with self.subTest(message=message), mock.patch.object(helper, "MAX_IP_OUTPUT_BYTES", 8), \
+                    mock.patch.object(helper, "active_network_manager_vpns", return_value=active), \
+                    mock.patch.object(helper.subprocess, "run", return_value=result) as run:
+                with self.assertRaisesRegex(helper.HelperError, message):
+                    helper.disconnect_network_manager_vpn(VPN_ID, "tun0")
+                self.assertEqual(run.call_args.args[0], [helper.NMCLI_PATH, "connection", "down", "uuid", VPN_ID])
+
+    def test_restoration_rejects_reassigned_connection(self):
+        state = {"handoffConnections": [{"uuid": VPN_ID, "type": "vpn", "device": "tun0"}]}
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[(VPN_ID, "vpn", "tun1")]), \
+                mock.patch.object(helper.subprocess, "run") as run:
+            with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                helper.restore_network_manager_vpns(state)
+            run.assert_not_called()
+
+
+class RouteInspectionTest(unittest.TestCase):
+    def test_bridge_query_rejects_untrusted_responses(self):
+        for output, message in ((b" " * 17, "excessive"), (b"[null]", "shape"), (b"{}", "shape"),
+                                (b"\xff", "invalid route JSON")):
+            result = mock.Mock(returncode=0, stdout=output, stderr=b"")
+            with self.subTest(output=output), mock.patch.object(helper, "MAX_IP_OUTPUT_BYTES", 16), \
+                    mock.patch.object(helper.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(helper.HelperError, message):
+                    helper.bridge_route_table_routes(100, 6)
+
+    def test_inline_mark_masks_and_invalid_marks(self):
+        self.assertTrue(helper.rule_matches_tgwss_mark({"fwmark": "0/0"}))
+        self.assertFalse(helper.rule_matches_tgwss_mark({"fwmark": f"{helper.TGWSS_FWMARK ^ 1}/1"}))
+        for value in (False, 1.5, "1/0x100000000", "1/bad"):
+            with self.subTest(value=value), self.assertRaisesRegex(helper.HelperError, "could not be inspected"):
+                helper.rule_matches_tgwss_mark({"fwmark": value})
+
+    def test_local_rule_with_selector_is_not_standard(self):
+        rule = {"table": "local", "priority": 0, "src": "all", "iif": "tun0"}
+        self.assertFalse(helper.is_standard_local_rule(rule, 0))
+
+    def test_explicit_default_prefixes_compete_only_in_matching_family(self):
+        for destination, family, other in (("::/0", 6, 4), ("0.0.0.0/0", 4, 6)):
+            with self.subTest(destination=destination):
+                route = {"dst": destination}
+                self.assertTrue(helper.route_matches_competing_tunnel_destination(route, family))
+                self.assertFalse(helper.route_matches_competing_tunnel_destination(route, other))
+
+    def test_local_route_type_prefix_does_not_hide_conflict(self):
+        address = next(iter(helper.TGWSS_SOCKS_IPS))
+        routes = [{"type": "local", "dst": "local " + address}]
+        with mock.patch.object(helper, "query_ip_json", return_value=routes):
+            with self.assertRaisesRegex(helper.HelperError, "overlaps"):
+                helper.validate_tgwss_local_routes()
+
+    def test_incomplete_address_records_cannot_prove_tun_readiness(self):
+        link = {"linkinfo": {"info_kind": "tun"}, "flags": ["UP"], "mtu": 1280}
+        plan = {"mtu": 1280, "addresses": ["192.0.2.1/24"]}
+        for info in (None, {"local": "192.0.2.1"}, [None, {"local": 1}, {"local": "invalid"}]):
+            with self.subTest(info=info), mock.patch.object(
+                helper, "query_ip_json", side_effect=[[link], [{"addr_info": info}]]
+            ):
+                with self.assertRaisesRegex(helper.HelperError, "do not match"):
+                    helper.ensure_tun_interface("tun0", plan)
+
+    def test_nonzero_suppression_cannot_be_treated_as_an_inactive_default_lookup(self):
+        with mock.patch.object(helper, "query_ip_json") as query:
+            self.assertFalse(helper.inactive_early_lookup({"table": "main", "suppress_prefixlen": 1}, 4))
+            query.assert_not_called()
+
+    def test_malformed_routes_do_not_identify_a_conflicting_device(self):
+        for routes in ({"dev": "tun0"}, [None, "tun0", {"dev": "bad/name"}]):
+            with self.subTest(routes=routes), mock.patch.object(helper, "query_ip_json", return_value=routes) as query:
+                self.assertIsNone(helper.describe_conflicting_tunnel({"table": 100}, 4))
+                query.assert_called_once_with(["-4", "route", "show", "table", "100"], allow_missing=True)
+
+    def test_bridge_query_returns_valid_routes_unchanged(self):
+        result = mock.Mock(returncode=0, stdout=b'[{"dev":"tun0"}]', stderr=b"")
+        with mock.patch.object(helper.subprocess, "run", return_value=result):
+            self.assertEqual(helper.bridge_route_table_routes(100, 4), [{"dev": "tun0"}])
