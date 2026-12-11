@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -41,7 +43,19 @@ internal fun DesktopDock(
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
-    val adaptiveLabels = mode == DesktopAppMode.SIMPLE
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        DesktopDockRow(mode, selectedTab, onSelected, adaptiveLabels = compact)
+    }
+}
+
+@Composable
+private fun DesktopDockRow(
+    mode: DesktopAppMode,
+    selectedTab: DesktopTab,
+    onSelected: (DesktopTab) -> Unit,
+    adaptiveLabels: Boolean,
+) {
     val verticalScale = if (adaptiveLabels) 1f else min(1f, 1.3f / LocalDensity.current.fontScale)
     val tabs = when (mode) {
         DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
@@ -50,7 +64,13 @@ internal fun DesktopDock(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
+            .padding(
+                start = OzeroDesktopTokens.MainHorizontalPadding,
+                end = OzeroDesktopTokens.MainHorizontalPadding,
+                top = if (adaptiveLabels) 4.dp else 0.dp,
+                bottom = if (adaptiveLabels) 4.dp else OzeroDesktopTokens.MainBottomSpacing,
+            )
+            .testTag("bottom_dock")
             .clip(RoundedCornerShape(OzeroDesktopTokens.DockRadius))
             .background(
                 Brush.linearGradient(
@@ -75,6 +95,7 @@ internal fun DesktopDock(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .testTag("bottom_dock_tab_${tab.dockId}")
                     .clip(RoundedCornerShape(OzeroDesktopTokens.DockButtonRadius))
                     .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
                     .clickable { onSelected(tab) }
@@ -117,3 +138,11 @@ internal fun DesktopDock(
         }
     }
 }
+
+private val DesktopTab.dockId: String
+    get() = when (this) {
+        DesktopTab.Home -> "home"
+        DesktopTab.Servers -> "servers"
+        DesktopTab.SplitTunnel -> "split_tunnel"
+        DesktopTab.Settings -> "settings"
+    }

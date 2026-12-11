@@ -73,6 +73,7 @@ internal class DesktopAppTestFixture(
         operaSettingsScrollState: ScrollState? = null,
         warpSettingsScrollState: ScrollState? = null,
         masqueSettingsScrollState: ScrollState? = null,
+        initialOnboarding: Boolean = false,
     ) {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopApp(
@@ -93,6 +94,7 @@ internal class DesktopAppTestFixture(
                 trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
                 navigationState = navigationState,
                 backupDialogLauncher = backupDialogLauncher,
+                initialOnboarding = initialOnboarding,
                 splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
                 operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
                 warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),

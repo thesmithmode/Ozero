@@ -7,18 +7,23 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -29,8 +34,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -83,15 +92,12 @@ internal fun SingboxProfileSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .verticalScroll(scrollState)
             .testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "sing-box",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-        )
         Text(
             text = "Импортируйте JSON-профиль или добавьте подписку. Ручной JSON хранится только в памяти. " +
                 "Данные подписок сохраняются в приватном файле пользователя.",
@@ -134,6 +140,7 @@ internal fun SingboxProfileSettingsScreen(
             ProfileMessageCard("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.")
         }
 
+        HorizontalDivider()
         DesktopSubscriptionsSection(
             subscriptions = subscriptions,
             busyGroupId = refreshingSubscriptionId,
@@ -242,6 +249,7 @@ private fun DesktopSingboxShareLinkImportSection(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun DesktopSubscriptionsSection(
     subscriptions: List<DesktopSubscriptionGroup>,
     busyGroupId: String?,
@@ -268,8 +276,8 @@ private fun DesktopSubscriptionsSection(
     var editingId by remember { mutableStateOf<String?>(null) }
     var pendingRemoveId by remember { mutableStateOf<String?>(null) }
     var pendingInsecureRetry by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Подписки sing-box", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Подписки sing-box", style = MaterialTheme.typography.titleMedium)
         Text(
             "Добавляйте источники VLESS, VMess, Trojan, Shadowsocks, sing-box JSON или Clash YAML.",
             style = MaterialTheme.typography.bodyMedium,
@@ -337,7 +345,7 @@ private fun DesktopSubscriptionsSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Сортировать серверы по имени", style = MaterialTheme.typography.bodyMedium)
+                Text("Сортировать серверы по имени", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 Switch(
                     checked = sortProfilesByName,
                     onCheckedChange = onSortProfilesByName,
@@ -361,159 +369,139 @@ private fun DesktopSubscriptionsSection(
             ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
         }
         subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-                border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+            HorizontalDivider()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Text(
+                    group.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    subscriptionHost(group.url),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+                Text(
+                    "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+                if (group.lastUpdated > 0) {
                     Text(
-                        group.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    Text(
-                        subscriptionHost(group.url),
-                        style = MaterialTheme.typography.bodySmall,
+                        "Обновлено: ${DesktopLogTimestampFormatter.format(
+                            java.time.Instant.ofEpochMilli(group.lastUpdated),
+                        )}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = OzeroDesktopPalette.Text2,
                     )
+                }
+                if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
+                    ProfileMessageCard("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+                }
+                if (group.lastAttemptAt > 0) {
+                    val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
                     Text(
-                        "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
-                        style = MaterialTheme.typography.bodySmall,
+                        "Последняя проверка: ${DesktopLogTimestampFormatter.format(
+                            java.time.Instant.ofEpochMilli(group.lastAttemptAt),
+                        )} · $attemptResult",
+                        style = MaterialTheme.typography.labelSmall,
                         color = OzeroDesktopPalette.Text2,
                     )
-                    if (group.lastUpdated > 0) {
-                        Text(
-                            "Обновлено: ${DesktopLogTimestampFormatter.format(
-                                java.time.Instant.ofEpochMilli(group.lastUpdated),
-                            )}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OzeroDesktopPalette.Text2,
-                        )
-                    }
-                    if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
-                        ProfileMessageCard("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
-                    }
-                    if (group.lastAttemptAt > 0) {
-                        val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
-                        Text(
-                            "Последняя проверка: ${DesktopLogTimestampFormatter.format(
-                                java.time.Instant.ofEpochMilli(group.lastAttemptAt),
-                            )} · $attemptResult",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OzeroDesktopPalette.Text2,
-                        )
-                    }
-                    if (group.expiryDate > 0) {
-                        Text(
-                            "Подписка до: ${DesktopLogTimestampFormatter.format(
-                                java.time.Instant.ofEpochSecond(group.expiryDate),
-                            )}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OzeroDesktopPalette.Text2,
-                        )
-                    }
-                    group.lastRefreshErrorCode?.let { code ->
-                        ProfileMessageCard(subscriptionErrorLabel(code))
-                        if (code == "tls_certificate" && !group.allowInsecureTls) {
-                            TextButton(
-                                onClick = { pendingInsecureRetry = group.id },
-                                enabled = enabled,
-                                colors = desktopSurfaceTextButtonColors(),
-                            ) {
-                                Text("Повторить без проверки сертификата")
-                            }
-                        }
-                    }
-                    if (group.allowInsecureTls) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                }
+                if (group.expiryDate > 0) {
+                    Text(
+                        "Подписка до: ${DesktopLogTimestampFormatter.format(
+                            java.time.Instant.ofEpochSecond(group.expiryDate),
+                        )}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OzeroDesktopPalette.Text2,
+                    )
+                }
+                group.lastRefreshErrorCode?.let { code ->
+                    ProfileMessageCard(subscriptionErrorLabel(code))
+                    if (code == "tls_certificate" && !group.allowInsecureTls) {
+                        TextButton(
+                            onClick = { pendingInsecureRetry = group.id },
+                            enabled = enabled,
+                            colors = desktopSurfaceTextButtonColors(),
                         ) {
-                            Text("Не проверять сертификат TLS", style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = true,
-                                onCheckedChange = { checked -> if (!checked) onDisableInsecureTls(group.id) },
-                                enabled = enabled,
-                            )
+                            Text("Повторить без проверки сертификата")
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                editingId = group.id
-                                name = group.name
-                                url = group.url
-                            },
-                            enabled = enabled && busyGroupId == null,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = desktopSurfaceOutlinedButtonColors(),
-                        ) { Text("Изменить") }
-                        OutlinedButton(
-                            onClick = { onMove(group.id, -1) },
-                            enabled = enabled && group.userOrder > 0,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = desktopSurfaceOutlinedButtonColors(),
-                        ) { Text("↑") }
-                        OutlinedButton(
-                            onClick = { onMove(group.id, 1) },
-                            enabled = enabled && group.userOrder < subscriptions.size - 1,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = desktopSurfaceOutlinedButtonColors(),
-                        ) { Text("↓") }
-                        OutlinedButton(
-                            onClick = { onRefresh(group.id) },
-                            enabled = enabled && busyGroupId == null,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = desktopSurfaceOutlinedButtonColors(),
-                        ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
-                        OutlinedButton(
-                            onClick = { pendingRemoveId = group.id },
-                            enabled = enabled && busyGroupId == null,
-                            modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = desktopSurfaceOutlinedButtonColors(),
-                        ) { Text("Удалить") }
-                    }
+                }
+                if (group.allowInsecureTls) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Обновлять автоматически", style = MaterialTheme.typography.bodyMedium)
+                        Text("Не проверять сертификат TLS", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(
-                            checked = group.autoUpdate,
-                            onCheckedChange = { onToggleAutoUpdate(group.id, it) },
+                            checked = true,
+                            onCheckedChange = { checked -> if (!checked) onDisableInsecureTls(group.id) },
                             enabled = enabled,
                         )
                     }
-                    sortDesktopSubscriptionProfiles(group.profiles, sortProfilesByName).forEach { profile ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                profile.name,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            TextButton(
-                                onClick = { onSelectProfile(profile) },
-                                enabled = enabled && selectedProfileId != profile.id,
-                                colors = desktopSurfaceTextButtonColors(),
-                            ) { Text(if (selectedProfileId == profile.id) "Выбран" else "Выбрать") }
-                            TextButton(
-                                onClick = { onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
-                                enabled = enabled && selectedProfileId != null && selectedProfileId != profile.id,
-                                colors = desktopSurfaceTextButtonColors(),
-                            ) {
-                                val chainOrder = chainProfileIds.indexOf(profile.id)
-                                Text(if (chainOrder >= 0) "Узел ${chainOrder + 1}" else "Добавить в цепочку")
-                            }
-                        }
-                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            editingId = group.id
+                            name = group.name
+                            url = group.url
+                        },
+                        enabled = enabled && busyGroupId == null,
+                        colors = desktopSurfaceTextButtonColors(),
+                    ) { Text("Изменить") }
+                    TextButton(
+                        onClick = { onMove(group.id, -1) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Переместить подписку «${group.name}» вверх"
+                        },
+                        enabled = enabled && group.userOrder > 0,
+                        colors = desktopSurfaceTextButtonColors(),
+                    ) { Text("↑") }
+                    TextButton(
+                        onClick = { onMove(group.id, 1) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Переместить подписку «${group.name}» вниз"
+                        },
+                        enabled = enabled && group.userOrder < subscriptions.size - 1,
+                        colors = desktopSurfaceTextButtonColors(),
+                    ) { Text("↓") }
+                    TextButton(
+                        onClick = { onRefresh(group.id) },
+                        enabled = enabled && busyGroupId == null,
+                        colors = desktopSurfaceTextButtonColors(),
+                    ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+                    TextButton(
+                        onClick = { pendingRemoveId = group.id },
+                        enabled = enabled && busyGroupId == null,
+                        modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
+                        colors = desktopSurfaceTextButtonColors(),
+                    ) { Text("Удалить") }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = group.autoUpdate,
+                        onCheckedChange = { onToggleAutoUpdate(group.id, it) },
+                        enabled = enabled,
+                    )
+                }
+                sortDesktopSubscriptionProfiles(group.profiles, sortProfilesByName).forEach { profile ->
+                    SubscriptionProfileRow(
+                        profile = profile,
+                        selectedProfileId = selectedProfileId,
+                        chainOrder = chainProfileIds.indexOf(profile.id),
+                        enabled = enabled,
+                        onSelect = { onSelectProfile(profile) },
+                        onToggleChain = { onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
+                    )
                 }
             }
         }
@@ -571,6 +559,50 @@ private fun DesktopSubscriptionsSection(
 
 internal const val ALL_SUBSCRIPTIONS_REFRESH_ID = "__all_subscriptions__"
 internal const val AUTO_SUBSCRIPTIONS_REFRESH_ID = "__auto_subscriptions__"
+
+@Composable
+private fun SubscriptionProfileRow(
+    profile: DesktopSubscriptionProfile,
+    selectedProfileId: String?,
+    chainOrder: Int,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+    onToggleChain: () -> Unit,
+) {
+    val selected = selectedProfileId == profile.id
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f)
+                .selectable(
+                    selected = selected,
+                    enabled = enabled && !selected,
+                    role = Role.RadioButton,
+                    onClick = onSelect,
+                )
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RadioButton(selected = selected, onClick = null, enabled = enabled)
+            Column {
+                Text(profile.name, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (selected) "Выбран" else "Выбрать",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        TextButton(
+            onClick = onToggleChain,
+            enabled = enabled && selectedProfileId != null && !selected,
+            modifier = Modifier.weight(1f, fill = false),
+            colors = desktopSurfaceTextButtonColors(),
+        ) {
+            Text(if (chainOrder >= 0) "Узел ${chainOrder + 1}" else "Добавить в цепочку")
+        }
+    }
+}
 
 private fun subscriptionHost(url: String): String = runCatching {
     url.toHttpUrl().host

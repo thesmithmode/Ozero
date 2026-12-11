@@ -1,18 +1,28 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -21,8 +31,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -59,44 +73,49 @@ fun FptnDesktopSettingsScreen(
         state == DesktopVpnController.State.STOPPED &&
         !operationPending
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 20.dp),
+        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("FPTN", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
-            color = OzeroDesktopPalette.Text2,
-        )
-        Button(onClick = onImport, enabled = state == DesktopVpnController.State.STOPPED && !operationPending) {
-            Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
+        Text("FPTN", style = MaterialTheme.typography.titleLarge)
+        FptnCard("fptn_about_card") {
+            Text(
+                "FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FptnCard("fptn_token_card") {
+            FptnCardHeader(Icons.Filled.Refresh, "Обновление токена")
+            Text(
+                "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
+                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onImport,
+                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
+                modifier = Modifier.padding(top = 12.dp),
+            ) {
+                Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
+            }
         }
         importError?.let { StatusCard(it) }
         if (servers.isNotEmpty()) {
-            Text("Сервер", style = MaterialTheme.typography.titleMedium)
-            servers.forEach { server ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = canSelectServer) {
-                        onSelectServer(server)
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = server == selectedServer,
-                        onClick = { onSelectServer(server) },
-                        enabled = canSelectServer,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(server.name)
-                        Text("${server.host}:${server.port}", color = OzeroDesktopPalette.Text2)
-                    }
-                    server.countryCode?.let { Text(it, color = OzeroDesktopPalette.Aqua) }
+            FptnCard("fptn_bypass_card") {
+                FptnCardHeader(Icons.Filled.Lock, "SNI")
+                FptnSniEditor(
+                    state = sniEditorState,
+                    actions = sniEditorActions,
+                    enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
+                )
+            }
+            FptnCard("fptn_server_list") {
+                FptnCardHeader(Icons.Filled.LocationOn, "Ваши VPN-серверы")
+                servers.forEach { server ->
+                    FptnServerRow(server, server == selectedServer, canSelectServer) { onSelectServer(server) }
                 }
             }
-            FptnSniEditor(
-                state = sniEditorState,
-                actions = sniEditorActions,
-                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
-            )
         }
         failure?.let { StatusCard(it) }
         Button(
@@ -117,12 +136,33 @@ fun FptnDesktopSettingsScreen(
                 },
             )
         }
-        StatusCard(
-            "FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.",
-        )
     }
 }
 
+@Composable
+private fun FptnServerRow(server: FptnDesktopServer, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        server.countryCode?.let {
+            Text(it, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(server.name, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${server.host}:${server.port}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FptnSniEditor(
     state: FptnSniEditorUiState,
@@ -132,14 +172,14 @@ private fun FptnSniEditor(
     OutlinedTextField(
         value = state.draft,
         onValueChange = actions.onChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         label = { Text("SNI-домен") },
         supportingText = { Text(state.error ?: "Сохранённое значение: ${state.saved}") },
         isError = state.error != null,
         singleLine = true,
         enabled = enabled,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = actions.onSave,
             enabled = enabled && state.draft != state.saved,
@@ -155,14 +195,55 @@ private fun FptnSniEditor(
 private fun StatusCard(message: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
         Text(
             text = message,
             modifier = Modifier.padding(16.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Text2,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
+}
+
+@Composable
+private fun FptnCard(tag: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun FptnCardHeader(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 12.dp),
         )
     }
 }

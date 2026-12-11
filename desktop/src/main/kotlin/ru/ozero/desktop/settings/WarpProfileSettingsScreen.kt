@@ -8,21 +8,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,21 +39,24 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.awt.Desktop
 import java.net.URI
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
-import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
@@ -118,11 +127,79 @@ internal fun WarpProfileSettingsScreen(
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        (connectionSnapshot.errorMessage ?: importError)?.let { message ->
+            Text(
+                text = message,
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        val generationControls: @Composable () -> Unit = {
+            if (cooldownRemainingMs > 0L) {
+                Text(
+                    text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (registrationInProgress) {
+                WarpRegistrationProgressCard(
+                    progress = registrationProgress,
+                    current = registrationCurrent,
+                    total = registrationTotal,
+                    onCancel = onCancelGenerate,
+                )
+            } else {
+                WarpGenerationActions(
+                    empty = profiles.isEmpty(),
+                    canGenerate = cooldownRemainingMs == 0L,
+                    canImport = canManageProfiles,
+                    onGenerate = onGenerate,
+                    onImport = onImport,
+                )
+            }
+        }
+        if (profiles.isEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
+                    generationControls()
+                }
+            }
+        } else {
+            Text(
+                text = "Профили",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = OzeroDesktopPalette.Text,
+            )
+            profiles.forEach { slot ->
+                WarpProfileSlotCard(
+                    slot = slot,
+                    selected = slot.id == selectedSlot?.id,
+                    selectionEnabled = canManageProfiles,
+                    onSelect = { onSelect(slot.id) },
+                    onRename = {
+                        renameValue = slot.name
+                        renameTarget = slot
+                    },
+                    onEdit = {
+                        editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
+                        editError = null
+                    },
+                    onDelete = { deleteTarget = slot },
+                    actionsEnabled = canManageProfiles,
+                )
+            }
+            generationControls()
+        }
         WarpRuntimeCard(runtimeSupport, connectionSnapshot)
-        (connectionSnapshot.errorMessage ?: importError)?.let { WarpMessageCard(it, isError = true) }
         OutlinedButton(
             onClick = { infoDialogVisible = true },
             modifier = Modifier.fillMaxWidth(),
@@ -168,76 +245,6 @@ internal fun WarpProfileSettingsScreen(
             }
         }
 
-        if (profiles.isEmpty()) {
-            WarpEmptyProfileCard()
-        } else {
-            Text(
-                text = "Профили",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroDesktopPalette.Text,
-            )
-            profiles.forEach { slot ->
-                WarpProfileSlotCard(
-                    slot = slot,
-                    selected = slot.id == selectedSlot?.id,
-                    selectionEnabled = canManageProfiles,
-                    onSelect = { onSelect(slot.id) },
-                    onRename = {
-                        renameValue = slot.name
-                        renameTarget = slot
-                    },
-                    onEdit = {
-                        editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
-                        editError = null
-                    },
-                    onDelete = { deleteTarget = slot },
-                    actionsEnabled = canManageProfiles,
-                )
-            }
-            selectedSlot?.let { WarpSelectedProfileCard(it) }
-        }
-
-        if (cooldownRemainingMs > 0L) {
-            Text(
-                text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-        }
-        if (registrationInProgress) {
-            WarpRegistrationProgressCard(
-                progress = registrationProgress,
-                current = registrationCurrent,
-                total = registrationTotal,
-                onCancel = onCancelGenerate,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = if (registrationInProgress) onCancelGenerate else onGenerate,
-                enabled = registrationInProgress || cooldownRemainingMs == 0L,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                if (registrationInProgress) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Отменить генерацию")
-                    }
-                } else {
-                    Text("Сгенерировать")
-                }
-            }
-            WarpImportButton(
-                onImport = onImport,
-                label = "Импорт .conf",
-                modifier = Modifier.weight(1f),
-                enabled = canManageProfiles,
-            )
-        }
         if (profiles.isNotEmpty()) {
             OutlinedButton(
                 onClick = onCreateCopy,
@@ -248,6 +255,7 @@ internal fun WarpProfileSettingsScreen(
             ) {
                 Text("Создать копию")
             }
+            selectedSlot?.let { WarpSelectedProfileCard(it) }
         }
     }
 
@@ -281,93 +289,43 @@ internal fun WarpProfileSettingsScreen(
     }
 
     editDraft?.let { draft ->
-        AlertDialog(
-            onDismissRequest = { editDraft = null },
-            title = { Text("Редактировать WARP-профиль") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    editError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    WarpDraftField("Название", draft.name) { editDraft = draft.copy(name = it) }
-                    WarpDraftSection("Interface") {
-                        WarpDraftField("PrivateKey", draft.privateKey) { editDraft = draft.copy(privateKey = it) }
-                        WarpDraftField("PublicKey", draft.publicKey) { editDraft = draft.copy(publicKey = it) }
-                        WarpDraftField("Address IPv4", draft.addressV4) { editDraft = draft.copy(addressV4 = it) }
-                        WarpDraftField("Address IPv6", draft.addressV6) { editDraft = draft.copy(addressV6 = it) }
-                        WarpDraftField("MTU", draft.mtu) { editDraft = draft.copy(mtu = it) }
-                    }
-                    WarpDraftSection("DNS") {
-                        DnsPresets.ALL.forEach { preset ->
-                            val presetDns = preset.servers.joinToString(", ")
-                            val selected = draft.dns == presetDns
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .selectable(
-                                        selected = selected,
-                                        role = Role.RadioButton,
-                                        onClick = { editDraft = draft.copy(dns = presetDns) },
-                                    )
-                                    .testTag("warp_dns_preset_${preset.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = selected,
-                                    onClick = { editDraft = draft.copy(dns = presetDns) },
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(preset.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        presetDns,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = OzeroDesktopPalette.Text2,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
+        Dialog(onDismissRequest = { editDraft = null }, properties = DialogProperties()) {
+            Surface(shape = RoundedCornerShape(20.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WarpActionIcon("Отмена", Icons.AutoMirrored.Filled.ArrowBack, true) { editDraft = null }
+                        Text(
+                            text = "Редактировать конфиг",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        TextButton(
+                            enabled = canManageProfiles,
+                            onClick = {
+                                if (onEdit(draft)) {
+                                    editDraft = null
+                                    editError = null
+                                } else {
+                                    editError = "Проверьте значения и сохранение профиля."
                                 }
-                            }
-                        }
-                        WarpDraftField("Пользовательские DNS", draft.dns) { editDraft = draft.copy(dns = it) }
+                            },
+                        ) { Text("Сохранить") }
                     }
-                    WarpDraftSection("Peer") {
-                        WarpDraftField("Endpoint", draft.endpoint) { editDraft = draft.copy(endpoint = it) }
-                        WarpDraftField("PublicKey", draft.peerPublicKey) { editDraft = draft.copy(peerPublicKey = it) }
-                        WarpDraftField(
-                            "PersistentKeepalive",
-                            draft.keepalive,
-                        ) { editDraft = draft.copy(keepalive = it) }
+                    editError?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
                     }
-                    WarpDraftSection("AmneziaWG") {
-                        WarpDraftField("Jc", draft.jc) { editDraft = draft.copy(jc = it) }
-                        WarpDraftField("Jmin", draft.jmin) { editDraft = draft.copy(jmin = it) }
-                        WarpDraftField("Jmax", draft.jmax) { editDraft = draft.copy(jmax = it) }
-                        WarpDraftField("S1", draft.s1) { editDraft = draft.copy(s1 = it) }
-                        WarpDraftField("S2", draft.s2) { editDraft = draft.copy(s2 = it) }
-                        WarpDraftField("H1", draft.h1) { editDraft = draft.copy(h1 = it) }
-                        WarpDraftField("H2", draft.h2) { editDraft = draft.copy(h2 = it) }
-                        WarpDraftField("H3", draft.h3) { editDraft = draft.copy(h3 = it) }
-                        WarpDraftField("H4", draft.h4) { editDraft = draft.copy(h4 = it) }
-                    }
+                    WarpDraftFields(draft) { editDraft = it }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = canManageProfiles,
-                    onClick = {
-                        if (onEdit(draft)) {
-                            editDraft = null
-                            editError = null
-                        } else {
-                            editError = "Проверьте значения и сохранение профиля."
-                        }
-                    },
-                ) { Text("Сохранить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editDraft = null }) { Text("Отмена") }
-            },
-        )
+            }
+        }
     }
 
     deleteTarget?.let { target ->
@@ -442,18 +400,128 @@ private fun WarpInfoLinksDialog(
 }
 
 @Composable
-private fun WarpDraftSection(title: String, content: @Composable () -> Unit) {
+private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WarpDraftField("Название", draft.name, "warp_edit_name") {
+            onChange(draft.copy(name = it))
+        }
+        WarpDraftSection("Interface") {
+            WarpDraftField("PrivateKey", draft.privateKey, "warp_edit_priv") {
+                onChange(draft.copy(privateKey = it))
+            }
+            WarpDraftField("PublicKey", draft.publicKey, "warp_edit_pub") {
+                onChange(draft.copy(publicKey = it))
+            }
+            WarpDraftField("Address (IPv4)", draft.addressV4, "warp_edit_addr4") {
+                onChange(draft.copy(addressV4 = it))
+            }
+            WarpDraftField("Address (IPv6)", draft.addressV6, "warp_edit_addr6") {
+                onChange(draft.copy(addressV6 = it))
+            }
+            WarpDraftField("MTU", draft.mtu, "warp_edit_mtu") {
+                onChange(draft.copy(mtu = it))
+            }
+        }
+        WarpDraftSection("DNS (через запятую)", dnsPresets = true) {
+            DnsPresets.ALL.forEach { preset ->
+                val presetDns = preset.servers.joinToString(", ")
+                val selected = draft.dns == presetDns
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onChange(draft.copy(dns = presetDns)) },
+                        )
+                        .testTag("warp_dns_preset_${preset.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onChange(draft.copy(dns = presetDns)) },
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(preset.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            presetDns,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+        WarpDraftField("DNS (через запятую)", draft.dns, "warp_edit_dns") {
+            onChange(draft.copy(dns = it))
+        }
+        WarpDraftSection("Peer") {
+            WarpDraftField("Endpoint", draft.endpoint, "warp_edit_endpoint") {
+                onChange(draft.copy(endpoint = it))
+            }
+            WarpDraftField("PublicKey (Peer)", draft.peerPublicKey, "warp_edit_peer_pub") {
+                onChange(draft.copy(peerPublicKey = it))
+            }
+            WarpDraftField(
+                "PersistentKeepalive",
+                draft.keepalive,
+                "warp_edit_keepalive",
+            ) { onChange(draft.copy(keepalive = it)) }
+        }
+        WarpDraftSection("AmneziaWG") {
+            WarpDraftField("Jc", draft.jc, "warp_edit_jc") {
+                onChange(draft.copy(jc = it))
+            }
+            WarpDraftField("Jmin", draft.jmin, "warp_edit_jmin") {
+                onChange(draft.copy(jmin = it))
+            }
+            WarpDraftField("Jmax", draft.jmax, "warp_edit_jmax") {
+                onChange(draft.copy(jmax = it))
+            }
+            WarpDraftField("S1", draft.s1, "warp_edit_s1") {
+                onChange(draft.copy(s1 = it))
+            }
+            WarpDraftField("S2", draft.s2, "warp_edit_s2") {
+                onChange(draft.copy(s2 = it))
+            }
+            WarpDraftField("H1", draft.h1, "warp_edit_h1") {
+                onChange(draft.copy(h1 = it))
+            }
+            WarpDraftField("H2", draft.h2, "warp_edit_h2") {
+                onChange(draft.copy(h2 = it))
+            }
+            WarpDraftField("H3", draft.h3, "warp_edit_h3") {
+                onChange(draft.copy(h3 = it))
+            }
+            WarpDraftField("H4", draft.h4, "warp_edit_h4") {
+                onChange(draft.copy(h4 = it))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WarpDraftSection(
+    title: String,
+    dnsPresets: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        modifier = if (dnsPresets) Modifier.fillMaxWidth().testTag("warp_dns_presets") else Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Bg1),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (dnsPresets) 2.dp else 8.dp),
         ) {
-            Text(title, color = OzeroDesktopPalette.Aqua, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             content()
         }
     }
@@ -529,45 +597,16 @@ private fun WarpRuntimeCard(
 }
 
 @Composable
-private fun WarpEmptyProfileCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text =
-                "Сгенерируйте конфигурацию WARP автоматически или импортируйте .conf. " +
-                    "После добавления можно выбирать, переименовывать и удалять профили.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-        }
-    }
-}
-
-@Composable
 private fun WarpRegistrationProgressCard(
     progress: String?,
     current: Int,
     total: Int,
     onCancel: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = progress?.let { "Зеркало $it" } ?: "Получаем конфиг WARP с зеркал… (до 90 секунд)",
@@ -582,10 +621,9 @@ private fun WarpRegistrationProgressCard(
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            TextButton(
+            OutlinedButton(
                 onClick = onCancel,
-                modifier = Modifier.align(Alignment.End),
-                colors = desktopSurfaceTextButtonColors(),
+                modifier = Modifier.fillMaxWidth().testTag("warp_cancel_button"),
             ) {
                 Text("Отменить генерацию")
             }
@@ -611,69 +649,60 @@ private fun WarpProfileSlotCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Bg1),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = selected,
-                        enabled = selectionEnabled,
-                        onClick = onSelect,
-                        role = Role.RadioButton,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = selected, onClick = null)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = slot.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = OzeroDesktopPalette.Text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = slot.profile.config.peerEndpoint,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = OzeroDesktopPalette.Text2,
-                    )
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectable(
+                    selected = selected,
+                    enabled = selectionEnabled,
+                    onClick = onSelect,
+                    role = Role.RadioButton,
+                )
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected, onClick = null, enabled = selectionEnabled)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = slot.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = slot.profile.config.peerEndpoint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    enabled = actionsEnabled,
-                    onClick = onRename,
-                    colors = desktopSurfaceTextButtonColors(),
-                ) { Text("Переименовать") }
-                TextButton(
-                    enabled = actionsEnabled,
-                    onClick = onEdit,
-                    colors = desktopSurfaceTextButtonColors(),
-                ) { Text("Изменить") }
-                TextButton(
-                    enabled = actionsEnabled,
-                    onClick = onDelete,
-                    colors = desktopSurfaceTextButtonColors(),
-                ) { Text("Удалить") }
-            }
+            WarpActionIcon("Переименовать", Icons.Filled.Edit, actionsEnabled, onRename)
+            WarpActionIcon("Изменить", Icons.Filled.Settings, actionsEnabled, onEdit)
+            WarpActionIcon("Удалить", Icons.Filled.Delete, actionsEnabled, onDelete)
         }
     }
 }
 
 @Composable
-private fun WarpDraftField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun WarpActionIcon(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(
+        modifier = Modifier.semantics { text = AnnotatedString(label) },
+        onClick = onClick,
+        enabled = enabled,
+    ) {
+        Icon(imageVector = icon, contentDescription = null)
+    }
+}
+
+@Composable
+private fun WarpDraftField(label: String, value: String, tag: String, onValueChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(tag),
         singleLine = true,
     )
 }
@@ -746,38 +775,35 @@ private fun WarpField(
 }
 
 @Composable
-private fun WarpImportButton(
+private fun WarpGenerationActions(
+    empty: Boolean,
+    canGenerate: Boolean,
+    canImport: Boolean,
+    onGenerate: () -> Unit,
     onImport: () -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
 ) {
-    OutlinedButton(
-        onClick = onImport,
-        enabled = enabled,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = desktopSurfaceOutlinedButtonColors(),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Text(label)
+    val buttons: @Composable (Modifier) -> Unit = { modifier ->
+        Button(
+            onClick = onGenerate,
+            enabled = canGenerate,
+            modifier = modifier.testTag("warp_generate_button"),
+        ) {
+            Text("Сгенерировать")
+        }
+        OutlinedButton(
+            onClick = onImport,
+            enabled = canImport,
+            modifier = modifier.testTag(if (empty) "warp_import_button_empty" else "warp_import_button"),
+        ) {
+            Text("Импорт из файла .conf")
+        }
     }
-}
-
-@Composable
-private fun WarpMessageCard(message: String, isError: Boolean = false) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-    ) {
-        Text(
-            text = message,
-            modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isError) MaterialTheme.colorScheme.error else OzeroDesktopPalette.Text2,
-        )
+    if (empty) {
+        buttons(Modifier.fillMaxWidth())
+    } else {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            buttons(Modifier.weight(1f))
+        }
     }
 }
 
