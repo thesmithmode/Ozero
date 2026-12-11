@@ -30,6 +30,7 @@ internal fun DesktopLogEntryRow(
     message: String,
 ) {
     val time = DesktopLogTimestampFormatter.format(timestamp)
+    val componentLabel = component.take(12)
     val label = DesktopLogFilter.levelLabel(level)
     val levelColor = when (level) {
         DesktopLogStore.Level.ERROR -> OzeroDesktopPalette.StateDanger
@@ -44,7 +45,7 @@ internal fun DesktopLogEntryRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     LogMetadata(time, OzeroDesktopPalette.Text3)
-                    LogMetadata(component, OzeroDesktopPalette.Violet)
+                    LogMetadata(componentLabel, OzeroDesktopPalette.Violet)
                     LogMetadata(label, levelColor)
                 }
                 LogMessage(message, Modifier.fillMaxWidth())
@@ -52,7 +53,7 @@ internal fun DesktopLogEntryRow(
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LogMetadata(time, OzeroDesktopPalette.Text3, Modifier.width(140.dp))
-                LogMetadata(component, OzeroDesktopPalette.Violet, Modifier.width(88.dp))
+                LogMetadata(componentLabel, OzeroDesktopPalette.Violet, Modifier.width(88.dp))
                 LogMetadata(label, levelColor, Modifier.width(108.dp))
                 LogMessage(message, Modifier.weight(1f))
             }

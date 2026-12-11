@@ -16,7 +16,7 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogEntryRowTest {
     @Test
-    fun `narrow warning keeps full component and level visible before the message`() = runComposeUiTest {
+    fun `narrow warning keeps bounded component and full level visible before the message`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.width(296.dp)) {
@@ -28,7 +28,8 @@ class DesktopLogEntryRowTest {
         }
 
         fun bounds(text: String) = onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val component = bounds("Linux helper broker")
+        val component = bounds("Linux helper")
+        onNodeWithText("Linux helper broker").assertDoesNotExist()
         val warning = bounds("Предупреждение")
         val message = bounds("retrying")
         assertTrue(warning.top >= component.bottom)
