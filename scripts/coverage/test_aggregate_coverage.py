@@ -117,6 +117,43 @@ class AggregateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
 
+    def test_powershell_requires_staged_scripts_and_complete_decisions(self):
+        report = self.root / "coverage-powershell/powershell.json"
+        report.parent.mkdir()
+        _, missing = coverage.collect_reports(self.root)
+        self.assertTrue(any("PowerShell" in message for message in missing))
+        staging = Path("desktop/windows/Stage-ServicePackage.ps1").read_text()
+        staged = {
+            "desktop/windows/" + line.split("'")[1] for line in staging.splitlines()
+            if line.startswith("Copy-Item ") and line.split("'")[1].endswith((".ps1", ".psm1"))
+        }
+        self.assertEqual(staged, set(coverage.POWERSHELL_TARGETS))
+        files = [
+            {"path": path, "lines": {"8": True}, "branches": {
+                "8:2:condition:true": True, "8:2:condition:false": False,
+                "8:6:foreach:item": True, "8:6:foreach:complete": True,
+            }} for path in sorted(staged)
+        ]
+
+        def load(entries):
+            report.write_text(json.dumps({"files": entries}))
+            coverage.add_powershell_lines(report, self.lines, self.branches)
+
+        with self.assertRaisesRegex(ValueError, "missing PowerShell"):
+            load(files[:-1])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            load(files + files[:1])
+        for invalid in ({"8:2:condition:true": True}, {"8:2:foreach:item": False},
+                        {"8:2:case": True}, {"8:2:condition:false": 1}, {}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load([*files[:-1], dict(files[-1], branches=invalid)])
+        self.assertFalse(self.lines)
+        self.assertFalse(self.branches)
+        load(files)
+        self.assertIn(("powershell", report), coverage.collect_reports(self.root)[0])
+        self.assertEqual(len(self.lines), 4)
+        self.assertEqual(self.branches, {(path, 8): [(3, 4)] for path in staged})
+
     def gcov(self, name, source, counts):
         report = self.root / f"{name}.gcov.json.gz"
         item = {

@@ -57,6 +57,12 @@ GO_TARGETS = (
     "desktop/scripts/native/masque/ready-hook/main.go",
     "desktop/windows/tgwss-underlay/main_windows.go",
 )
+POWERSHELL_TARGETS = (
+    "desktop/windows/install-network-service.ps1",
+    "desktop/windows/update-network-service.ps1",
+    "desktop/windows/uninstall-network-service.ps1",
+    "desktop/windows/NetworkServicePackage.psm1",
+)
 FPTN_ROOTS = {
     "fptn-android": Path("engine-fptn/src/main/cpp/src"),
     "fptn-desktop": Path("desktop/scripts/native/fptn/overlay"),
@@ -135,6 +141,12 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
         reports.append(("go", go_report))
     else:
         missing.append("Go coverage-go/go.json missing for " + ", ".join(GO_TARGETS))
+
+    powershell_report = root / "coverage-powershell" / "powershell.json"
+    if powershell_report.is_file():
+        reports.append(("powershell", powershell_report))
+    else:
+        missing.append("PowerShell powershell.json missing for " + ", ".join(POWERSHELL_TARGETS))
 
     native_root = root / "coverage-native"
     for source in NATIVE_TARGETS:
@@ -492,33 +504,43 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
 
 
 def add_go_lines(report: Path, lines: dict, branches: dict) -> None:
+    add_decision_lines(report, lines, branches, "Go", GO_TARGETS, ({"true", "false"}, {"case"}))
+
+
+def add_powershell_lines(report: Path, lines: dict, branches: dict) -> None:
+    outcomes = ({"condition:true", "condition:false"}, {"foreach:item", "foreach:complete"})
+    add_decision_lines(report, lines, branches, "PowerShell", POWERSHELL_TARGETS, outcomes)
+
+
+def add_decision_lines(report: Path, lines: dict, branches: dict, language: str, targets, valid_outcomes) -> None:
+    pattern = r"([1-9][0-9]*):([1-9][0-9]*):(.+)"
     data = json.loads(report.read_text(), object_pairs_hook=unique_fields)
-    pending = set(GO_TARGETS)
+    pending = set(targets)
     hits = {}
     counts = defaultdict(list)
     for item in data["files"]:
         source = item["path"]
         if source not in pending:
-            raise ValueError(f"duplicate or unknown Go file {source}")
+            raise ValueError(f"duplicate or unknown {language} file {source}")
         pending.remove(source)
         size = len(Path(source).read_bytes().splitlines())
         if not item["lines"] or not item["branches"]:
-            raise ValueError(f"empty Go coverage for {source}")
+            raise ValueError(f"empty {language} coverage for {source}")
         for number, hit in item["lines"].items():
             if not re.fullmatch(r"[1-9][0-9]*", number) or int(number) > size or type(hit) is not bool:
-                raise ValueError(f"invalid Go line {source}:{number}")
+                raise ValueError(f"invalid {language} line {source}:{number}")
             hits[source, int(number)] = hit
         decisions = defaultdict(set)
         for label, hit in item["branches"].items():
-            match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*):(true|false|case)", label)
+            match = re.fullmatch(pattern, label)
             if not match or int(match[1]) > size or type(hit) is not bool:
-                raise ValueError(f"invalid Go branch {source}:{label}")
+                raise ValueError(f"invalid {language} branch {source}:{label}")
             decisions[match[1], match[2]].add(match[3])
             counts[source, int(match[1])].append(hit)
-        if any(outcomes not in ({"true", "false"}, {"case"}) for outcomes in decisions.values()):
-            raise ValueError(f"incomplete Go branch pair in {source}")
+        if any(outcomes not in valid_outcomes for outcomes in decisions.values()):
+            raise ValueError(f"incomplete {language} branch pair in {source}")
     if pending:
-        raise ValueError("missing Go files: " + ", ".join(sorted(pending)))
+        raise ValueError(f"missing {language} files: " + ", ".join(sorted(pending)))
     for key, hit in hits.items():
         lines[key].append(hit)
     for key, outcomes in counts.items():
@@ -607,12 +629,15 @@ def main() -> int:
     covered_classes: dict[str, set[str]] = defaultdict(set)
     python_report: Path | None = None
     go_report = None
+    powershell_report = None
     native_reports: dict[str, list[Path]] = defaultdict(list)
     for group, report in reports:
         if group == "python":
             python_report = report
         elif group == "go":
             go_report = report
+        elif group == "powershell":
+            powershell_report = report
         elif group == "native" or group in FPTN_ROOTS:
             native_reports[group].append(report)
         else:
@@ -724,6 +749,13 @@ def main() -> int:
             print_target("Go", GO_TARGETS, line_hits, branch_counts)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             missing.append(f"Go coverage could not be reconciled: {exc}")
+
+    if powershell_report:
+        try:
+            add_powershell_lines(powershell_report, line_hits, branch_counts)
+            print_target("PowerShell", POWERSHELL_TARGETS, line_hits, branch_counts)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            missing.append(f"PowerShell coverage could not be reconciled: {exc}")
 
     for group, files in native_reports.items():
         try:
