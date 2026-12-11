@@ -70,12 +70,7 @@ FPTN_ROOTS = {
 FPTN_INLINE_HEADERS = {
     "censorship_strategy.h", "utils.h", "wrapper_websocket_client.h",
 }
-WINDOWS_SHARDS = (
-    "warp-profile-settings",
-    "home-error-card",
-    "singbox-profile-settings",
-    "remaining-tests",
-)
+WINDOWS_SHARDS = json.loads(Path(__file__).with_name("windows_shards.json").read_text(encoding="utf-8"))
 NATIVE_TARGETS = (
     "engine-byedpi/src/main/cpp/native-lib.c",
     "engine-byedpi/src/main/cpp/listener-control.c",
@@ -129,6 +124,10 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
         candidates = sorted((root / "coverage-desktop").glob(f"**/build/jacoco/windows/{shard}/test.exec"))
         if len(candidates) != 1 or not candidates[0].is_file() or not candidates[0].stat().st_size:
             missing.append(f"Windows Desktop {shard}: expected one nonempty test.exec")
+            continue
+        marker = candidates[0].with_name("completed.txt")
+        if not marker.is_file() or marker.read_bytes().strip() != shard.encode("ascii"):
+            missing.append(f"Windows Desktop {shard}: missing or mismatched completion marker")
 
     python_report = root / "coverage-python" / "coverage.xml"
     if python_report.is_file():

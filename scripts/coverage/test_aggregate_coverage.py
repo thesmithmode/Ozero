@@ -1,5 +1,7 @@
+import fnmatch
 import gzip
 import json
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from scripts.coverage import aggregate_coverage as coverage
+from scripts.coverage import windows_thread_dump
 
 
 class AggregateTest(unittest.TestCase):
@@ -91,13 +94,70 @@ class AggregateTest(unittest.TestCase):
         for shard in coverage.WINDOWS_SHARDS:
             (windows / shard).mkdir(parents=True)
             (windows / shard / "test.exec").write_bytes(b"data")
+            (windows / shard / "completed.txt").write_bytes(shard.encode("ascii") + b"\r\n")
         _, missing = coverage.collect_reports(self.root)
         self.assertFalse(any("Windows Desktop" in item for item in missing))
         for group in coverage.FPTN_ROOTS:
             self.assertTrue(any(group in item for item in missing))
+        (windows / "desktop-app/completed.txt").unlink()
+        (windows / "home-error-card/completed.txt").write_text("desktop-app")
         (windows / "remaining-tests/test.exec").write_bytes(b"")
         _, missing = coverage.collect_reports(self.root)
-        self.assertTrue(any("Windows Desktop remaining-tests" in item for item in missing))
+        for incomplete in ("desktop-app", "remaining-tests", "home-error-card"):
+            self.assertTrue(any(f"Windows Desktop {incomplete}:" in item for item in missing))
+
+    def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
+        workflow = Path(".github/workflows/coverage-only.yml").read_text()
+        job = workflow.split("  windows-tests:", 1)[1].split("  linux-tests:", 1)[0]
+        shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+        self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+        groups = coverage.WINDOWS_SHARDS
+        self.assertEqual([name for name, pattern in groups.items() if not pattern], ["remaining-tests"])
+        patterns = {name: pattern for name, pattern in groups.items() if pattern}
+        samples = {
+            "ru.ozero.desktop.DesktopAppMasqueTransportPersistenceTest": "desktop-app",
+            "ru.ozero.desktop.DesktopAppOperaSettingsPersistenceTest": "desktop-app",
+            "ru.ozero.desktop.DesktopAppSubscriptionLoadTest": "desktop-app",
+            "ru.ozero.desktop.settings.DesktopAppSettingsTest": "remaining-tests",
+            "ru.ozero.singboxfmt.ParserTest": "remaining-tests",
+            "ru.ozero.desktop.DesktopHomeErrorCardTest": "home-error-card",
+            "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest": "warp-profile-settings",
+            "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest": "singbox-profile-settings",
+        }
+        for cls, expected in samples.items():
+            selected = [k for k, v in patterns.items() if fnmatch.fnmatchcase(cls, v)]
+            self.assertEqual(selected or ["remaining-tests"], [expected], cls)
+
+    def test_thread_dump_retains_only_stack_frames_and_states_of_gradle_test_workers(self):
+        workers = (
+            "10 org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.9\n"
+            "11 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 1'\n"
+            "12 example.Main Gradle Test Executor 1\n"
+            "13 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 2'\n"
+        )
+        dump = (
+            '"private thread name" #1\n'
+            "   java.lang.Thread.State: WAITING (parking)\n"
+            "\tat java.base@17.0.2/java.lang.Object.wait(Native Method)\n"
+            "\tat ru.ozero.desktop.Sample$1.run(Sample.kt:20)\n"
+            "\tat invalid.data(/private/path/File.kt:12)\n"
+            "private payload\n"
+        )
+        report = self.root / "threads.txt"
+        with patch.object(windows_thread_dump, "jcmd", side_effect=[workers, dump]) as command:
+            windows_thread_dump.capture(report, {"11", "12"})
+        command.assert_called_with("11", "Thread.print")
+        output = report.read_text()
+        self.assertIn("WAITING", output)
+        self.assertIn("Object.wait(Native Method)", output)
+        self.assertIn("Sample.kt:20", output)
+        self.assertNotIn("private", output)
+
+    def test_failed_thread_dump_does_not_log_command_or_child_output(self):
+        report = self.root / "threads.txt"
+        with patch.object(windows_thread_dump, "jcmd", side_effect=OSError("private command")):
+            windows_thread_dump.capture(report, {"11", "12"})
+        self.assertEqual(report.read_text().strip(), "Thread dump unavailable: OSError")
 
     def test_go_requires_both_sources_and_complete_branch_pairs(self):
         report = self.root / "go.json"

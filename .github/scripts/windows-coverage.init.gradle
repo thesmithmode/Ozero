@@ -1,0 +1,61 @@
+import groovy.json.JsonSlurper
+import java.util.concurrent.TimeUnit
+import org.gradle.api.tasks.testing.Test
+
+gradle.rootProject { root ->
+    def scripts = new File(root.projectDir.parentFile, 'scripts/coverage')
+    def groups = new JsonSlurper().parse(new File(scripts, 'windows_shards.json'))
+    def shard = System.getenv('WINDOWS_SHARD')
+    if (!groups.containsKey(shard)) throw new GradleException('Unknown Windows coverage shard')
+
+    root.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
+        task.filter {
+            if (groups[shard]) {
+                includeTestsMatching(groups[shard])
+            } else {
+                groups.values().findAll { it }.each { pattern -> excludeTestsMatching(pattern) }
+            }
+        }
+        if (shard == 'desktop-app') {
+            task.include(groups[shard].replace('.', '/') + '.class')
+            task.forkEvery = 12
+        }
+        task.reports.junitXml.required.set(true)
+        task.reports.html.required.set(true)
+
+        def diagnostics = root.layout.buildDirectory.dir('windows-diagnostics').get().asFile
+        def progress = new File(diagnostics, 'progress.txt')
+        def timer = new Timer('Windows coverage timeout diagnostics', true)
+        def pending = [:]
+        int sequence = 0
+        task.doFirst {
+            diagnostics.mkdirs()
+            progress.text = "Shard: ${shard}\n"
+        }
+        task.beforeTest { descriptor ->
+            int number = ++sequence
+            progress << "START ${number} ${descriptor.className}\n"
+            def dump = {
+                try {
+                    def path = new File(diagnostics, "threads-${number}.txt")
+                    def args = ['python', new File(scripts, 'windows_thread_dump.py').path, path.path]
+                    ProcessHandle.current().children().withCloseable { children ->
+                        children.forEach { child -> args.add(child.pid().toString()) }
+                    }
+                    def process = new ProcessBuilder(args).start()
+                    if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
+                } catch (Exception ignored) {
+                    logger.warn("Windows test ${number}: thread dump unavailable")
+                }
+            } as TimerTask
+            pending[descriptor] = [number, dump]
+            timer.schedule(dump, 90_000L)
+        }
+        task.afterTest { descriptor, result ->
+            def (number, dump) = pending.remove(descriptor)
+            dump.cancel()
+            progress << "END ${number} ${result.resultType} ${result.endTime - result.startTime}ms\n"
+        }
+        gradle.buildFinished { timer.cancel() }
+    }
+}

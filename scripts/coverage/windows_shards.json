@@ -1,0 +1,7 @@
+{
+  "warp-profile-settings": "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
+  "home-error-card": "ru.ozero.desktop.DesktopHomeErrorCardTest",
+  "singbox-profile-settings": "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
+  "desktop-app": "ru.ozero.desktop.DesktopApp*",
+  "remaining-tests": null
+}
