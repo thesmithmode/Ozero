@@ -1,11 +1,14 @@
 package ru.ozero.singboxroom
 
 import androidx.room.Room
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,6 +35,47 @@ class SingboxRoomDaoMutationBranchMatrixTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `concurrent first access shares one DAO per table`() {
+        assertSharedDao(database::subscriptionGroupDao)
+        assertSharedDao(database::proxyProfileDao)
+        assertSharedDao(database::proxyChainDao)
+    }
+
+    private fun <T> assertSharedDao(create: () -> T) {
+        val lookup = FutureTask { create() }
+        val worker = Thread(lookup)
+        val first = synchronized(database) {
+            worker.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.BLOCKED && !lookup.isDone && System.nanoTime() < deadline) {
+                Thread.yield()
+            }
+            create()
+        }
+        assertSame(first, lookup.get(5, TimeUnit.SECONDS))
+        assertSame(first, create())
+    }
+
+    @Test
+    fun `clearing tables participates in the outer transaction rollback`() = runBlocking {
+        val groups = database.subscriptionGroupDao()
+        val id = groups.insert(SubscriptionGroup(name = "Original"))
+        val connection = database.openHelper.writableDatabase
+        connection.beginTransaction()
+        try {
+            database.clearAllTables()
+            assertTrue(connection.inTransaction())
+            connection.query("SELECT COUNT(*) FROM subscription_groups").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        } finally {
+            connection.endTransaction()
+        }
+        assertEquals("Original", groups.getById(id)?.name)
     }
 
     @Test

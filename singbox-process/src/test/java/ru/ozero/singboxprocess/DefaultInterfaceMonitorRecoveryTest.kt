@@ -57,6 +57,52 @@ class DefaultInterfaceMonitorRecoveryTest {
     }
 
     @Test
+    fun `a failed second registration and an unrelated loss preserve the active listener`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        monitor.start(listener)
+        val other = mockk<InterfaceUpdateListener>(relaxed = true)
+        every { anyConstructed<NetworkRequest.Builder>().build() } throws IllegalStateException("unavailable")
+        assertFailsWith<IllegalStateException> { monitor.start(other) }
+        every { connectivity.activeNetwork } returns null
+        every { connectivity.allNetworks } returns emptyArray()
+        callbacks.single().onLost(mockk<Network>())
+        assertSame(network, monitor.currentPhysicalNetwork())
+        verify(exactly = 2) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+        verify(exactly = 0) { other.updateDefaultInterface(any(), any(), any(), any()) }
+        monitor.close(listener)
+        assertNull(monitor.currentPhysicalNetwork())
+    }
+
+    @Test
+    fun `capability loss between selection and publication defaults to metered and congested`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        every { connectivity.allNetworks } returns emptyArray()
+        val caps = connectivity.getNetworkCapabilities(network)
+        every { connectivity.getNetworkCapabilities(network) } returns caps andThenThrows SecurityException("lost")
+        monitor.start(listener)
+        verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, true, true) }
+        assertNull(monitor.currentPhysicalNetwork())
+        monitor.close(listener)
+    }
+
+    @Test
+    fun `temporary link access denial schedules a retry that publishes the restored link`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        every { connectivity.getLinkProperties(network) } throws SecurityException("lost") andThen props
+        monitor.start(listener)
+        tasks.single().run()
+        verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+        assertSame(network, monitor.currentPhysicalNetwork())
+        monitor.close(listener)
+    }
+
+    @Test
     fun `missing link metadata retries exactly nine times before publishing no interface`() {
         val monitor = DefaultInterfaceMonitor(connectivity)
         monitor.start(listener)

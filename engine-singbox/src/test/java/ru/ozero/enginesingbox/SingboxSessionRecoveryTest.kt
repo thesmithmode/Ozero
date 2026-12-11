@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.coEvery
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EnginePlugin
@@ -28,7 +30,13 @@ import ru.ozero.enginescore.ExitNodeStrategy
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.Upstream
+import ru.ozero.enginescore.VpnSocketProtector
+import ru.ozero.enginescore.VpnSocketProtectorHolder
+import ru.ozero.enginescore.WireGuardOutboundConfig
 import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.ShadowsocksBean
+import ru.ozero.singboxfmt.TrojanBean
+import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
@@ -229,6 +237,166 @@ class SingboxSessionRecoveryTest {
 
             assertEquals(16, calls)
         }
+    }
+
+    @Test
+    fun `saved profiles without a selection recover protocol and default DNS before proxy startup`() = runTest {
+        val saved = byteArrayPreferencesKey("singbox_vless_bean")
+        coEvery { chain.getAll() } returns emptyList()
+        val beans = listOf(
+            VMessBean().apply { uuid = "id" } to SingboxEngine.PROTOCOL_VMESS,
+            TrojanBean().apply { password = "pw" } to SingboxEngine.PROTOCOL_TROJAN,
+            ShadowsocksBean().apply { password = "pw" } to SingboxEngine.PROTOCOL_SHADOWSOCKS,
+        )
+        for ((bean, expected) in beans) {
+            bean.serverAddress = "edge.example"
+            val encoded = KryoSerializer.serialize(bean)
+            val prefs = mutablePreferencesOf(saved to encoded, SingboxEngine.SINGBOX_DNS_SERVERS_KEY to emptySet())
+            every { store.data } returns flowOf(prefs)
+            val restored = assertIs<EngineConfig.Singbox>(engine.buildProxyConfigAwaitingStorage(null))
+            assertNull(restored.profileId)
+            assertTrue(restored.proxyMode)
+            assertEquals(expected, restored.protocolType)
+            assertEquals(EngineConfig.Singbox.DEFAULT_DNS_SERVERS, restored.dnsServers)
+            assertIs<StartResult.Success>(engine.start(restored, Upstream.None))
+            engine.stop()
+        }
+        every { store.data } returns flowOf(mutablePreferencesOf(saved to byteArrayOf()))
+        assertNull(engine.buildProxyConfig(null))
+    }
+
+    @Test
+    fun `auto selection drops rejected and oversized profiles but preserves supported endpoint order`() = runTest {
+        val candidates = listOf(
+            "192.0.2.1" to "aF09",
+            "[2001:db8::1]" to "01",
+            "host.with.four.labels" to "1",
+            "1.2.3.256" to "gg",
+            "1.2.3.-1" to "00".repeat(9),
+            "edge.example" to "!!",
+        ).mapIndexed { index, (address, shortId) ->
+            KryoSerializer.serialize(VLESSBean().apply {
+                serverAddress = address
+                uuid = "id-$index"
+                realityShortId = shortId
+                realityPublicKey = if (index == 0) "A".repeat(43) else "!"
+                if (index == 0) {
+                    host = "host.example"
+                    sni = "sni.example"
+                    security = "reality"
+                }
+            })
+        }
+        val invalid = listOf(
+            ByteArray(65_537),
+            KryoSerializer.serialize(ShadowsocksBean().apply { serverAddress = "invalid.example" }),
+            KryoSerializer.serialize(VLESSBean().apply {
+                serverAddress = "invalid.example"
+                host = "bad.example"
+                sni = "bad.example"
+            }),
+            KryoSerializer.serialize(VLESSBean().apply { serverAddress = "invalid.example" }),
+        )
+        val config = config(proxy = true).copy(
+            autoSelectBeanBlobs = invalid + candidates,
+            autoSelectProfileIds = listOf(10L, 11L, 12L),
+        )
+        val json = mutableListOf<String>()
+        every { process.startProxyMode(any(), capture(json), any()) } returns Unit
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        val outbounds = JSONObject(json.single()).getJSONArray("outbounds")
+        val tags = outbounds.getJSONObject(0).getJSONArray("outbounds")
+        assertEquals(candidates.size, tags.length())
+        repeat(candidates.size) { i ->
+            val outbound = outbounds.getJSONObject(i + 1)
+            assertEquals("id-$i", outbound.getString("uuid"))
+            assertEquals(tags.getString(i), outbound.getString("tag"))
+        }
+        assertFalse("invalid.example" in json.single())
+        engine.stop()
+    }
+
+    @Test
+    fun `invalid selected profile and missing tail wrapper fail before service binding`() = runTest {
+        val unsupported = config(proxy = true).copy(
+            beanBlob = KryoSerializer.serialize(VLESSBean().apply { serverAddress = "edge.example" }),
+        )
+        assertEquals(
+            StartResult.Failure("chain selected profile rejected: MISSING_CREDENTIALS"),
+            engine.start(unsupported, Upstream.None),
+        )
+        val missing = config().copy(chainProfileIds = listOf(18L), missingChainProfileIds = setOf(18L))
+        assertEquals(StartResult.Failure("config failed: UNSUPPORTED_PROFILE"), engine.start(missing, Upstream.None))
+        val mismatch = config().copy(protocolType = SingboxEngine.PROTOCOL_TROJAN)
+        assertEquals(StartResult.Failure("config failed: PROTOCOL_MISMATCH"), engine.start(mismatch, Upstream.None))
+        val malformed = VLESSBean().apply {
+            serverAddress = "edge.example"
+            uuid = "id"
+            type = "grpc"
+            grpcServiceName = "{invalid"
+        }
+        assertEquals(
+            StartResult.Failure("config failed: CONFIG_GENERATION_FAILED"),
+            engine.start(config().copy(beanBlob = KryoSerializer.serialize(malformed)), Upstream.None),
+        )
+        assertTrue(connections.isEmpty())
+    }
+
+    @Test
+    fun `WireGuard chain routes through supplied socks and owns each protector descriptor once`() = runTest {
+        val wg = WireGuardOutboundConfig("private", "public", "edge.example", 51820, listOf("192.0.2.4/32"))
+        val config = config(proxy = true).copy(wireGuardConfig = wg, beanBlob = byteArrayOf())
+        val json = mutableListOf<String>()
+        val guards = mutableListOf<ISingboxProtector>()
+        every { process.startProxyMode(any(), capture(json), capture(guards)) } returns Unit
+        assertIs<StartResult.Success>(engine.start(config, Upstream.Socks5("127.0.0.1", 9999)))
+        val outbounds = JSONObject(json.single()).getJSONArray("outbounds")
+        val byTag = (0 until outbounds.length()).map(outbounds::getJSONObject).associateBy { it.getString("tag") }
+        val outbound = byTag.values.single { it.getString("type") == "wireguard" }
+        assertEquals(9999, byTag.getValue(outbound.getString("detour")).getInt("server_port"))
+        val protector = VpnSocketProtector { it == 42 }
+        VpnSocketProtectorHolder.bind(protector)
+        try {
+            for (descriptor in listOf(41, 42)) {
+                val socket = mockk<ParcelFileDescriptor>(relaxed = true)
+                every { socket.fd } returns descriptor
+                assertEquals(descriptor == 42, guards.single().protect(socket))
+                verify(exactly = 1) { socket.close() }
+            }
+        } finally {
+            VpnSocketProtectorHolder.unbind(protector)
+            engine.stop()
+        }
+    }
+
+    @Test
+    fun `process loss callback failures do not strand bindings or affect the next owner`() = runTest {
+        var notifications = 0
+        val monitored = SingboxEngine(context, store, profiles, chain) {
+            notifications++
+            error("observer failed")
+        }
+        val config = config(proxy = true)
+        every { process.processId() } throws IllegalStateException("unknown process")
+        repeat(3) { index ->
+            assertIs<StartResult.Success>(monitored.start(config, Upstream.None))
+            val current = connections.last()
+            when (index) {
+                0 -> current.onServiceDisconnected(component)
+                1 -> current.onBindingDied(component)
+                else -> deaths.last().binderDied()
+            }
+            assertIs<ExitNodeStrategy.Unavailable>(monitored.exitNodeStrategy(0))
+            current.onServiceDisconnected(component)
+            current.onBindingDied(component)
+            deaths.last().binderDied()
+            assertEquals(index + 1, notifications)
+            verify(exactly = 1) { context.unbindService(current) }
+        }
+        assertIs<StartResult.Success>(monitored.start(config, Upstream.None))
+        monitored.stop()
+        assertEquals(4, connections.size)
+        assertEquals(3, notifications)
     }
 
     private fun config(proxy: Boolean = false) =

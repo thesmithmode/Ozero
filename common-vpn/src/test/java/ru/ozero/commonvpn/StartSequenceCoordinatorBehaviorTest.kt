@@ -1334,7 +1334,7 @@ class StartSequenceCoordinatorBehaviorTest {
         val duplicate = mockk<ParcelFileDescriptor>()
         every { original.dup() } returns duplicate
         every { duplicate.detachFd() } returns 3302
-        val builder = mockk<VpnService.Builder> { every { establish() } returns original }
+        val builder = customTunBuilder(original)
         every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns builder
 
         fixture.coordinator.run()
@@ -1371,7 +1371,7 @@ class StartSequenceCoordinatorBehaviorTest {
             val duplicate = mockk<ParcelFileDescriptor>()
             every { original.dup() } returns duplicate
             every { duplicate.detachFd() } returns 3303
-            val custom = mockk<VpnService.Builder> { every { establish() } returns original }
+            val custom = customTunBuilder(original)
             every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns custom
             val standard = mockk<VpnService.Builder>()
             var calls = 0
@@ -1397,12 +1397,63 @@ class StartSequenceCoordinatorBehaviorTest {
         }
     }
 
+    @Test
+    fun `chain cancellation propagates without reporting a failed engine or opening TUN`() = runTest {
+        val engine = FakeEnginePlugin(
+            id = EngineId.BYEDPI,
+            capabilities = tunnelCapabilities(),
+            onStart = { throw kotlinx.coroutines.CancellationException("session replaced") },
+        )
+        val fixture = startFixture(
+            engine,
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, manualEngine = engine.id),
+        )
+
+        val cancellation = kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> {
+            fixture.coordinator.run()
+        }
+
+        assertEquals("session replaced", cancellation.message)
+        assertFalse(fixture.stopRequested.get())
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
+        verify(exactly = 0) { fixture.statsLogger.start() }
+    }
+
+    @Test
+    fun `unexpected chain exception reports terminal failure without publishing a proxy endpoint`() = runTest {
+        val engine = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val chain = mockk<ChainOrchestrator>()
+        coEvery { chain.start(any()) } throws IllegalStateException("orchestrator unavailable")
+        val fixture = startFixture(
+            engine,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = engine.id),
+            chainOrchestrator = chain,
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(TunnelState.Failed(engine.id, "timeout"), fixture.tunnelController.state.value)
+        assertEquals(null, fixture.tunnelController.activeSocksRoute())
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(engine.id, "timeout") }
+        verify(exactly = 0) { fixture.statsLogger.start() }
+        coVerify(exactly = 0) { fixture.healthMonitor.start(any()) }
+    }
+
+    private fun customTunBuilder(original: ParcelFileDescriptor): VpnService.Builder = mockk {
+        every { addRoute("0.0.0.0", 0) } returns this@mockk
+        every { addDisallowedApplication("ru.ozero.test") } returns this@mockk
+        every { establish() } returns original
+    }
+
     private fun startFixture(
         vararg engines: EnginePlugin,
         settings: SettingsModel,
         settingsFlow: Flow<SettingsModel>? = null,
         stopping: Boolean = false,
         splitTunnelRulesProvider: SplitTunnelRulesProvider = SplitTunnelRulesProvider.NoOp,
+        chainOrchestrator: ChainOrchestrator = ChainOrchestrator(engines.toSet()),
     ): StartFixture {
         val tunnelController = TunnelController()
         val healthMonitor = mockk<HealthMonitor>(relaxed = true)
@@ -1426,7 +1477,7 @@ class StartSequenceCoordinatorBehaviorTest {
         }
         val collaborators = StartSequenceCollaborators(
             enginePlugins = engines.toSet(),
-            chainOrchestrator = ChainOrchestrator(engines.toSet()),
+            chainOrchestrator = chainOrchestrator,
             tunnelController = tunnelController,
             tunnelGateway = tunnelGateway,
             healthMonitor = healthMonitor,
