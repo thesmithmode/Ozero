@@ -1,0 +1,189 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileStore
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainBackupTransactionTest : MainOrchestrationFixture() {
+    private class Dialogs(var path: Path?, var providePassword: Boolean = true) : DesktopBackupDialogLauncher {
+        val operations = mutableListOf<String>()
+        val passwords = mutableListOf<CharArray>()
+
+        override fun chooseBackupFile(save: Boolean): File? {
+            operations += if (save) "save" else "open"
+            return path?.toFile()
+        }
+
+        override fun requestPassword(confirm: Boolean): CharArray? {
+            operations += if (confirm) "confirm" else "unlock"
+            return if (providePassword) PASSWORD.toCharArray().also(passwords::add) else null
+        }
+    }
+
+    @Test
+    fun `export cancellation and write failure release the UI before encrypted retry with cached settings`() {
+        val target = home.resolve("export.ozbk")
+        val dialogs = Dialogs(null)
+        val slot = localWarpSlot("Archive slot")
+        val group = cachedSource("Archive source")
+        val dns = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1"))
+        val filter = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("test.example"))
+        val preferences = DesktopUserPreferences(
+            appMode = DesktopAppMode.EXPERT,
+            manualEngineId = "SINGBOX",
+            lastEngineId = "singbox",
+            selectedServerId = "sb-${group.profiles.first().id}",
+            singboxChainProfileIds = listOf(group.profiles.last().id),
+        )
+        DesktopPreferencesStore().save(preferences)
+        DesktopWarpProfileStore().save(listOf(slot))
+        DesktopSubscriptionStore().save(listOf(group))
+        DesktopMasterDnsConfigStore().save(dns)
+        DesktopByeDpiSettingsStore().save(filter)
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            click(EXPORT)
+            assertEquals(listOf("save"), dialogs.operations)
+            dialogs.path = target
+            dialogs.providePassword = false
+            click(EXPORT)
+            assertFalse(Files.exists(target))
+            assertTrue(dialogs.passwords.isEmpty())
+
+            dialogs.providePassword = true
+            dialogs.path = home
+            click(EXPORT)
+            awaitMessage("Не удалось создать резервную копию. Проверьте пароль и место сохранения.")
+            assertTrue(dialogs.passwords.single().all { it == '\u0000' })
+            dialogs.path = target
+            click(EXPORT)
+            awaitMessage("Зашифрованная резервная копия сохранена.")
+            assertEquals(listOf("save", "save", "confirm", "save", "confirm", "save", "confirm"), dialogs.operations)
+            assertEquals(2, dialogs.passwords.size)
+            assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })
+        }
+
+        val restored = DesktopBackupArchive.read(target, PASSWORD.toCharArray())
+        assertEquals(preferences, restored.preferences)
+        assertEquals(slot.id, restored.warpProfiles.single().id)
+        assertEquals(group.profiles.first().profileJson, restored.singboxProfileJson)
+        assertEquals(listOf(group), restored.subscriptionGroups)
+        assertEquals(dns.configToml, restored.masterDnsConfigToml)
+        assertEquals(dns.resolvers, restored.masterDnsResolvers)
+        assertEquals(filter, restored.byeDpiSettings)
+        val encrypted = Files.readAllBytes(target).toString(Charsets.ISO_8859_1)
+        assertFalse(encrypted.contains(group.url))
+        assertFalse(encrypted.contains(slot.name))
+    }
+
+    @Test
+    fun `failure in the final store rolls earlier writes back and a retry installs the entire archive`() {
+        val originalSlot = localWarpSlot("Original")
+        val originalGroup = cachedSource("Before")
+        val preferences = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "FPTN")
+        val dns = DesktopMasterDnsConfig("[old]", listOf("192.0.2.8"))
+        DesktopPreferencesStore().save(preferences)
+        DesktopWarpProfileStore().save(listOf(originalSlot))
+        DesktopSubscriptionStore().save(listOf(originalGroup))
+        DesktopMasterDnsConfigStore().save(dns)
+        val imported = localWarpSlot("New")
+        val backup = DesktopBackupData(
+            preferences = DesktopUserPreferences(
+                lastEngineId = "warp",
+                selectedServerId = "warp-profile-${imported.id}",
+                manualEngineId = "WARP",
+            ),
+            warpProfiles = listOf(imported),
+            subscriptionGroups = listOf(cachedSource("After")),
+            masterDnsConfigToml = "[new]",
+            masterDnsResolvers = listOf("192.0.2.9"),
+            byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("new.example")),
+        )
+        val target = home.resolve("restore.ozbk")
+        DesktopBackupArchive.write(target, backup, PASSWORD.toCharArray())
+        val dialogs = Dialogs(target)
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            blockWrites(DesktopPaths.current.byeDpi()) {
+                click(IMPORT)
+                awaitMessage(
+                    "Импорт прерван, и откат настроек тоже не завершён. " +
+                        "Перезапустите приложение и проверьте сохранённые настройки.",
+                )
+                assertTrue(dialogs.passwords.single().all { it == '\u0000' })
+                assertEquals(preferences, DesktopPreferencesStore().load())
+                assertEquals(originalSlot.id, DesktopWarpProfileStore().load().single().id)
+                assertEquals(listOf(originalGroup), DesktopSubscriptionStore().load())
+                assertEquals(dns, DesktopMasterDnsConfigStore().load())
+            }
+            click(IMPORT)
+            awaitMessage(RESTORED)
+            assertEquals(listOf("open", "unlock", "open", "unlock"), dialogs.operations)
+            assertTrue(dialogs.passwords.last().all { it == '\u0000' })
+        }
+        assertEquals(backup.preferences, DesktopPreferencesStore().load())
+        assertEquals(imported.id, DesktopWarpProfileStore().load().single().id)
+        assertEquals(backup.subscriptionGroups, DesktopSubscriptionStore().load())
+        assertEquals(backup.masterDnsResolvers, DesktopMasterDnsConfigStore().load().resolvers)
+        assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
+    }
+
+    @Test
+    fun `restore discards orphaned selections but preserves a cached subscription identity`() {
+        val target = home.resolve("selection.ozbk")
+        val dialogs = Dialogs(target)
+        val group = cachedSource("Saved")
+        val cached = "sb-${group.profiles.first().id}"
+        val cases = listOf(
+            "warp" to "warp-profile-missing",
+            "gfvpn" to "unknown-region",
+            "singbox" to "sb-missing",
+            "singbox" to cached,
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            for ((engine, selected) in cases) {
+                val data = DesktopBackupData(
+                    preferences = DesktopUserPreferences(lastEngineId = engine, selectedServerId = selected),
+                    warpProfiles = listOf(localWarpSlot("Offline")),
+                    subscriptionGroups = listOf(group),
+                )
+                DesktopBackupArchive.write(target, data, PASSWORD.toCharArray())
+                click(IMPORT)
+                awaitState {
+                    dialogs.passwords.last().all { it == '\u0000' } &&
+                        onAllNodesWithText(RESTORED).fetchSemanticsNodes().isNotEmpty()
+                }
+                val actual = DesktopPreferencesStore().load()
+                assertEquals(engine, actual.lastEngineId)
+                if (selected == cached) assertEquals(cached, actual.selectedServerId) else assertNull(actual.selectedServerId)
+            }
+        }
+        assertEquals(cases.size, dialogs.passwords.size)
+    }
+
+    private companion object {
+        const val EXPORT = "Экспортировать настройки в зашифрованную копию"
+        const val IMPORT = "Импортировать настройки из зашифрованной копии"
+        const val RESTORED = "Резервная копия восстановлена."
+        const val PASSWORD = "local-backup-password"
+    }
+}
