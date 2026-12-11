@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -13,7 +12,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsEditor
@@ -37,11 +35,10 @@ internal fun ByeDpiDesktopSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("ByeDPI", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
             text = when (state) {
                 DesktopVpnController.State.STOPPED -> "Отключено"
@@ -56,9 +53,11 @@ internal fun ByeDpiDesktopSettingsScreen(
         )
         if (!available) InfoCard(unavailableReason)
         failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
-        InfoCard(
+        Text(
             "ByeDPI запускается через системный туннель. " +
                 "Цепочку с Sing-box можно включить в настройках Auto-режима.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         DesktopByeDpiSettingsEditor(
             settings = settings,
@@ -71,7 +70,6 @@ internal fun ByeDpiDesktopSettingsScreen(
                 onClick = onConnect,
                 enabled = available && !operationPending,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
             ) {
                 Text(if (operationPending) "Подготовка…" else "Подключить ByeDPI")
             }
@@ -80,7 +78,6 @@ internal fun ByeDpiDesktopSettingsScreen(
                 onClick = onDisconnect,
                 enabled = !operationPending,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
             ) {
                 Text(if (operationPending) "Остановка…" else "Отключить ByeDPI")
             }

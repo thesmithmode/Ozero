@@ -167,6 +167,9 @@ internal object WindowsNetworkServiceHost {
     private const val PIPE_WAIT = 0x0
     private const val PIPE_NOWAIT = 0x1
     private const val PIPE_REJECT_REMOTE_CLIENTS = 0x8
+    private const val ERROR_BROKEN_PIPE = 109
+    private const val ERROR_NO_DATA = 232
+    private const val ERROR_PIPE_NOT_CONNECTED = 233
     private const val ERROR_PIPE_CONNECTED = 535
     private const val ERROR_PIPE_LISTENING = 536
     private const val FATAL_IMPERSONATION_REVERT_EXIT_CODE = 70
@@ -243,6 +246,14 @@ internal object WindowsNetworkServiceHost {
         private val controlHandler = ControlHandler(serviceControl::handle)
         internal var statusHandle: Pointer? = null
 
+        internal fun brokerClientDisconnected(pipe: Pointer): Boolean {
+            if (nativeCalls.kernelInt("PeekNamedPipe", arrayOf(pipe, null, 0, null, null, null)) != 0) return false
+            return when (nativeCalls.lastError()) {
+                ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED -> true
+                else -> false
+            }
+        }
+
         internal fun requestStop() {
             stopRequested.set(true)
         }
@@ -272,7 +283,12 @@ internal object WindowsNetworkServiceHost {
             runCatching { journal.beginHealthRpcTrace() }
             runCatching { journal.recordStartupStage("SERVICE_STARTING") }
             val configurator = WindowsRouteConfigurator(journal)
-            val warpBackend = WindowsWarpTunnelServiceBackend()
+            val warpBackend = WindowsWarpTunnelServiceBackend(
+                handshake = WindowsWarpHandshake(cancelled = {
+                    val pipe = activePipe
+                    stopRequested.get() || pipe == null || brokerClientDisconnected(pipe)
+                }),
+            )
             val hevBackend = WindowsHevTunnelServiceBackend(
                 onNativeFailure = { failure -> journal.recordFailure("HEV_NATIVE", failure) },
             )

@@ -3,6 +3,8 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -125,6 +127,42 @@ class DesktopAppBackupRestoreMatrixTest {
         }
 
         assertEquals(current, DesktopPreferencesStore().load())
+    }
+
+    @Test
+    @Timeout(value = 240, unit = TimeUnit.SECONDS)
+    fun `onboarding imports the mode but requires fresh consent and no automatic start`() {
+        val archive = home.resolve("restore.ozbk")
+        val archived = DesktopUserPreferences(
+            appMode = DesktopAppMode.EXPERT,
+            autoConnect = true,
+            urNetworkTermsAccepted = true,
+            ipv6Enabled = true,
+        )
+        DesktopBackupArchive.write(archive, DesktopBackupData(archived, emptyList()), PASSWORD.toCharArray())
+        val launcher = FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())
+        DesktopAppTestFixture(home, backupDialogLauncher = launcher).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content(initialOnboarding = true) }
+                mainClock.advanceTimeBy(500)
+                onNodeWithTag("power_disc").assertDoesNotExist()
+                onNodeWithTag("onboarding_next").performClick()
+                mainClock.advanceTimeBy(1000)
+                onNodeWithTag("onboarding_import").performClick()
+                waitForText("Резервная копия восстановлена.")
+                repeat(2) {
+                    onNodeWithTag("onboarding_next").performClick()
+                    mainClock.advanceTimeBy(1000)
+                }
+                onNodeWithTag("onboarding_mode_expert").assertIsSelected()
+                onNodeWithTag("onboarding_finish").performClick()
+                mainClock.advanceTimeBy(500)
+                onNodeWithTag("power_disc").assertIsDisplayed()
+            }
+        }
+        assertEquals(archived.copy(autoConnect = false, urNetworkTermsAccepted = false), DesktopPreferencesStore().load())
+        assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
     }
 
     private fun openBackupScreen(launcher: FakeBackupDialogLauncher, action: androidx.compose.ui.test.ComposeUiTest.() -> Unit) {

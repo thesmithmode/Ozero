@@ -119,6 +119,7 @@ class DesktopAppGfVpnSelectionTest {
         onAllNodesWithText("Серверы / Double-hop").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
+        onNodeWithText("Серверы").assertIsDisplayed()
     }
 
     private fun ComposeUiTest.settle() {

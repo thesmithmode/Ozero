@@ -24,6 +24,75 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopAutoModeSettingsScreenTest {
     @Test
+    fun `URnetwork fallback needs explicit consent and keeps failed saves retryable`() = runComposeUiTest {
+        var attempts = 0
+        setContent {
+            OzeroDesktopTheme {
+                DesktopAutoModeSettingsScreen(
+                    priority = listOf("WARP", "URNETWORK"),
+                    manualEngineId = "WARP",
+                    onMove = { _, _ -> error("Priority must stay unchanged") },
+                    proxyChainEnabled = false,
+                    onProxyChainEnabledChange = {},
+                    onEnableUrNetworkAuto = { ++attempts == 2 },
+                )
+            }
+        }
+
+        onNodeWithText("Условия URnetwork и выбор Авто").performClick()
+        onNodeWithText("Отмена").performClick()
+        runOnIdle { assertEquals(0, attempts) }
+        onNodeWithText("Условия URnetwork и выбор Авто").performClick()
+        onNodeWithText("Принять").performClick()
+        onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
+        onNodeWithText("Принять").performClick()
+        onNodeWithText("Условия URnetwork").assertDoesNotExist()
+        runOnIdle { assertEquals(2, attempts) }
+    }
+
+    @Test
+    fun `accepted terms allow choosing Auto without a second consent dialog`() = runComposeUiTest {
+        var selections = 0
+        setContent {
+            OzeroDesktopTheme {
+                DesktopAutoModeSettingsScreen(
+                    priority = listOf("WARP", "URNETWORK"),
+                    manualEngineId = "WARP",
+                    onMove = { _, _ -> error("Priority must stay unchanged") },
+                    proxyChainEnabled = false,
+                    onProxyChainEnabledChange = {},
+                    urNetworkTermsAccepted = true,
+                    onEnableUrNetworkAuto = {
+                        selections++
+                        true
+                    },
+                )
+            }
+        }
+        onNodeWithText("Выбрать Авто").performClick()
+        onNodeWithText("Условия URnetwork").assertDoesNotExist()
+        runOnIdle { assertEquals(1, selections) }
+    }
+
+    @Test
+    fun `custom order with URnetwork first gives guidance without silently reordering`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                DesktopAutoModeSettingsScreen(
+                    priority = listOf("URNETWORK", "WARP"),
+                    manualEngineId = null,
+                    onMove = { _, _ -> error("Priority must stay unchanged") },
+                    proxyChainEnabled = false,
+                    onProxyChainEnabledChange = {},
+                    onEnableUrNetworkAuto = { error("Unexpected consent") },
+                )
+            }
+        }
+        onNodeWithText("переместите его выше URnetwork", substring = true).assertExists()
+        onNodeWithText("Условия URnetwork и выбор Авто").assertDoesNotExist()
+    }
+
+    @Test
     fun `manual mode shows guidance and priority actions respect order boundaries`() = runComposeUiTest {
         val moves = mutableListOf<Pair<String, Int>>()
         setContent {
@@ -78,6 +147,8 @@ class DesktopAutoModeSettingsScreenTest {
             }
         }
 
+        onNodeWithText("Порядок Auto-режима").assertDoesNotExist()
+        onNodeWithText("Ozero пробует движки в этом порядке. Первый рабочий — активен.").assertIsDisplayed()
         onNodeWithText("Запуск при входе в систему").assertDoesNotExist()
         onNodeWithText("Цепочка ByeDPI → Sing-box").assertExists()
         onNodeWithText("По умолчанию ByeDPI работает отдельно.", substring = true).assertExists()

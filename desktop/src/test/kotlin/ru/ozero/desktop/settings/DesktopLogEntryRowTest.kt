@@ -16,6 +16,22 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogEntryRowTest {
     @Test
+    fun `wide log row aligns the message with its metadata`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(640.dp)) {
+                    DesktopLogEntryRow("2026-12-06T14:00:00Z", "Desktop", DesktopLogStore.Level.INFO, "connected")
+                }
+            }
+        }
+
+        val component = onNodeWithText("Desktop").fetchSemanticsNode().boundsInRoot
+        val message = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG).fetchSemanticsNode().boundsInRoot
+        assertTrue(message.left > component.right)
+        assertTrue(message.top == component.top)
+    }
+
+    @Test
     fun `log message wraps below metadata at narrow window width`() = runComposeUiTest {
         val message = (1..24).joinToString(" ") { "diagnostic-message-$it" }
         setContent {

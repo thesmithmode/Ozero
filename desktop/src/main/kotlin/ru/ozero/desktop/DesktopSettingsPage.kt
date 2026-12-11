@@ -254,7 +254,7 @@ private fun SettingsHistoryAndBackupSection(
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     SettingsNavRow(
-        "Статистика трафика",
+        "История сессий",
         "Сохранённые VPN-сессии со статистикой трафика",
         onClick = { onNavigate(SettingsDestination.TrafficStats) },
     )
@@ -278,15 +278,14 @@ private fun SettingsHistoryAndBackupSection(
 private fun SettingsAppearanceSection(
     appearance: DesktopSettingsAppearance,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DesktopColorModeSettingsScreen(
-            selectedMode = appearance.colorMode,
-            onModeSelected = appearance.onColorModeSelected,
-        )
-        appearance.colorModeSaveError?.let { InfoCard(it) }
+    DesktopColorModeSettingsScreen(
+        selectedMode = appearance.colorMode,
+        onModeSelected = appearance.onColorModeSelected,
+    )
+    appearance.colorModeSaveError?.let {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            InfoCard(it)
+        }
     }
     SettingsDivider()
 }
@@ -310,7 +309,7 @@ private fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String) {
+internal fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
@@ -329,9 +328,10 @@ private fun SettingsSubsectionLabel(text: String) {
 }
 
 @Composable
-private fun SettingsRadioRow(
+internal fun SettingsRadioRow(
     selected: Boolean,
     label: String,
+    hint: String? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
     testTag: String? = null,
@@ -346,11 +346,20 @@ private fun SettingsRadioRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Text(
-            text = label,
-            modifier = Modifier.padding(start = 12.dp),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-        )
+        Column(modifier = Modifier.padding(start = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+            )
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha * 0.6f),
+                )
+            }
+        }
     }
 }
 
@@ -399,7 +408,7 @@ internal fun SettingsNavRow(title: String, summary: String, onClick: () -> Unit,
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .then(if (testTag == null) Modifier else Modifier.testTag(testTag)),
     ) {
-        Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Text(text = title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
             text = summary,
             style = MaterialTheme.typography.bodySmall,
@@ -418,35 +427,14 @@ private fun DesktopAppModeSection(
             .fillMaxWidth()
             .selectableGroup(),
     ) {
-        Text(
-            text = "Режим интерфейса",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        SettingsSectionHeader("Режим интерфейса")
         DesktopAppMode.entries.forEach { mode ->
-            val isSelected = currentMode == mode
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = isSelected,
-                        onClick = { onSelect(mode) },
-                        role = Role.RadioButton,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = isSelected, onClick = null)
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(mode.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = mode.hint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-                }
-            }
+            SettingsRadioRow(
+                selected = currentMode == mode,
+                label = mode.title,
+                hint = mode.hint,
+                onClick = { onSelect(mode) },
+            )
         }
     }
 }

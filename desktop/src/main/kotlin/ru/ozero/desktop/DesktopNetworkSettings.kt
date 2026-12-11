@@ -1,10 +1,11 @@
 package ru.ozero.desktop
 
 import java.util.Locale
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -83,10 +84,14 @@ internal fun DesktopDnsSettingsScreen(
     preferencesError: String? = null,
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
-    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
             "Общий DNS для движков ПК-версии, подключённых через policy-TUN.",
             style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         preferencesError?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error)
@@ -105,7 +110,7 @@ internal fun DesktopDnsSettingsScreen(
                 text = {
                     Column(
                         modifier = Modifier
-                            .height(360.dp)
+                            .heightIn(max = 360.dp)
                             .verticalScroll(rememberScrollState())
                             .selectableGroup(),
                     ) {
@@ -133,10 +138,11 @@ internal fun DesktopDnsSettingsScreen(
                                     onClick = null,
                                 )
                                 Column(modifier = Modifier.padding(start = 8.dp)) {
-                                    Text(preset.name)
+                                    Text(preset.name, style = MaterialTheme.typography.bodyMedium)
                                     Text(
                                         preset.servers.first { '.' in it },
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
