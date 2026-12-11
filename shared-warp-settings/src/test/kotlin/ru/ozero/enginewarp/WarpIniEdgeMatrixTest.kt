@@ -51,6 +51,24 @@ class WarpIniEdgeMatrixTest {
     }
 
     @Test
+    fun `parser rejects a non hex character after a valid payload prefix`() {
+        val parsed = WarpConfParser.parse(
+            """
+            [Interface]
+            PrivateKey = private
+            Address = 10.0.0.2
+            I1 = 0x01g2
+            [Peer]
+            PublicKey = peer
+            Endpoint = host:2408
+            """.trimIndent(),
+        ).getOrThrow()
+
+        assertEquals(null, parsed.awgParams.payloadHexI1)
+        assertEquals(AwgParams.DEFAULT_I1, parsed.awgParams.payloadPacketSizeCount1)
+    }
+
+    @Test
     fun `builder omits zero optional fields and invalidates stale known preserved keys`() {
         val generated = WarpIniBuilder.build(sampleWarpConfig().copy(awgParams = AwgParams.VANILLA))
         val merged = WarpIniBuilder.build(
@@ -75,6 +93,24 @@ class WarpIniEdgeMatrixTest {
         assertFalse(merged.contains("I1 = 30"))
         assertTrue(merged.contains("VendorExtension = keep"))
         assertTrue(merged.contains("Opaque = preserved"))
+    }
+
+    @Test
+    fun `builder keeps malformed section text in the active section and adds a missing peer`() {
+        val merged = WarpIniBuilder.build(
+            sampleWarpConfig(),
+            """
+            [interface]
+            VendorExtension = keep
+            [Peer
+            Opaque = still interface data
+            """.trimIndent(),
+        )
+
+        assertTrue(merged.startsWith("[interface]"))
+        assertTrue(merged.contains("[Peer\nOpaque = still interface data"))
+        assertTrue(merged.contains("[Peer]\nPublicKey = peer"))
+        assertTrue(merged.contains("VendorExtension = keep"))
     }
 
     @Test
