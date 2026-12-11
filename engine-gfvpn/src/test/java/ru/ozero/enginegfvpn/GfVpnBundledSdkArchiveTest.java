@@ -7,6 +7,9 @@ import android.os.Build;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.After;
@@ -29,6 +32,10 @@ import static org.junit.Assert.assertTrue;
 public class GfVpnBundledSdkArchiveTest {
     private static final String DIRECTORY = "gfvpn-sdk-bundled-v1";
     @Rule public TemporaryFolder folder = new TemporaryFolder();
+    private final File source = new File(System.getProperty(
+        "ozero.gfvpn.sdkArchive", "vendor/runtime-bundle-1.0.6.zip"));
+    private final boolean sdkFree = "true".equals(System.getProperty("ozero.gfvpn.unitTestsOnly"))
+        && Files.notExists(source.toPath());
     private String[] originalAbis;
     private File files;
 
@@ -122,6 +129,17 @@ public class GfVpnBundledSdkArchiveTest {
             // Stop before constructing a class loader. This test never loads DEX or JNI.
             @Override public File getCodeCacheDir() { throw new SecurityException("cache access denied"); }
         };
+        if (sdkFree) {
+            assertFalse(GfVpnBundledSdk.isAvailable(isolated));
+            assertEquals("Bundled gfVPN SDK unavailable", failure(isolated));
+            GfVpnSdk sdk = new GfVpnSdk(isolated, ignored -> {});
+            GfVpnSdk.StartupFailure failure = assertThrows(GfVpnSdk.StartupFailure.class,
+                () -> sdk.start("RU", "test", ru.ozero.enginescore.settings.GfVpnOptions.DEFAULT));
+            assertEquals("LOAD_SDK: IOException", failure.getMessage());
+            assertThrows(IOException.class, sdk::requireSession);
+            assertEquals(0, files.list().length);
+            return;
+        }
         File target = GfVpnBundledSdk.prepare(isolated);
         assertEquals(new File(files, DIRECTORY), target);
         File dex = new File(target, "classes.dex");
@@ -159,14 +177,30 @@ public class GfVpnBundledSdkArchiveTest {
                 return assets;
             }
         };
+        if (sdkFree) {
+            assertTrue(target.mkdir());
+            assertTrue(owner.mkdir());
+            assertEquals("Bundled gfVPN SDK unavailable", failure(racing));
+            assertTrue(owner.isDirectory());
+            assertEquals(1, files.list().length);
+            return;
+        }
         assertEquals("Cannot publish gfVPN SDK", failure(racing));
         assertTrue(owner.isDirectory());
         assertEquals(1, files.list().length);
     }
 
     private AssetManager pinnedAssets() throws Exception {
-        File source = new File("vendor/runtime-bundle-1.0.6.zip");
+        if (sdkFree) return archive(folder.newFile(), -1, -1);
+        assertTrue("Missing pinned archive: " + source, source.isFile());
         assertEquals(29_546_886L, source.length());
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (java.io.InputStream input = Files.newInputStream(source.toPath())) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) != -1;) digest.update(buffer, 0, n);
+        }
+        assertEquals("5ea19579e5eb0e4e0240f9977bff5e87ebf3c804c8cfc547109326cce04abd03",
+            HexFormat.of().formatHex(digest.digest()));
         File apk = folder.newFile();
         try (java.util.zip.ZipFile bundle = new java.util.zip.ZipFile(source);
              ZipOutputStream output = new ZipOutputStream(new FileOutputStream(apk))) {

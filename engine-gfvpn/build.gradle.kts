@@ -22,6 +22,14 @@ val sdkArchive = providers.gradleProperty("ozero.gfvpn.sdkArchive").orNull
     ?: layout.projectDirectory.file("vendor/runtime-bundle-1.0.6.zip").asFile
 val unitTestsOnly = providers.gradleProperty("ozero.gfvpn.unitTestsOnly").orNull == "true"
 
+// Pass the resolved build inputs to the forked JVM, including SDK-free runs.
+// A file collection tracks both archive content and absence without requiring a placeholder.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("ozero.gfvpn.sdkArchive", sdkArchive.absolutePath)
+    systemProperty("ozero.gfvpn.unitTestsOnly", unitTestsOnly.toString())
+    inputs.files(sdkArchive).withPropertyName("gfVpnTestArchive").withPathSensitivity(PathSensitivity.NONE)
+}
+
 val prepareGfVpnSdk by tasks.registering(PrepareGfVpnSdkTask::class) {
     sourceArchive.fileValue(sdkArchive)
     outputDirectory.set(layout.buildDirectory.dir("generated/gfvpn-sdk/assets"))
