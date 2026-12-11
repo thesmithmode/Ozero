@@ -25,14 +25,9 @@ import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.scrollTo(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
-    val previousAutoAdvance = mainClock.autoAdvance
-    mainClock.autoAdvance = true
-    return try {
-        node.performScrollTo()
-        node
-    } finally {
-        mainClock.autoAdvance = previousAutoAdvance
-    }
+    node.performScrollTo()
+    mainClock.advanceTimeBy(500)
+    return node
 }
 
 internal class DesktopAppTestFixture(
@@ -40,7 +35,7 @@ internal class DesktopAppTestFixture(
     val routingPolicyStore: DesktopRoutingPolicyStore = DesktopRoutingPolicyStore(),
     val logStore: DesktopLogStore = DesktopLogStore(),
 ) : AutoCloseable {
-    private val connection = SingboxDesktopConnection()
+    val connection = SingboxDesktopConnection()
     private val warpConnection = DesktopWarpConnection()
     private val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
