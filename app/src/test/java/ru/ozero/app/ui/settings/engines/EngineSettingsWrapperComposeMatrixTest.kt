@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -123,7 +124,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val addButton = composeRule.onNodeWithTag("singbox_add_button")
         composeRule.onNodeWithTag("singbox_ping_all_button").assertIsNotEnabled()
-        addButton.performClick()
+        addButton.performScrollTo().performClick()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).performClick()
         composeRule.onNodeWithTag("singbox_add_group_name").assertIsDisplayed()

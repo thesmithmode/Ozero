@@ -42,9 +42,9 @@ class JacocoPluginBehaviorTest {
         Files.write(kotlinClass.toPath(), byteArrayOf(0))
 
         val expectedClasses = setOf(javaClass, kotlinClass)
-        val report = project.tasks.named("jacocoTestReport", JacocoReport).get()
+        val report = project.tasks.named<JacocoReport>("jacocoTestReport").get()
         val verification = project.tasks
-            .named("jacocoTestCoverageVerification", JacocoCoverageVerification)
+            .named<JacocoCoverageVerification>("jacocoTestCoverageVerification")
             .get()
 
         assertThat(report.classDirectories.files).containsExactlyInAnyOrderElementsOf(expectedClasses)

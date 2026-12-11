@@ -42,11 +42,12 @@ class RuntimeConfigRestartMatrixTest {
     @MethodSource("runtimeConfigCases")
     fun `runtime config changes restart only an active matching VPN`(case: RuntimeConfigCase) = runTest {
         val actions = mutableListOf<String?>()
+        val serviceComponents = mutableListOf<String?>()
         val changes = MutableStateFlow<Any?>("baseline")
         val controller = TunnelController()
         if (case.vpnActive) controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
         val coordinator = RuntimeConfigRestartCoordinator(
-            context = recordingContext(actions) {
+            context = recordingContext(actions, serviceComponents) {
                 controller.setState(TunnelState.Disconnecting)
                 launch { controller.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
             },
@@ -71,6 +72,12 @@ class RuntimeConfigRestartMatrixTest {
             emptyList<String?>()
         }
         assertEquals(expectedActions, actions)
+        val expectedComponents = if (shouldRestart) {
+            listOf(OzeroVpnService::class.java.name)
+        } else {
+            emptyList()
+        }
+        assertEquals(expectedComponents, serviceComponents)
         assertTrue(coordinator.restartQueue().isEmpty())
         assertFalse(coordinator.restartInProgress())
     }
@@ -102,10 +109,12 @@ class RuntimeConfigRestartMatrixTest {
 
     private fun recordingContext(
         actions: MutableList<String?>,
+        serviceComponents: MutableList<String?>? = null,
         onStartService: () -> Unit = {},
     ): Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
         override fun startService(intent: Intent): android.content.ComponentName? {
             actions += intent.action
+            serviceComponents?.add(intent.component?.className)
             onStartService()
             return null
         }
