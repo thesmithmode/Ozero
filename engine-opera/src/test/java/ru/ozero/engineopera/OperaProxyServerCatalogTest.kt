@@ -83,4 +83,25 @@ class OperaProxyServerCatalogTest {
         writeText("#!/bin/sh\n$body\n")
         check(setExecutable(true))
     }
+
+    @Test
+    fun `catalog orders unmeasured endpoints by host and drops invalid addresses`() = runTest {
+        val binary = script(
+            """echo 'country_code,country_name,host,ip_address,port,speed_ms'
+                |echo 'EU,Europe,z.example.com,192.0.2.1,65535'
+                |echo 'EU,Europe,a.example.com,192.0.2.2,1,-1'
+                |echo 'EU,Europe,b.example.com, ,443,1'
+                |echo 'EU,Europe,c.example.com,192.0.2.4/32,443,2'
+                |echo 'EU,Europe,d.example.com,192.0.2.5,443,3'
+                |echo 'EU,Europe,e.example.com,192.0.2.6,443,3'
+            """.trimMargin(),
+        )
+        val work = File(temp, "existing").apply { check(mkdir()) }
+
+        val rows = SubprocessOperaProxyServerCatalog(binary, work).list(OperaRegion.EU)
+
+        assertEquals(listOf("d.example.com", "e.example.com", "a.example.com", "z.example.com"), rows.map { it.host })
+        assertEquals(listOf(3L, 3L, null, null), rows.map { it.latencyMs })
+        assertEquals(emptyList<String>(), work.list()?.toList())
+    }
 }

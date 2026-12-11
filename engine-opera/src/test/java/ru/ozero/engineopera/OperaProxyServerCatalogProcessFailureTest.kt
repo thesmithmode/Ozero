@@ -72,4 +72,15 @@ class OperaProxyServerCatalogProcessFailureTest {
         writeText("#!/bin/sh\n$body\n")
         check(setExecutable(true))
     }
+
+    @Test
+    fun `non executable binary fails before creating a catalog directory`() = runTest {
+        val binary = File(temp, "non-executable").apply { writeText("data") }
+        val work = File(temp, "catalog")
+
+        val failure = runCatching { SubprocessOperaProxyServerCatalog(binary, work).list(OperaRegion.EU) }
+
+        assertTrue(failure.exceptionOrNull() is IllegalStateException)
+        assertTrue(!work.exists())
+    }
 }
