@@ -418,5 +418,5 @@ class DesktopPolicyRuntimeTest {
             runtime.close()
             deleteDesktopPolicyRuntimeTree(directory)
         }
-}
+    }
 }
