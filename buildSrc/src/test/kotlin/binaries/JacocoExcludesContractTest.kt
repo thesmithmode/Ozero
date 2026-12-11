@@ -286,7 +286,7 @@ class JacocoExcludesContractTest {
             .substringBefore("\n)")
         val exclusions = Regex("\"([^\"]+)\"")
             .findAll(exclusionBlock)
-            .map { it.groupValues[1] }
+            .map { it.groupValues[1].replace("\\$", "$") }
             .toList()
 
         assertThat(exclusions).containsOnly(

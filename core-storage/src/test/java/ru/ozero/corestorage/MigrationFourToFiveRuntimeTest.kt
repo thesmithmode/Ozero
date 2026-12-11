@@ -107,8 +107,10 @@ class MigrationFourToFiveRuntimeTest {
         OzeroDatabase.MIGRATION_4_5.migrate(db)
 
         db.execSQL(
-            """INSERT INTO session_stats (engineId, startedAt, rxBytes, txBytes, durationMs, finalStatus)
-                VALUES ('BYEDPI', 1234567890, 7, 9, 11, 'running')""".trimIndent(),
+            """
+                INSERT INTO session_stats (engineId, startedAt, rxBytes, txBytes, durationMs, finalStatus)
+                VALUES ('BYEDPI', 1234567890, 7, 9, 11, 'running')
+            """.trimIndent(),
         )
 
         db.query(

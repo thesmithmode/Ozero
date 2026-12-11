@@ -65,10 +65,10 @@ class RuntimeConfigRestartMatrixTest {
         }
 
         val shouldRestart = case.configChanged && case.vpnActive
-        val expectedActions = if (shouldRestart) {
+        val expectedActions: List<String?> = if (shouldRestart) {
             listOf(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG)
         } else {
-            emptyList()
+            emptyList<String?>()
         }
         assertEquals(expectedActions, actions)
         assertTrue(coordinator.restartQueue().isEmpty())
@@ -94,7 +94,7 @@ class RuntimeConfigRestartMatrixTest {
         first.cancel()
         first.join()
 
-        assertEquals(listOf(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
+        assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
         assertTrue(coordinator.restartQueue().isEmpty())
         assertFalse(coordinator.restartInProgress())
         assertNull(controller.switching.value)
