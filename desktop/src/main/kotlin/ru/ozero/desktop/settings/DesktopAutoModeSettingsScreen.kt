@@ -55,9 +55,10 @@ fun DesktopAutoModeSettingsScreen(
         }
         val urIndex = priority.indexOf(DesktopEngineOption.URNETWORK.name)
         val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
-        if (urIndex >= 0 && warpIndex >= 0 && onEnableUrNetworkAuto != null) {
+        if (warpIndex >= 0 && onEnableUrNetworkAuto != null) {
             item {
                 UrnetworkAutoFallback(
+                    inPriority = urIndex >= 0,
                     afterWarp = urIndex > warpIndex,
                     autoSelected = manualEngineId == null,
                     termsAccepted = urNetworkTermsAccepted,
@@ -121,6 +122,7 @@ fun DesktopAutoModeSettingsScreen(
 
 @Composable
 private fun UrnetworkAutoFallback(
+    inPriority: Boolean,
     afterWarp: Boolean,
     autoSelected: Boolean,
     termsAccepted: Boolean,
@@ -135,6 +137,8 @@ private fun UrnetworkAutoFallback(
         Text("URnetwork как резерв для WARP", style = MaterialTheme.typography.titleMedium)
         Text(
             when {
+                !inPriority -> "При добавлении URnetwork включится режим Авто " +
+                    "для следующего подключения. Порядок остальных движков сохранится."
                 !afterWarp -> "Чтобы сначала пробовать WARP, переместите его выше URnetwork в списке."
                 !termsAccepted -> "Без согласия с условиями Auto пропускает URnetwork. " +
                     "После принятия условий для следующего подключения будет выбран режим Авто. " +
@@ -145,13 +149,19 @@ private fun UrnetworkAutoFallback(
             },
             style = MaterialTheme.typography.bodySmall,
         )
-        if (afterWarp && (!termsAccepted || !autoSelected)) {
+        if (!inPriority || (afterWarp && (!termsAccepted || !autoSelected))) {
             Button(
                 onClick = {
                     if (termsAccepted) saveFailed = !enableAuto() else showTerms = true
                 },
             ) {
-                Text(if (termsAccepted) "Выбрать Авто" else "Условия URnetwork и выбор Авто")
+                Text(
+                    when {
+                        !inPriority -> "Добавить URnetwork после WARP"
+                        termsAccepted -> "Выбрать Авто"
+                        else -> "Условия URnetwork и выбор Авто"
+                    },
+                )
             }
             if (saveFailed) Text("Не удалось сохранить режим Авто.", color = MaterialTheme.colorScheme.error)
             if (showTerms && !termsAccepted) {

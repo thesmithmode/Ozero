@@ -4168,9 +4168,17 @@ internal fun OzeroDesktopApp(
                                     !autoConnectPending && activeEngineId == null
                                 ) {
                                     {
+                                        val priority = userPreferences.engineAutoPriority
+                                        val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+                                        val fallback = DesktopEngineOption.URNETWORK.name
                                         val updated = userPreferences.copy(
                                             manualEngineId = null,
                                             urNetworkTermsAccepted = true,
+                                            engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
+                                                priority.toMutableList().apply { add(warpIndex + 1, fallback) }
+                                            } else {
+                                                priority
+                                            },
                                         )
                                         runCatching { preferencesStore.save(updated) }
                                             .onSuccess { userPreferences = updated }
