@@ -1,6 +1,7 @@
 package com.bringyour.sdk
 
 open class LocalState {
+    var byJwt = ""
     var byClientJwt = ""
     val instanceId: Id? = null
     var provideSecretKeys: ProvideSecretKeyList? = null
@@ -21,7 +22,7 @@ open class LocalState {
 class AsyncLocalState(var localState: LocalState? = LocalState())
 class NetworkSpace {
     val asyncLocalState = AsyncLocalState()
-    val api: Api? = null
+    var api: Api? = null
     var deviceFactory: () -> DeviceLocal = { DeviceLocal(networkSpace = this) }
     var device: DeviceLocal? = null
 }
@@ -60,6 +61,7 @@ class IoLoop(val fd: Int, private val done: IoLoopDoneCallback) : Sub {
 
 @Suppress("UNUSED_PARAMETER")
 object Sdk {
+    @JvmStatic fun nanoPointsToPoints(value: Long) = kotlin.math.round(value / 1_000_000.0)
     @JvmStatic fun newNetworkSpaceManager(path: String) = NetworkSpaceManager()
     @JvmStatic fun newNetworkSpaceKey(host: String, env: String) = NetworkSpaceKey(host, env)
     @JvmStatic fun newLoginViewController(api: Api?): LoginViewController? = null

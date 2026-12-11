@@ -1,11 +1,20 @@
 package ru.ozero.engineurnetwork
 
 import android.app.Application
+import com.bringyour.sdk.AccountPoint
+import com.bringyour.sdk.AccountPointsList
+import com.bringyour.sdk.AccountPointsResult
+import com.bringyour.sdk.Api
 import com.bringyour.sdk.ConnectLocation
 import com.bringyour.sdk.ContractStatus
 import com.bringyour.sdk.DeviceLocal
+import com.bringyour.sdk.GetNetworkReferralCodeResult
+import com.bringyour.sdk.GetNetworkReliabilityResult
 import com.bringyour.sdk.LocalState
 import com.bringyour.sdk.NetworkSpace
+import com.bringyour.sdk.ReliabilityWindow
+import com.bringyour.sdk.Subscription
+import com.bringyour.sdk.SubscriptionBalanceResult
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -330,5 +339,137 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         assertSame(local.provideSecretKeys, device.provideSecretKeys)
         assertTrue(bridge.isRunning())
+    }
+
+    @Test
+    fun `balance keeps the first result and uses it after errors timeout or shutdown`() = session {
+        val api = Api()
+        space.deviceFactory = { DeviceLocal(readApi = { api }, networkSpace = space) }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        api.balance = { it.result(null, Exception("unavailable")) }
+        assertNull(bridge.fetchSubscriptionBalance())
+
+        val expected = UrnetworkSdkBridge.SubscriptionBalanceSnapshot(80, 5, 100, 15, "basic", "store")
+        api.balance = {
+            it.result(SubscriptionBalanceResult(80, 5, 100, Subscription("basic", "store")), null)
+            it.result(null, null)
+            error("after callback")
+        }
+        assertEquals(expected, bridge.fetchSubscriptionBalance())
+        api.balance = { error("before callback") }
+        assertEquals(expected, bridge.fetchSubscriptionBalance())
+        api.balance = { it.result(null, null) }
+        assertEquals(expected, bridge.fetchSubscriptionBalance())
+        api.balance = {}
+        assertEquals(expected, bridge.fetchSubscriptionBalance())
+
+        api.balance = { it.result(SubscriptionBalanceResult(25, 1, 60_000_000_000L, null), null) }
+        val updated = UrnetworkSdkBridge.SubscriptionBalanceSnapshot(25, 1, 60_000_000_000L, 59_999_999_974L, null, null)
+        assertEquals(updated, bridge.fetchSubscriptionBalance())
+        bridge.stop()
+        assertEquals(updated, bridge.fetchSubscriptionBalance())
+    }
+
+    @Test
+    fun `account callbacks count unknown events only in the total and ignore duplicate results`() = session {
+        val api = Api()
+        space.deviceFactory = { DeviceLocal(readApi = { api }, networkSpace = space) }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        val entries = AccountPointsList(
+            AccountPoint("payout", 1_000_000),
+            null,
+            AccountPoint("PAYOUT_LINKED_ACCOUNT", 2_000_000),
+            AccountPoint("PAYOUT_RELIABILITY", 3_000_000),
+            AccountPoint("PAYOUT_MULTIPLIER", 4_000_000),
+            AccountPoint("other", 5_000_000),
+            AccountPoint(null, 6_000_000),
+        )
+        api.points = {
+            it.result(AccountPointsResult(entries), null)
+            it.result(null, null)
+            error("after callback")
+        }
+        api.reliability = {
+            it.result(GetNetworkReliabilityResult(ReliabilityWindow(0.75)), null)
+            it.result(null, null)
+            error("after callback")
+        }
+        api.referrals = {
+            it.result(GetNetworkReferralCodeResult(4), null)
+            it.result(null, null)
+            error("after callback")
+        }
+
+        assertEquals(UrnetworkSdkBridge.AccountPointsSnapshot(21.0, 1.0, 2.0, 3.0, 4.0), bridge.fetchAccountPoints())
+        assertEquals(0.75, bridge.fetchNetworkReliability())
+        assertEquals(4L, bridge.fetchReferralCount())
+        api.points = { it.result(AccountPointsResult(null), null) }
+        api.reliability = { it.result(GetNetworkReliabilityResult(null), null) }
+        assertEquals(UrnetworkSdkBridge.AccountPointsSnapshot(0.0, 0.0, 0.0, 0.0, 0.0), bridge.fetchAccountPoints())
+        assertNull(bridge.fetchNetworkReliability())
+    }
+
+    @Test
+    fun `account operations tolerate unavailable API missing results failures and timeouts`() = session {
+        val api = Api()
+        var unavailable = true
+        space.deviceFactory = {
+            DeviceLocal(readApi = { check(!unavailable); api }, networkSpace = space)
+        }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        suspend fun assertNoMetrics() {
+            assertNull(bridge.fetchAccountPoints())
+            assertNull(bridge.fetchNetworkReliability())
+            assertNull(bridge.fetchReferralCount())
+        }
+
+        assertNoMetrics()
+        assertNull(bridge.fetchSubscriptionBalance())
+        unavailable = false
+        assertNoMetrics()
+        api.points = { error("unavailable") }
+        api.reliability = { error("unavailable") }
+        api.referrals = { error("unavailable") }
+        assertNoMetrics()
+        for (error in listOf(null, Exception("unavailable"))) {
+            api.points = { it.result(null, error) }
+            api.reliability = { it.result(null, error) }
+            api.referrals = { it.result(null, error) }
+            assertNoMetrics()
+        }
+    }
+
+    @Test
+    fun `failed consumer request keeps loop available and shutdown releases the failed session`() = session {
+        assertTrue(bridge.initDeviceForLocations("session", ""))
+        val original = device
+        space.asyncLocalState.localState = null
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        assertSame(original, device)
+        controller.failConnect = true
+        assertEquals(UrnetworkSdkBridge.AttachResult.Success, bridge.attachTun(42))
+        assertTrue(bridge.runtimeSnapshot().tunnelStarted)
+        assertFalse(bridge.runtimeSnapshot().connectIssued)
+        assertEquals(1, controller.bestAttempts)
+        controller.failConnect = false
+        bridge.connectBestAvailable()
+        assertTrue(bridge.runtimeSnapshot().connectIssued)
+        assertEquals(2, controller.bestAttempts)
+
+        val manager = assertNotNull(UrnetworkRuntime.manager())
+        val stale = assertNotNull(original.refreshListener)
+        bridge.stop()
+        assertNull(manager.activeNetworkSpace)
+        assertTrue(assertNotNull(original.loop).closed)
+        assertEquals(1, original.closeCount)
+        assertTrue(deaths.isEmpty())
+        space = UrnetworkRuntime.ensure(app)
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        stale.jwtRefreshed("stale")
+        assertNull(config.snapshot.byClientJwt)
+        assertFalse(bridge.runtimeSnapshot().tunnelStarted)
+        assertFalse(bridge.runtimeSnapshot().connectIssued)
+        assertEquals(0, device.closeCount)
+        assertEquals(0, controller.bestAttempts)
     }
 }
