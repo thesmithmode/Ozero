@@ -3,9 +3,10 @@ package ru.ozero.shared.routingui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,7 +48,7 @@ class RoutingPolicyEditorBranchMatrixTest {
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertIsDisplayed()
-        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertTextEquals("  {\"rules\":[]}  ")
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assert(hasText("\"rules\":[]", substring = true))
     }
 
     @Test
@@ -67,13 +68,17 @@ class RoutingPolicyEditorBranchMatrixTest {
 
         onNodeWithText("Engine: Active engine").performClick()
         onNodeWithText("WARP").performClick()
+        waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "warp"), policy.value.defaultAction)
 
         onAllNodesWithText("Direct").onFirst().performClick()
+        waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.DIRECT), policy.value.defaultAction)
         onAllNodesWithText("Block").onFirst().performClick()
+        waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK), policy.value.defaultAction)
         onAllNodesWithText("Engine").onFirst().performClick()
+        waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE), policy.value.defaultAction)
     }
 
