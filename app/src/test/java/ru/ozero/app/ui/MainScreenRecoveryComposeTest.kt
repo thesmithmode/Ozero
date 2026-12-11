@@ -16,12 +16,14 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -229,6 +231,53 @@ class MainScreenRecoveryComposeTest {
         text(R.string.main_status_disconnected).assertIsDisplayed()
         tag("power_disc").assertHasClickAction().performClick()
         assertEquals(listOf("power"), events)
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w320dp-h640dp-mdpi")
+    fun timeframesFitOneRowOnSmallPhones() = checkTimeframeRow()
+
+    @Test
+    @Config(qualifiers = "ru-w340dp-h640dp-mdpi")
+    fun timeframesFitOneRowInCompactLayout() = checkTimeframeRow()
+
+    @Test
+    @Config(qualifiers = "ru-w460dp-h760dp-mdpi")
+    fun timeframesFitOneRowBesideTotals() = checkTimeframeRow()
+
+    private fun checkTimeframeRow() {
+        state.value = initial.copy(tunnelState = TunnelState.Idle, isConnected = false, powerState = PowerDiscState.Off)
+        renderExpert()
+        val periods = listOf(R.string.chart_tf_1min, R.string.chart_tf_5min, R.string.chart_tf_30min, R.string.chart_tf_1h)
+        val chart = tag(MainScreenTestTags.TRAFFIC_CHART).getUnclippedBoundsInRoot()
+        val buttons = periods.map { text(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
+        assertTrue(buttons.first().left >= chart.left)
+        assertTrue(buttons.last().right <= chart.right)
+        buttons.zipWithNext().forEach { (left, right) ->
+            assertEquals(left.top, right.top)
+            assertEquals(left.bottom, right.bottom)
+            assertTrue(left.right <= right.left)
+        }
+        text(periods.first()).assertIsSelected()
+        periods.reversed().forEach { id ->
+            text(id).performClick()
+            text(id).assertIsSelected()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w320dp-h640dp-mdpi")
+    fun largeFontKeepsLastAndFirstTimeframesReachableInOneRow() {
+        scale.value = 3f
+        renderExpert()
+        val first = text(R.string.chart_tf_1min)
+        val last = text(R.string.chart_tf_1h)
+        first.onParent().performScrollTo()
+        assertEquals(first.getUnclippedBoundsInRoot().top, last.getUnclippedBoundsInRoot().top)
+        last.performScrollTo().assertIsDisplayed().performClick()
+        last.assertIsSelected()
+        first.performScrollTo().assertIsDisplayed().performClick()
+        first.assertIsSelected()
     }
 
     @Test
