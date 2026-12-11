@@ -37,7 +37,7 @@ class TunBuilderHelperApi24Test {
     }
 
     @Test
-    @Config(sdk = [21])
+    @Config(sdk = [21], manifest = Config.NONE)
     fun applyUnderlyingLockdownReturnsBeforeMarshmallow() {
         val builder = builder()
 
