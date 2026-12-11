@@ -268,7 +268,7 @@ class TelegramWssProxyLifecycleTest {
         )
 
         for ((name, finish) in cases) {
-            val sockets = RecordingWebSockets()
+            val sockets = RecordingWebSockets(deferOpen = true)
             val proxy = TelegramWssProxy(webSockets = sockets, closeTransport = {})
             val port = proxy.start()
             try {
@@ -281,11 +281,14 @@ class TelegramWssProxyLifecycleTest {
                     output.write(header)
                     output.flush()
                     val session = checkNotNull(sockets.sessions.poll(2, TimeUnit.SECONDS))
+                    session.open()
                     val init = checkNotNull(session.sent.poll(2, TimeUnit.SECONDS))
+                    assertEquals(TelegramInit.SIZE, init.size, name)
                     assertEquals(init.size.toLong(), proxy.bytesOut)
                     finish(session)
                     assertEquals(-1, input.read(), name)
                     awaitActiveConnections(proxy, 0)
+                    assertEquals(init.size.toLong(), proxy.bytesOut, name)
                     assertEquals(0L, proxy.bytesIn, name)
                 }
             } finally {
