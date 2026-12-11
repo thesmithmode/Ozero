@@ -129,16 +129,18 @@ class RootNavigationComposeMatrixTest {
         }
 
         composeRule.onNodeWithTag(destinationActionTag(TopScreen.Settings)).performClick()
-        composeRule.onNodeWithTag("settings_toggle_saved_state").performClick()
+        composeRule.onNodeWithTag("settings_toggle_saved_state").performScrollTo().assertIsDisplayed().performClick()
         assertSavedStateShown()
 
-        composeRule.onNodeWithTag(destinationActionTag(TopScreen.Logs)).performClick()
+        composeRule.onNodeWithTag(destinationActionTag(TopScreen.Logs))
+            .performScrollTo().assertIsDisplayed().performClick()
         assertRoute(TopScreen.Logs)
         pressSystemBack()
         assertRoute(TopScreen.Settings)
         assertSavedStateShown()
 
-        composeRule.onNodeWithTag(destinationActionTag(TopScreen.About)).performClick()
+        composeRule.onNodeWithTag(destinationActionTag(TopScreen.About))
+            .performScrollTo().assertIsDisplayed().performClick()
         assertRoute(TopScreen.About)
         pressSystemBack()
         assertSavedStateShown()
