@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -310,5 +312,94 @@ func TestSwitch(t *testing.T){
 	}
 	if !reflect.DeepEqual(report.Branches, expected) {
 		t.Fatalf("%v", report.Branches)
+	}
+}
+
+func TestCollectorRetainsFailedRunWithoutPublishingIt(t *testing.T) {
+	dir := t.TempDir()
+	fixture := func(name, result string) string {
+		t.Helper()
+		d := filepath.Join(dir, name)
+		if err := os.Mkdir(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(d, "main.go")
+		if err := os.WriteFile(path, []byte("package main\nfunc probe(x bool) {\nif x {\nreturn\n}\n}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		test := "package main\nimport \"testing\"\nfunc TestProbe(t *testing.T){ probe(true); " + result + " }\n"
+		if err := os.WriteFile(filepath.Join(d, "main_test.go"), []byte(test), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	fail := fixture("fail", "t.Fatal(\"intentional failure\")")
+	pass := fixture("pass", "")
+	second := fixture("second", "")
+	absent := filepath.Join(dir, "missing.go")
+	out := filepath.Join(dir, "reports", "go.json")
+	read := func() measurementReport {
+		t.Helper()
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report measurementReport
+		if err := json.Unmarshal(data, &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if err := collect(out, []string{pass, second}); err != nil {
+		t.Fatal(err)
+	}
+	if r := read(); !r.Complete || len(r.Files) != 2 || len(r.PartialFiles) != 0 || len(r.Failures) != 0 {
+		t.Fatalf("success: %+v", r)
+	}
+
+	err := collect(out, []string{fail, pass})
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() == 0 {
+		t.Fatalf("lost test failure: %v", err)
+	}
+	r := read()
+	if r.Complete || r.Files == nil || len(r.Files) != 0 || len(r.PartialFiles) != 2 || len(r.Failures) != 1 || r.Failures[fail] == "" {
+		t.Fatalf("partial: %+v", r)
+	}
+	for i, path := range []string{fail, pass} {
+		f := r.PartialFiles[i]
+		if f.Path != path || !f.Lines["4"] || !reflect.DeepEqual(f.Branches, map[string]bool{"3:4:true": true, "3:4:false": false}) {
+			t.Fatalf("incorrect measured probes: %+v", f)
+		}
+	}
+
+	err = collect(out, []string{absent, fail})
+	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &exit) {
+		t.Fatalf("lost independent failures: %v", err)
+	}
+	r = read()
+	if r.Complete || len(r.Files) != 0 || len(r.PartialFiles) != 1 || r.PartialFiles[0].Path != fail || len(r.Failures) != 2 {
+		t.Fatalf("missing source: %+v", r)
+	}
+}
+
+func TestInvalidProbeLogCannotSupplyPartialMeasurements(t *testing.T) {
+	for _, contents := range []string{"", "1\n2", "1\n3\n", "1\n\n"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "hits-1"), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readHits(dir, coverage{Path: "source.go", Lines: map[string]bool{"1": false, "2": false}})
+		if err == nil || got.Path != "" {
+			t.Errorf("accepted corrupt log %q: %+v", contents, got)
+		}
+	}
+}
+
+func TestCollectorReturnsBothMeasurementAndOutputErrors(t *testing.T) {
+	dir := t.TempDir()
+	err := collect(dir, []string{filepath.Join(dir, "missing.go")})
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "write coverage report:") {
+		t.Fatalf("missing output or source failure: %v", err)
 	}
 }
