@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -71,7 +70,8 @@ class DesktopAppBackupFailureTest {
                 settle()
 
                 val exportButton = onNodeWithText("Экспортировать настройки в зашифрованную копию")
-                scrollTo(exportButton)
+                scrollToEnd(settingsScroll)
+                exportButton.assertIsDisplayed()
                 exportButton.performClick()
                 settle()
                 onNodeWithText("Не удалось прочитать подписки, поэтому резервная копия не создана.")
@@ -87,15 +87,9 @@ class DesktopAppBackupFailureTest {
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollTo(
-        node: androidx.compose.ui.test.SemanticsNodeInteraction,
-    ) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            node.performScrollTo()
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
-        }
+    private fun androidx.compose.ui.test.ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

@@ -1,0 +1,191 @@
+package ru.ozero.app.ui.launcher
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.core.content.ContextCompat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import ru.ozero.app.ui.MainViewModel
+import ru.ozero.commonvpn.OzeroVpnService
+import ru.ozero.commonvpn.TunnelState
+import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.TrafficMode
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.assertEquals
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class VpnIntentLauncherMatrixTest {
+    @Before
+    fun mockAndroidStaticEntryPoints() {
+        mockkStatic(ContextCompat::class)
+        mockkStatic(VpnService::class)
+    }
+
+    @After
+    fun unmockAndroidStaticEntryPoints() {
+        unmockkStatic(ContextCompat::class)
+        unmockkStatic(VpnService::class)
+    }
+
+    @Test
+    fun `idle and failed state permission matrix routes notification TUN and proxy paths`() {
+        val cases = buildList {
+            for (mode in TrafficMode.entries) {
+                for (notificationGranted in listOf(false, true)) {
+                    if (mode == TrafficMode.TUN) {
+                        add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = Activity.RESULT_OK))
+                        add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = Activity.RESULT_CANCELED))
+                        add(PermissionCase(mode, notificationGranted, preparedIntent = false, permissionResult = null))
+                    } else {
+                        add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = null))
+                    }
+                }
+            }
+        }
+
+        listOf(TunnelState.Idle, TunnelState.Failed(EngineId.WARP, "failed"))
+            .forEach { state ->
+                cases.forEach { case ->
+                    val fixture = fixture(state, case.mode)
+                    every {
+                        ContextCompat.checkSelfPermission(fixture.activity, Manifest.permission.POST_NOTIFICATIONS)
+                    } returns if (case.notificationGranted) {
+                        PackageManager.PERMISSION_GRANTED
+                    } else {
+                        PackageManager.PERMISSION_DENIED
+                    }
+                    every { VpnService.prepare(fixture.activity) } returns
+                        if (case.preparedIntent) Intent("vpn.permission") else null
+
+                    fixture.launcher.onConnectClick()
+                    if (!case.notificationGranted) {
+                        verify { fixture.notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                        verify(exactly = 0) { fixture.viewModel.onConnectClick() }
+                        fixture.launcher.onNotificationPermissionResult()
+                    }
+
+                    verify(exactly = 1) { fixture.viewModel.onConnectClick() }
+                    if (case.mode == TrafficMode.TUN) {
+                        verify(exactly = 1) { VpnService.prepare(fixture.activity) }
+                        if (case.preparedIntent) {
+                            verify { fixture.vpnPermissionLauncher.launch(match { it.action == "vpn.permission" }) }
+                            fixture.launcher.onVpnPermissionResult(checkNotNull(case.permissionResult))
+                        } else {
+                            verify(exactly = 0) { fixture.vpnPermissionLauncher.launch(any()) }
+                        }
+                    } else {
+                        verify(exactly = 0) { VpnService.prepare(fixture.activity) }
+                        verify(exactly = 0) { fixture.vpnPermissionLauncher.launch(any()) }
+                    }
+
+                    val shouldStart = case.mode == TrafficMode.PROXY || !case.preparedIntent ||
+                        case.permissionResult == Activity.RESULT_OK
+                    verify(exactly = if (shouldStart) 1 else 0) { fixture.viewModel.onVpnPermissionGranted() }
+                    verify(exactly = if (case.mode == TrafficMode.TUN && case.preparedIntent && !shouldStart) 1 else 0) {
+                        fixture.viewModel.onVpnPermissionDenied()
+                    }
+                    verify(exactly = if (shouldStart) 1 else 0) {
+                        ContextCompat.startForegroundService(fixture.activity, match { it.action == OzeroVpnService.ACTION_START })
+                    }
+                    assertEquals(if (shouldStart) 1 else 0, fixture.startedCount.get())
+                }
+            }
+    }
+
+    @Test
+    fun `connected probing connecting and disconnecting states request stop`() {
+        val states = listOf(
+            TunnelState.Connected(EngineId.WARP, 1080),
+            TunnelState.Probing(EngineId.WARP),
+            TunnelState.Connecting(EngineId.WARP),
+            TunnelState.Disconnecting,
+        )
+        states.forEach { state ->
+            val fixture = fixture(state, TrafficMode.TUN)
+            fixture.launcher.onConnectClick()
+
+            verify { fixture.activity.startService(match { it.action == OzeroVpnService.ACTION_STOP }) }
+            verify(exactly = if (state is TunnelState.Connected) 1 else 0) {
+                fixture.viewModel.onConnectClick()
+            }
+            verify(exactly = 0) { fixture.vpnPermissionLauncher.launch(any()) }
+            verify(exactly = 0) { fixture.notificationLauncher.launch(any()) }
+        }
+    }
+
+    @Test
+    fun `VPN result allow and deny start service only on grant`() {
+        listOf(Activity.RESULT_OK, Activity.RESULT_CANCELED).forEach { result ->
+            val fixture = fixture(TunnelState.Idle, TrafficMode.TUN)
+            fixture.launcher.onVpnPermissionResult(result)
+            val granted = result == Activity.RESULT_OK
+            verify(exactly = if (granted) 1 else 0) { fixture.viewModel.onVpnPermissionGranted() }
+            verify(exactly = if (granted) 0 else 1) { fixture.viewModel.onVpnPermissionDenied() }
+            verify(exactly = if (granted) 1 else 0) {
+                ContextCompat.startForegroundService(fixture.activity, match { it.action == OzeroVpnService.ACTION_START })
+            }
+            assertEquals(if (granted) 1 else 0, fixture.startedCount.get())
+        }
+    }
+
+    private fun fixture(state: TunnelState, mode: TrafficMode): Fixture {
+        val activity = mockk<ComponentActivity>(relaxed = true)
+        every { activity.packageName } returns "ru.ozero.app"
+        val viewModel = mockk<MainViewModel>(relaxed = true)
+        every { viewModel.state } returns MutableStateFlow(state)
+        every { viewModel.trafficMode } returns MutableStateFlow(mode)
+        val vpnPermissionLauncher = mockk<ActivityResultLauncher<Intent>>(relaxed = true)
+        val notificationLauncher = mockk<ActivityResultLauncher<String>>(relaxed = true)
+        every { ContextCompat.startForegroundService(activity, any()) } returns
+            ComponentName("ru.ozero.app", OzeroVpnService::class.java.name)
+        val started = AtomicInteger()
+        return Fixture(
+            activity = activity,
+            viewModel = viewModel,
+            vpnPermissionLauncher = vpnPermissionLauncher,
+            notificationLauncher = notificationLauncher,
+            launcher = VpnIntentLauncher(
+                activity = activity,
+                viewModel = viewModel,
+                vpnPermissionLauncher = vpnPermissionLauncher,
+                notificationPermissionLauncher = notificationLauncher,
+                onStarted = { started.incrementAndGet() },
+            ),
+            startedCount = started,
+        )
+    }
+
+    private data class PermissionCase(
+        val mode: TrafficMode,
+        val notificationGranted: Boolean,
+        val preparedIntent: Boolean,
+        val permissionResult: Int?,
+    )
+
+    private data class Fixture(
+        val activity: ComponentActivity,
+        val viewModel: MainViewModel,
+        val vpnPermissionLauncher: ActivityResultLauncher<Intent>,
+        val notificationLauncher: ActivityResultLauncher<String>,
+        val launcher: VpnIntentLauncher,
+        val startedCount: AtomicInteger,
+    )
+}

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.DesktopUiText
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
@@ -31,6 +33,8 @@ import ru.ozero.desktop.engines.opera.OperaDesktopServer
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.opera.OperaDesktopSelection
 import ru.ozero.desktop.engines.opera.OperaServerAddress
+
+internal const val DESKTOP_OPERA_SCROLL_CONTAINER_TAG = "desktop-opera-settings-scroll"
 
 @Composable
 fun DesktopOperaSettingsScreen(
@@ -44,6 +48,7 @@ fun DesktopOperaSettingsScreen(
     onCheckServers: (region: String) -> Unit,
     onSave: (region: String, selection: String, serverAddress: String?) -> Boolean,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     var selectedRegion by remember(region) { mutableStateOf(region) }
     var selectedMode by remember(selection) { mutableStateOf(selection) }
@@ -56,7 +61,10 @@ fun DesktopOperaSettingsScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
 
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = modifier.fillMaxWidth()
+            .testTag(DESKTOP_OPERA_SCROLL_CONTAINER_TAG)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(DesktopUiText.operaSettingsTitle, style = MaterialTheme.typography.titleLarge)

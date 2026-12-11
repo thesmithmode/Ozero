@@ -12,16 +12,57 @@ import kotlin.test.assertTrue
 
 class RoomSplitTunnelRulesProviderTest {
 
-    private class FakeDao(rules: List<AppSplitRule> = emptyList()) : AppSplitRuleDao {
+    private class FakeDao(
+        rules: List<AppSplitRule> = emptyList(),
+        private val observeFailure: Throwable? = null,
+    ) : AppSplitRuleDao {
         private val flow = MutableStateFlow(rules)
 
-        override fun observeAll(): Flow<List<AppSplitRule>> = flow.asStateFlow()
+        override fun observeAll(): Flow<List<AppSplitRule>> {
+            observeFailure?.let { failure ->
+                return kotlinx.coroutines.flow.flow { throw failure }
+            }
+            return flow.asStateFlow()
+        }
         override suspend fun upsert(rule: AppSplitRule) = Unit
         override suspend fun delete(packageName: String) = Unit
         override suspend fun deleteAll() = Unit
     }
 
     private fun provider(rules: List<AppSplitRule>) = RoomSplitTunnelRulesProvider(FakeDao(rules))
+
+    private fun failingProvider() = RoomSplitTunnelRulesProvider(
+        FakeDao(observeFailure = IllegalStateException("database unavailable")),
+    )
+
+    @Test
+    fun `dataset matrix splits all mixed rule combinations and deduplicates package names`() = runTest {
+        val cases = listOf(
+            emptyList<AppSplitRule>() to emptySet(),
+            listOf(AppSplitRule("a", false)) to setOf("a"),
+            listOf(AppSplitRule("a", true)) to emptySet(),
+            listOf(AppSplitRule("a", false), AppSplitRule("b", true)) to setOf("a"),
+            listOf(AppSplitRule("a", false), AppSplitRule("b", true), AppSplitRule("c", false)) to setOf("a", "c"),
+            listOf(AppSplitRule("a", false), AppSplitRule("a", false), AppSplitRule("b", true)) to setOf("a"),
+        )
+
+        cases.forEach { (rules, expectedAllowlist) ->
+            val rulesProvider = provider(rules)
+            val expectedBlocklist = rules.filter { it.isExcluded }.map { it.packageName }.toSet()
+
+            assertEquals(expectedAllowlist, rulesProvider.allowlistPackages(), "rules=$rules")
+            assertEquals(expectedBlocklist, rulesProvider.blocklistPackages(), "rules=$rules")
+            assertTrue(rulesProvider.allowlistPackages().intersect(rulesProvider.blocklistPackages()).isEmpty())
+        }
+    }
+
+    @Test
+    fun `database observation failures fail closed for both lists`() = runTest {
+        val rulesProvider = failingProvider()
+
+        assertEquals(emptySet(), rulesProvider.allowlistPackages())
+        assertEquals(emptySet(), rulesProvider.blocklistPackages())
+    }
 
     @Test
     fun `allowlistPackages возвращает только isExcluded=false`() = runTest {

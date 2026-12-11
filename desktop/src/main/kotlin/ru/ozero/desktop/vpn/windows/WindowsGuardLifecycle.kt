@@ -81,8 +81,13 @@ internal class WindowsGuardLifecycle(
                     removeFilters()
                     filtersRemoved = true
                 }
-                closed = true
-                semaphore.close()
+                try {
+                    semaphore.close()
+                } finally {
+                    // A failed native release must remain retryable unless the semaphore
+                    // implementation confirms that the handle was actually closed.
+                    closed = semaphore.isClosed
+                }
             } finally {
                 if (filtersRemoved && semaphore.isClosed) active.set(false)
             }

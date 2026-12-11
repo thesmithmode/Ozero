@@ -1214,4 +1214,46 @@ class WindowsNetworkLeaseServiceTest {
         assertThrows(IllegalStateException::class.java) { service.start(caller, UUID.randomUUID(), plan) }
         assertEquals(listOf("persist"), events)
     }
+
+    @Test
+    fun `route lease start validates caller plan and single active lease before journaling`() {
+        val events = mutableListOf<String>()
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    events += "activate:${plan.interfaceName}"
+                    return AutoCloseable { events += "close:${plan.interfaceName}" }
+                }
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                    events += "persist:$leaseId"
+                }
+                override fun markActive(leaseId: UUID) { events += "active:$leaseId" }
+                override fun clear(leaseId: UUID) { events += "clear:$leaseId" }
+            },
+        )
+        val leaseId = UUID.randomUUID()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            service.start(caller.copy(local = false), leaseId, plan)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            service.start(caller, leaseId, plan.copy(fwmark = 42))
+        }
+        assertEquals(emptyList<String>(), events)
+
+        service.start(caller, leaseId, plan)
+        assertThrows(IllegalStateException::class.java) {
+            service.start(caller, UUID.randomUUID(), plan)
+        }
+        assertEquals(listOf("persist:$leaseId", "activate:${plan.interfaceName}", "active:$leaseId"), events)
+
+        service.stop(caller, leaseId)
+        service.stop(caller, leaseId) // completed cleanup makes stop idempotent
+        assertEquals(
+            listOf("persist:$leaseId", "activate:${plan.interfaceName}", "active:$leaseId", "close:${plan.interfaceName}", "clear:$leaseId"),
+            events,
+        )
+    }
 }

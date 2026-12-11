@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.windows
 import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.IOException
@@ -179,7 +180,8 @@ class WindowsTelegramUnderlayRelay internal constructor(
             try {
                 socket.connect(
                     InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port),
-                    timeoutMillis.coerceIn(1, CONNECT_TIMEOUT_MILLIS),
+                    timeoutMillis.takeIf { it > 0 }?.coerceAtMost(CONNECT_TIMEOUT_MILLIS)
+                        ?: CONNECT_TIMEOUT_MILLIS,
                 )
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
                 val input = socket.getInputStream()
@@ -268,8 +270,13 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val flowInterface = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return deny(id.toString())
             val localPort = parts[4].toIntOrNull() ?: return deny(id.toString())
             val remotePort = parts[6].toIntOrNull() ?: return deny(id.toString())
+            val localAddress = runCatching { RouteInputs.ip(parts[3]) }.getOrNull()
             if (flowInterface != interfaceIndex ||
+                localPort !in 1..65_535 ||
                 remotePort != WSS_PORT ||
+                localAddress == null ||
+                localAddress.literal != parts[3] ||
+                localAddress.family != 4 ||
                 TelegramDestination.resolve(parts[5], remotePort) == null
             ) {
                 return deny(id.toString())

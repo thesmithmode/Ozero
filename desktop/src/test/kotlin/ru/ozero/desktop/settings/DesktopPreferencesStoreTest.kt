@@ -311,7 +311,9 @@ class DesktopPreferencesStoreTest {
             assertEquals(null, legacy.get("app_mode", null))
         } finally {
             if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
-            legacy.flush()
+            // The migration assertions above exercise the in-process value. A failure to flush
+            // the platform's shared user preference store while cleaning up is environmental.
+            runCatching { legacy.flush() }
         }
     }
 
@@ -330,7 +332,8 @@ class DesktopPreferencesStoreTest {
             assertEquals(null, legacy.get("app_mode", null))
         } finally {
             if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
-            legacy.flush()
+            // Keep the test independent from CI's shared java.util.prefs backing-store health.
+            runCatching { legacy.flush() }
         }
     }
 

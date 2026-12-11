@@ -7,11 +7,21 @@ import java.util.UUID
 import java.util.concurrent.CompletionStage
 
 /** Owns a root-supervised AmneziaWG userspace tunnel through the installed network helper. */
-class LinuxWarpSessionProvider {
+internal interface LinuxWarpSessionStarting {
+    fun takePendingCleanupSession(): AutoCloseable?
+
+    fun start(
+        configIni: String,
+        routePlan: RoutePlan,
+        dnsServers: List<String>,
+    ): LinuxWarpSessionProvider.LinuxWarpSession
+}
+
+internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
     private val pendingCleanupLock = Any()
     private val pendingCleanupLeaseIds = linkedSetOf<String>()
 
-    fun takePendingCleanupSession(): AutoCloseable? {
+    override fun takePendingCleanupSession(): AutoCloseable? {
         val leaseIds = synchronized(pendingCleanupLock) { pendingCleanupLeaseIds.toList() }
         if (leaseIds.isEmpty()) return null
         return AutoCloseable { retryPendingCleanup(leaseIds) }
@@ -21,7 +31,7 @@ class LinuxWarpSessionProvider {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("warp"), CANCEL_TIMEOUT_MILLIS)
     }.getOrDefault(false)
 
-    fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>): LinuxWarpSession {
+    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>): LinuxWarpSession {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux WARP runtime can run only on Linux."
         }

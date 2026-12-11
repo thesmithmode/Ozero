@@ -1,0 +1,156 @@
+package ru.ozero.desktop.engines.warp
+
+import java.io.DataInputStream
+import java.net.Socket
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WarpRoutedSocksHandshakeFailureMatrixTest {
+    @Test
+    fun `SOCKS negotiation rejects bad version empty methods and methods without password auth`() {
+        val server = WarpRoutedSocksServer(routeActive = { true })
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                client.getOutputStream().apply {
+                    write(byteArrayOf(4, 1, 2))
+                    flush()
+                }
+                assertEquals(-1, input.read())
+            }
+
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                client.getOutputStream().apply {
+                    write(byteArrayOf(5, 0))
+                    flush()
+                }
+                assertEquals(-1, input.read())
+            }
+
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                client.getOutputStream().apply {
+                    write(byteArrayOf(5, 1, 0))
+                    flush()
+                }
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(0xff, input.readUnsignedByte())
+                assertEquals(-1, input.read())
+            }
+        } finally {
+            server.close()
+        }
+        assertTrue(server.isClosed())
+    }
+
+    @Test
+    fun `username password authentication rejects malformed versions lengths and wrong credentials`() {
+        val server = WarpRoutedSocksServer(routeActive = { true })
+        val endpoint = server.start()
+        try {
+            listOf(
+                byteArrayOf(2, 1, 1, 1),
+                byteArrayOf(1, 0),
+                byteArrayOf(1, 1, 'u'.code.toByte(), 0),
+            ).forEach { authPayload ->
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    output.write(byteArrayOf(5, 1, 2))
+                    output.flush()
+                    assertEquals(5, input.readUnsignedByte())
+                    assertEquals(2, input.readUnsignedByte())
+                    output.write(authPayload)
+                    output.flush()
+                    assertEquals(-1, input.read())
+                }
+            }
+
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                output.write(byteArrayOf(5, 1, 2))
+                output.flush()
+                assertEquals(5, input.readUnsignedByte())
+                assertEquals(2, input.readUnsignedByte())
+
+                val username = "wrong".toByteArray(Charsets.US_ASCII)
+                val password = "credentials".toByteArray(Charsets.US_ASCII)
+                output.write(byteArrayOf(1, username.size.toByte()) + username)
+                output.write(byteArrayOf(password.size.toByte()) + password)
+                output.flush()
+                assertEquals(1, input.readUnsignedByte())
+                assertEquals(1, input.readUnsignedByte())
+                assertEquals(-1, input.read())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `TCP CONNECT returns host unreachable when every resolved target is denied`() {
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { error("numeric targets must not use DNS") },
+            destinationAllowed = { false },
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                authenticate(input, output, endpoint)
+                output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0x1f, 0x90.toByte()))
+                output.flush()
+                val reply = ByteArray(10).also(input::readFully).map { it.toInt() and 0xff }
+                assertEquals(listOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0), reply)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `route activity callback exceptions fail closed during startup`() {
+        val server = WarpRoutedSocksServer(routeActive = { throw IllegalStateException("route probe failed") })
+
+        assertThrows(IllegalStateException::class.java) {
+            // start wraps resource cleanup but preserves the original failed route check.
+            server.start()
+        }
+        assertTrue(server.isClosed())
+        server.close()
+        assertFalse(runCatching { server.start() }.isSuccess)
+    }
+
+    private fun authenticate(
+        input: DataInputStream,
+        output: java.io.OutputStream,
+        endpoint: WarpRoutedSocksEndpoint,
+    ) {
+        output.write(byteArrayOf(5, 1, 2))
+        output.flush()
+        assertEquals(5, input.readUnsignedByte())
+        assertEquals(2, input.readUnsignedByte())
+        val username = endpoint.username.toByteArray(Charsets.US_ASCII)
+        val password = endpoint.password.toByteArray(Charsets.US_ASCII)
+        output.write(byteArrayOf(1, username.size.toByte()) + username + byteArrayOf(password.size.toByte()) + password)
+        output.flush()
+        assertEquals(1, input.readUnsignedByte())
+        assertEquals(0, input.readUnsignedByte())
+        username.fill(0)
+        password.fill(0)
+    }
+}

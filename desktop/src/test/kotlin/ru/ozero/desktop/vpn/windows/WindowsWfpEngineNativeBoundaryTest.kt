@@ -3,9 +3,11 @@ package ru.ozero.desktop.vpn.windows
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
 class WindowsWfpEngineNativeBoundaryTest {
     @Test
@@ -52,17 +54,123 @@ class WindowsWfpEngineNativeBoundaryTest {
         assertTrue(transactionApi.calls.contains("FwpmEngineClose0"))
     }
 
+    @Test
+    fun `commit failure aborts and reports abort failure as suppressed`() {
+        val api = FakeApi().also {
+            it.statuses["FwpmTransactionCommit0"] = 7
+            it.statuses["FwpmTransactionAbort0"] = 8
+        }
+        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            val failure = assertThrows(WindowsEgressGuardException::class.java) {
+                engine.transaction { }
+            }
+            assertTrue(failure.message!!.contains("FwpmTransactionCommit0"))
+            assertEquals(1, failure.suppressed.size)
+            assertTrue(failure.suppressed.single().message!!.contains("transaction abort failed"))
+        }
+        assertTrue(api.calls.contains("FwpmTransactionAbort0"))
+    }
+
+    @Test
+    fun `adds filters and aborts partially added batch on native error`() {
+        val spec = filterSpec()
+        val api = FakeApi()
+        WindowsEgressGuard.WfpEngine(api = api).use { engine -> engine.addFilters(listOf(spec)) }
+        assertEquals(1, api.calls.count { it == "FwpmFilterAdd0" })
+        assertTrue(api.calls.contains("FwpmTransactionCommit0"))
+        assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, api.addedFilter!!.action.type)
+
+        val partialApi = FakeApi().also { it.failFilterAddAt = 2 }
+        WindowsEgressGuard.WfpEngine(api = partialApi).use { engine ->
+            assertThrows(WindowsEgressGuardException::class.java) {
+                engine.addFilters(listOf(spec, filterSpec()))
+            }
+        }
+        assertEquals(2, partialApi.calls.count { it == "FwpmFilterAdd0" })
+        assertTrue(partialApi.calls.contains("FwpmTransactionAbort0"))
+        assertFalse(partialApi.calls.contains("FwpmTransactionCommit0"))
+    }
+
+    @Test
+    fun `deletes persistent filters after ownership checks and deduplicates keys`() {
+        val key = WindowsEgressGuard.Guid.from(KEY)
+        val api = FakeApi().also { it.filterRecords[KEY] = ownedFilter(KEY) }
+        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            engine.deleteFilters(listOf(key, key))
+        }
+        assertEquals(1, api.calls.count { it == "FwpmFilterGetByKey0" })
+        assertEquals(1, api.calls.count { it == "FwpmFilterDeleteByKey0" })
+        assertTrue(api.calls.contains("FwpmTransactionCommit0"))
+    }
+
+    @Test
+    fun `surfaces unexpected native filter statuses`() {
+        val getApi = FakeApi().also { it.statuses["FwpmFilterGetByKey0"] = 5 }
+        WindowsEgressGuard.WfpEngine(api = getApi).use { engine ->
+            assertThrows(WindowsEgressGuardException::class.java) { engine.filterExists(WindowsEgressGuard.Guid.from(KEY)) }
+        }
+
+        val deleteApi = FakeApi().also {
+            it.filterRecords[KEY] = ownedFilter(KEY)
+            it.statuses["FwpmFilterDeleteByKey0"] = 6
+        }
+        WindowsEgressGuard.WfpEngine(api = deleteApi).use { engine ->
+            assertThrows(WindowsEgressGuardException::class.java) {
+                engine.deleteFilters(listOf(WindowsEgressGuard.Guid.from(KEY)))
+            }
+        }
+        assertTrue(deleteApi.calls.contains("FwpmTransactionAbort0"))
+    }
+
+    @Test
+    fun `enumerates provider filters and destroys enum handle on success and error`() {
+        val api = FakeApi().also { it.enumCount = 1 }
+        WindowsEgressGuard.WfpEngine(api = api).use { engine -> assertTrue(engine.hasProviderFilters()) }
+        assertTrue(api.calls.contains("FwpmFilterDestroyEnumHandle0"))
+        assertTrue(api.calls.contains("FwpmFreeMemory0"))
+
+        val enumError = FakeApi().also { it.statuses["FwpmFilterEnum0"] = 5 }
+        WindowsEgressGuard.WfpEngine(api = enumError).use { engine ->
+            assertThrows(WindowsEgressGuardException::class.java) { engine.hasProviderFilters() }
+        }
+        assertTrue(enumError.calls.contains("FwpmFilterDestroyEnumHandle0"))
+    }
+
     private class FakeApi : WindowsEgressGuard.WfpNativeApi {
         val calls = mutableListOf<String>()
         val statuses = mutableMapOf<String, Int>()
+        val filterRecords = mutableMapOf<String, WindowsEgressGuard.WfpFilter>()
+        var addedFilter: WindowsEgressGuard.WfpFilter? = null
+        var failFilterAddAt: Int? = null
+        var enumCount = 0
+        private val enumFilters = Memory(1)
 
         override fun fwpm(name: String, vararg args: Any?): Int {
             calls += name
             if (name == "FwpmEngineOpen0" && statuses[name] == null) {
                 (args.last() as Memory).setPointer(0, Pointer.createConstant(0x1234))
             }
+            when (name) {
+                "FwpmFilterAdd0" -> {
+                    addedFilter = WindowsEgressGuard.WfpFilter(args[1] as Pointer).also { it.read() }
+                    if (failFilterAddAt == calls.count { it == name }) return 5
+                }
+                "FwpmFilterGetByKey0" -> {
+                    val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
+                    val record = filterRecords[key]
+                    if (record != null) (args[2] as Memory).setPointer(0, record.pointer)
+                }
+                "FwpmFilterCreateEnumHandle0" -> (args[2] as Memory).setPointer(0, Pointer.createConstant(0x2345))
+                "FwpmFilterEnum0" -> {
+                    (args[3] as Memory).setPointer(0, if (enumCount > 0) enumFilters else null)
+                    (args[4] as Memory).setInt(0, enumCount)
+                }
+            }
             return statuses[name] ?: when (name) {
-                "FwpmFilterGetByKey0" -> 0x80320003.toInt()
+                "FwpmFilterGetByKey0" -> {
+                    val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
+                    if (filterRecords.containsKey(key)) 0 else 0x80320003.toInt()
+                }
                 "FwpmFilterDeleteByKey0" -> 0x80320003.toInt()
                 else -> 0
             }
@@ -75,5 +183,24 @@ class WindowsWfpEngineNativeBoundaryTest {
 
     private companion object {
         const val KEY = "c5099349-905b-49ce-a765-58b77f2b48a1"
+
+        fun filterSpec() = WindowsEgressGuard.FilterSpec(
+            UUID.randomUUID(),
+            WindowsEgressGuard.Guid.NULL,
+            "fake WFP filter",
+            WindowsEgressGuard.FWP_ACTION_BLOCK,
+            1,
+            1,
+            1,
+            emptyList(),
+        )
+
+        fun ownedFilter(key: String) = WindowsEgressGuard.WfpFilter().apply {
+            filterKey = WindowsEgressGuard.Guid.from(key)
+            providerKey = WindowsEgressGuard.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91").pointer
+            subLayerKey = WindowsEgressGuard.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
+            flags = 1
+            write()
+        }
     }
 }

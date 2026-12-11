@@ -1,0 +1,313 @@
+package ru.ozero.desktop
+
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.stream.Stream
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
+    @TempDir
+    private lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `successful orchestration reports each milestone and writes its marker`() {
+        val dependencies = FakeDependencies(temporaryDirectory)
+        val stages = mutableListOf<String>()
+
+        DesktopWindowsPackageSmoke.runWith(dependencies, stages::add)
+
+        assertEquals(
+            listOf(
+                "package:platform-verified",
+                "package:unelevated-token-verified",
+                "package:generated-warp-started",
+                "generated-warp-verified",
+                "package:warp-runtime-verified",
+                "package:health-check-started",
+                "package:broker-health-check-started",
+                "package:broker-health-connected",
+                "package:broker-health-verified",
+                "package:health-verified",
+                "package:warp-rollback-started",
+                "rollback-verified",
+                "package:warp-rollback-verified",
+                "package:hev-started",
+                "hev-verified",
+            ),
+            stages,
+        )
+        assertEquals(
+            listOf("warp", "health", "rollback", "hev", "write"),
+            dependencies.completedSteps,
+        )
+        assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
+    }
+
+    @Test
+    fun `broker progress reporter failure does not interrupt smoke checks`() {
+        val dependencies = FakeDependencies(temporaryDirectory)
+        val stages = mutableListOf<String>()
+
+        DesktopWindowsPackageSmoke.runWith(dependencies) { stage ->
+            if (stage == "package:broker-health-connected") error("reporter unavailable")
+            stages += stage
+        }
+
+        assertTrue("package:broker-health-connected" !in stages)
+        assertTrue("package:broker-health-verified" in stages)
+        assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("failureCaseNames")
+    fun `orchestration stops at each failing boundary and preserves completed diagnostics`(caseName: String) {
+        val case = failureCases().single { it.name == caseName }
+        val dependencies = FakeDependencies(temporaryDirectory).apply(case.configure)
+        val stages = mutableListOf<String>()
+
+        val failure = assertThrows(case.exceptionType) {
+            DesktopWindowsPackageSmoke.runWith(dependencies, stages::add)
+        }
+
+        case.message?.let { assertEquals(it, failure.message) }
+        assertEquals(case.expectedStages, stages)
+        assertEquals(case.expectedSteps, dependencies.completedSteps)
+        if (case.expectedOutputContents == null) {
+            assertFalse(Files.exists(dependencies.outputPath))
+        } else {
+            assertEquals(case.expectedOutputContents, Files.readString(dependencies.outputPath))
+        }
+    }
+
+    fun failureCaseNames(): Stream<String> = failureCases().stream().map { it.name }
+
+    private fun failureCases(): List<FailureCase> = listOf(
+        FailureCase(
+            name = "non-Windows host",
+            configure = { windows = false },
+            expectedStages = emptyList(),
+            expectedSteps = emptyList(),
+            message = "Windows package smoke is available only on Windows",
+        ),
+        FailureCase(
+            name = "elevated UI token",
+            configure = { elevation = WindowsElevationStatus.ELEVATED },
+            expectedStages = listOf("package:platform-verified"),
+            expectedSteps = emptyList(),
+            message = "Installed Windows package smoke must run with an unelevated UI token",
+        ),
+        FailureCase(
+            name = "unknown UI token",
+            configure = { elevation = WindowsElevationStatus.UNKNOWN },
+            expectedStages = listOf("package:platform-verified"),
+            expectedSteps = emptyList(),
+            message = "Installed Windows package smoke must run with an unelevated UI token",
+        ),
+        FailureCase(
+            name = "generated WARP profile failure",
+            configure = { failAt = FailurePoint.GENERATED_WARP },
+            expectedStages = listOf(
+                "package:platform-verified",
+                "package:unelevated-token-verified",
+                "package:generated-warp-started",
+            ),
+            expectedSteps = listOf("warp"),
+            message = "generated WARP failure",
+        ),
+        FailureCase(
+            name = "broker health failure",
+            configure = { failAt = FailurePoint.HEALTH_CHECK },
+            expectedStages = listOf(
+                "package:platform-verified",
+                "package:unelevated-token-verified",
+                "package:generated-warp-started",
+                "generated-warp-verified",
+                "package:warp-runtime-verified",
+                "package:health-check-started",
+                "package:broker-health-check-started",
+                "package:broker-health-connected",
+                "package:broker-health-check-failed",
+            ),
+            expectedSteps = listOf("warp", "health"),
+            message = "broker health failure",
+        ),
+        FailureCase(
+            name = "WARP rollback failure",
+            configure = { failAt = FailurePoint.ROLLBACK },
+            expectedStages = listOf(
+                "package:platform-verified",
+                "package:unelevated-token-verified",
+                "package:generated-warp-started",
+                "generated-warp-verified",
+                "package:warp-runtime-verified",
+                "package:health-check-started",
+                "package:broker-health-check-started",
+                "package:broker-health-connected",
+                "package:broker-health-verified",
+                "package:health-verified",
+                "package:warp-rollback-started",
+            ),
+            expectedSteps = listOf("warp", "health", "rollback"),
+            message = "WARP rollback failure",
+        ),
+        FailureCase(
+            name = "HEV traffic failure",
+            configure = { failAt = FailurePoint.HEV },
+            expectedStages = listOf(
+                "package:platform-verified",
+                "package:unelevated-token-verified",
+                "package:generated-warp-started",
+                "generated-warp-verified",
+                "package:warp-runtime-verified",
+                "package:health-check-started",
+                "package:broker-health-check-started",
+                "package:broker-health-connected",
+                "package:broker-health-verified",
+                "package:health-verified",
+                "package:warp-rollback-started",
+                "rollback-verified",
+                "package:warp-rollback-verified",
+                "package:hev-started",
+            ),
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "HEV traffic failure",
+        ),
+        FailureCase(
+            name = "missing user temp directory",
+            configure = { userTempPath = null },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke user directory is not configured",
+        ),
+        FailureCase(
+            name = "missing result path",
+            configure = { resultPathValue = null },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke result path is not configured",
+        ),
+        FailureCase(
+            name = "result outside user temp directory",
+            configure = { resultPathValue = temporaryDirectory.resolve("outside.result") },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke result must stay in the user temp directory",
+        ),
+        FailureCase(
+            name = "existing result marker is never overwritten",
+            configure = { Files.writeString(outputPath, "existing") },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev", "write"),
+            message = null,
+            exceptionType = FileAlreadyExistsException::class.java,
+            expectedOutputContents = "existing",
+        ),
+    )
+
+    private data class FailureCase(
+        val name: String,
+        val configure: FakeDependencies.() -> Unit,
+        val expectedStages: List<String>,
+        val expectedSteps: List<String>,
+        val message: String?,
+        val exceptionType: Class<out Throwable> = IllegalStateException::class.java,
+        val expectedOutputContents: String? = null,
+    )
+
+    private enum class FailurePoint {
+        GENERATED_WARP,
+        HEALTH_CHECK,
+        ROLLBACK,
+        HEV,
+    }
+
+    private class FakeDependencies(root: Path) : DesktopWindowsPackageSmoke.Dependencies {
+        private val tempDirectory = Files.createDirectory(root.resolve("user-temp-${UUID.randomUUID()}"))
+        val outputPath = tempDirectory.resolve("windows-smoke.result")
+        val completedSteps = mutableListOf<String>()
+        var windows = true
+        var elevation = WindowsElevationStatus.UNELEVATED
+        var failAt: FailurePoint? = null
+        var userTempPath: Path? = tempDirectory
+        var resultPathValue: Path? = outputPath
+
+        override fun isWindows(): Boolean = windows
+
+        override fun elevationStatus(): WindowsElevationStatus = elevation
+
+        override suspend fun verifyGeneratedWarp(reportStage: (String) -> Unit) {
+            completedSteps += "warp"
+            failIf(FailurePoint.GENERATED_WARP, "generated WARP failure")
+            reportStage("generated-warp-verified")
+        }
+
+        override fun healthCheck(requestId: UUID, reportStage: (String) -> Unit) {
+            assertTrue(requestId.toString().isNotBlank())
+            completedSteps += "health"
+            reportStage("connected")
+            failIf(FailurePoint.HEALTH_CHECK, "broker health failure")
+        }
+
+        override fun verifyWarpFailureRollback(reportStage: (String) -> Unit) {
+            completedSteps += "rollback"
+            failIf(FailurePoint.ROLLBACK, "WARP rollback failure")
+            reportStage("rollback-verified")
+        }
+
+        override fun verifyHevTraffic(reportStage: (String) -> Unit) {
+            completedSteps += "hev"
+            failIf(FailurePoint.HEV, "HEV traffic failure")
+            reportStage("hev-verified")
+        }
+
+        override fun userTempDirectory(): Path? = userTempPath
+
+        override fun resultPath(): Path? = resultPathValue
+
+        override fun writeSuccess(resultPath: Path) {
+            completedSteps += "write"
+            Files.writeString(
+                resultPath,
+                "OZERO_WINDOWS_PACKAGE_SMOKE_OK",
+                Charsets.US_ASCII,
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE,
+            )
+        }
+
+        private fun failIf(point: FailurePoint, message: String) {
+            if (failAt == point) error(message)
+        }
+    }
+
+    companion object {
+        private val stagesThroughHev = listOf(
+            "package:platform-verified",
+            "package:unelevated-token-verified",
+            "package:generated-warp-started",
+            "generated-warp-verified",
+            "package:warp-runtime-verified",
+            "package:health-check-started",
+            "package:broker-health-check-started",
+            "package:broker-health-connected",
+            "package:broker-health-verified",
+            "package:health-verified",
+            "package:warp-rollback-started",
+            "rollback-verified",
+            "package:warp-rollback-verified",
+            "package:hev-started",
+            "hev-verified",
+        )
+    }
+}

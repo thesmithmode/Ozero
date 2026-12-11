@@ -113,7 +113,7 @@ class DesktopSettingsPageBehaviorTest {
 
         onNodeWithText("Auto-режим").assertDoesNotExist()
         onNodeWithText("Автозапуск при загрузке").performScrollTo().assertIsDisplayed()
-        onNodeWithText("Не удалось сохранить автозапуск").assertIsDisplayed()
+        onNodeWithText("Не удалось сохранить автозапуск").performScrollTo().assertIsDisplayed()
         val toggles = onAllNodes(isToggleable())
         assertEquals(2, toggles.fetchSemanticsNodes().size)
         toggles[1].performScrollTo().assertIsNotEnabled()

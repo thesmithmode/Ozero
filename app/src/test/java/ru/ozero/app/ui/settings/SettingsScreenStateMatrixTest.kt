@@ -1,0 +1,106 @@
+package ru.ozero.app.ui.settings
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginescore.settings.SettingsModel
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SettingsScreenStateMatrixTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun securitySwitchesEmitTheOppositeOfTheirCurrentValues() {
+        val changes = mutableListOf<String>()
+        render(
+            SettingsModel.DEFAULT.copy(autoStart = false, killswitchEnabled = true),
+            onAutoStartToggle = { changes += "auto:$it" },
+            onKillswitchToggle = { changes += "kill:$it" },
+        )
+
+        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performClick()
+
+        assertEquals(listOf("auto:true", "kill:false"), changes)
+    }
+
+    @Test
+    fun alwaysOnBannerIsShownOnlyForActiveUndismissedKillswitch() {
+        val cases = listOf(
+            Triple(false, false, false),
+            Triple(true, true, false),
+            Triple(true, false, true),
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bannerTitle = context.getString(R.string.settings_always_on_banner_title)
+        val configureText = context.getString(R.string.settings_always_on_banner_configure)
+        val state = mutableStateOf<SettingsUiState>(SettingsUiState.Loading)
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = state.value,
+                    onBack = {},
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = {},
+                    onManualEngineSelect = {},
+                )
+            }
+        }
+        cases.forEach { (killswitch, bannerDismissed, shouldShow) ->
+            composeRule.runOnIdle {
+                state.value = SettingsUiState.Content(
+                    SettingsModel.DEFAULT.copy(
+                        killswitchEnabled = killswitch,
+                        alwaysOnBannerDismissed = bannerDismissed,
+                    ),
+                )
+            }
+            composeRule.waitForIdle()
+            val titleNode = composeRule.onNodeWithText(bannerTitle)
+            if (shouldShow) {
+                titleNode.assertIsDisplayed()
+                composeRule.onNodeWithText(configureText).assertIsDisplayed()
+            } else {
+                titleNode.assertDoesNotExist()
+            }
+        }
+    }
+
+    private fun render(
+        model: SettingsModel,
+        onAutoStartToggle: (Boolean) -> Unit = {},
+        onKillswitchToggle: (Boolean) -> Unit = {},
+    ) {
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = SettingsUiState.Content(model),
+                    onBack = {},
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = onAutoStartToggle,
+                    onKillswitchToggle = onKillswitchToggle,
+                    onManualEngineSelect = {},
+                )
+            }
+        }
+    }
+}

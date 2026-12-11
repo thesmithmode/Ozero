@@ -8,8 +8,6 @@ import com.sun.jna.WString
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.core.PacketTunnelProvider
 import ru.ozero.desktop.vpn.core.TunnelOptions
-import java.net.Inet6Address
-import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -51,7 +49,7 @@ data class WintunConfig(
  * Owns a Wintun adapter and packet session. This is only the OS packet-device boundary:
  * callers still must configure addresses/routes/DNS and connect a real engine data plane.
  */
-class WintunTunnel private constructor(
+class WintunTunnel internal constructor(
     private val api: WintunApi,
     private val adapter: Pointer,
     private val session: Pointer,
@@ -83,16 +81,26 @@ class WintunTunnel private constructor(
         api.send(session, packet)
     }
 
-    override fun close() = synchronized(apiLock) {
-        if (!closed.compareAndSet(false, true)) return@synchronized
-        try {
-            api.endSession(session)
-        } finally {
-            try {
-                api.closeAdapter(adapter)
-            } finally {
-                api.close()
+    override fun close() {
+        synchronized(apiLock) {
+            if (!closed.compareAndSet(false, true)) return@synchronized
+            var failure: Throwable? = null
+            fun attempt(action: () -> Unit) {
+                try {
+                    action()
+                } catch (cleanupFailure: Throwable) {
+                    val primary = failure
+                    if (primary == null) {
+                        failure = cleanupFailure
+                    } else {
+                        primary.addSuppressed(cleanupFailure)
+                    }
+                }
             }
+            attempt { api.endSession(session) }
+            attempt { api.closeAdapter(adapter) }
+            attempt { api.close() }
+            failure?.let { throw it }
         }
     }
 
@@ -113,7 +121,7 @@ class WintunTunnel private constructor(
                 "Wintun runtime not found at $dllPath. Install the signed Wintun runtime for this architecture."
             }
 
-            val api = WintunApi.load(dllPath)
+            val api = JnaWintunApi.load(dllPath)
             var adapter: Pointer? = null
             var session: Pointer? = null
             try {
@@ -170,7 +178,7 @@ class WintunAdapterLease private constructor(
             }
             val mutex = WintunAdapterMutex.acquire()
             val api = try {
-                WintunApi.load(dllPath)
+                JnaWintunApi.load(dllPath)
             } catch (failure: Throwable) {
                 mutex.close()
                 throw failure
@@ -290,8 +298,29 @@ class WintunTunnelProvider(
     }
 
     private fun isIpv6(value: String): Boolean {
-        if (!value.contains(':') || value.contains('%')) return false
-        return runCatching { InetAddress.getByName(value) is Inet6Address }.getOrDefault(false)
+        if (!value.contains(':') || value.contains('%') || value.contains(":::")) return false
+        if (value.startsWith(':') && !value.startsWith("::")) return false
+        if (value.endsWith(':') && !value.endsWith("::")) return false
+        val compression = value.indexOf("::")
+        if (compression != value.lastIndexOf("::")) return false
+        val normalized = if ('.' in value) {
+            val separator = value.lastIndexOf(':')
+            val ipv4Tail = value.substring(separator + 1)
+            if (separator < 0 || !isIpv4(ipv4Tail)) return false
+            value.substring(0, separator + 1) + "0:0"
+        } else {
+            value
+        }
+        val groups = normalized.split(':').filter(String::isNotEmpty)
+        val hasInvalidGroup = groups.any { group ->
+            group.length > 4 || group.any { character ->
+                character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
+            }
+        }
+        if (hasInvalidGroup) {
+            return false
+        }
+        return if (compression >= 0) groups.size < 8 else groups.size == 8
     }
 }
 
@@ -358,7 +387,20 @@ internal class ConfiguredWindowsTunnel(
     }
 }
 
-private class WintunApi private constructor(private val library: NativeLibrary) : AutoCloseable {
+internal interface WintunApi : AutoCloseable {
+    fun openAdapter(name: String): Pointer?
+    fun createAdapter(name: String, type: String): Pointer?
+    fun startSession(adapter: Pointer, capacity: Long): Pointer?
+    fun receive(session: Pointer): ByteArray?
+    fun send(session: Pointer, bytes: ByteArray)
+    fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean
+    fun endSession(session: Pointer)
+    fun closeAdapter(adapter: Pointer)
+    fun failure(message: String): WintunException
+    override fun close()
+}
+
+private class JnaWintunApi private constructor(private val library: NativeLibrary) : WintunApi {
     private val closeAdapterFn = fn("WintunCloseAdapter")
     private val endSessionFn = fn("WintunEndSession")
     private val getReadEventFn = fn("WintunGetReadWaitEvent")
@@ -374,15 +416,15 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
     private val waitForSingleObjectFn = WindowsSystemLibraries.kernel32
         .getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
 
-    fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
+    override fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
 
-    fun createAdapter(name: String, type: String): Pointer? =
+    override fun createAdapter(name: String, type: String): Pointer? =
         createAdapterFn.invokePointer(arrayOf(WString(name), WString(type), Pointer.NULL))
 
-    fun startSession(adapter: Pointer, capacity: Long): Pointer? =
+    override fun startSession(adapter: Pointer, capacity: Long): Pointer? =
         startSessionFn.invokePointer(arrayOf(adapter, capacity.toInt()))
 
-    fun receive(session: Pointer): ByteArray? {
+    override fun receive(session: Pointer): ByteArray? {
         val size = Memory(Int.SIZE_BYTES.toLong())
         size.clear()
         val packet = receiveFn.invokePointer(arrayOf(session, size)) ?: run {
@@ -401,7 +443,7 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
         }
     }
 
-    fun send(session: Pointer, bytes: ByteArray) {
+    override fun send(session: Pointer, bytes: ByteArray) {
         val packet = allocateSendFn.invokePointer(arrayOf(session, bytes.size)) ?: run {
             val error = lastError()
             throw WintunException("WintunAllocateSendPacket failed (Windows error $error)", error)
@@ -410,7 +452,7 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
         sendFn.invokeVoid(arrayOf(session, packet))
     }
 
-    fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean {
+    override fun awaitPacket(session: Pointer, timeoutMs: Int): Boolean {
         val event = getReadEventFn.invokePointer(arrayOf(session))
             ?: throw WintunException("WintunGetReadWaitEvent returned a null event handle")
         return when (waitForSingleObjectFn.invokeInt(arrayOf(event, timeoutMs))) {
@@ -423,10 +465,10 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
         }
     }
 
-    fun endSession(session: Pointer) = endSessionFn.invokeVoid(arrayOf(session))
-    fun closeAdapter(adapter: Pointer) = closeAdapterFn.invokeVoid(arrayOf(adapter))
+    override fun endSession(session: Pointer) = endSessionFn.invokeVoid(arrayOf(session))
+    override fun closeAdapter(adapter: Pointer) = closeAdapterFn.invokeVoid(arrayOf(adapter))
 
-    fun failure(message: String): WintunException {
+    override fun failure(message: String): WintunException {
         val error = lastError()
         val hint = if (error ==
             ERROR_ACCESS_DENIED
@@ -463,7 +505,7 @@ private class WintunApi private constructor(private val library: NativeLibrary) 
                 )
             }
             return try {
-                WintunApi(library)
+                JnaWintunApi(library)
             } catch (failure: Throwable) {
                 runCatching { library.close() }
                 throw failure

@@ -75,7 +75,11 @@ class FptnDesktopConnection(
     private var diagnosticFailure: Throwable? = null
 
     @Volatile
-    private var runner: RunnerSession? = null
+    private var runner: FptnRunnerSession? = null
+
+    /** Replaces native runner startup in lifecycle tests; production always uses [startRunner]. */
+    @Volatile
+    internal var runnerStarterForTests: ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null
 
     @Volatile
     private var pendingTunLease: AutoCloseable? = null
@@ -159,7 +163,8 @@ class FptnDesktopConnection(
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
-                        val active = startRunner(token, server, sni, bypassLan, routingMode)
+                        val active = runnerStarterForTests?.invoke(token, server, sni, bypassLan, routingMode)
+                            ?: startRunner(token, server, sni, bypassLan, routingMode)
                         if (cancelConnectRequested) {
                             synchronized(lock) { runner = active }
                             try {
@@ -242,7 +247,7 @@ class FptnDesktopConnection(
 
     fun stopAndClose(): Boolean {
         val task = synchronized(lock) {
-            if (closed) return true
+            if (closed && runner == null && pendingTunLease == null) return true
             closed = true
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
@@ -251,6 +256,9 @@ class FptnDesktopConnection(
                     true
                 } catch (failure: Throwable) {
                     DesktopApplicationExceptionLogging.recordCaught("FPTN", "Stop FPTN process", failure)
+                    state = DesktopVpnController.State.FAILED
+                    errorMessage = CLEANUP_FAILED
+                    diagnosticFailure = failure
                     false
                 } finally {
                     operation = null
@@ -285,7 +293,7 @@ class FptnDesktopConnection(
         sni: String,
         bypassLan: Boolean,
         routingMode: RoutingMode,
-    ): RunnerSession {
+    ): FptnRunnerSession {
         // FPTN's native host API accepts only IPv4. Resolve before creating a TUN or process,
         // then pass a numeric endpoint so native startup cannot invoke system DNS pre-route.
         val serverIpv4 = resolveServerIpv4(server.host)
@@ -357,7 +365,7 @@ class FptnDesktopConnection(
             } else {
                 null
             }
-            val active = RunnerSession(
+            val active = FptnRunnerSession(
                 child,
                 output,
                 child.outputStream,
@@ -392,7 +400,7 @@ class FptnDesktopConnection(
             }
             if (cleanupFailure != null) {
                 process?.let { child ->
-                    runner = RunnerSession(
+                    runner = FptnRunnerSession(
                         child,
                         child.inputStream.bufferedReader(StandardCharsets.UTF_8),
                         child.outputStream,
@@ -431,7 +439,7 @@ class FptnDesktopConnection(
         errorMessage = null
     }
 
-    private fun watchUnexpectedExit(active: RunnerSession) {
+    private fun watchUnexpectedExit(active: FptnRunnerSession) {
         active.process.onExit().whenComplete { exitedProcess, exitFailure ->
             val exitCode = if (exitFailure == null) runCatching { exitedProcess.exitValue() }.getOrNull() else null
             scheduleUnexpectedExitCleanup(
@@ -442,7 +450,7 @@ class FptnDesktopConnection(
         }
     }
 
-    private fun watchLinuxTun(active: RunnerSession) {
+    private fun watchLinuxTun(active: FptnRunnerSession) {
         if (isWindows()) return
         tunMonitor?.cancel(false)
         tunMonitor = tunMonitorExecutor.scheduleWithFixedDelay(
@@ -463,7 +471,7 @@ class FptnDesktopConnection(
         )
     }
 
-    private fun scheduleUnexpectedExitCleanup(active: RunnerSession, reason: String) {
+    private fun scheduleUnexpectedExitCleanup(active: FptnRunnerSession, reason: String) {
         runCatching {
             executor.execute {
                 val shouldClean = synchronized(lock) {
@@ -619,16 +627,6 @@ class FptnDesktopConnection(
 
     private fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
-    private data class RunnerSession(
-        val process: Process,
-        val eventReader: BufferedReader,
-        val controlInput: java.io.OutputStream,
-        val routeLease: AutoCloseable,
-        val tunLease: AutoCloseable,
-        val workspace: Path,
-        val egressTarget: DesktopFptnEgressTarget?,
-    )
-
     companion object {
         private const val START_TIMEOUT_SECONDS = 180L
         private const val STOP_TIMEOUT_SECONDS = 10L
@@ -655,6 +653,16 @@ class FptnDesktopConnection(
         private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
     }
 }
+
+internal data class FptnRunnerSession(
+    val process: Process,
+    val eventReader: BufferedReader,
+    val controlInput: java.io.OutputStream,
+    val routeLease: AutoCloseable,
+    val tunLease: AutoCloseable,
+    val workspace: Path,
+    val egressTarget: DesktopFptnEgressTarget?,
+)
 
 internal fun classifyFptnStartupFailure(
     cleanupLeaseRetained: Boolean,

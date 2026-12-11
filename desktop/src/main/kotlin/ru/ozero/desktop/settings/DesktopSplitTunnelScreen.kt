@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,10 +72,11 @@ internal fun DesktopSplitTunnelScreen(
     onExportRoutingPolicy: (RoutingPolicyModel) -> Unit,
     error: String? = null,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     Column(
         modifier = modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

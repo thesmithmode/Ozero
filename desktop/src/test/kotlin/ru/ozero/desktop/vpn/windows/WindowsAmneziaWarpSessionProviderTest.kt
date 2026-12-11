@@ -26,6 +26,7 @@ class WindowsAmneziaWarpSessionProviderTest {
         assertTrue(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$$tunnelName"))
         assertTrue(WindowsAmneziaWarpServiceIdentity.supports("WireGuardTunnel\$$tunnelName"))
         assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWG\$$tunnelName"))
+        assertFalse(WindowsAmneziaWarpServiceIdentity.supports("\$AmneziaWGTunnel\$$tunnelName"))
         assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$extra\$$tunnelName"))
         assertFalse(WindowsAmneziaWarpServiceIdentity.supports("AmneziaWGTunnel\$another-service"))
     }
@@ -131,6 +132,14 @@ class WindowsAmneziaWarpSessionProviderTest {
     }
 
     @Test
+    fun `process wait accepts no handles and rejects negative timeouts`() {
+        assertTrue(WindowsAmneziaWarpProcessWait.awaitAll(emptyList(), timeoutMillis = 0))
+        assertThrows(IllegalArgumentException::class.java) {
+            WindowsAmneziaWarpProcessWait.awaitAll(emptyList(), timeoutMillis = -1)
+        }
+    }
+
+    @Test
     fun `runtime ACL reset and fixed SID protection are separate ordered commands`() {
         assertEquals(
             listOf(
@@ -228,7 +237,13 @@ class WindowsAmneziaWarpSessionProviderTest {
             provider.withRoutingTableDisabled("[Interface]\nTable = auto\n[Peer]\nAllowedIPs = 0.0.0.0/0")
         }
         assertThrows(IllegalArgumentException::class.java) {
+            provider.withRoutingTableDisabled("[Interface]\nAddress = 10.0.0.2/32\n[Interface]\n[Peer]")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             provider.withRoutingTableDisabled("[Peer]\nAllowedIPs = 0.0.0.0/0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            provider.withRoutingTableDisabled("[Peer]\n[Interface]\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
         }
     }
 

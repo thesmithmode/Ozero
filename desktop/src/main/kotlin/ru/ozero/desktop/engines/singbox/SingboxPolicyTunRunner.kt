@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.net.NetworkInterface
@@ -345,10 +346,25 @@ internal class SingboxPolicyTunRunner(
     }
 
     companion object {
-        fun extractBundled(): SingboxPolicyTunRunner {
-            val runtime = BundledSingboxRuntime.extract()
+        fun extractBundled(): SingboxPolicyTunRunner = extractBundled(
+            runtimeExtractor = BundledSingboxRuntime::extract,
+            operatingSystem = System.getProperty("os.name").orEmpty(),
+            copyWintun = { path -> copyWintunRuntime(path) },
+            processFactory = { linux, runtime ->
+                if (linux) LinuxHelperPolicyTunProcess() else BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+            },
+        )
+
+        /** Injectable boundaries keep platform/runtime construction testable without launching helpers. */
+        internal fun extractBundled(
+            runtimeExtractor: () -> BundledSingboxRuntime,
+            operatingSystem: String,
+            copyWintun: (Path) -> Unit,
+            processFactory: (linux: Boolean, runtime: BundledSingboxRuntime) -> PolicyTunProcess,
+        ): SingboxPolicyTunRunner {
+            val runtime = runtimeExtractor()
             try {
-                val os = System.getProperty("os.name").orEmpty()
+                val os = operatingSystem
                 val linux = os.startsWith("Linux", ignoreCase = true)
                 val windows = os.startsWith("Windows", ignoreCase = true)
                 require(linux || windows) { "Policy TUN is supported on Windows and Linux only." }
@@ -362,7 +378,7 @@ internal class SingboxPolicyTunRunner(
                     }
                 } else {
                     val wintunPath = runtime.runtimeDirectory.resolve("wintun.dll")
-                    copyWintunRuntime(wintunPath)
+                    copyWintun(wintunPath)
                     PolicyTunDeviceLeaseFactory { config ->
                         val adapter = WintunAdapterLease.openOrCreate(
                             wintunPath,
@@ -432,11 +448,7 @@ internal class SingboxPolicyTunRunner(
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
                 return SingboxPolicyTunRunner(
-                    process = if (linux) {
-                        LinuxHelperPolicyTunProcess()
-                    } else {
-                        BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
-                    },
+                    process = processFactory(linux, runtime),
                     deviceFactory = deviceFactory,
                     routeFactory = routeFactory,
                     privateDataDirectory = runtime.runtimeDirectory,
@@ -448,12 +460,16 @@ internal class SingboxPolicyTunRunner(
             }
         }
 
-        private fun copyWintunRuntime(destination: Path) {
+        internal fun copyWintunRuntime(
+            destination: Path,
+            resource: (String) -> InputStream? = { name ->
+                SingboxPolicyTunRunner::class.java.getResourceAsStream(name)
+            },
+        ) {
             val source =
-                SingboxPolicyTunRunner::class.java.getResourceAsStream("/native/warp/windows-x86_64/wintun.dll")
+                resource("/native/warp/windows-x86_64/wintun.dll")
                     ?: throw IOException("A pinned Wintun runtime is missing from the desktop package.")
-            val manifestStream = SingboxPolicyTunRunner::class.java
-                .getResourceAsStream("/native/warp/windows-x86_64/source-manifest.json")
+            val manifestStream = resource("/native/warp/windows-x86_64/source-manifest.json")
                 ?: throw IOException("The pinned Wintun runtime manifest is missing from the desktop package.")
             val manifest = manifestStream.use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
             require(manifest.isNotEmpty() && manifest.size <= MAX_MANIFEST_BYTES) {

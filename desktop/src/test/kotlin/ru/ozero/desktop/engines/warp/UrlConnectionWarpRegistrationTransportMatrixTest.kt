@@ -1,0 +1,184 @@
+package ru.ozero.desktop.engines.warp
+
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+class UrlConnectionWarpRegistrationTransportMatrixTest {
+    @Test
+    fun `posts JSON and closes response and request streams on success`() = runTest {
+        val connection = FakeConnection(URL(BASE), response = "payload".toByteArray())
+        val result = transport(connection).postJson(BASE, "{\"x\":1}", "agent")
+
+        assertEquals("payload", result.getOrThrow())
+        assertEquals("POST", connection.requestMethod)
+        assertEquals("application/json", connection.getRequestProperty("Content-Type"))
+        assertEquals("application/json", connection.getRequestProperty("Accept"))
+        assertEquals("agent", connection.getRequestProperty("User-Agent"))
+        assertEquals("{\"x\":1}", connection.written.toString(Charsets.UTF_8.name()))
+        assertEquals(12_000, connection.connectTimeout)
+        assertEquals(12_000, connection.readTimeout)
+        assertFalse(connection.instanceFollowRedirects)
+        assertTrue(connection.outputClosed)
+        assertTrue(connection.inputClosed)
+        assertEquals(1, connection.disconnectCount)
+    }
+
+    @Test
+    fun `returns failures and disconnects for response status and IO errors`() = runTest {
+        val cases = listOf(
+            Case("bad request", FakeConnection(URL(BASE), status = 400), "HTTP 400"),
+            Case("server error", FakeConnection(URL(BASE), status = 503), "HTTP 503"),
+            Case("response code throws", FakeConnection(URL(BASE), responseCodeFailure = IOException("code")), "code"),
+            Case("request output throws", FakeConnection(URL(BASE), outputFailure = IOException("write")), "write"),
+            Case("response input throws", FakeConnection(URL(BASE), inputFailure = IOException("read")), "read"),
+        )
+
+        cases.forEach { case ->
+            val result = transport(case.connection).postJson(BASE, "{}", "agent")
+            assertTrue(result.isFailure, case.label)
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains(case.message), case.label)
+            assertEquals(1, case.connection.disconnectCount, case.label)
+        }
+    }
+
+    @Test
+    fun `rejects oversized declared and streamed responses then disconnects`() = runTest {
+        val declared = FakeConnection(URL(BASE), contentLength = DesktopWarpAutoConfig.MAX_RESPONSE_BYTES + 1L)
+        val streamed = FakeConnection(
+            URL(BASE),
+            response = ByteArray(DesktopWarpAutoConfig.MAX_RESPONSE_BYTES + 1),
+        )
+
+        listOf(declared, streamed).forEach { connection ->
+            val result = transport(connection).postJson(BASE, "{}", "agent")
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("size limit"))
+            assertEquals(1, connection.disconnectCount)
+        }
+        assertFalse(declared.inputOpened)
+        assertTrue(streamed.inputClosed)
+    }
+
+    @Test
+    fun `follows bounded redirects and disconnects each replaced connection`() = runTest {
+        val first = FakeConnection(URL(BASE), status = 302, location = "/next")
+        val second = FakeConnection(URL("https://mirror.example/next"), status = 307, location = "https://other.example/final")
+        val final = FakeConnection(URL("https://other.example/final"), response = "ok".toByteArray())
+        val queue = ArrayDeque(listOf(first, second, final))
+        val result = UrlConnectionWarpRegistrationTransport { queue.removeFirst() }
+            .postJson(BASE, "{}", "agent")
+
+        assertEquals("ok", result.getOrThrow())
+        assertEquals(1, first.disconnectCount)
+        assertEquals(1, second.disconnectCount)
+        assertEquals(1, final.disconnectCount)
+    }
+
+    @Test
+    fun `redirect failures cover missing invalid and excessive targets`() = runTest {
+        val cases = listOf(
+            Case("missing location", FakeConnection(URL(BASE), status = 301), "did not include a target"),
+            Case("insecure target", FakeConnection(URL(BASE), status = 302, location = "http://evil.example/x"), "insecure or invalid"),
+            Case("credential target", FakeConnection(URL(BASE), status = 303, location = "https://user@evil.example/x"), "insecure or invalid"),
+            Case("fragment target", FakeConnection(URL(BASE), status = 308, location = "https://evil.example/x#fragment"), "insecure or invalid"),
+        )
+        cases.forEach { case ->
+            val result = transport(case.connection).postJson(BASE, "{}", "agent")
+            assertTrue(result.isFailure, case.label)
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains(case.message), case.label)
+            assertEquals(1, case.connection.disconnectCount, case.label)
+        }
+
+        val redirects = (0..3).map { FakeConnection(URL(BASE), status = 302, location = "/again") }
+        val queue = ArrayDeque(redirects)
+        val tooMany = UrlConnectionWarpRegistrationTransport { queue.removeFirst() }.postJson(BASE, "{}", "agent")
+        assertTrue(tooMany.isFailure)
+        assertTrue(tooMany.exceptionOrNull()?.message.orEmpty().contains("too many times"))
+        redirects.forEach { assertEquals(1, it.disconnectCount) }
+    }
+
+    @Test
+    fun `rejects invalid initial target without opening a connection`() = runTest {
+        var opened = false
+        val transport = UrlConnectionWarpRegistrationTransport {
+            opened = true
+            FakeConnection(it)
+        }
+        listOf("http://mirror.example/api/warp", "https:/missing-host")
+            .forEach { url -> assertTrue(transport.postJson(url, "{}", "agent").isFailure) }
+        assertFalse(opened)
+    }
+
+    private fun transport(connection: FakeConnection) = UrlConnectionWarpRegistrationTransport { connection }
+
+    private data class Case(val label: String, val connection: FakeConnection, val message: String)
+
+    private class FakeConnection(
+        url: URL,
+        private val status: Int = 200,
+        private val location: String? = null,
+        private val response: ByteArray = ByteArray(0),
+        private val contentLength: Long? = null,
+        private val responseCodeFailure: IOException? = null,
+        private val outputFailure: IOException? = null,
+        private val inputFailure: IOException? = null,
+    ) : HttpURLConnection(url) {
+        val written = ByteArrayOutputStream()
+        var outputClosed = false
+        var inputClosed = false
+        var inputOpened = false
+        var disconnectCount = 0
+
+        override fun getOutputStream(): java.io.OutputStream = object : ByteArrayOutputStream() {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    outputFailure?.let { throw it }
+                    super.write(b, off, len)
+                    written.write(b, off, len)
+                }
+
+                override fun close() {
+                    outputClosed = true
+                    super.close()
+                }
+            }
+
+        override fun getInputStream(): InputStream {
+            inputOpened = true
+            inputFailure?.let { throw it }
+            return object : ByteArrayInputStream(response) {
+                override fun close() {
+                    inputClosed = true
+                    super.close()
+                }
+            }
+        }
+
+        override fun getResponseCode(): Int {
+            responseCodeFailure?.let { throw it }
+            return status
+        }
+
+        override fun getHeaderField(name: String?): String? = when (name) {
+            "Location" -> location
+            "Content-Length" -> contentLength?.toString()
+            else -> null
+        }
+
+        override fun disconnect() { disconnectCount++ }
+        override fun usingProxy() = false
+        override fun connect() = Unit
+    }
+
+    private companion object {
+        const val BASE = "https://mirror.example/api/warp"
+    }
+}

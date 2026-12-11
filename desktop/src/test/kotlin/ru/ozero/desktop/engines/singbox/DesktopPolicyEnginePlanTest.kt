@@ -106,10 +106,9 @@ class DesktopPolicyEnginePlanTest {
     fun `required target set ignores direct block disabled and missing-engine rules`() {
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.DIRECT,
-            defaultEngineId = "ignored-default",
             rules = listOf(
-                rule("direct", DesktopRoutingAction.DIRECT, "ignored-direct"),
-                rule("block", DesktopRoutingAction.BLOCK, "ignored-block"),
+                rule("direct", DesktopRoutingAction.DIRECT),
+                rule("block", DesktopRoutingAction.BLOCK),
                 rule("disabled", DesktopRoutingAction.ENGINE, "disabled-engine", enabled = false),
                 rule("missing-engine", DesktopRoutingAction.ENGINE),
             ),

@@ -17,6 +17,19 @@ fun OnboardingGate(
     userFlags: UserFlagsRepository,
     main: @Composable () -> Unit,
 ) {
+    OnboardingGate(
+        userFlags = userFlags,
+        main = main,
+        onboardingContent = { onCompleted -> OnboardingScreen(onCompleted = onCompleted) },
+    )
+}
+
+@Composable
+internal fun OnboardingGate(
+    userFlags: UserFlagsRepository,
+    main: @Composable () -> Unit,
+    onboardingContent: @Composable (onCompleted: () -> Unit) -> Unit,
+) {
     var checked by rememberSaveable { mutableStateOf(false) }
     var showOnboarding by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -28,7 +41,7 @@ fun OnboardingGate(
     }
     if (!checked) return
     if (showOnboarding) {
-        OnboardingScreen(onCompleted = { showOnboarding = false })
+        onboardingContent { showOnboarding = false }
         return
     }
     main()

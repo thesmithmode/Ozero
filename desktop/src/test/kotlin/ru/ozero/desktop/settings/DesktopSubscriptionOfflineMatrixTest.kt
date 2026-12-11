@@ -51,7 +51,7 @@ class DesktopSubscriptionOfflineMatrixTest {
             200 to "",
             200 to "not a subscription",
         )
-        cases.forEach { (code, bodyText) ->
+        cases.forEachIndexed { index, (code, bodyText) ->
             val client = DesktopSubscriptionClient(
                 secureClient = fakeClient { request ->
                     response(request, code = code, body = bodyText?.toResponseBody())
@@ -62,7 +62,11 @@ class DesktopSubscriptionOfflineMatrixTest {
                 client.refresh(group(), now = 1L)
             }
 
-            assertEquals(if (code == 401) "http" else "no_profiles", failure.errorCode)
+            assertEquals(
+                if (code == 401) "http" else "no_profiles",
+                failure.errorCode,
+                "response case ${index + 1} (HTTP $code, bodyPresent=${bodyText != null})",
+            )
             assertFalse(failure.message.orEmpty().contains("bearer"))
         }
     }
@@ -188,7 +192,7 @@ class DesktopSubscriptionOfflineMatrixTest {
         .protocol(Protocol.HTTP_1_1)
         .code(code)
         .message("fake response")
-        .body(body)
+        .body(body ?: ByteArray(0).toResponseBody())
         .build()
 
     private fun group(allowInsecureTls: Boolean = false) = DesktopSubscriptionGroup(

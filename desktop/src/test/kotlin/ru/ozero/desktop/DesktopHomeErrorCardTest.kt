@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -7,20 +9,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -91,7 +88,10 @@ class DesktopHomeErrorCardTest {
 
     @Test
     fun `compact home scrolls to the power control and long error at large text scale`() = runComposeUiTest {
+        mainClock.autoAdvance = false
         val error = mutableStateOf<String?>(null)
+        val homeScrollState = ScrollState(0)
+        val errorDetailsListState = LazyListState()
         val longError = (1..48).joinToString("\n") { "Ошибка протокола $it требует настройки." }
         val fixture = HomeErrorPageFixture(
             appMode = DesktopAppMode.EXPERT,
@@ -104,40 +104,67 @@ class DesktopHomeErrorCardTest {
         setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.8f)) {
-                HomeErrorPage(fixture.copy(profileError = error.value))
+                HomeErrorPage(
+                    fixture.copy(profileError = error.value),
+                    homeScrollState,
+                    errorDetailsListState,
+                )
             }
         }
 
         val power = onNodeWithContentDescription("Подключить VPN")
-        power.performScrollTo().assertIsDisplayed()
+        scrollToVisible(homeScrollState, power)
         val powerTop = power.fetchSemanticsNode().boundsInRoot.top
 
         error.value = longError
+        mainClock.advanceTimeBy(16)
         waitForIdle()
 
-        power.performScrollTo().assertIsDisplayed()
+        scrollToVisible(homeScrollState, power)
         assertEquals(powerTop, power.fetchSemanticsNode().boundsInRoot.top, 0.1f)
-        onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG).performScrollTo().assertIsDisplayed()
+        val errorSlot = onNodeWithTag(HOME_ERROR_SLOT_TEST_TAG)
+        scrollToVisible(homeScrollState, errorSlot)
+        errorSlot.assertIsDisplayed()
         onNodeWithText("Подробнее").assertIsDisplayed().performClick()
         val errorDetails = onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG)
         errorDetails.assertExists()
-        val scrollBefore = errorDetails.fetchSemanticsNode()
-            .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        val maxScroll = errorDetails.fetchSemanticsNode()
-            .config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
-        assertTrue(maxScroll > 0f)
-        errorDetails.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 80f) }
-        val scrollAfter = errorDetails.fetchSemanticsNode()
-            .config[SemanticsProperties.VerticalScrollAxisRange].value()
-        assertTrue(scrollAfter > scrollBefore)
-        longError.lines().forEach { line ->
-            onNode(hasScrollToIndexAction()).performScrollToNode(hasText(line))
+        runOnIdle { errorDetailsListState.dispatchRawDelta(80f) }
+        assertTrue(
+            errorDetailsListState.firstVisibleItemIndex > 0 || errorDetailsListState.firstVisibleItemScrollOffset > 0,
+        )
+        longError.lines().forEachIndexed { index, line ->
+            scrollToItem(errorDetailsListState, index)
             onNodeWithText(line).assertExists()
         }
         onNodeWithText("Закрыть").assertIsDisplayed().performClick()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(longError).assertDoesNotExist()
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.scrollToVisible(
+    scrollState: ScrollState,
+    node: androidx.compose.ui.test.SemanticsNodeInteraction,
+) {
+    repeat(40) {
+        if (runCatching { node.assertIsDisplayed() }.isSuccess) return
+        runOnIdle { scrollState.dispatchRawDelta(80f) }
+        mainClock.advanceTimeBy(16)
+    }
+    node.assertIsDisplayed()
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.scrollToItem(listState: LazyListState, index: Int) {
+    repeat(200) {
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        if (visibleItems.any { it.index == index }) return
+        val delta = if ((visibleItems.lastOrNull()?.index ?: -1) < index) 30f else -30f
+        runOnIdle { listState.dispatchRawDelta(delta) }
+        mainClock.advanceTimeBy(16)
+    }
+    error("LazyListState did not reach item $index")
 }
 
 private data class HomeErrorPageFixture(
@@ -152,10 +179,16 @@ private data class HomeErrorPageFixture(
 )
 
 @Composable
-private fun HomeErrorPage(fixture: HomeErrorPageFixture) {
+private fun HomeErrorPage(
+    fixture: HomeErrorPageFixture,
+    homeScrollState: ScrollState = ScrollState(0),
+    errorDetailsListState: LazyListState = LazyListState(),
+) {
     Box(Modifier.size(fixture.width, fixture.height)) {
         OzeroDesktopTheme {
             HomePage(
+                homeScrollState = homeScrollState,
+                errorDetailsListState = errorDetailsListState,
                 model = DesktopHomePageModel(
                     profileError = fixture.profileError,
                     session = DesktopHomePageSession(

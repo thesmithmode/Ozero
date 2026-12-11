@@ -87,6 +87,47 @@ class DesktopRoutingPolicyParserBoundaryTest {
         }
     }
 
+    @Test
+    fun `parser accepts priority endpoints and rejects fractional out of policy and out of integer values`() {
+        val low = rule().put("priority", 0)
+        val high = rule().put("priority", DesktopRoutingPolicyJson.MAX_RULE_PRIORITY)
+
+        assertEquals(0, DesktopRoutingPolicyJson.fromJson(policy(low).toString()).rules.single().priority)
+        assertEquals(
+            DesktopRoutingPolicyJson.MAX_RULE_PRIORITY,
+            DesktopRoutingPolicyJson.fromJson(policy(high).toString()).rules.single().priority,
+        )
+
+        listOf(-1, DesktopRoutingPolicyJson.MAX_RULE_PRIORITY + 1, 1.5, 2_147_483_648L, "not-a-number")
+            .forEach { priority ->
+                val invalidRule = rule().put("priority", priority)
+                assertThrows(IllegalArgumentException::class.java) {
+                    DesktopRoutingPolicyJson.fromJson(policy(invalidRule).toString())
+                }
+            }
+    }
+
+    @Test
+    fun `serializer refuses a valid policy whose encoded selectors exceed the JSON byte limit`() {
+        val maximumPath = "/" + "x".repeat(2_047)
+        val policy = DesktopRoutingPolicy(
+            defaultAction = DesktopRoutingAction.DIRECT,
+            rules = List(DesktopRoutingPolicyJson.MAX_ROUTING_RULES) { index ->
+                DesktopRoutingRule(
+                    id = "path-$index",
+                    priority = 0,
+                    enabled = true,
+                    processPaths = listOf(maximumPath),
+                    action = DesktopRoutingAction.DIRECT,
+                )
+            },
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingPolicyJson.toJson(policy)
+        }
+    }
+
     private fun policy(rule: JSONObject): JSONObject = JSONObject()
         .put("version", DesktopRoutingPolicyJson.SCHEMA_VERSION)
         .put("defaultAction", DesktopRoutingAction.DIRECT.name)

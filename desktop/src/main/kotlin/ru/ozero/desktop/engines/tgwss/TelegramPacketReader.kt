@@ -23,7 +23,9 @@ internal class TelegramPacketReader(
         val first = input.read()
         if (first < 0) return null
         val firstPlain = cipher.update(byteArrayOf(first.toByte()))[0]
-        val prefix = byteArrayOf(firstPlain)
+        // Decrypt the prefix only to determine the frame length. The WSS relay must receive the
+        // original obfuscated MTProto bytes, including this first byte.
+        val prefix = byteArrayOf(first.toByte())
         val firstPlainUnsigned = firstPlain.toInt() and 0xff
         val lengthHeader = when (marker) {
             0xef -> if ((firstPlainUnsigned and 0x7f) == 0x7f) 4 else 1

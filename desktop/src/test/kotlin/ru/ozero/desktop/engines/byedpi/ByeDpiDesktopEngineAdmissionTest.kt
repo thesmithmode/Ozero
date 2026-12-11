@@ -73,6 +73,55 @@ class ByeDpiDesktopEngineAdmissionTest {
     }
 
     @Test
+    fun `malformed and wrongly typed config values are rejected before process launch`() {
+        var launches = 0
+        val engine = engine { _, _, _ ->
+            launches++
+            FakeProcess()
+        }
+        val invalidConfigs = listOf(
+            "{",
+            JSONObject().put("args", 7),
+            JSONObject().put("args", "--not-a-supported-option"),
+            JSONObject().put("socksPort", "1080"),
+            JSONObject().put("socksPort", 70_000),
+            JSONObject().put("hostsMode", 1),
+            JSONObject().put("hosts", JSONArray().put(42)),
+            JSONObject().put("hosts", JSONArray().put(" ")),
+        )
+
+        invalidConfigs.forEach { config ->
+            val source = config as? String ?: config.toString()
+            assertThrows(IllegalArgumentException::class.java) { engine.start(source) }
+        }
+
+        assertEquals(0, launches)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+    }
+
+    @Test
+    fun `capability rejection records its reason and does not launch`() {
+        var launches = 0
+        val engine = engine { _, _, _ ->
+            launches++
+            FakeProcess()
+        }.also {
+            it.availabilityProvider = {
+                ByeDpiDesktopCapabilities(false, false, false, "platform unavailable")
+            }
+        }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine.start("{}")
+        }
+
+        assertEquals("platform unavailable", failure.message)
+        assertEquals(ByeDpiDesktopEngine.State.Failed("platform unavailable"), engine.state())
+        assertEquals(0, launches)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+    }
+
+    @Test
     fun `fixed occupied SOCKS port is rejected without launching a child`() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
             var launches = 0

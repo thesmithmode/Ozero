@@ -129,14 +129,8 @@ class DesktopAppLogNavigationTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
 }

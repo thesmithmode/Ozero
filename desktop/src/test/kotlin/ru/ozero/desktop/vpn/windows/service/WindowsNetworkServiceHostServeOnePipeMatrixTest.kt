@@ -1,0 +1,183 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Pointer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.nio.file.Files
+import java.util.UUID
+
+class WindowsNetworkServiceHostServeOnePipeMatrixTest {
+    @Test
+    fun `serve pipe routes successful requests and maps request failures then cleans up`() {
+        val caller = WindowsPipeCaller("S-1-5-21-1", 7, 42, true)
+        val leaseId = UUID(1, 2)
+        val startId = UUID(3, 4)
+        val stopId = UUID(5, 6)
+        val healthId = UUID(7, 8)
+        val warpId = UUID(9, 10)
+        val badStartId = UUID(11, 12)
+        val deniedId = UUID(15, 16)
+        val genericId = UUID(17, 18)
+        val warpGenericId = UUID(19, 20)
+        val routePlan = RoutePlan(
+            "ozeroTun0",
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.1/32"),
+            fwmark = null,
+        )
+        val operations = OperationsFake().apply {
+            onStartWarp = { _, _, config, _, _, stage ->
+                if (config == "install-error") {
+                    stage(WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL)
+                    error("install failed")
+                } else {
+                    error("warp failed without a startup stage")
+                }
+            }
+            onStart = { _, _, plan -> when (plan.interfaceName) {
+                "invalid" -> throw IllegalArgumentException("invalid start")
+                "denied" -> throw SecurityException("denied")
+                "broken" -> error("unexpected start failure")
+                else -> Unit
+            } }
+        }
+        val start = WindowsNetworkBrokerProtocol.Request.Start(startId, leaseId, routePlan)
+        val stop = WindowsNetworkBrokerProtocol.Request.Stop(stopId, leaseId)
+        val health = WindowsNetworkBrokerProtocol.Request.Health(healthId, leaseId)
+        val warp = WindowsNetworkBrokerProtocol.Request.StartWarp(warpId, leaseId, "install-error", false, false)
+        val badStart = WindowsNetworkBrokerProtocol.Request.Start(badStartId, leaseId, routePlan)
+        val denied = WindowsNetworkBrokerProtocol.Request.Start(deniedId, leaseId, routePlan.copy(interfaceName = "denied"))
+        val generic = WindowsNetworkBrokerProtocol.Request.Start(genericId, leaseId, routePlan.copy(interfaceName = "broken"))
+        val warpGeneric = WindowsNetworkBrokerProtocol.Request.StartWarp(warpGenericId, leaseId, "generic-error", false, false)
+        val frames = listOf(start, stop, health, warp, badStart.copy(plan = routePlan.copy(interfaceName = "invalid")), denied, generic, warpGeneric)
+            .map(WindowsNetworkBrokerProtocol::encode)
+        val input = ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).use { out -> frames.forEach { WindowsNetworkBrokerProtocol.writeFrame(out, it) } }
+        }.toByteArray()
+        val output = ByteArrayOutputStream()
+        val pipe = Pointer(0x2222)
+        val events = mutableListOf<String>()
+        val io = PipeIoFake(caller, pipe, input, output, events)
+        val journal = WindowsNetworkServiceJournal(Files.createTempDirectory("serve-pipe-matrix"))
+
+        WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(), pipeIoOverride = io)
+            .serveOnePipe(operations, journal)
+
+        val responses = readResponses(output.toByteArray())
+        assertEquals(
+            listOf(
+                WindowsNetworkBrokerProtocol.Response(startId, true),
+                WindowsNetworkBrokerProtocol.Response(stopId, true),
+                WindowsNetworkBrokerProtocol.Response(healthId, true, processExitCode = 17),
+                WindowsNetworkBrokerProtocol.Response(warpId, false, errorCode = 12),
+                WindowsNetworkBrokerProtocol.Response(badStartId, false, errorCode = 2),
+                WindowsNetworkBrokerProtocol.Response(deniedId, false, errorCode = 2),
+                WindowsNetworkBrokerProtocol.Response(genericId, false, errorCode = 1),
+                WindowsNetworkBrokerProtocol.Response(warpGenericId, false, errorCode = 1),
+            ),
+            responses,
+        )
+        assertEquals(listOf("start", "stop", "health", "startWarp", "start", "start", "start", "startWarp"), operations.calls)
+        assertEquals(caller, operations.disconnectedCaller)
+        val expectedEvents = buildList {
+            addAll(listOf("discover", "create", "await", "pid", "authenticate"))
+            repeat(8) { index ->
+                add("flush")
+                if (index < 7) add("authenticate")
+            }
+            addAll(listOf("disconnect", "close", "clear"))
+        }
+        assertEquals(expectedEvents, events)
+        assertTrue(operations.calls.size == 8)
+    }
+
+    @Test
+    fun `missing console caller does not create a pipe`() {
+        val events = mutableListOf<String>()
+        val io = PipeIoFake(null, Pointer(0x2222), byteArrayOf(), ByteArrayOutputStream(), events)
+        val journal = WindowsNetworkServiceJournal(Files.createTempDirectory("serve-pipe-missing"))
+        WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(), pipeIoOverride = io)
+            .serveOnePipe(OperationsFake(), journal)
+        assertEquals(listOf("discover"), events)
+    }
+
+    private fun readResponses(bytes: ByteArray): List<WindowsNetworkBrokerProtocol.Response> {
+        val input = DataInputStream(ByteArrayInputStream(bytes))
+        return buildList {
+            while (input.available() > 0) {
+                val length = WindowsNetworkBrokerProtocol.readFrameLength(input)
+                add(WindowsNetworkBrokerProtocol.decodeResponse(WindowsNetworkBrokerProtocol.readFrameBody(input, length)))
+            }
+        }
+    }
+
+    private class PipeIoFake(
+        private val caller: WindowsPipeCaller?,
+        private val pipe: Pointer,
+        bytes: ByteArray,
+        private val output: ByteArrayOutputStream,
+        private val events: MutableList<String>,
+    ) : WindowsNetworkServicePipeIo {
+        private val input = ByteArrayInputStream(bytes)
+        override fun activeConsoleCaller(): WindowsPipeCaller? { events += "discover"; return caller }
+        override fun createPipeForCaller(caller: WindowsPipeCaller): Pointer { events += "create"; assertSame(this.caller, caller); return pipe }
+        override fun awaitClient(pipe: Pointer): Boolean { events += "await"; return true }
+        override fun clientProcessId(pipe: Pointer): Int { events += "pid"; return 42 }
+        override fun authenticate(pipe: Pointer, caller: WindowsPipeCaller, pid: Int): WindowsPipeCaller {
+            events += "authenticate"; assertSame(this.caller, caller); assertEquals(42, pid); return caller
+        }
+        override fun input(pipe: Pointer) = input
+        override fun output(pipe: Pointer) = output
+        override fun flush(pipe: Pointer) { events += "flush" }
+        override fun disconnect(pipe: Pointer) { events += "disconnect" }
+        override fun close(pipe: Pointer) { events += "close" }
+        override fun clearActivePipe() { events += "clear" }
+    }
+
+    private class NativeCallsFake : WindowsNetworkServiceNativeCalls {
+        override fun kernelInt(name: String, arguments: Array<out Any?>): Int = when (name) {
+            "SetNamedPipeHandleState" -> 1
+            else -> error("Unexpected kernel32 call: $name")
+        }
+
+        override fun advapiInt(name: String, arguments: Array<out Any?>): Int =
+            error("Unexpected advapi32 call: $name")
+
+        override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? =
+            error("Unexpected kernel32 pointer call: $name")
+
+        override fun advapiPointer(name: String, arguments: Array<out Any?>): Pointer? =
+            error("Unexpected advapi32 pointer call: $name")
+
+        override fun wtsInt(name: String, arguments: Array<out Any?>): Int =
+            error("Unexpected WTS call: $name")
+
+        override fun lastError(): Int = 0
+    }
+
+    private class OperationsFake : WindowsNetworkBrokerOperations {
+        val calls = mutableListOf<String>()
+        var disconnectedCaller: WindowsPipeCaller? = null
+        var onStart: (WindowsPipeCaller, UUID, RoutePlan) -> Unit = { _, _, _ -> }
+        var onStartWarp: (WindowsPipeCaller, UUID, String, Boolean, Boolean, (WindowsWarpStartupStage) -> Unit) -> String = { _, _, _, _, _, _ -> "ozero123" }
+        override fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) { calls += "start"; onStart(caller, leaseId, plan) }
+        override fun startWarp(caller: WindowsPipeCaller, leaseId: UUID, configIni: String, bypassLan: Boolean, egressOnly: Boolean, onStartupStage: (WindowsWarpStartupStage) -> Unit): String {
+            calls += "startWarp"; return onStartWarp(caller, leaseId, configIni, bypassLan, egressOnly, onStartupStage)
+        }
+        override fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) { calls += "startHev" }
+        override fun attachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan) { calls += "attach" }
+        override fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID) { calls += "detach" }
+        override fun stop(caller: WindowsPipeCaller, leaseId: UUID) { calls += "stop" }
+        override fun permitWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID, interfaceName: String, interfaceIndex: Int, localAddress: String, localPort: Int, remoteAddress: String) { calls += "permit" }
+        override fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID) { calls += "release" }
+        override fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int? { calls += "health"; return 17 }
+        override fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller) { disconnectedCaller = caller }
+    }
+}

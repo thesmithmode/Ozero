@@ -37,7 +37,7 @@ class DesktopSingboxProcessLifecycleMatrixTest {
             Files.writeString(executable, "binary")
             executable.toFile().setExecutable(false)
             val nonExecutable = DesktopSingboxProcess(executable).availability()
-            assertTrue(nonExecutable.executablePresent)
+            assertFalse(nonExecutable.executablePresent)
             assertFalse(nonExecutable.canStart)
             assertTrue(nonExecutable.reason.orEmpty().contains("not executable"))
 

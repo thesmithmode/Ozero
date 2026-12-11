@@ -1,0 +1,101 @@
+package ru.ozero.desktop.vpn.windows
+
+import java.util.UUID
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WindowsEgressGuardPortableBoundaryMatrixTest {
+    @Test
+    fun `public guard operations fail closed away from Windows and without an installed lease`() {
+        val originalOsName = System.getProperty("os.name")
+        assertThrows(WindowsEgressGuardException::class.java) { WindowsEgressGuard.underlayInterfaceIndex() }
+        try {
+            System.setProperty("os.name", "Plan 9")
+
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.acquire(
+                    tunnelInterfaceIndex = 7,
+                    ownedRoutes = emptyList(),
+                    bypassEndpoints = listOf(
+                        WindowsEgressGuard.BypassEndpoint("8.8.8.8", 12, hardwareInterface = true),
+                    ),
+                    recoverRoute = {},
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) { WindowsEgressGuard.recoverOrphanedLease {} }
+
+            assertThrows(WindowsEgressGuardException::class.java) {
+                WindowsEgressGuard.permitUnderlayFlow(underlayFlow())
+            }
+            assertThrows(WindowsEgressGuardException::class.java) {
+                WindowsEgressGuard.permitWarpTelegramFlow(
+                    WindowsEgressGuard.WarpTelegramFlow(
+                        interfaceName = "ozero0",
+                        interfaceIndex = 12,
+                        localAddress = "192.168.10.20",
+                        localPort = 50_001,
+                        remoteAddress = "149.154.175.50",
+                        remotePort = 443,
+                    ),
+                )
+            }
+            assertThrows(WindowsEgressGuardException::class.java) { WindowsEgressGuard.underlayInterfaceIndex() }
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.installDifferentialBlockForTest("149.154.175.50")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.permitUnderlayFlowForTest(underlayFlow())
+            }
+        } finally {
+            if (originalOsName == null) System.clearProperty("os.name") else System.setProperty("os.name", originalOsName)
+        }
+    }
+
+    @Test
+    fun `marker filter carries recovery payload and filter marshaler covers empty and populated conditions`() {
+        val marker = WindowsEgressGuard.markerFilterForTest("recovery-payload")
+        assertEquals("Ozero persistent full-tunnel guard recovery marker", marker.label)
+        assertTrue(marker.descriptionOverride.orEmpty().startsWith(WindowsEgressGuard.RECOVERY_PREFIX))
+        assertTrue(marker.descriptionOverride.orEmpty().endsWith("recovery-payload"))
+        assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, marker.action)
+        assertTrue(marker.flags and 0x20 != 0)
+        assertTrue(marker.conditions.isEmpty())
+
+        val emptyStructure = WindowsEgressGuard.filterStructureForTest(
+            marker,
+            filterProvider = null,
+            filterSubLayer = WindowsEgressGuard.Guid.from("11111111-2222-4333-8444-555555555555"),
+        ).first
+        assertNull(emptyStructure.providerKey)
+        assertEquals(0, emptyStructure.numFilterConditions)
+        assertNull(emptyStructure.filterCondition)
+        assertEquals(marker.flags, emptyStructure.flags)
+        assertEquals(marker.key, emptyStructure.filterKey.asUuid())
+
+        val permit = WindowsEgressGuard.buildUnderlayFlowPermit(
+            tunnelInterfaceIndex = 7,
+            flow = underlayFlow(),
+            interfaceLuid = 0x1234,
+        )
+        val (populatedStructure, retained) = WindowsEgressGuard.filterStructureForTest(permit)
+        assertNotNull(populatedStructure.providerKey)
+        assertEquals(permit.conditions.size, populatedStructure.numFilterConditions)
+        assertNotNull(populatedStructure.filterCondition)
+        assertTrue(retained.isNotEmpty())
+        assertEquals(permit.flags, populatedStructure.flags)
+        assertFalse(retained.isEmpty())
+    }
+
+    private fun underlayFlow() = WindowsEgressGuard.UnderlayFlow(
+        interfaceIndex = 12,
+        localAddress = "192.168.10.20",
+        localPort = 51_234,
+        remoteAddress = "149.154.175.50",
+        remotePort = 443,
+    )
+}

@@ -1,6 +1,6 @@
 package ru.ozero.desktop
 
-import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -24,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -78,8 +78,9 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                val scrollState = ScrollState(0)
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
                 openAutoMode()
 
@@ -94,8 +95,9 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                val scrollState = ScrollState(0)
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
                 openAutoMode()
 
@@ -131,8 +133,9 @@ class DesktopAppAutoModePriorityTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                val scrollState = ScrollState(0)
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                setContent { fixture.Content(settingsScrollState = scrollState) }
                 settle()
                 openAutoMode()
 
@@ -152,7 +155,7 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithContentDescription("Назад").performClick()
                     settle()
                     val error = onNodeWithText("Не удалось сохранить порядок Auto-режима.")
-                    scrollTo(error)
+                    scrollToEnd(scrollState)
                     error.assertIsDisplayed()
                 } finally {
                     Files.deleteIfExists(settingsDirectory)
@@ -179,13 +182,10 @@ class DesktopAppAutoModePriorityTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.scrollTo(node: SemanticsNodeInteraction) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            node.performScrollTo()
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        runOnIdle {
+            assertTrue(scrollState.maxValue > 0)
+            scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
         }
     }
 }

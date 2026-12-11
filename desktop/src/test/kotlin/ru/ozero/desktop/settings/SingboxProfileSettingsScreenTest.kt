@@ -486,4 +486,43 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
         onNodeWithText("Ссылки серверов").assertIsEnabled()
     }
+
+    @Test
+    fun `pending connection blocks import and subscription error matrix is explained`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val errorGroups = listOf(
+            "dns",
+            "http",
+            "no_profiles",
+            "body_too_large",
+            "invalid_url",
+            "unrecognized",
+        ).mapIndexed { index, code ->
+            group("error-$index", "Error $index", index, errorCode = code)
+                .let { if (code == "invalid_url") it.copy(url = "not a URL") else it }
+        }
+        val update = render(
+            Model(
+                snapshot = stopped.copy(operationPending = true),
+                subscriptions = errorGroups,
+            ),
+            events,
+        )
+
+        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
+        onNodeWithText("Не удалось найти сервер подписки.").assertExists()
+        onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertExists()
+        onNodeWithText("В подписке не найдены поддерживаемые серверы.").assertExists()
+        onNodeWithText("Ответ подписки превышает допустимый размер.").assertExists()
+        onNodeWithText("URL подписки некорректен.").assertExists()
+        onNodeWithText("Не удалось обновить подписку.").assertExists()
+        onNodeWithText("Источник подписки", substring = true).assertExists()
+        assertTrue(events.isEmpty(), events.toString())
+
+        update(Model(snapshot = stopped, subscriptions = errorGroups))
+        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        click("Обновить", index = 0)
+        assertTrue("refresh:error-0" in events, events.toString())
+    }
 }

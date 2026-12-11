@@ -98,17 +98,28 @@ class SingboxPolicyTunConfigAdmissionTest {
             mutate(valid) { remove("inbounds") },
             mutate(valid) { put("inbounds", JSONArray()) },
             mutate(valid) { put("inbounds", JSONArray().put("tun")) },
+            mutate(valid) { put("inbounds", JSONArray().put(getJSONArray("inbounds").get(0)).put(getJSONArray("inbounds").get(0))) },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("type", "mixed") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("interface_name", "eth0") },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).remove("address") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("address", JSONArray().put("bad")) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("mtu", "1500") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("mtu", 1500) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).remove("auto_route") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("auto_route", true) },
+            mutate(valid) { getJSONArray("inbounds").getJSONObject(0).remove("strict_route") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("strict_route", false) },
             mutate(valid) { remove("outbounds") },
             mutate(valid) { put("outbounds", JSONArray().put(JSONObject())) },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("type", "") },
             mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("tag", " engine") },
             mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("tag", "direct") },
+            mutate(valid) { getJSONArray("outbounds").put(getJSONArray("outbounds").getJSONObject(0)) },
             mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("server", "192.0.2.1") },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("server_port", "24000") },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(0).put("server_port", 24001) },
+            mutate(valid) { getJSONArray("outbounds").remove(1) },
+            mutate(valid) { getJSONArray("outbounds").getJSONObject(1).put("type", "block") },
             mutate(valid) { remove("route") },
             mutate(valid) { getJSONObject("route").put("auto_detect_interface", false) },
             mutate(valid) { getJSONObject("route").put("find_process", false) },
@@ -118,10 +129,14 @@ class SingboxPolicyTunConfigAdmissionTest {
                 getJSONObject("route").getJSONArray("rules").getJSONObject(0).put("outbound", 7)
             },
             mutate(valid) { remove("dns") },
+            mutate(valid) { getJSONObject("dns").remove("servers") },
             mutate(valid) { getJSONObject("dns").put("servers", "bad") },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("type", "tcp") },
             mutate(valid) {
                 getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "not-ip")
             },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "256.1.1.1") },
+            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "01.1.1.1") },
             mutate(valid) {
                 getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server_port", 54)
             },
@@ -136,9 +151,74 @@ class SingboxPolicyTunConfigAdmissionTest {
         assertTrue(outbounds.length() >= 3)
         assertEquals("engine", route.getString("final"))
         assertEquals("engine", realDns.getString("detour"))
-        invalidConfigs.forEach { config ->
-            assertThrows(IllegalArgumentException::class.java) {
+        invalidConfigs.forEachIndexed { index, config ->
+            assertThrows(IllegalArgumentException::class.java, {
                 SingboxPolicyTunConfig.parse(config, target)
+            }, "invalid config matrix index=$index")
+        }
+    }
+
+    @Test
+    fun `builder parser and DNS preserve default action and IPv6 capability matrix`() {
+        val target = socks("singbox", supportsIpv6 = true)
+        val cases = listOf(
+            Triple(DesktopRoutingAction.ENGINE, true, "engine"),
+            Triple(DesktopRoutingAction.DIRECT, false, "direct"),
+            Triple(DesktopRoutingAction.BLOCK, true, "block"),
+        )
+
+        cases.forEach { (action, ipv6, expectedFinal) ->
+            val policy = DesktopRoutingPolicy(action, emptyList())
+            val json = SingboxPolicyTunConfig.build(
+                policy = policy,
+                activeTarget = target,
+                ipv6Enabled = ipv6,
+                dnsServerAddress = "9.9.9.9",
+            )
+            val config = SingboxPolicyTunConfig.parse(
+                sourceJson = json,
+                target = target,
+                ipv6Enabled = ipv6,
+            )
+
+            assertEquals(expectedFinal, JSONObject(json).getJSONObject("route").getString("final"))
+            assertEquals(ipv6, config.ipv6Enabled)
+            assertEquals("9.9.9.9", config.dnsServerAddress)
+            assertEquals(
+                if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
+                config.upstreamHosts,
+            )
+        }
+    }
+
+    @Test
+    fun `bridge target parsing validates interface route reservations resolver binding and IPv6 matrix`() {
+        val bridge = DesktopPolicyTunBridgeTarget(
+            engineId = "warp",
+            interfaceName = "ozeroWarp1",
+            upstreamHosts = listOf("engage.cloudflareclient.com"),
+            supportsIpv6 = true,
+        )
+        val json = JSONObject(build(bridge))
+        val valid = SingboxPolicyTunConfig.parse(json.toString(), bridge)
+        assertEquals(listOf("engage.cloudflareclient.com"), valid.upstreamHosts)
+        assertEquals(listOf(bridge.interfaceName), valid.permittedEgressInterfaces)
+        assertEquals(listOf(SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE), valid.bridgeRouteTables)
+
+        val badBridgeConfigs = listOf(
+            mutate(json) { getJSONArray("outbounds").getJSONObject(0).put("interface", "eth0") },
+            mutate(json) { getJSONArray("outbounds").getJSONObject(0).put("iproute2_table_index", 100) },
+            mutate(json) { getJSONArray("outbounds").getJSONObject(0).remove("iproute2_rule_index") },
+            mutate(json) {
+                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("bind_interface", "eth0")
+            },
+            mutate(json) {
+                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("detour", "engine")
+            },
+        )
+        badBridgeConfigs.forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(invalid, bridge)
             }
         }
     }
@@ -161,6 +241,7 @@ class SingboxPolicyTunConfigAdmissionTest {
         id: String,
         upstreamHosts: List<String> = listOf("$id.example"),
         outboundType: String = "socks",
+        supportsIpv6: Boolean = false,
     ): DesktopPolicyTunOutboundTarget = object : DesktopPolicyTunOutboundTarget {
         override val engineId = id
         override val upstreamHosts = upstreamHosts
@@ -169,6 +250,7 @@ class SingboxPolicyTunConfigAdmissionTest {
         override val host = "127.0.0.1"
         override val port = 24000
         override val parentHelperLeaseId: String? = null
+        override val supportsIpv6 = supportsIpv6
 
         override fun outboundJson() = JSONObject()
             .put("type", outboundType)

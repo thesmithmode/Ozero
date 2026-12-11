@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +36,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
@@ -93,7 +95,8 @@ class OzeroDesktopAppNavigationTest {
     }
 
     private fun ComposeUiTest.clickDock(text: String) {
-        onNode(hasText(text) and hasClickAction()).performClick()
+        onAllNodesWithText(text).filterToOne(hasClickAction() and isSelectable())
+            .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
@@ -102,15 +105,50 @@ class OzeroDesktopAppNavigationTest {
         settle()
     }
 
-    private fun withApp(content: ComposeUiTest.() -> Unit) {
+    private fun withApp(
+        splitTunnelScrollState: ScrollState? = null,
+        singboxSettingsScrollState: ScrollState? = null,
+        content: ComposeUiTest.() -> Unit,
+    ) {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = splitTunnelScrollState ?: ScrollState(0)
+                val singboxScroll = singboxSettingsScrollState ?: ScrollState(0)
+                setContent {
+                    fixture.Content(
+                        singboxSettingsScrollState = singboxScroll,
+                        splitTunnelScrollState = splitTunnelScroll,
+                    )
+                }
                 settle()
                 content()
             }
         }
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        runOnIdle {
+            assertTrue(scrollState.maxValue > 0)
+            scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        }
+        mainClock.advanceTimeBy(100)
+    }
+
+    private fun ComposeUiTest.scrollTo(scrollState: ScrollState, node: SemanticsNodeInteraction) {
+        repeat(30) {
+            if (runCatching { node.assertIsDisplayed() }.isSuccess) return
+            val remaining = scrollState.maxValue - scrollState.value
+            if (remaining <= 0) return@repeat
+            runOnIdle { scrollState.dispatchRawDelta(minOf(240, remaining).toFloat()) }
+            mainClock.advanceTimeBy(16)
+        }
+        node.assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.scrollToStart(scrollState: ScrollState) {
+        runOnIdle { scrollState.dispatchRawDelta(-scrollState.value.toFloat()) }
+        mainClock.advanceTimeBy(100)
     }
 
     private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
@@ -340,17 +378,30 @@ class OzeroDesktopAppNavigationTest {
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root routing policy import presents invalid JSON and clears the error after a valid import`() {
         val validPolicyJson = DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
-        withApp {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val splitTunnelScroll = ScrollState(0)
+        withApp(splitTunnelScrollState = splitTunnelScroll) {
             clickDock("Туннелирование")
-            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT)).performClick()
-            val importField = scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON))
+            scrollToEnd(splitTunnelScroll)
+            onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+            settle()
+            val importField = onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
+            scrollTo(splitTunnelScroll, importField)
             importField.performTextReplacement("{")
-            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
+            settle()
+            val applyImport = onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)
+            applyImport.assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             settle()
 
-            onNodeWithText("Routing policy JSON is invalid").assertIsDisplayed()
+            val invalidJsonError = onNodeWithText("Routing policy JSON is invalid")
+            scrollToStart(splitTunnelScroll)
+            settle()
+            invalidJsonError.assertIsDisplayed()
+            scrollTo(splitTunnelScroll, importField)
             importField.performTextReplacement(validPolicyJson)
-            scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
+            applyImport.assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText("Routing policy JSON is invalid").assertDoesNotExist()
         }
@@ -360,31 +411,38 @@ class OzeroDesktopAppNavigationTest {
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `root subscription add persists local URL validation failure across app reopen`() {
-        withApp {
+    fun `root subscription add rejects local URL before persisting an entry`() {
+        val singboxScroll = ScrollState(0)
+        withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
-            onNode(hasSetTextAction() and hasText("Название"))
-                .performTextReplacement("Offline subscription")
-            onNode(hasSetTextAction() and hasText("URL подписки"))
-                .performTextReplacement("file:///no-network")
-            clickText("Добавить подписку")
+            val nameField = onNode(hasSetTextAction() and hasText("Название"))
+            scrollTo(singboxScroll, nameField)
+            nameField.performTextReplacement("Offline subscription")
+            val urlField = onNode(hasSetTextAction() and hasText("URL подписки"))
+            scrollTo(singboxScroll, urlField)
+            urlField.performTextReplacement("file:///no-network")
+            val updatedNameField = onNode(hasSetTextAction() and hasText("Offline subscription"))
+            val updatedUrlField = onNode(hasSetTextAction() and hasText("file:///no-network"))
+            assertEquals(
+                "Offline subscription",
+                updatedNameField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            assertEquals(
+                "file:///no-network",
+                updatedUrlField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
             settle()
-
-            onNodeWithText("Subscription URL must use HTTP or HTTPS.").assertIsDisplayed()
-            onNodeWithText("URL подписки некорректен.").assertIsDisplayed()
+            val addButton = onNodeWithText("Добавить подписку")
+            scrollTo(singboxScroll, addButton)
+            addButton.assertIsDisplayed().assertIsEnabled().performClick()
+            settle()
+            val validationError = onNodeWithText("Subscription URL must be a valid HTTP or HTTPS URL")
+            scrollTo(singboxScroll, validationError)
+            validationError.assertIsDisplayed()
         }
 
-        val saved = DesktopSubscriptionStore().load().single { it.name == "Offline subscription" }
-        assertEquals("file:///no-network", saved.url)
-        assertEquals("invalid_url", saved.lastRefreshErrorCode)
-
-        withApp {
-            clickDock("Настройки")
-            clickText("Sing-box")
-            onNodeWithText("Offline subscription").assertIsDisplayed()
-            onNodeWithText("URL подписки некорректен.").assertIsDisplayed()
-        }
+        assertTrue(DesktopSubscriptionStore().load().isEmpty())
     }
 
     @Test
@@ -446,20 +504,66 @@ class OzeroDesktopAppNavigationTest {
     }
 
     @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `auto mode priority controls persist both move directions while manual engine is selected`() {
+        val initialPriority = listOf(
+            DesktopEngineOption.SINGBOX.name,
+            DesktopEngineOption.WARP.name,
+            DesktopEngineOption.FPTN.name,
+        )
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = DesktopEngineOption.SINGBOX.name,
+                engineAutoPriority = initialPriority,
+            ),
+        )
+
+        withApp {
+            clickDock("Настройки")
+            clickText("Auto-режим")
+            onNodeWithText(
+                "Сейчас выбран движок вручную. Auto-режим неактивен — изменения сохранятся, " +
+                    "но применятся при возврате в Авто.",
+            ).assertIsDisplayed()
+
+            // The first row cannot move up; move the second row both ways to cover the
+            // boundary and persistence dispatch without another root composition.
+            onNodeWithContentDescription("Выше").assertIsNotEnabled()
+            onAllNodesWithContentDescription("Выше")[1].performClick()
+            settle()
+            assertEquals(
+                listOf(DesktopEngineOption.WARP.name, DesktopEngineOption.SINGBOX.name, DesktopEngineOption.FPTN.name),
+                DesktopPreferencesStore().load().engineAutoPriority,
+            )
+            onAllNodesWithContentDescription("Ниже")[0].performClick()
+            settle()
+            assertEquals(initialPriority, DesktopPreferencesStore().load().engineAutoPriority)
+        }
+    }
+
+    @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root share link import validates selects and persists only the Sing-box profile identity`() {
-        withApp {
+        val singboxScroll = ScrollState(0)
+        withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
             val shareLinks = onNode(hasSetTextAction() and hasText("Ссылки серверов"))
             shareLinks.performTextReplacement("not a supported link")
             clickText("Разобрать ссылки")
-            onNodeWithText("Не удалось разобрать текст профиля.").assertIsDisplayed()
+            val invalidLinkError = onNodeWithText("Не найдены поддерживаемые серверы.")
+            scrollTo(singboxScroll, invalidLinkError)
+            invalidLinkError.assertIsDisplayed()
 
+            scrollToStart(singboxScroll)
             shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
             clickText("Разобрать ссылки")
-            onNodeWithText("Trojan").assertIsDisplayed()
+            val importedProfile = onNodeWithText("Trojan")
+            scrollTo(singboxScroll, importedProfile)
+            importedProfile.assertIsDisplayed()
             clickText("Выбрать")
+            scrollTo(singboxScroll, onNodeWithText("Сохранить выбранный профиль"))
             onNodeWithText("Импортированный профиль").assertIsDisplayed()
             clickText("Сохранить выбранный профиль")
             settle()
@@ -475,6 +579,42 @@ class OzeroDesktopAppNavigationTest {
             clickDock("Настройки")
             clickText("Sing-box")
             onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Timeout(value = 600, unit = TimeUnit.SECONDS)
+    fun `expert server dock resolves each manual engine destination and back returns home`() {
+        val dockDestinations = listOf(
+            null to "Auto-режим",
+            DesktopEngineOption.BYEDPI.name to "ByeDPI args",
+            DesktopEngineOption.URNETWORK.name to "URnetwork",
+            DesktopEngineOption.WARP.name to "WARP",
+            DesktopEngineOption.MASTERDNS.name to "MasterDNS",
+            DesktopEngineOption.SINGBOX.name to "Sing-box",
+            DesktopEngineOption.FPTN.name to "FPTN",
+            DesktopEngineOption.OPERA.name to "Opera Proxy",
+            DesktopEngineOption.TGWSS.name to "Telegram WSS",
+            DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
+            DesktopEngineOption.GFVPN.name to "gfVPN",
+        )
+
+        // The Servers dock item is a context-sensitive route: it opens the selected engine's
+        // settings, and Back must restore the originating Home tab for every selection.
+        for ((manualEngineId, destinationTitle) in dockDestinations) {
+            DesktopPreferencesStore().save(
+                DesktopUserPreferences(
+                    appMode = DesktopAppMode.EXPERT,
+                    manualEngineId = manualEngineId,
+                ),
+            )
+            withApp {
+                clickDock("Параметры")
+                onNodeWithText(destinationTitle).assertIsDisplayed()
+                back()
+                onNode(hasText("Главная") and hasClickAction()).assertExists()
+                assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
+            }
         }
     }
 }

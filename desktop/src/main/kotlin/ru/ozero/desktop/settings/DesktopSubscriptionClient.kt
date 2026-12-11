@@ -38,9 +38,11 @@ class DesktopSubscriptionClient(
             .build()
         val responseBody: String
         val userInfo: String?
+        var responseReceived = false
         try {
             val client = if (group.allowInsecureTls) insecureClient else secureClient
             client.newCall(request).execute().use { response ->
+                responseReceived = true
                 if (!response.isSuccessful) {
                     throw DesktopSubscriptionRefreshException(
                         ERROR_HTTP,
@@ -70,44 +72,70 @@ class DesktopSubscriptionClient(
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
-            throw DesktopSubscriptionRefreshException(classify(failure), messageFor(failure), failure)
+            val errorCode = classify(failure).let { code ->
+                if (responseReceived && code == ERROR_UNKNOWN) ERROR_NO_PROFILES else code
+            }
+            val message = if (errorCode == ERROR_NO_PROFILES) {
+                "Subscription response could not be read."
+            } else {
+                messageFor(failure)
+            }
+            throw DesktopSubscriptionRefreshException(errorCode, message, failure)
         }
 
-        val beans = Base64BundleParser.parse(responseBody).ifEmpty { RawShareLinksParser.parse(responseBody) }
+        val beans = try {
+            Base64BundleParser.parse(responseBody).ifEmpty { RawShareLinksParser.parse(responseBody) }
+        } catch (failure: Exception) {
+            throw DesktopSubscriptionRefreshException(
+                ERROR_NO_PROFILES,
+                "Subscription response could not be parsed.",
+                failure,
+            )
+        }
         if (beans.isEmpty()) {
             throw DesktopSubscriptionRefreshException(ERROR_NO_PROFILES, "Subscription contains no servers.")
         }
-        val profiles = beans.asSequence()
-            .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-            .map { bean ->
-                val canonical = ConfigBuilder.canonicalBean(bean)
-                val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
-                    selected = canonical,
-                    wrappers = emptyList(),
-                    socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
-                    ipv6Enabled = false,
-                )
-                val profile = try {
-                    SingboxDesktopProfile.parse(config)
-                } catch (_: IllegalArgumentException) {
-                    throw DesktopSubscriptionRefreshException(
-                        ERROR_NO_PROFILES,
-                        "A subscription server produced an unsupported desktop profile.",
+        val profiles = try {
+            beans.asSequence()
+                .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
+                .map { bean ->
+                    val canonical = ConfigBuilder.canonicalBean(bean)
+                    val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
+                        selected = canonical,
+                        wrappers = emptyList(),
+                        socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
+                        ipv6Enabled = false,
+                    )
+                    val profile = try {
+                        SingboxDesktopProfile.parse(config)
+                    } catch (_: IllegalArgumentException) {
+                        throw DesktopSubscriptionRefreshException(
+                            ERROR_NO_PROFILES,
+                            "A subscription server produced an unsupported desktop profile.",
+                        )
+                    }
+                    val name = bean.displayName()
+                        .filter { it >= ' ' && it.code != 0x7f }
+                        .take(MAX_PROFILE_NAME_LENGTH)
+                        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
+                    DesktopSubscriptionProfile(
+                        id = DesktopSubscriptionStore.profileId(group.id, config),
+                        name = name,
+                        profileJson = profile.sourceJson,
                     )
                 }
-                val name = bean.displayName()
-                    .filter { it >= ' ' && it.code != 0x7f }
-                    .take(MAX_PROFILE_NAME_LENGTH)
-                    .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
-                DesktopSubscriptionProfile(
-                    id = DesktopSubscriptionStore.profileId(group.id, config),
-                    name = name,
-                    profileJson = profile.sourceJson,
-                )
-            }
-            .distinctBy(DesktopSubscriptionProfile::id)
-            .take(MAX_PROFILES_PER_GROUP)
-            .toList()
+                .distinctBy(DesktopSubscriptionProfile::id)
+                .take(MAX_PROFILES_PER_GROUP)
+                .toList()
+        } catch (failure: DesktopSubscriptionRefreshException) {
+            throw failure
+        } catch (failure: Exception) {
+            throw DesktopSubscriptionRefreshException(
+                ERROR_NO_PROFILES,
+                "Subscription response could not be converted to a supported profile.",
+                failure,
+            )
+        }
         if (profiles.isEmpty()) {
             throw DesktopSubscriptionRefreshException(
                 ERROR_NO_PROFILES,

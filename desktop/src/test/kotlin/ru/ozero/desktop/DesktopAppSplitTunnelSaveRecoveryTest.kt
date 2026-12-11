@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -19,6 +20,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -28,6 +30,7 @@ import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.shared.routingui.SplitTunnelContentTags
 
@@ -70,7 +73,8 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openSplitTunnel()
                 onNodeWithTag(allModeTag).assertIsSelected()
@@ -81,8 +85,9 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                     Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
                     onNodeWithTag(bypassLanTag).performClick()
                     settle()
-                    scrollTo(onNodeWithText("Не удалось сохранить режим раздельного туннелирования."))
-                        .assertIsDisplayed()
+                    val saveError = onNodeWithText("Не удалось сохранить режим раздельного туннелирования.")
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, saveError)
+                    saveError.assertIsDisplayed()
                     onNodeWithTag(allModeTag).assertIsSelected()
                     onNodeWithTag(bypassLanTag).assertIsNotSelected()
                     assertEquals(
@@ -93,7 +98,9 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                     Files.delete(settingsFile.resolve("blocker"))
                     Files.delete(settingsFile)
                     Files.move(displacedSettingsFile, settingsFile)
-                    onNodeWithTag(bypassLanTag).performClick()
+                    val bypassLanOption = onNodeWithTag(bypassLanTag)
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, bypassLanOption)
+                    bypassLanOption.performClick()
                     settle()
                     onNodeWithTag(bypassLanTag).assertIsSelected()
                     assertEquals(
@@ -115,7 +122,8 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openSplitTunnel()
                 onNodeWithTag(bypassLanTag).assertIsSelected()
@@ -134,4 +142,12 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        assertTrue(scrollState.maxValue > 0)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
+    }
+
 }

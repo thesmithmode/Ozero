@@ -36,6 +36,13 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, "not-a-sid", payload))
         assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, OWNER_SID, stopPayload))
         assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, OWNER_SID, byteArrayOf(1, 2, 3), declaredLength = 0))
+        assertRejected(journal, leaseId, record(LEASE_MAGIC, 1, OWNER_SID, payload, declaredLength = -1))
+        assertRejected(
+            journal,
+            leaseId,
+            record(LEASE_MAGIC, 1, OWNER_SID, payload, declaredLength = WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1),
+        )
+        assertRejected(journal, leaseId, validRecord + byteArrayOf(0))
 
         val truncated = validRecord.copyOf(validRecord.size - 1)
         Files.write(temp.resolve("network-lease.bin"), truncated)
@@ -75,8 +82,21 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         }
         val invalidCount = dnsRecord(0xff, 0, byteArrayOf())
         assertDnsRejected(journal, backend, invalidCount, IllegalArgumentException::class.java)
+        assertDnsRejected(
+            journal,
+            backend,
+            dnsRecord(1, 1, byteArrayOf('1'.code.toByte()), magic = DNS_MAGIC xor 1),
+            IllegalArgumentException::class.java,
+        )
+        assertDnsRejected(
+            journal,
+            backend,
+            dnsRecord(0, 0, byteArrayOf(), interfaceIndex = 0),
+            IllegalArgumentException::class.java,
+        )
         val invalidLength = dnsRecord(1, 0, byteArrayOf())
         assertDnsRejected(journal, backend, invalidLength, IllegalArgumentException::class.java)
+        assertDnsRejected(journal, backend, dnsRecord(1, 1, byteArrayOf(0)), IllegalArgumentException::class.java)
         val invalidUtf8 = dnsRecord(1, 1, byteArrayOf(0xff.toByte()))
         assertDnsRejected(journal, backend, invalidUtf8, CharacterCodingException::class.java)
         val truncated = dnsRecord(1, 3, byteArrayOf(0x31))
@@ -134,11 +154,17 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         assertTrue(Files.readAllBytes(file).contentEquals(bytes))
     }
 
-    private fun dnsRecord(ipv4Count: Int, addressLength: Int, address: ByteArray): ByteArray =
+    private fun dnsRecord(
+        ipv4Count: Int,
+        addressLength: Int,
+        address: ByteArray,
+        magic: Int = DNS_MAGIC,
+        interfaceIndex: Int = 7,
+    ): ByteArray =
         ByteArrayOutputStream().use { buffer ->
             DataOutputStream(buffer).use { output ->
-                output.writeInt(DNS_MAGIC)
-                output.writeInt(7)
+                output.writeInt(magic)
+                output.writeInt(interfaceIndex)
                 output.writeByte(ipv4Count)
                 if (ipv4Count == 1) {
                     output.writeByte(addressLength)

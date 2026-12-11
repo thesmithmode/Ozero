@@ -91,6 +91,7 @@ class WarpProfileSettingsScreenTest {
         initial: State,
         calls: Calls,
         canOpenInfoLinks: Boolean = true,
+        openInfoLink: ((URI) -> Unit)? = null,
     ): (State) -> Unit {
         var state by mutableStateOf(initial)
         setContent {
@@ -98,7 +99,7 @@ class WarpProfileSettingsScreenTest {
                 CompositionLocalProvider(
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
                         canOpenLinks = canOpenInfoLinks,
-                        openLink = calls.openedInfoLinks::add,
+                        openLink = openInfoLink ?: { uri -> calls.openedInfoLinks.add(uri); Unit },
                     ),
                 ) {
                     OzeroDesktopTheme {
@@ -140,6 +141,7 @@ class WarpProfileSettingsScreenTest {
     fun `WARP information links open only after an explicit user click`() = runComposeUiTest {
         val calls = Calls()
         render(State(emptyList(), null, stopped), calls)
+        mainClock.autoAdvance = false
 
         assertTrue(calls.openedInfoLinks.isEmpty())
         click("Информация о WARP")
@@ -458,6 +460,74 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Получаем конфиг WARP с зеркал… (до 90 секунд)").assertIsDisplayed()
         click("Отменить генерацию")
         assertEquals(listOf("cancel"), calls.events)
+    }
+
+    @Test
+    fun `verified handshake and pending shutdown render distinct connection policies`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("verified", "Verified", ipv6 = false)
+        val update = render(
+            State(
+                listOf(profile),
+                profile.id,
+                stopped.copy(
+                    state = DesktopWarpConnection.State.VERIFIED,
+                    activeProfileName = profile.name,
+                    peerHandshakeConfirmed = true,
+                    sessionPresent = true,
+                ),
+            ),
+            calls,
+        )
+
+        onNodeWithText("Состояние: подключён, handshake подтверждён").assertIsDisplayed()
+        onNodeWithText("Профиль туннеля: ${profile.name}").assertIsDisplayed()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        assertEquals(listOf("disconnect"), calls.events)
+
+        update(
+            State(
+                listOf(profile),
+                profile.id,
+                stopped.copy(
+                    state = DesktopWarpConnection.State.VERIFIED,
+                    activeProfileName = profile.name,
+                    peerHandshakeConfirmed = false,
+                    sessionPresent = true,
+                ),
+            ),
+        )
+        onNodeWithText("Состояние: подключён").assertIsDisplayed()
+
+        update(
+            State(
+                listOf(profile),
+                profile.id,
+                stopped.copy(state = DesktopWarpConnection.State.STOPPING, operationPending = true),
+            ),
+        )
+        onNodeWithText("Состояние: остановка").assertIsDisplayed()
+        onNodeWithText("Отключение…").assertIsNotEnabled()
+        onNodeWithText("Переименовать").assertIsNotEnabled()
+        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `information link opener failures leave the dialog usable`() = runComposeUiTest {
+        val calls = Calls()
+        var openAttempts = 0
+        render(
+            State(emptyList(), null, stopped),
+            calls,
+            openInfoLink = { openAttempts++; error("browser launch failed: $it") },
+        )
+
+        click("Информация о WARP")
+        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
+        onNodeWithTag("warp_info_wireguard").performClick()
+        assertEquals(1, openAttempts)
+        onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
     }
 
     private fun slot(

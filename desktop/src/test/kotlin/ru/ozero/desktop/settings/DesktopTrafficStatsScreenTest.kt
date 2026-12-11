@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,11 +13,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -51,8 +54,15 @@ class DesktopTrafficStatsScreenTest {
         status = status,
     )
 
-    private fun ComposeUiTest.scrollTo(text: String) {
-        onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+    private fun ComposeUiTest.scrollToEnd(listState: LazyListState) {
+        mainClock.advanceTimeByFrame()
+        listState.dispatchRawDelta(100_000f)
+        mainClock.advanceTimeByFrame()
+    }
+
+    private fun ComposeUiTest.scrollToStart(listState: LazyListState) {
+        listState.dispatchRawDelta(-100_000f)
+        mainClock.advanceTimeByFrame()
     }
 
     private val stopped = DesktopWarpConnection.Snapshot(
@@ -76,10 +86,12 @@ class DesktopTrafficStatsScreenTest {
     fun `statistics screen renders summaries, filters, sorting, and session actions`() = runComposeUiTest {
         val deleted = mutableListOf<String>()
         var cleared = 0
+        val listState = LazyListState()
         setContent {
             Box(Modifier.size(900.dp, 4000.dp)) {
                 OzeroDesktopTheme {
                     DesktopTrafficStatsScreen(
+                        listState = listState,
                         sessions = sessions,
                         liveWarpSnapshot = stopped,
                         liveEngineId = "byedpi",
@@ -104,20 +116,24 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Сбросить фильтры").performClick()
         onNodeWithText("4 сессий").assertExists()
 
-        scrollTo("История сессий")
+        scrollToEnd(listState)
         onNodeWithText("История сессий", substring = true).performClick()
-        scrollTo("Сеанс завершился с ошибкой")
+        onNodeWithText("⌃ История сессий", substring = true).assertExists()
+        scrollToEnd(listState)
         onNodeWithText("Сеанс завершился с ошибкой или приложение было закрыто.").assertExists()
         onNodeWithText("Счётчики трафика для этой сессии недоступны").assertExists()
-        scrollTo("История сессий")
+        scrollToStart(listState)
 
         for (label in listOf("Сначала старые", "По объёму трафика", "По длительности", "Сначала новые")) {
-            onNodeWithText("↕ Сортировка").performClick()
-            onNodeWithText(label, substring = true).performClick()
+            onNodeWithText("↕ Сортировка").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()
         }
 
-        onAllNodesWithText("×")[0].performClick()
+        scrollToEnd(listState)
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
+            .performScrollToNode(hasTestTag("desktop-traffic-session-delete-s1"))
+        onNodeWithTag("desktop-traffic-session-delete-s1").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(1, deleted.size)
         assertTrue(deleted.single() in sessions.map { it.id })
 
@@ -129,9 +145,9 @@ class DesktopTrafficStatsScreenTest {
         onAllNodesWithText("Очистить")[1].performClick()
         assertEquals(1, cleared)
 
-        scrollTo("История сессий")
+        scrollToStart(listState)
         onNodeWithText("История сессий", substring = true).performClick()
-        scrollTo("Неделя")
+        scrollToStart(listState)
         for (label in listOf("День", "Месяц", "Год", "Всё время", "Неделя")) {
             onNodeWithText(label).performClick()
             waitForIdle()
@@ -143,10 +159,12 @@ class DesktopTrafficStatsScreenTest {
         var content by mutableStateOf(
             Triple(emptyList<DesktopTrafficSession>(), stopped, null as String?),
         )
+        val listState = LazyListState()
         setContent {
             Box(Modifier.size(900.dp, 3000.dp)) {
                 OzeroDesktopTheme {
                     DesktopTrafficStatsScreen(
+                        listState = listState,
                         sessions = content.first,
                         liveWarpSnapshot = content.second,
                         liveEngineId = content.third,
@@ -156,9 +174,9 @@ class DesktopTrafficStatsScreenTest {
         }
 
         onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
-        scrollTo("История сессий")
+        scrollToEnd(listState)
         onNodeWithText("История сессий", substring = true).performClick()
-        scrollTo("Нет сохранённых сессий за выбранный период.")
+        scrollToEnd(listState)
         onNodeWithText("Нет сохранённых сессий за выбранный период.").assertExists()
 
         val activeWithoutCounters = stopped.copy(state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED)
@@ -168,9 +186,9 @@ class DesktopTrafficStatsScreenTest {
             "WARP",
         )
         waitForIdle()
-        scrollTo("Текущий WARP-сеанс подключён")
+        scrollToStart(listState)
         onNodeWithText("Текущий WARP-сеанс подключён", substring = true).assertExists()
-        scrollTo("runtime не предоставил счётчики трафика")
+        scrollToStart(listState)
         onNodeWithText("runtime не предоставил счётчики трафика", substring = true).assertExists()
 
         content = Triple(
@@ -179,7 +197,7 @@ class DesktopTrafficStatsScreenTest {
             null,
         )
         waitForIdle()
-        scrollTo("Текущий WARP-сеанс")
+        scrollToStart(listState)
         onNodeWithText("Текущий WARP-сеанс").assertExists()
         onNodeWithText("↓ 1.5 KiB").assertExists()
         onNodeWithText("↑ 20 B").assertExists()
@@ -230,6 +248,58 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
+    fun `screen matrix recovers from load failure and updates partial stats across timeframes`() = runComposeUiTest {
+        var content by mutableStateOf<Triple<List<DesktopTrafficSession>, String?, DesktopWarpConnection.Snapshot>>(
+            Triple(emptyList<DesktopTrafficSession>(), "Не удалось загрузить историю", stopped),
+        )
+        setContent {
+            Box(Modifier.size(900.dp, 1800.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(
+                        sessions = content.first,
+                        error = content.second,
+                        liveWarpSnapshot = content.third,
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Не удалось загрузить историю").assertExists()
+        onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertExists()
+
+        content = Triple(
+            listOf(
+                session("recent-measured", "BYEDPI", hour, 1024, 512, 60_000),
+                session("older-unmeasured", "MASQUE", 10 * day, null, null, 30_000),
+            ),
+            null,
+            stopped.copy(
+                state = DesktopWarpConnection.State.VERIFIED,
+                receivedBytes = 2048,
+                sentBytes = 512,
+            ),
+        )
+        waitForIdle()
+
+        onNodeWithText("Не удалось загрузить историю").assertDoesNotExist()
+        onNodeWithText("Текущий WARP-сеанс").assertExists()
+        onNodeWithText("1 сессий").assertExists()
+
+        onNodeWithText("Всё время").performClick()
+        onNodeWithText("2 сессий").assertExists()
+        onNodeWithText("Счётчики трафика доступны для 1 из 2 сессий", substring = true).assertExists()
+
+        onNode(hasText("MASQUE") and hasClickAction()).performClick()
+        onNodeWithText("История содержит 1 сессий, но runtime не предоставил счётчики трафика", substring = true)
+            .assertExists()
+
+        onNodeWithText("День").performClick()
+        onNodeWithText("1 сессий").assertExists()
+        onNodeWithText("Сбросить фильтры").assertDoesNotExist()
+        onNodeWithText("Счётчики трафика доступны для 1 из 2 сессий", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `verified live WARP counters appear without saved sessions`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(900.dp, 1200.dp)) {
@@ -258,10 +328,12 @@ class DesktopTrafficStatsScreenTest {
             session("long-singbox", "SINGBOX", hour + 10 * 60_000L, 200, 20, 20 * 60_000L),
             session("old-byedpi", "BYEDPI", 2 * hour, 300, 30, 60_000L),
         )
+        val listState = LazyListState()
         setContent {
             Box(Modifier.size(900.dp, 3000.dp)) {
                 OzeroDesktopTheme {
                     DesktopTrafficStatsScreen(
+                        listState = listState,
                         sessions = sessions,
                         liveWarpSnapshot = stopped,
                     )
@@ -279,7 +351,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Сбросить фильтры").performClick()
         onNodeWithText("3 сессий").assertExists()
 
-        scrollTo("История сессий")
+        scrollToEnd(listState)
         onNodeWithText("История сессий", substring = true).performClick()
         waitForIdle()
 
@@ -293,7 +365,7 @@ class DesktopTrafficStatsScreenTest {
         }
 
         fun sortBy(label: String) {
-            scrollTo("↕ Сортировка")
+            scrollToStart(listState)
             onNodeWithText("↕ Сортировка").performSemanticsAction(SemanticsActions.OnClick)
             onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.OnClick)
             waitForIdle()

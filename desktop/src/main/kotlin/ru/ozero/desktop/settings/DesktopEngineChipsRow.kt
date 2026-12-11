@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,8 +34,9 @@ fun DesktopEngineChipsRow(
     engineOrder: List<String>,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
-    val scroll = rememberScrollState()
+    val scroll = scrollState
     val engines = desktopManualEngineChipOrder(engineOrder)
     Column(modifier) {
         Row(

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,9 +61,12 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 private val ENGINE_ORDER =
     listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
 
+internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
+
 @Composable
 internal fun DesktopTrafficStatsScreen(
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     sessions: List<DesktopTrafficSession>,
     liveWarpSnapshot: DesktopWarpConnection.Snapshot,
     liveEngineId: String? = null,
@@ -78,7 +84,8 @@ internal fun DesktopTrafficStatsScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+        state = listState,
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp).testTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (liveWarpSnapshot.state in setOf(
@@ -508,7 +515,11 @@ private fun SessionCard(session: DesktopTrafficSession, onDelete: () -> Unit) {
                     )
                 }
             }
-            TextButton(onClick = onDelete, colors = desktopSurfaceTextButtonColors()) {
+            TextButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("desktop-traffic-session-delete-${session.id}"),
+                colors = desktopSurfaceTextButtonColors(),
+            ) {
                 Text("×", color = OzeroDesktopPalette.StateDanger)
             }
         }

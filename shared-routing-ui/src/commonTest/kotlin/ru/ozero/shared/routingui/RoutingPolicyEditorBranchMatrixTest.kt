@@ -11,7 +11,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -66,20 +68,52 @@ class RoutingPolicyEditorBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Engine: Active engine").performClick()
-        onNodeWithText("WARP").performClick()
+        onAllNodesWithText("Engine: Active engine").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("WARP").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "warp"), policy.value.defaultAction)
 
-        onAllNodesWithText("Direct").onFirst().performClick()
+        onAllNodesWithText("Direct").onFirst().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.DIRECT), policy.value.defaultAction)
-        onAllNodesWithText("Block").onFirst().performClick()
+        onAllNodesWithText("Block").onFirst().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.BLOCK), policy.value.defaultAction)
-        onAllNodesWithText("Engine").onFirst().performClick()
+        onAllNodesWithText("Engine").onFirst().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE), policy.value.defaultAction)
+    }
+
+    @Test
+    fun staleEngineSelectionFallsBackToActiveEngineAndCanSelectAvailableEngine() = runComposeUiTest {
+        val policy = mutableStateOf(
+            RoutingPolicyModel(
+                defaultAction = RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "removed-engine"),
+            ),
+        )
+        setContent {
+            MaterialTheme {
+                RoutingPolicyEditorContent(
+                    policy = policy.value,
+                    engineOptions = engineOptions(),
+                    onPolicyChange = { policy.value = it },
+                    onImportJson = {},
+                    onExport = {},
+                )
+            }
+        }
+
+        onAllNodesWithText("Engine: Active engine")
+            .onFirst()
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("Sing-box").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+
+        assertEquals(
+            RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "singbox"),
+            policy.value.defaultAction,
+        )
     }
 
     @Test

@@ -30,6 +30,17 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             InvalidResponse("invalid error response") { requestId ->
                 JSONObject().put("requestId", requestId).put("ok", false).put("error", 42)
             },
+            InvalidResponse("invalid error response") { requestId ->
+                JSONObject().put("requestId", requestId).put("ok", false)
+            },
+            InvalidResponse("invalid error response") { requestId ->
+                JSONObject()
+                    .put("requestId", requestId)
+                    .put("ok", false)
+                    .put("error", "safe error")
+                    .put("error_code", 7)
+                    .put("error_params", JSONObject())
+            },
             InvalidResponse("invalid error parameters") { requestId ->
                 JSONObject()
                     .put("requestId", requestId)
@@ -83,6 +94,46 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             }
         }
     }
+
+    @Test
+    fun `legacy and structured dependency failures map to safe dependency guidance`() {
+        val legacyProcess = FakeBrokerProcess(startError = "resolvectl is unavailable")
+        val legacyClient = newClient(legacyProcess)
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                legacyClient.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
+            }
+            assertEquals(LinuxHelperDependency.DNS_RESOLVER, failure.missingDependency)
+            assertTrue(failure.message.orEmpty().contains("sudo systemctl enable --now systemd-resolved"))
+        } finally {
+            legacyClient.close()
+        }
+
+        val structuredProcess = FakeBrokerProcess(
+            startError = "dependency missing",
+            startErrorCode = "DEPENDENCY_MISSING",
+            startErrorParams = JSONObject().put("dependency", "iproute2"),
+        )
+        val structuredClient = newClient(structuredProcess)
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                structuredClient.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
+            }
+            assertEquals(LinuxHelperDependency.IPROUTE2, failure.missingDependency)
+            assertTrue(failure.message.orEmpty().contains("sudo apt install iproute2"))
+            assertEquals("DEPENDENCY_MISSING", failure.errorCode)
+        } finally {
+            structuredClient.close()
+        }
+    }
+
+    private fun newClient(process: FakeBrokerProcess) = LinuxHelperSessionBrokerClient(
+        launchBroker = { process },
+        expectedUid = { 1000L },
+        startupTimeoutMillis = 2_000,
+        defaultRequestTimeoutMillis = 2_000,
+        shutdownTimeoutMillis = 100,
+    )
 
     private data class InvalidResponse(
         val expectedMessage: String,

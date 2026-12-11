@@ -6,6 +6,7 @@ import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -17,9 +18,21 @@ import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal class WindowsHevTunnelServiceBackend(
     private val onNativeFailure: (Throwable) -> Unit = {},
+    private val isWindowsHost: () -> Boolean = {
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    },
+    private val runtimeProvider: () -> ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity = HevRuntimeResolver::current,
+    private val runtimeRootProvider: ((Boolean) -> Path)? = null,
+    private val securePath: ((Path) -> Unit)? = null,
+    private val restrictAcl: ((Path) -> Unit)? = null,
+    private val resourceReader: ((String, Int) -> ByteArray)? = null,
+    private val processStarter: (Path, Path, Path) -> WindowsHevServiceProcess = { executable, config, directory ->
+        WindowsHevJobProcess.start(executable, config, directory)
+    },
+    private val treeDeleter: ((Path) -> Unit)? = null,
 ) : WindowsHevTunnelBackend {
     override fun recoverBeforeNetworkRestoration() {
-        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        check(isWindowsHost()) {
             "Windows HEV recovery is available only on Windows"
         }
         val root = serviceRuntimeRoot(create = false)
@@ -62,20 +75,19 @@ internal class WindowsHevTunnelServiceBackend(
     }
 
     override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess {
-        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        check(isWindowsHost()) {
             "Windows HEV service backend is available only on Windows"
         }
-        require(request.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
-        val runtime = HevRuntimeResolver.current()
-        require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64)
-        val directory = serviceRuntimeRoot(create = true).resolve(request.leaseId.toString())
+        val runtime = runtimeProvider()
+        validateStartRequest(request, runtime)
+        val directory = (runtimeRootProvider ?: ::serviceRuntimeRoot)(true).resolve(request.leaseId.toString())
         Files.createDirectory(directory)
-        var process: WindowsHevJobProcess? = null
+        var process: WindowsHevServiceProcess? = null
         try {
-            restrictDirectoryAcl(directory)
-            requireSecureDirectory(directory)
-            val executable = readResource(HEV_RESOURCE, MAX_EXE_BYTES)
-            val wintun = readResource(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
+            (restrictAcl ?: ::restrictDirectoryAcl)(directory)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            val executable = (resourceReader ?: ::readResource)(HEV_RESOURCE, MAX_EXE_BYTES)
+            val wintun = (resourceReader ?: ::readResource)(WINTUN_RESOURCE, MAX_WINTUN_BYTES)
             verifySha256(executable, runtime.executableSha256, "HEV executable")
             verifySha256(wintun, requireNotNull(runtime.wintunDllSha256), "Wintun runtime")
             val executablePath = directory.resolve(HEV_FILE)
@@ -89,8 +101,8 @@ internal class WindowsHevTunnelServiceBackend(
                 StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE,
             )
-            requireSecureDirectory(directory)
-            val handle = WindowsHevJobProcess.start(executablePath, configPath, directory)
+            (securePath ?: ::requireSecureDirectory)(directory)
+            val handle = processStarter(executablePath, configPath, directory)
             process = handle
             if (handle.awaitExit(request.startupGraceMillis)) {
                 throw IOException(
@@ -122,7 +134,7 @@ internal class WindowsHevTunnelServiceBackend(
                 }
             }
             if (retainedProcess == null) {
-                runCatching { deleteTree(directory) }.onFailure(failure::addSuppressed)
+                runCatching { (treeDeleter ?: ::deleteTree)(directory) }.onFailure(failure::addSuppressed)
             }
             if (failure is IllegalArgumentException || failure is IOException) {
                 throw failure
@@ -131,12 +143,20 @@ internal class WindowsHevTunnelServiceBackend(
         }
     }
 
-    private fun nativeExitMessage(prefix: String, process: WindowsHevJobProcess): String {
+    private fun nativeExitMessage(prefix: String, process: WindowsHevServiceProcess): String {
         val tail = process.diagnosticTail().trim().takeLast(MAX_DIAGNOSTIC_CHARS)
         return if (tail.isEmpty()) prefix else "$prefix; native output: $tail"
     }
 
-    private fun buildYaml(request: WindowsNetworkBrokerProtocol.Request.StartHev): String = buildString {
+    internal fun validateStartRequest(
+        request: WindowsNetworkBrokerProtocol.Request.StartHev,
+        runtime: ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity,
+    ) {
+        require(request.interfaceName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
+        require(runtime.platform == HevRuntimePlatform.WINDOWS_X86_64)
+    }
+
+    internal fun buildYaml(request: WindowsNetworkBrokerProtocol.Request.StartHev): String = buildString {
         append("tunnel:\n")
         append("  name: ").append(yamlQuote(request.interfaceName)).append('\n')
         append("  mtu: ").append(request.mtu).append('\n')
@@ -224,30 +244,33 @@ internal class WindowsHevTunnelServiceBackend(
         }
     }
 
-    private fun readResource(resource: String, maximumBytes: Int): ByteArray {
+    internal fun readResource(resource: String, maximumBytes: Int): ByteArray {
         val stream = javaClass.getResourceAsStream(resource) ?: throw IOException("Packaged HEV resource is missing")
-        stream.use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(32 * 1024)
-            var total = 0
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                require(total <= maximumBytes) { "Packaged HEV resource exceeds its size limit" }
-                output.write(buffer, 0, count)
-            }
-            require(total > 0) { "Packaged HEV resource is empty" }
-            return output.toByteArray()
-        }
+        return stream.use { readResource(it, maximumBytes) }
     }
 
-    private fun verifySha256(bytes: ByteArray, expected: String, name: String) {
+    internal fun readResource(input: InputStream, maximumBytes: Int): ByteArray {
+        require(maximumBytes > 0) { "Packaged HEV resource size limit must be positive" }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(32 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maximumBytes) { "Packaged HEV resource exceeds its size limit" }
+            output.write(buffer, 0, count)
+        }
+        require(total > 0) { "Packaged HEV resource is empty" }
+        return output.toByteArray()
+    }
+
+    internal fun verifySha256(bytes: ByteArray, expected: String, name: String) {
         val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         if (actual != expected) throw IOException("$name SHA-256 did not match the pinned identity")
     }
 
-    private fun deleteTree(path: Path) {
+    internal fun deleteTree(path: Path) {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
         require(!Files.isSymbolicLink(path)) { "Refusing to delete a reparse runtime path" }
         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -259,7 +282,7 @@ internal class WindowsHevTunnelServiceBackend(
     }
 
     private inner class ServiceProcess(
-        private val process: WindowsHevJobProcess,
+        private val process: WindowsHevServiceProcess,
         private val runtimeDirectory: Path,
     ) : WindowsHevServiceProcess {
         override fun isAlive(): Boolean = process.isAlive()
@@ -270,7 +293,7 @@ internal class WindowsHevTunnelServiceBackend(
         @Synchronized
         override fun close() {
             process.close()
-            deleteTree(runtimeDirectory)
+            (treeDeleter ?: ::deleteTree)(runtimeDirectory)
         }
     }
 

@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -604,10 +606,19 @@ internal fun OzeroDesktopApp(
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
     settingsScrollState: ScrollState = rememberScrollState(),
+    singboxSettingsScrollState: ScrollState = rememberScrollState(),
+    fptnSettingsScrollState: ScrollState = rememberScrollState(),
+    masterDnsSettingsScrollState: ScrollState = rememberScrollState(),
+    warpSettingsScrollState: ScrollState = rememberScrollState(),
+    masqueSettingsScrollState: ScrollState = rememberScrollState(),
+    splitTunnelScrollState: ScrollState = rememberScrollState(),
+    operaSettingsScrollState: ScrollState = rememberScrollState(),
+    trafficStatsListState: LazyListState = rememberLazyListState(),
+    navigationState: DesktopAppNavigationState = remember { DesktopAppNavigationState() },
+    backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
-    val navigationState = remember { DesktopAppNavigationState() }
     var selectedTab by navigationState.selectedTabState
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -855,7 +866,7 @@ internal fun OzeroDesktopApp(
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
         mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
     }
-    var desktopTrafficStatsError by remember {
+    var desktopTrafficStatsError by remember(desktopTrafficStatsStore) {
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
@@ -1166,18 +1177,25 @@ internal fun OzeroDesktopApp(
                 }
                 val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
                 if (persisted.isSuccess) {
-                    subscriptionGroups = updatedGroups
-                    val selectedId = selectedSubscriptionProfileId
+                    val latestPreferences = withContext(Dispatchers.IO) {
+                        runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
+                    }
+                    val selectedId = latestPreferences.selectedServerId
+                        ?.takeIf { latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                            it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+                        }
+                        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
                     if (selectedId != null &&
                         group.profiles.any { it.id == selectedId } &&
                         updatedGroup.profiles.none { it.id == selectedId }
                     ) {
                         profile = null
-                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        val updatedPreferences = latestPreferences.copy(selectedServerId = null)
                         runCatching { preferencesStore.save(updatedPreferences) }
                             .onSuccess { userPreferences = updatedPreferences }
                             .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
                     }
+                    subscriptionGroups = updatedGroups
                 } else {
                     subscriptionError = "Не удалось безопасно сохранить обновлённую подписку."
                 }
@@ -1206,7 +1224,6 @@ internal fun OzeroDesktopApp(
                 }
                 val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
                 if (persisted.isSuccess) {
-                    subscriptionGroups = updatedGroups
                     if (failedCount > 0) {
                         subscriptionError = if (busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID) {
                             "Не удалось автоматически обновить подписок: $failedCount из ${groupsToRefresh.size}."
@@ -1214,7 +1231,14 @@ internal fun OzeroDesktopApp(
                             "Не удалось обновить подписок: $failedCount из ${groupsToRefresh.size}."
                         }
                     }
-                    val selectedId = selectedSubscriptionProfileId
+                    val latestPreferences = withContext(Dispatchers.IO) {
+                        runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
+                    }
+                    val selectedId = latestPreferences.selectedServerId
+                        ?.takeIf { latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                            it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+                        }
+                        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
                     val selectedWasRefreshed = selectedId != null &&
                         groupsToRefresh.any { old ->
                             old.profiles.any { it.id == selectedId }
@@ -1225,11 +1249,12 @@ internal fun OzeroDesktopApp(
                         }
                     if (selectedWasRefreshed && !selectedStillExists) {
                         profile = null
-                        val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                        val updatedPreferences = latestPreferences.copy(selectedServerId = null)
                         runCatching { preferencesStore.save(updatedPreferences) }
                             .onSuccess { userPreferences = updatedPreferences }
                             .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
                     }
+                    subscriptionGroups = updatedGroups
                 } else {
                     subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
                 }
@@ -1281,7 +1306,7 @@ internal fun OzeroDesktopApp(
                             group.profiles.any { it.id == selectedSubscriptionProfileId }
                         ) {
                             profile = null
-                            val updatedPreferences = userPreferences.copy(lastEngineId = null, selectedServerId = null)
+                            val updatedPreferences = userPreferences.copy(selectedServerId = null)
                             runCatching { preferencesStore.save(updatedPreferences) }
                                 .onSuccess { userPreferences = updatedPreferences }
                                 .onFailure { profileSaveError = "Не удалось сбросить выбор изменённой подписки." }
@@ -1303,7 +1328,7 @@ internal fun OzeroDesktopApp(
                     val selectedProfileRemoved = selectedSubscriptionProfileId != null &&
                         selectedSubscriptionProfileId in removedProfileIds
                     val updatedPreferences = userPreferences.copy(
-                        lastEngineId = if (selectedProfileRemoved) null else userPreferences.lastEngineId,
+                        lastEngineId = userPreferences.lastEngineId,
                         selectedServerId = if (selectedProfileRemoved) null else userPreferences.selectedServerId,
                         singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot {
                             it in
@@ -1540,9 +1565,9 @@ internal fun OzeroDesktopApp(
         if (loadedSubscriptionGroups.isFailure) {
             desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
         } else {
-            val target = chooseDesktopBackupFile(save = true)
+            val target = backupDialogLauncher.chooseBackupFile(save = true)
             if (target != null) {
-                val password = requestDesktopBackupPassword(confirm = true)
+                val password = backupDialogLauncher.requestPassword(confirm = true)
                 if (password != null) {
                     val backup = DesktopBackupData(
                         preferences = userPreferences,
@@ -1596,9 +1621,9 @@ internal fun OzeroDesktopApp(
         if (vpnIsActive) {
             desktopBackupMessage = "Перед восстановлением отключите все VPN-сеансы."
         } else {
-            val source = chooseDesktopBackupFile(save = false)
+            val source = backupDialogLauncher.chooseBackupFile(save = false)
             if (source != null) {
-                val password = requestDesktopBackupPassword(confirm = false)
+                val password = backupDialogLauncher.requestPassword(confirm = false)
                 if (password != null) {
                     val originalProfiles = warpProfiles
                     val originalMasqueSettings = masqueSettings
@@ -2324,48 +2349,19 @@ internal fun OzeroDesktopApp(
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
     }
-    val desktopEngineAvailable: (String) -> Boolean = { engineId ->
-        when (engineId) {
-            DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
-            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
-            DesktopEngineOption.SINGBOX.name -> profile != null
-            DesktopEngineOption.OPERA.name -> userPreferences.operaServerAddress != null
-            DesktopEngineOption.MASQUE.name -> masqueSettings.profile != null
-            DesktopEngineOption.MASTERDNS.name -> masterDnsConfig.configToml.isNotBlank() &&
-                masterDnsConfig.resolvers.isNotEmpty()
-            DesktopEngineOption.FPTN.name -> fptnToken != null && selectedFptnServer != null
-            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
-            else -> false
-        }
-    }
-    val desktopEngineSupported: (String) -> Boolean = { engineId ->
-        when (engineId) {
-            DesktopEngineOption.WARP.name -> warpRuntimeSupport.canConnect
-            DesktopEngineOption.BYEDPI.name -> byeDpiCapabilities.availableForFullTunnel
-            DesktopEngineOption.URNETWORK.name -> UrnetworkDesktopHostAdapter.isSupportedPlatform()
-            DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
-            else -> DesktopEngineOption.entries.any { it.name == engineId }
-        }
-    }
-    val manualEngineSetupMessage: (String) -> String? = { engineId ->
-        if (!desktopEngineSupported(engineId) || desktopEngineAvailable(engineId)) {
-            null
-        } else {
-            when (engineId) {
-                DesktopEngineOption.SINGBOX.name ->
-                    "Импортируйте или выберите профиль " + "Sing-box в его настройках."
-                DesktopEngineOption.OPERA.name ->
-                    "Добавьте адрес сервера Opera Proxy в настройках " + "движка."
-                DesktopEngineOption.MASQUE.name ->
-                    "Добавьте профиль WARP 2 (MASQUE) в настройках " + "движка."
-                DesktopEngineOption.MASTERDNS.name ->
-                    "Настройте конфигурацию и резолверы " + "MasterDNS."
-                DesktopEngineOption.FPTN.name ->
-                    "Импортируйте токен FPTN и выберите сервер в настройках " + "движка."
-                else -> null
-            }
-        }
-    }
+    val desktopEngineReadiness = DesktopEngineReadiness(
+        warpSupported = warpRuntimeSupport.canConnect,
+        byeDpiSupported = byeDpiCapabilities.availableForFullTunnel,
+        singboxConfigured = profile != null,
+        operaConfigured = userPreferences.operaServerAddress != null,
+        masqueConfigured = masqueSettings.profile != null,
+        masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
+        fptnConfigured = fptnToken != null && selectedFptnServer != null,
+        urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
+    )
+    val desktopEngineAvailable: (String) -> Boolean = desktopEngineReadiness::isAvailable
+    val desktopEngineSupported: (String) -> Boolean = desktopEngineReadiness::isSupported
+    val manualEngineSetupMessage: (String) -> String? = desktopEngineReadiness::setupMessage
     val supportedEngineIds = DesktopEngineOption.entries.map { it.name }.filter(desktopEngineSupported).toSet()
     val engineIdsNeedingConfiguration = supportedEngineIds.filter { manualEngineSetupMessage(it) != null }.toSet()
 
@@ -3786,22 +3782,7 @@ internal fun OzeroDesktopApp(
                                         warpConnection.disconnect()
                                     }
                                 },
-                                onOpenManualEngineSettings = { engineId ->
-                                    val destination = when (engineId) {
-                                        DesktopEngineOption.BYEDPI.name -> SettingsDestination.ByeDpi
-                                        DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
-                                        DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
-                                        DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
-                                        DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
-                                        DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
-                                        DesktopEngineOption.WARP.name -> SettingsDestination.Warp
-                                        DesktopEngineOption.URNETWORK.name -> SettingsDestination.Urnetwork
-                                        DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
-                                        DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
-                                        else -> null
-                                    }
-                                    if (destination != null) navigationState.openHomeDestination(destination)
-                                },
+                                onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
                             ),
                         )
                         DesktopTab.Servers -> DesktopServersScreen(
@@ -3818,6 +3799,7 @@ internal fun OzeroDesktopApp(
                         )
                         DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(
                             modifier = Modifier.weight(1f),
+                            scrollState = splitTunnelScrollState,
                             selectedMode = userPreferences.splitTunnelMode,
                             routingPolicy = routingPolicy,
                             routingMatchModes = routingMatchModes,
@@ -3982,6 +3964,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.Singbox) {
                             SingboxProfileSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = singboxSettingsScrollState,
                                 profile = profile,
                                 profileId = profileId,
                                 savedProfileId = savedProfileId,
@@ -4043,6 +4026,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.Fptn) {
                             FptnDesktopSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = fptnSettingsScrollState,
                                 servers = fptnToken?.servers.orEmpty(),
                                 selectedServer = selectedFptnServer,
                                 sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
@@ -4093,6 +4077,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.Warp) {
                             WarpProfileSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = warpSettingsScrollState,
                                 profiles = warpProfiles,
                                 selectedProfileId = selectedWarpProfileId,
                                 importError = warpProfileError,
@@ -4169,6 +4154,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.Opera) {
                             DesktopOperaSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = operaSettingsScrollState,
                                 region = userPreferences.operaRegion,
                                 selection = userPreferences.operaSelection,
                                 serverAddress = userPreferences.operaServerAddress,
@@ -4209,6 +4195,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.Masque) {
                             DesktopMasqueSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = masqueSettingsScrollState,
                                 registered = masqueSettings.profile != null,
                                 transport = masqueSettings.transport,
                                 autoEnabled = DesktopEngineOption.MASQUE.name in userPreferences.engineAutoPriority,
@@ -4225,6 +4212,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.MasterDns) {
                             DesktopMasterDnsSettingsScreen(
                                 modifier = Modifier.weight(1f),
+                                scrollState = masterDnsSettingsScrollState,
                                 configToml = masterDnsConfig.configToml,
                                 resolvers = masterDnsConfig.resolvers,
                                 autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
@@ -4269,6 +4257,7 @@ internal fun OzeroDesktopApp(
                         } else if (settingsDestination == SettingsDestination.TrafficStats) {
                             DesktopTrafficStatsScreen(
                                 modifier = Modifier.weight(1f),
+                                listState = trafficStatsListState,
                                 sessions = desktopTrafficSessions,
                                 liveEngineId = when {
                                     connectionSnapshot.state ==
@@ -4474,6 +4463,17 @@ private fun chooseWarpProfileFile(): File? {
     return File(directory, selected)
 }
 
+internal interface DesktopBackupDialogLauncher {
+    fun chooseBackupFile(save: Boolean): File?
+    fun requestPassword(confirm: Boolean): CharArray?
+}
+
+internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher {
+    override fun chooseBackupFile(save: Boolean): File? = chooseDesktopBackupFile(save)
+
+    override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm)
+}
+
 private fun chooseDesktopBackupFile(save: Boolean): File? {
     val dialog = FileDialog(
         null as Frame?,
@@ -4560,6 +4560,49 @@ internal suspend fun finalizeDesktopEngineStart(
         message = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
         errorCode = "SESSION_NOT_ACTIVE",
     )
+}
+
+internal data class DesktopEngineReadiness(
+    val warpSupported: Boolean = false,
+    val byeDpiSupported: Boolean = false,
+    val singboxConfigured: Boolean = false,
+    val operaConfigured: Boolean = false,
+    val masqueConfigured: Boolean = false,
+    val masterDnsConfigured: Boolean = false,
+    val fptnConfigured: Boolean = false,
+    val urNetworkSupported: Boolean = false,
+) {
+    fun isAvailable(engineId: String): Boolean = when (engineId) {
+        DesktopEngineOption.WARP.name -> warpSupported
+        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
+        DesktopEngineOption.SINGBOX.name -> singboxConfigured
+        DesktopEngineOption.OPERA.name -> operaConfigured
+        DesktopEngineOption.MASQUE.name -> masqueConfigured
+        DesktopEngineOption.MASTERDNS.name -> masterDnsConfigured
+        DesktopEngineOption.FPTN.name -> fptnConfigured
+        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
+        else -> false
+    }
+
+    fun isSupported(engineId: String): Boolean = when (engineId) {
+        DesktopEngineOption.WARP.name -> warpSupported
+        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
+        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
+        DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
+        else -> DesktopEngineOption.entries.any { it.name == engineId }
+    }
+
+    fun setupMessage(engineId: String): String? {
+        if (!isSupported(engineId) || isAvailable(engineId)) return null
+        return when (engineId) {
+            DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
+            DesktopEngineOption.OPERA.name -> "Добавьте адрес сервера Opera Proxy в настройках движка."
+            DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
+            DesktopEngineOption.MASTERDNS.name -> "Настройте конфигурацию и резолверы MasterDNS."
+            DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
+            else -> null
+        }
+    }
 }
 
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024

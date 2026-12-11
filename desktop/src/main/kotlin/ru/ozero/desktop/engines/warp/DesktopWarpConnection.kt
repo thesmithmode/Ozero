@@ -6,6 +6,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
+import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -135,6 +136,16 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     internal var linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
         ::LinuxWarpTelegramSocketConnector
+
+    @Volatile
+    internal var linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting = ::LinuxWarpSessionProvider
+
+    @Volatile
+    internal var windowsWarpSessionStarter:
+        (String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession =
+        { configIni, bypassLan, egressOnly, onStage ->
+            WindowsNetworkBrokerClient.shared.startWarpSession(configIni, bypassLan, egressOnly, onStage)
+        }
 
     @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
@@ -436,27 +447,28 @@ class DesktopWarpConnection : AutoCloseable {
         egressOnly: Boolean = false,
         consentHandover: Boolean = false,
     ): StartupOutcome {
-        var linuxProvider: LinuxWarpSessionProvider? = null
+        var linuxProvider: LinuxWarpSessionStarting? = null
         return try {
-            val linux = currentPlatform() == HostPlatform.LINUX
+            val platform = currentPlatform()
+            val linux = platform == HostPlatform.LINUX
             reportWindowsStartupStage("route-plan-build-started")
             val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan, egressOnly)
             reportWindowsStartupStage("route-plan-built")
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             reportWindowsStartupStage("runtime-config-built")
-            val active = when (currentPlatform()) {
-                HostPlatform.LINUX -> LinuxWarpSessionProvider().also {
+            val active = when (platform) {
+                HostPlatform.LINUX -> linuxWarpSessionProviderFactory().also {
                     linuxProvider = it
                 }.start(
                     configIni = runtimeProfile,
                     routePlan = resolved.routePlan.copy(consentHandover = consentHandover),
                     dnsServers = resolved.config.dnsServers,
                 )
-                HostPlatform.WINDOWS -> WindowsNetworkBrokerClient.shared.startWarpSession(
-                    configIni = runtimeProfile,
-                    bypassLan = bypassLan,
-                    egressOnly = egressOnly,
-                    onStage = ::reportWindowsStartupStage,
+                HostPlatform.WINDOWS -> windowsWarpSessionStarter(
+                    runtimeProfile,
+                    bypassLan,
+                    egressOnly,
+                    ::reportWindowsStartupStage,
                 )
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",

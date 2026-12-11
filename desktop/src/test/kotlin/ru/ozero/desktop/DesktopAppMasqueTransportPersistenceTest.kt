@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -68,18 +70,25 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                val masqueScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(
+                        settingsScrollState = settingsScroll,
+                        masqueSettingsScrollState = masqueScroll,
+                    )
+                }
                 settle()
-                openMasqueSettings()
+                openMasqueSettings(settingsScroll)
                 onAllNodesWithText("HTTP/3").filterToOne(isSelectable()).assertIsSelected()
 
                 Files.move(profileFile, displacedProfileFile)
                 try {
                     Files.createDirectory(profileFile)
                     Files.writeString(profileFile.resolve("blocker"), "prevent replacement")
-                    scrollTo(onAllNodesWithText("HTTP/2").filterToOne(isSelectable())).performClick()
+                    onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).performClick()
                     settle()
-                    scrollTo(onNodeWithText("Не удалось сохранить транспорт MASQUE.")).assertIsDisplayed()
+                    onNodeWithText("Не удалось сохранить транспорт MASQUE.").assertIsDisplayed()
                     onAllNodesWithText("HTTP/3").filterToOne(isSelectable()).assertIsSelected()
                     onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).assertIsNotSelected()
                     assertProfileStored(DesktopMasqueProfileStore(displacedProfileFile), initial)
@@ -87,7 +96,7 @@ class DesktopAppMasqueTransportPersistenceTest {
                     Files.delete(profileFile.resolve("blocker"))
                     Files.delete(profileFile)
                     Files.move(displacedProfileFile, profileFile)
-                    scrollTo(onAllNodesWithText("HTTP/2").filterToOne(isSelectable())).performClick()
+                    onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).performClick()
                     settle()
                     onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).assertIsSelected()
                     onAllNodesWithText("HTTP/3").filterToOne(isSelectable()).assertIsNotSelected()
@@ -110,9 +119,16 @@ class DesktopAppMasqueTransportPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                val masqueScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(
+                        settingsScrollState = settingsScroll,
+                        masqueSettingsScrollState = masqueScroll,
+                    )
+                }
                 settle()
-                openMasqueSettings()
+                openMasqueSettings(settingsScroll)
                 onAllNodesWithText("HTTP/2").filterToOne(isSelectable()).assertIsSelected()
                 onNodeWithText("Профиль зарегистрирован").assertIsDisplayed()
                 assertProfileStored(profileStore, DesktopMasqueSettings(profile, MasqueTransport.H2))
@@ -120,11 +136,12 @@ class DesktopAppMasqueTransportPersistenceTest {
         }
     }
 
-    private fun ComposeUiTest.openMasqueSettings() {
+    private fun ComposeUiTest.openMasqueSettings(settingsScroll: ScrollState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("WARP 2 (MASQUE)").filterToOne(hasClickAction())
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.MASQUE)
+        onNodeWithTag(DesktopSettingsNavTestTags.MASQUE).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

@@ -31,6 +31,15 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopKillSwitchInfo
 
+internal object DesktopSettingsNavTestTags {
+    const val SCROLL_CONTAINER = "desktop-settings-list"
+    const val SINGBOX = "desktop-settings-nav-singbox"
+    const val URNETWORK = "desktop-settings-nav-urnetwork"
+    const val MASQUE = "desktop-settings-nav-masque"
+    const val WARP = "desktop-settings-nav-warp"
+    const val OPERA = "desktop-settings-nav-opera"
+}
+
 @Composable
 internal fun SettingsPage(
     modifier: Modifier = Modifier,
@@ -52,8 +61,8 @@ internal fun SettingsPage(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("desktop-settings-list")
             .verticalScroll(scrollState)
+            .testTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER)
             .padding(vertical = 8.dp),
     ) {
         DesktopAppModeSection(appearance.appMode, appearance.onAppModeSelected)
@@ -107,13 +116,19 @@ private fun SettingsConnectionSection(
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     )
-    SettingsRadioRow(selected = manualEngineId == null, label = "Авто", onClick = { onManualEngineSelect(null) })
+    SettingsRadioRow(
+        selected = manualEngineId == null,
+        label = "Авто",
+        onClick = { onManualEngineSelect(null) },
+        testTag = "desktop-settings-engine-auto",
+    )
     DesktopEngineOption.entries.forEach { engine ->
         SettingsRadioRow(
             selected = manualEngineId == engine.name,
             label = engine.displayName,
             enabled = engine.name in DESKTOP_SELECTABLE_ENGINE_IDS,
             onClick = { onManualEngineSelect(engine.name) },
+            testTag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
     }
     SettingsNavRow("Серверы / Double-hop", "Выбор entry/exit пары и предпросмотр", onClick = onOpenServers)
@@ -138,13 +153,24 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         },
         onClick = { onNavigate(SettingsDestination.ByeDpi) },
     )
-    SettingsNavRow("URnetwork", "P2P mesh — exit-node", onClick = { onNavigate(SettingsDestination.Urnetwork) })
-    SettingsNavRow("WARP", "Cloudflare WARP — авто-конфиг", onClick = { onNavigate(SettingsDestination.Warp) })
+    SettingsNavRow(
+        "URnetwork",
+        "P2P mesh — exit-node",
+        onClick = { onNavigate(SettingsDestination.Urnetwork) },
+        testTag = DesktopSettingsNavTestTags.URNETWORK,
+    )
+    SettingsNavRow(
+        "WARP",
+        "Cloudflare WARP — авто-конфиг",
+        onClick = { onNavigate(SettingsDestination.Warp) },
+        testTag = DesktopSettingsNavTestTags.WARP,
+    )
     SettingsNavRow(
         "WARP 2 (MASQUE)",
         "Сначала зарегистрируйте профиль Cloudflare WARP, затем подключитесь. " +
             "В режиме «Авто» приложение пробует HTTP/3, затем HTTP/2.",
         onClick = { onNavigate(SettingsDestination.Masque) },
+        testTag = DesktopSettingsNavTestTags.MASQUE,
     )
     SettingsNavRow(
         "MasterDNS",
@@ -160,6 +186,7 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         "Sing-box",
         "VLESS/VMess/Trojan — полный sing-box клиент",
         onClick = { onNavigate(SettingsDestination.Singbox) },
+        testTag = DesktopSettingsNavTestTags.SINGBOX,
     )
     SettingsNavRow(
         "Telegram WSS",
@@ -171,6 +198,7 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         "Opera Proxy",
         "VPN и SOCKS5 через Opera. TCP и DNS через Cloudflare DoH; остальной UDP не поддерживается.",
         onClick = { onNavigate(SettingsDestination.Opera) },
+        testTag = DesktopSettingsNavTestTags.OPERA,
     )
     SettingsNavRow(
         "gfVPN",
@@ -301,13 +329,20 @@ private fun SettingsSubsectionLabel(text: String) {
 }
 
 @Composable
-private fun SettingsRadioRow(selected: Boolean, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SettingsRadioRow(
+    selected: Boolean,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    testTag: String? = null,
+) {
     val alpha = if (enabled) 1f else 0.5f
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .then(testTag?.let { Modifier.testTag(it) } ?: Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
@@ -356,12 +391,13 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-internal fun SettingsNavRow(title: String, summary: String, onClick: () -> Unit) {
+internal fun SettingsNavRow(title: String, summary: String, onClick: () -> Unit, testTag: String? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .then(if (testTag == null) Modifier else Modifier.testTag(testTag)),
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyLarge)
         Text(

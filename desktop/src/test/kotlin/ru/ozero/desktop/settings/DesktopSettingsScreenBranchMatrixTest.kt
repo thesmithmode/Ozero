@@ -1,0 +1,339 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.opera.OperaDesktopServer
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopSettingsScreenBranchMatrixTest {
+    @Test
+    fun `Opera and MASQUE settings cover server catalog and account action states`() = runComposeUiTest {
+        var operaState by mutableStateOf(OperaDesktopServerListState())
+        var masqueActive by mutableStateOf(false)
+        var masqueBusy by mutableStateOf(false)
+        var masqueRegistered by mutableStateOf(false)
+        var masqueError by mutableStateOf<String?>(null)
+        var showMasque by mutableStateOf(false)
+        val events = mutableListOf<String>()
+        setContent {
+            Box(Modifier.size(900.dp, 2200.dp)) {
+                OzeroDesktopTheme {
+                    Column {
+                        if (showMasque) {
+                            DesktopMasqueSettingsScreen(
+                                registered = masqueRegistered, transport = MasqueTransport.AUTO,
+                                autoEnabled = true, canClear = true, active = masqueActive,
+                                busy = masqueBusy, error = masqueError,
+                                onRegister = { events += "register" }, onClear = { events += "clear" },
+                                onTransport = { events += "transport:$it" },
+                                onAutoEnabled = { events += "masque-auto:$it" },
+                            )
+                        } else {
+                            DesktopOperaSettingsScreen(
+                                region = "EU", selection = "FASTEST", serverAddress = null,
+                                serverList = operaState, autoEnabled = true, saveError = null,
+                                onAutoEnabledChange = { events += "auto:$it" },
+                                onCheckServers = { events += "check:$it" },
+                                onSave = { region, selection, address ->
+                                    events += "save:$region:$selection:$address"
+                                    true
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        onNodeWithText("Загрузить список серверов").performClick()
+        assertTrue("check:EU" in events)
+        operaState = OperaDesktopServerListState(region = "EU", loading = true)
+        waitForIdle()
+        onNodeWithText("Проверяем серверы выбранного региона…").assertIsDisplayed()
+        onNodeWithText("Проверяем серверы…").assertIsNotEnabled()
+        operaState = OperaDesktopServerListState(region = "EU")
+        waitForIdle()
+        onNodeWithText("В этом регионе серверы не найдены.").assertIsDisplayed()
+        operaState = OperaDesktopServerListState(region = "EU", failed = true)
+        waitForIdle()
+        onNodeWithText("Не удалось получить список серверов.", substring = true).assertIsDisplayed()
+        operaState = OperaDesktopServerListState(
+            region = "EU", servers = listOf(OperaDesktopServer("US", "United States", "us.example", "192.0.2.1", 443)),
+        )
+        waitForIdle()
+        onNodeWithText("United States (1)").assertIsDisplayed()
+        onNodeWithText("us.example").performClick()
+        assertTrue(events.any { it.startsWith("save:EU:FASTEST:us.example,192.0.2.1:443") })
+
+        showMasque = true
+        waitForIdle()
+        onNodeWithText("Зарегистрировать WARP").performClick()
+        onNodeWithText("Регистрация MASQUE").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithText("Зарегистрировать WARP").performClick()
+        onNodeWithText("Принять и зарегистрировать").performClick()
+        assertTrue("register" in events)
+        onNodeWithText("Удалить профиль").performClick()
+        onNodeWithText("Удалить MASQUE-профиль?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        masqueBusy = true
+        masqueError = "Account diagnostic"
+        waitForIdle()
+        onNodeWithText("Регистрация…").assertIsNotEnabled()
+        onNodeWithText("Account diagnostic").assertIsDisplayed()
+        masqueBusy = false
+        masqueRegistered = true
+        masqueActive = true
+        waitForIdle()
+        onNodeWithText("Профиль зарегистрирован").assertIsDisplayed()
+        onNodeWithText("Удалить профиль").assertIsNotEnabled()
+        onNodeWithText("HTTP/3").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `sing-box screen covers subscription diagnostics busy modes and saved profile states`() = runComposeUiTest {
+        val mainProfileJson = profileJson(listOf("main-1.example", "main-2.example"))
+        val mainProfile = SingboxDesktopProfile.parse(mainProfileJson)
+        val secondaryJson = profileJson(listOf("chain.example"))
+        val errorCodes = listOf(
+            "tls_certificate",
+            "timeout",
+            "dns",
+            "http",
+            "no_profiles",
+            "body_too_large",
+            "invalid_url",
+            "future_code",
+        )
+        val groups = listOf(
+            DesktopSubscriptionGroup(
+                id = "chain-source",
+                name = "Chain source",
+                url = "https://chain.example/sub",
+                lastUpdated = 1_700_000_000_000,
+                lastAttemptAt = 1_700_000_060_000,
+                serverCount = 2,
+                bytesUsed = 2L * 1024L * 1024L,
+                expiryDate = 1_800_000_000,
+                userOrder = 0,
+                profiles = listOf(
+                    DesktopSubscriptionProfile("main-profile", "Main profile", mainProfileJson),
+                    DesktopSubscriptionProfile("chain-profile", "Chain profile", secondaryJson),
+                ),
+            ),
+        ) + errorCodes.mapIndexed { index, code ->
+            DesktopSubscriptionGroup(
+                id = "source-$code",
+                name = "Source $code",
+                url = "https://$code.example/sub",
+                allowInsecureTls = code == "future_code",
+                lastUpdated = if (code == "no_profiles") 0 else 1_700_000_000_000,
+                lastAttemptAt = 1_700_000_060_000,
+                lastRefreshErrorCode = code,
+                serverCount = if (code == "no_profiles") 0 else 1,
+                bytesRemaining = if (code == "timeout") 4L * 1024L * 1024L else 0,
+                expiryDate = if (code == "invalid_url") 0 else 1_800_000_000,
+                userOrder = index + 1,
+            )
+        }
+
+        val events = mutableListOf<String>()
+        var selectedProfileId by mutableStateOf<String?>(null)
+        var savedProfileId by mutableStateOf<String?>(null)
+        var busyGroupId by mutableStateOf<String?>(ALL_SUBSCRIPTIONS_REFRESH_ID)
+        setContent {
+            Box(Modifier.size(900.dp, 2000.dp)) {
+                OzeroDesktopTheme {
+                    SingboxProfileSettingsScreen(
+                        profile = mainProfile,
+                        profileId = "main-profile",
+                        savedProfileId = savedProfileId,
+                        importError = "Import diagnostic",
+                        preferencesError = "Preferences diagnostic",
+                        connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                            state = DesktopVpnController.State.STOPPED,
+                            operationPending = false,
+                            disconnecting = false,
+                            errorMessage = null,
+                        ),
+                        subscriptions = groups,
+                        subscriptionStoreAvailable = true,
+                        refreshingSubscriptionId = busyGroupId,
+                        subscriptionError = "Global subscription diagnostic",
+                        selectedSubscriptionProfileId = selectedProfileId,
+                        chainProfileIds = listOf("chain-profile"),
+                        onChainProfileToggle = { id, enabled -> events += "chain:$id:$enabled" },
+                        onRefreshSubscription = { events += "refresh:$it" },
+                        onRefreshAllSubscriptions = { events += "refresh-all" },
+                        onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                        onDisableInsecureTls = { events += "secure:$it" },
+                        onImport = { events += "import" },
+                        onSaveSelection = { events += "save" },
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Обновляются все подписки…").assertExists()
+        onNodeWithText("Обновление подписок…").assertIsNotEnabled()
+        onNodeWithText(
+            "Для цепочки сначала выберите основной " +
+                "профиль из подписки.",
+        ).assertExists()
+        onAllNodesWithText("Подписка до:", substring = true).assertCountEquals(8)
+        onAllNodesWithText("успешно", substring = true).assertCountEquals(1)
+        onAllNodesWithText("ошибка", substring = true).assertCountEquals(8)
+        listOf(
+            "Не удалось проверить TLS-сертификат подписки.",
+            "Истекло время ожидания ответа подписки.",
+            "Не удалось найти сервер подписки.",
+            "Сервер подписки вернул ошибку HTTP.",
+            "В подписке не найдены поддерживаемые серверы.",
+            "Ответ подписки превышает допустимый размер.",
+            "URL подписки некорректен.",
+            "Не удалось обновить подписку.",
+        ).forEach { onNodeWithText(it).assertExists() }
+        onNodeWithText(
+            "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
+            substring = true,
+        )
+            .assertDoesNotExist()
+
+        onNodeWithText("Обновить все").assertDoesNotExist()
+        busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
+        waitForIdle()
+        onNodeWithText("Выполняется автообновление подписок…").assertExists()
+
+        busyGroupId = null
+        selectedProfileId = "main-profile"
+        waitForIdle()
+        onNodeWithText("Сервер из подписки").assertExists()
+        onNodeWithText("Узел 1").assertExists()
+        onNodeWithText("Выбор сохранён").assertDoesNotExist()
+        onNodeWithText("Сохранить выбранный профиль").assertIsEnabled()
+
+        onNodeWithText("Экспортировать JSON-профиль").performClick()
+        onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        savedProfileId = "main-profile"
+        waitForIdle()
+        onNodeWithText("Выбор сохранён").assertExists()
+
+        onNodeWithText("Повторить без проверки сертификата")
+            .performScrollTo()
+            .performClick()
+        onNodeWithText("Отключить проверку TLS?").assertIsDisplayed()
+        onNodeWithText("Доверять и повторить").performClick()
+        waitForIdle()
+        assertTrue("insecure:source-tls_certificate" in events, events.toString())
+        onNodeWithText("Import diagnostic").assertExists()
+        onNodeWithText("Preferences diagnostic").assertExists()
+        onNodeWithText("Global subscription diagnostic").assertExists()
+
+        onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+            .performScrollTo()
+            .performTextReplacement(
+                "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +
+                    "encryption=none&security=tls&sni=edge.example#Imported\n" +
+                    "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
+                    "encryption=none&security=tls&sni=other.example&type=splithttp#Unsupported",
+            )
+        onNodeWithText("Разобрать ссылки").performScrollTo().performClick()
+        onNodeWithText(
+            "Пропущено серверов, не поддерживаемых desktop-версией " +
+                "sing-box: 1.",
+        ).assertExists()
+        onNodeWithText("Imported").assertExists()
+    }
+
+    @Test
+    fun `WARP verified states render handshake variants and keep disconnect available`() = runComposeUiTest {
+        var snapshot by mutableStateOf(
+            DesktopWarpConnection.Snapshot(
+                state = DesktopWarpConnection.State.VERIFIED,
+                operationPending = false,
+                errorMessage = null,
+                activeProfileName = "Verified profile",
+                peerHandshakeConfirmed = true,
+                receivedBytes = 0,
+                sentBytes = 0,
+                sessionPresent = true,
+            ),
+        )
+        val disconnectCalls = mutableListOf<String>()
+        setContent {
+            Box(Modifier.size(900.dp, 900.dp)) {
+                OzeroDesktopTheme {
+                    WarpProfileSettingsScreen(
+                        profiles = emptyList(),
+                        selectedProfileId = null,
+                        importError = "Import fallback",
+                        connectionSnapshot = snapshot,
+                        registrationInProgress = false,
+                        registrationProgress = null,
+                        registrationCurrent = 0,
+                        registrationTotal = 0,
+                        cooldownRemainingMs = 0,
+                        onGenerate = {},
+                        onCancelGenerate = {},
+                        onImport = {},
+                        onConnect = {},
+                        onDisconnect = { disconnectCalls += "disconnect" },
+                        onCreateCopy = {},
+                        onSelect = {},
+                        onRename = { _, _ -> },
+                        onEdit = { false },
+                        onDelete = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithText("Состояние: подключён, handshake подтверждён").assertIsDisplayed()
+        onNodeWithText("Профиль туннеля: Verified profile").assertIsDisplayed()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        snapshot = snapshot.copy(peerHandshakeConfirmed = false, errorMessage = "Connection diagnostic")
+        waitForIdle()
+        onNodeWithText("Состояние: подключён").assertIsDisplayed()
+        onNodeWithText("Connection diagnostic").assertIsDisplayed()
+        onNodeWithText("Import fallback").assertDoesNotExist()
+        assertTrue(disconnectCalls.isNotEmpty())
+    }
+
+    private fun profileJson(hosts: List<String>): String {
+        val outbounds = hosts.joinToString(",") { host ->
+            """{"type":"vless","server":"$host","server_port":443,"uuid":"00000000-0000-4000-8000-000000000000"}"""
+        }
+        return """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[$outbounds]}
+        """.trimIndent()
+    }
+}

@@ -19,9 +19,8 @@ class TelegramPacketReaderMaximumPayloadTest {
             0xdd to (byteArrayOf(0, 0, 0x40, 0) + payload),
         ).forEach { (marker, clearPacket) ->
             val encrypted = encryptPacket(marker, clearPacket)
-
             assertArrayEquals(
-                clearPacket,
+                encrypted.second,
                 TelegramPacketReader(input(encrypted.second), encrypted.first).readPacket(),
                 "marker=0x${marker.toString(16)}",
             )

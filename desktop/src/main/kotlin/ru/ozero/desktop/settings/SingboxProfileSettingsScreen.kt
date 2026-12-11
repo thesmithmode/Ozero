@@ -4,6 +4,7 @@ import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -42,6 +44,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     profile: SingboxDesktopProfile?,
     profileId: String?,
     savedProfileId: String?,
@@ -80,7 +83,8 @@ internal fun SingboxProfileSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
+            .testTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -153,6 +157,9 @@ internal fun SingboxProfileSettingsScreen(
         )
     }
 }
+
+internal const val DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG = "desktop-singbox-settings-scroll"
+internal const val DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX = "desktop-subscription-remove-"
 
 @Composable
 private fun DesktopSingboxShareLinkImportSection(
@@ -466,6 +473,7 @@ private fun DesktopSubscriptionsSection(
                         OutlinedButton(
                             onClick = { pendingRemoveId = group.id },
                             enabled = enabled && busyGroupId == null,
+                            modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
                             shape = RoundedCornerShape(14.dp),
                             colors = desktopSurfaceOutlinedButtonColors(),
                         ) { Text("Удалить") }

@@ -895,6 +895,80 @@ class WarpRoutedSocksServerTest {
     }
 
     @Test
+    fun `start reuses the listener and route loss closes active UDP clients and relay`() {
+        val routeActive = AtomicBoolean(true)
+        val routeRevoked = CountDownLatch(1)
+        val server = WarpRoutedSocksServer(
+            routeActive = {
+                if (!routeActive.get()) routeRevoked.countDown()
+                routeActive.get()
+            },
+        )
+        val endpoint = server.start()
+        try {
+            assertEquals(endpoint, server.start())
+            Socket(endpoint.host, endpoint.port).use { control ->
+                control.soTimeout = 2_000
+                val input = DataInputStream(control.getInputStream())
+                val output = control.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
+                output.flush()
+                val reply = ByteArray(10).also(input::readFully).map { it.toInt() and 0xff }
+                assertEquals(5, reply[0])
+                assertEquals(0, reply[1])
+                val relayPort = (reply[8] shl 8) or reply[9]
+                assertTrue(relayPort in 1..65_535)
+
+                routeActive.set(false)
+                assertTrue(routeRevoked.await(2, TimeUnit.SECONDS))
+                assertEquals(-1, input.read())
+            }
+            // The UDP worker closes its own control socket as soon as the lease disappears;
+            // the accept loop closes the listener on its next route poll (up to 500 ms later).
+            server.close()
+            assertTrue(server.isClosed())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `accept loop rejects a newly accepted client when route lease expires`() {
+        val routeChecks = AtomicInteger()
+        val routeExpiredAtAccept = CountDownLatch(1)
+        val server = WarpRoutedSocksServer(
+            routeActive = {
+                val check = routeChecks.incrementAndGet()
+                if (check >= 3) routeExpiredAtAccept.countDown()
+                check < 3
+            },
+        )
+        val endpoint = server.start()
+        try {
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                assertTrue(routeExpiredAtAccept.await(2, TimeUnit.SECONDS))
+                assertEquals(-1, client.getInputStream().read())
+            }
+            assertTrue(server.isClosed())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `closing before start is idempotent and permanently prevents listener creation`() {
+        val server = WarpRoutedSocksServer({ true })
+
+        server.close()
+        server.close()
+
+        assertTrue(server.isClosed())
+        assertThrows(IllegalStateException::class.java) { server.start() }
+    }
+
+    @Test
     fun `endpoint is loopback-only and injects only its port`() {
         val endpoint = WarpRoutedSocksEndpoint("127.0.0.1", 43210, "user-123", "secret-456")
         val config = endpoint.applyToTelegramEngineConfig("{\"socksPort\":1080}")

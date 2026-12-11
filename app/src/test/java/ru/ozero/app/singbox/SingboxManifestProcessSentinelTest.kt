@@ -1,6 +1,8 @@
 package ru.ozero.app.singbox
 
 import org.junit.jupiter.api.Test
+import ru.ozero.app.OzeroProcessKind
+import ru.ozero.app.classifyOzeroProcessName
 import java.io.File
 import kotlin.test.assertTrue
 
@@ -66,15 +68,9 @@ class SingboxManifestProcessSentinelTest {
 
     @Test
     fun `should engine_singbox process name match guard in OzeroApp`() {
-        val root = locateRepoRoot()
-        val ozeroApp = File(root, "app/src/main/java/ru/ozero/app/OzeroApp.kt")
-        assertTrue(ozeroApp.isFile, "OzeroApp.kt must exist")
-        val content = ozeroApp.readText()
-
         assertTrue(
-            content.contains(":engine_singbox"),
-            "OzeroApp.kt process name guard must match ':engine_singbox' — " +
-                "must equal android:process attribute in AndroidManifest.xml",
+            classifyOzeroProcessName("ru.ozero.app:engine_singbox") == OzeroProcessKind.ISOLATED_ENGINE,
+            "the production process policy must isolate the manifest's :engine_singbox service process",
         )
     }
 

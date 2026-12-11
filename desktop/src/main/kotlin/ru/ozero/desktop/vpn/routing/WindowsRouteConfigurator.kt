@@ -476,8 +476,11 @@ class WindowsRouteConfigurator internal constructor(
         }
     }
 
-    private class PowerShellRunner : WindowsRouteBackend {
-        private val systemDirectory = resolveSystemDirectory()
+    internal class PowerShellRunner internal constructor(
+        systemDirectoryOverride: Path? = null,
+        private val processLauncher: (ProcessBuilder) -> Process = { it.start() },
+    ) : WindowsRouteBackend {
+        private val systemDirectory = systemDirectoryOverride ?: resolveSystemDirectory()
         private val windowsRoot = systemDirectory.parent
             ?: throw RouteConfigurationException("Windows system directory has no parent")
         private val powershellHome = systemDirectory.resolve("WindowsPowerShell").resolve("v1.0")
@@ -645,7 +648,7 @@ class WindowsRouteConfigurator internal constructor(
             }
             environment.forEach { (name, value) -> builder.environment()["OZERO_" + name] = value }
             val process = try {
-                builder.start()
+                processLauncher(builder)
             } catch (failure: IOException) {
                 throw RouteConfigurationException("Could not start Windows PowerShell", failure)
             }

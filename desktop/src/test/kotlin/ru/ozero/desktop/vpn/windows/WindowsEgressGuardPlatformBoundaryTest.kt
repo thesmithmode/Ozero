@@ -1,0 +1,65 @@
+package ru.ozero.desktop.vpn.windows
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Test
+
+class WindowsEgressGuardPlatformBoundaryTest {
+    @Test
+    fun `native guard entry points reject unsupported operating systems before loading WFP`() {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+
+        val acquireFailure = assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.acquire(
+                tunnelInterfaceIndex = 7,
+                bypassEndpoints = listOf(
+                    WindowsEgressGuard.BypassEndpoint("8.8.8.8", 2, hardwareInterface = true),
+                ),
+                ownedRoutes = emptyList(),
+                recoverRoute = {},
+            )
+        }
+        assertEquals("Windows egress guard can only run on Windows", acquireFailure.message)
+
+        val recoveryFailure = assertThrows(IllegalArgumentException::class.java) {
+            WindowsEgressGuard.recoverOrphanedLease(recoverRoute = {})
+        }
+        assertEquals("Windows egress guard can only recover on Windows", recoveryFailure.message)
+    }
+
+    @Test
+    fun `socket permits and underlay interface access fail closed without an active lease`() {
+        val underlayFailure = assertThrows(WindowsEgressGuardException::class.java) {
+            WindowsEgressGuard.permitUnderlayFlow(
+                WindowsEgressGuard.UnderlayFlow(
+                    interfaceIndex = 2,
+                    localAddress = "192.168.1.10",
+                    localPort = 51_234,
+                    remoteAddress = "149.154.175.50",
+                    remotePort = 443,
+                ),
+            )
+        }
+        assertEquals("A Windows underlay flow requires an active egress guard", underlayFailure.message)
+
+        val warpFailure = assertThrows(WindowsEgressGuardException::class.java) {
+            WindowsEgressGuard.permitWarpTelegramFlow(
+                WindowsEgressGuard.WarpTelegramFlow(
+                    interfaceName = "warp0",
+                    interfaceIndex = 3,
+                    localAddress = "10.0.0.2",
+                    localPort = 51_234,
+                    remoteAddress = "149.154.175.50",
+                    remotePort = 443,
+                ),
+            )
+        }
+        assertEquals("A WARP Telegram flow requires an active egress guard", warpFailure.message)
+
+        val interfaceFailure = assertThrows(WindowsEgressGuardException::class.java) {
+            WindowsEgressGuard.underlayInterfaceIndex()
+        }
+        assertEquals("A Windows underlay flow requires an active egress guard", interfaceFailure.message)
+    }
+}

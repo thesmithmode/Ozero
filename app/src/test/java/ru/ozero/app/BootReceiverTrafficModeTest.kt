@@ -1,26 +1,162 @@
 package ru.ozero.app
 
-import org.junit.jupiter.api.Test
-import java.io.File
+import android.app.Application
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.preferencesOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowVpnService
+import ru.ozero.commonvpn.OzeroVpnService
+import ru.ozero.enginescore.settings.SettingsKeys
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class BootReceiverTrafficModeTest {
 
     @Test
-    fun `boot autostart skips VpnService prepare in proxy mode`() {
-        val source = File(locateRepoRoot(), "app/src/main/java/ru/ozero/app/BootReceiver.kt").readText()
+    fun `real receiver handles boot action autostart permission and traffic mode matrix`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApplication = shadowOf(app)
+        try {
+            scenarios().forEach { scenario ->
+                shadowApplication.clearStartedServices()
+                BootReceiver.prefs(app).edit().clear().commit()
+                BootReceiver.setAutoStart(app, scenario.autoStart)
+                ShadowVpnService.setPrepareResult(scenario.prepareResult)
 
-        assertTrue(source.contains("@AndroidEntryPoint"))
-        assertTrue(source.contains("lateinit var settingsDataStore"))
-        assertTrue(source.contains("currentTrafficMode() == TrafficMode.TUN && VpnService.prepare(context) != null"))
+                val dataStore = FakePreferencesDataStore(scenario.rawTrafficMode)
+                val receiver = BootReceiver().apply {
+                    settingsDataStore = dataStore
+                    coroutineDispatcher = StandardTestDispatcher(testScheduler)
+                }
+                receiver.onReceive(app, Intent(scenario.action))
+
+                if (scenario.action == Intent.ACTION_BOOT_COMPLETED) {
+                    assertTrue(shadowOf(receiver).wentAsync(), "${scenario.name}: boot must use goAsync")
+                    // Run the receiver's IO coroutine through its finally block, which finishes goAsync.
+                    advanceUntilIdle()
+                } else {
+                    assertFalse(shadowOf(receiver).wentAsync(), "${scenario.name}: unrelated broadcast is synchronous")
+                }
+
+                assertEquals(scenario.expectedDataReads, dataStore.readCount.value, "${scenario.name}: DataStore reads")
+                val startedServices = shadowApplication.getAllStartedServices()
+                if (scenario.expectedStarted) {
+                    assertEquals(1, startedServices.size, "${scenario.name}: exactly one foreground service request")
+                    val started = startedServices.single()
+                    assertEquals(OzeroVpnService::class.java.name, started.component?.className, scenario.name)
+                    assertEquals(OzeroVpnService.ACTION_START, started.action, scenario.name)
+                } else {
+                    assertTrue(startedServices.isEmpty(), "${scenario.name}: should not start VPN service")
+                }
+            }
+        } finally {
+            BootReceiver.prefs(app).edit().clear().commit()
+            ShadowVpnService.setPrepareResult(null)
+            shadowApplication.clearStartedServices()
+        }
     }
 
-    private fun locateRepoRoot(): File {
-        var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
-        repeat(5) {
-            if (File(dir, "settings.gradle.kts").isFile) return dir
-            dir = dir.parentFile ?: return@repeat
+    private data class Scenario(
+        val name: String,
+        val action: String,
+        val autoStart: Boolean,
+        val rawTrafficMode: String?,
+        val prepareResult: Intent?,
+        val expectedStarted: Boolean,
+        val expectedDataReads: Int,
+    )
+
+    private class FakePreferencesDataStore(rawTrafficMode: String?) : DataStore<Preferences> {
+        private val value = MutableStateFlow(
+            rawTrafficMode?.let { preferencesOf(SettingsKeys.TRAFFIC_MODE to it) } ?: preferencesOf(),
+        )
+        val readCount = MutableStateFlow(0)
+        override val data: Flow<Preferences> = flow {
+            readCount.value += 1
+            emit(value.value)
         }
-        error("repo root not found from ${System.getProperty("user.dir")}")
+
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+            val updated = transform(value.value)
+            value.value = updated
+            return updated
+        }
+    }
+
+    private companion object {
+        fun scenarios(): List<Scenario> = listOf(
+            Scenario(
+                name = "unrelated action skips all work",
+                action = "ru.ozero.app.TEST_OTHER_ACTION",
+                autoStart = true,
+                rawTrafficMode = "TUN",
+                prepareResult = Intent("permission dialog"),
+                expectedStarted = false,
+                expectedDataReads = 0,
+            ),
+            Scenario(
+                name = "boot with autostart disabled",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = false,
+                rawTrafficMode = "PROXY",
+                prepareResult = null,
+                expectedStarted = false,
+                expectedDataReads = 0,
+            ),
+            Scenario(
+                name = "TUN without permission is skipped",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = "TUN",
+                prepareResult = Intent("permission dialog"),
+                expectedStarted = false,
+                expectedDataReads = 1,
+            ),
+            Scenario(
+                name = "TUN with permission starts service",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = "TUN",
+                prepareResult = null,
+                expectedStarted = true,
+                expectedDataReads = 1,
+            ),
+            Scenario(
+                name = "PROXY bypasses VPN prepare permission",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = "PROXY",
+                prepareResult = Intent("permission dialog"),
+                expectedStarted = true,
+                expectedDataReads = 1,
+            ),
+            Scenario(
+                name = "malformed mode falls back to default TUN",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = "NOT_A_TRAFFIC_MODE",
+                prepareResult = Intent("permission dialog"),
+                expectedStarted = false,
+                expectedDataReads = 1,
+            ),
+        )
     }
 }

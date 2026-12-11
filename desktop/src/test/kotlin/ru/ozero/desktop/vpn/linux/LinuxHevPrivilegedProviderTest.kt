@@ -106,6 +106,9 @@ class LinuxHevPrivilegedProviderTest {
     @Test
     fun `provider rejects unsafe ports and tunnel addresses before launching a broker`() {
         assumeLinuxX64()
+        assertThrows(IllegalArgumentException::class.java) {
+            HevSocksTunnelConfig(ipv6Address = "fe80::1%1")
+        }
         val launches = intArrayOf(0)
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = {
@@ -125,7 +128,6 @@ class LinuxHevPrivilegedProviderTest {
             validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "::")),
             validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "::1")),
             validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "ff02::1")),
-            validRequest().copy(tunnel = HevSocksTunnelConfig(ipv6Address = "fe80::1%1")),
         )
 
         try {

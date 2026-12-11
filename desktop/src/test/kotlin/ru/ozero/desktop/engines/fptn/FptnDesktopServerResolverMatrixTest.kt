@@ -85,7 +85,7 @@ class FptnDesktopServerResolverMatrixTest {
         }
 
         assertTrue(failure.message.orEmpty().contains("resolve"))
-        assertEquals(dnsFailure, failure.cause)
+        assertEquals(dnsFailure, failure.cause?.cause)
     }
 
     private fun address(vararg octets: Int): InetAddress =

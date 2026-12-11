@@ -458,6 +458,31 @@ class DesktopBackupArchiveTest {
                 description,
             )
         }
+
+        val tooManyProfiles = subscriptionGroupJson().put(
+            "profiles",
+            JSONArray().apply {
+                repeat(DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP + 1) { put(JSONObject()) }
+            },
+        )
+        val tooManyGroups = JSONArray().apply {
+            repeat(DesktopSubscriptionStore.MAX_GROUPS + 1) { put(JSONObject()) }
+        }
+        val tooLargeSubscriptionJson = subscriptionGroupJson()
+            .put("name", "x".repeat(4 * 1024 * 1024))
+
+        listOf(
+            "profile count over limit" to JSONArray().put(tooManyProfiles),
+            "group count over limit" to tooManyGroups,
+            "subscription payload byte size over limit" to JSONArray().put(tooLargeSubscriptionJson),
+        ).forEach { (description, groups) ->
+            assertThrows(java.io.IOException::class.java, {
+                DesktopBackupArchive.decrypt(
+                    legacyArchive(versionSixDocument().put("subscriptionGroups", groups).toString(), 6, password),
+                    password,
+                )
+            }, description)
+        }
     }
 
     @Test
@@ -532,6 +557,21 @@ class DesktopBackupArchiveTest {
             }, description)
             assertEquals("Backup preferences are invalid", failure.message, description)
         }
+
+        val invalidMasterDnsMatrix = listOf(
+            "MasterDNS must be an object" to "not-an-object",
+            "MasterDNS fields must be allowlisted" to masterDnsJson().put("unknown", true),
+            "MasterDNS TOML must be a string" to masterDnsJson().put("configToml", 5),
+            "MasterDNS resolvers must be an array" to masterDnsJson().put("resolvers", "resolver.example"),
+            "MasterDNS resolver entries must be strings" to
+                masterDnsJson().put("resolvers", JSONArray().put(5)),
+        )
+        invalidMasterDnsMatrix.forEach { (description, masterDns) ->
+            val document = versionSixDocument().put("masterDns", masterDns)
+            assertThrows(java.io.IOException::class.java, {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            }, description)
+        }
     }
 
     @Test
@@ -567,6 +607,23 @@ class DesktopBackupArchiveTest {
                 DesktopBackupData(DesktopUserPreferences(), emptyList(), byeDpiSettings = invalidSettings),
                 password,
             )
+        }
+
+        val invalidSettingsMatrix = listOf(
+            "unsupported settings key" to validByeDpiSettings().put("extra", true),
+            "args must be a string" to validByeDpiSettings().put("args", 7),
+            "hosts mode must be a string" to validByeDpiSettings().put("hostsMode", 7),
+            "hosts must be an array" to validByeDpiSettings().put("hosts", "example.org"),
+            "host entries must be strings" to
+                validByeDpiSettings().put("hosts", JSONArray().put(7)),
+            "hosts mode must be supported" to validByeDpiSettings().put("hostsMode", "FUTURE_MODE"),
+            "arguments must be supported" to validByeDpiSettings().put("args", "--unsupported"),
+        )
+        invalidSettingsMatrix.forEach { (description, settings) ->
+            val document = versionSixDocument().put("byeDpiSettings", settings)
+            assertThrows(java.io.IOException::class.java, {
+                DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            }, description)
         }
     }
 
@@ -636,6 +693,15 @@ class DesktopBackupArchiveTest {
                 .put("hostsMode", DesktopByeDpiHostsMode.DISABLED.name)
                 .put("hosts", JSONArray()),
         )
+
+    private fun validByeDpiSettings(): JSONObject = JSONObject()
+        .put("args", DesktopByeDpiSettings.DEFAULT_ARGS)
+        .put("hostsMode", DesktopByeDpiHostsMode.DISABLED.name)
+        .put("hosts", JSONArray())
+
+    private fun masterDnsJson(): JSONObject = JSONObject()
+        .put("configToml", "")
+        .put("resolvers", JSONArray())
 
     private fun warpEntry(
         id: String = UUID.randomUUID().toString(),

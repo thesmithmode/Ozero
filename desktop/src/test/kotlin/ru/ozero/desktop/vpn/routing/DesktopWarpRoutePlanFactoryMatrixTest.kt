@@ -81,7 +81,19 @@ class DesktopWarpRoutePlanFactoryMatrixTest {
     fun `profile and generated interface validation reject missing or unsupported route inputs`() {
         val invalidConfigs = listOf(
             config().copy(dnsServers = emptyList()),
-            config().copy(dnsServers = List(9) { "1.1.1.1" }),
+            config().copy(
+                dnsServers = listOf(
+                    "1.1.1.1",
+                    "1.0.0.1",
+                    "8.8.8.8",
+                    "8.8.4.4",
+                    "9.9.9.9",
+                    "149.112.112.112",
+                    "208.67.222.222",
+                    "208.67.220.220",
+                    "2606:4700:4700::1111",
+                ),
+            ),
             config().copy(dnsServers = listOf("resolver.example")),
             config().copy(interfaceAddressV4 = "", interfaceAddressV6 = ""),
             config().copy(allowedIps = emptyList()),

@@ -670,6 +670,14 @@ internal object WindowsEgressGuard {
         descriptionOverride = RECOVERY_PREFIX + recovery,
     )
 
+    internal fun markerFilterForTest(recovery: String): FilterSpec = markerFilter(recovery)
+
+    internal fun filterStructureForTest(
+        spec: FilterSpec,
+        filterProvider: Guid? = providerKey,
+        filterSubLayer: Guid = subLayerKey,
+    ): Pair<WfpFilter, List<Any>> = filterStructure(spec, filterProvider, filterSubLayer)
+
     private fun interfaceLuid(interfaceIndex: Int): Long {
         require(interfaceIndex > 0) { "Invalid network interface index" }
         val library = try {
@@ -982,11 +990,25 @@ internal object WindowsEgressGuard {
             }
             throw WindowsEgressGuardException("WaitForSingleObject failed for the Windows guard semaphore: $wait")
         }
-        return SemaphoreLease(kernel32, handle)
+        return SemaphoreLease(
+            releaseSemaphore = {
+                kernel32.getFunction("ReleaseSemaphore", Function.ALT_CONVENTION)
+                    .invokeInt(arrayOf(handle, 1, null))
+            },
+            closeHandle = {
+                kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION)
+                    .invokeInt(arrayOf(handle))
+            },
+        )
     }
 
-    private fun wideString(value: String): Memory = Memory((value.length + 1L) * 2L).also {
-        it.setWideString(0L, value)
+    private fun wideString(value: String): Memory {
+        val encoded = value.toByteArray(Charsets.UTF_16LE)
+        return Memory(encoded.size + 2L).also { memory ->
+            memory.write(0L, encoded, 0, encoded.size)
+            memory.setByte(encoded.size.toLong(), 0)
+            memory.setByte(encoded.size + 1L, 0)
+        }
     }
 
     private data class DisplayDataMemory(val value: DisplayData, val memory: List<Memory>)
@@ -1142,10 +1164,13 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private class SemaphoreLease(
-        private val kernel32: NativeLibrary,
-        private val handle: Pointer,
+    internal class SemaphoreLease(
+        private val releaseSemaphore: () -> Int,
+        private val closeHandle: () -> Int,
     ) : WindowsGuardSemaphore {
+        private enum class ReleaseState { NOT_ATTEMPTED, RELEASED, FAILED }
+
+        private var releaseState = ReleaseState.NOT_ATTEMPTED
         private var closed = false
         override val isClosed: Boolean
             @Synchronized get() = closed
@@ -1153,18 +1178,33 @@ internal object WindowsEgressGuard {
         @Synchronized
         override fun close() {
             if (closed) return
-            val released = kernel32.getFunction("ReleaseSemaphore", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(handle, 1, null))
-            if (released == 0) {
-                kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
-                closed = true
-                throw WindowsEgressGuardException("ReleaseSemaphore failed while releasing the WFP guard lease")
+            if (releaseState == ReleaseState.NOT_ATTEMPTED) {
+                // Mark before invoking native code so a retry never increments the shared
+                // semaphore twice, even if the invocation itself throws.
+                releaseState = ReleaseState.FAILED
+                if (releaseSemaphore() != 0) {
+                    releaseState = ReleaseState.RELEASED
+                } else {
+                    val failure = WindowsEgressGuardException(
+                        "ReleaseSemaphore failed while releasing the WFP guard lease",
+                    )
+                    try {
+                        if (closeHandle() == 0) {
+                            throw WindowsEgressGuardException(
+                                "CloseHandle failed while releasing the WFP guard lease",
+                            )
+                        }
+                        closed = true
+                    } catch (closeFailure: Throwable) {
+                        failure.addSuppressed(closeFailure)
+                    }
+                    throw failure
+                }
             }
-            closed = true
-            val closeStatus = kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
-            if (closeStatus == 0) {
+            if (closeHandle() == 0) {
                 throw WindowsEgressGuardException("CloseHandle failed while releasing the WFP guard lease")
             }
+            closed = true
         }
     }
 

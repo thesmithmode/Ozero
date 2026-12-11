@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -98,6 +99,79 @@ class SplitTunnelContentTest {
         onNodeWithText("Disabled").assertExists()
         onNodeWithText("Unavailable mode").assertExists()
         onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "allowlist").assertDoesNotExist()
+    }
+
+    @Test
+    fun missingModeUsesEmptyDescriptionAndDoesNotShowApplicationControls() = runComposeUiTest {
+        setContent {
+            MaterialTheme {
+                SplitTunnelContent(
+                    options = listOf(RoutingModeOption("custom", "Custom", "Mode description")),
+                    selectedModeId = "missing",
+                    query = "ignored",
+                    apps = emptyList(),
+                    selectedCount = 0,
+                    editable = true,
+                    labels = labels(),
+                    onModeChange = {},
+                    onQueryChange = {},
+                    onToggleApp = { _, _ -> },
+                    selectedModeDescription = null,
+                )
+            }
+        }
+
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertIsDisplayed()
+        onNodeWithTag(SplitTunnelContentTags.SEARCH).assertDoesNotExist()
+        onNodeWithTag(SplitTunnelContentTags.APPS_LIST).assertDoesNotExist()
+    }
+
+    @Test
+    fun preloadedAppIconIsReusedWithoutCallingIconLoader() = runComposeUiTest {
+        val icon = ImageBitmap(width = 1, height = 1)
+        setContent {
+            MaterialTheme {
+                SplitTunnelContent(
+                    options = options(),
+                    selectedModeId = "blocklist",
+                    query = "",
+                    apps = listOf(appRow().copy(isSystem = false, icon = icon)),
+                    selectedCount = 0,
+                    editable = true,
+                    labels = labels(),
+                    onModeChange = {},
+                    onQueryChange = {},
+                    onToggleApp = { _, _ -> },
+                    iconLoader = { error("A provided icon should be reused") },
+                )
+            }
+        }
+
+        onNodeWithTag(SplitTunnelContentTags.APP_ROW_PREFIX + "browser").assertIsDisplayed()
+        onNodeWithText("?").assertDoesNotExist()
+    }
+
+    @Test
+    fun selectedModeDescriptionUsesModeDefaultWhenNoOverrideIsProvided() = runComposeUiTest {
+        setContent {
+            MaterialTheme {
+                SplitTunnelContent(
+                    options = listOf(RoutingModeOption("custom", "Custom", "Mode description")),
+                    selectedModeId = "CUSTOM",
+                    query = "",
+                    apps = emptyList(),
+                    selectedCount = 0,
+                    editable = true,
+                    labels = labels(),
+                    onModeChange = {},
+                    onQueryChange = {},
+                    onToggleApp = { _, _ -> },
+                )
+            }
+        }
+
+        onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertIsDisplayed()
+        onNodeWithText("Mode description").assertIsDisplayed()
     }
 
     private fun options() = listOf(

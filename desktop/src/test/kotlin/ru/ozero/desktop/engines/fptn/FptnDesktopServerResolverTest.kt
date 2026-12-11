@@ -57,7 +57,7 @@ class FptnDesktopServerResolverTest {
             resolver.resolveIpv4("fptn.example")
         }
 
-        assertEquals("FPTN server has no secure IPv4 upstream address", failure.message)
+        assertEquals("Could not resolve FPTN server to a secure IPv4 upstream address", failure.message)
     }
 
     @Test

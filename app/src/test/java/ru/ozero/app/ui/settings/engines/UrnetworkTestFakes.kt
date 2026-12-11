@@ -126,6 +126,7 @@ internal class FakeSettingsRepo : ru.ozero.enginescore.settings.SettingsReposito
     )
     override val settings: kotlinx.coroutines.flow.Flow<ru.ozero.enginescore.settings.SettingsModel> = state
     val countryCodeUpdates = mutableListOf<String?>()
+    val gfVpnOptionsUpdates = mutableListOf<ru.ozero.enginescore.settings.GfVpnOptions>()
     override suspend fun setSplitMode(mode: ru.ozero.enginescore.settings.SplitTunnelMode) = Unit
     override suspend fun setIpv6Enabled(enabled: Boolean) = Unit
     override suspend fun setAutoStart(enabled: Boolean) = Unit
@@ -140,6 +141,13 @@ internal class FakeSettingsRepo : ru.ozero.enginescore.settings.SettingsReposito
     override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
     override suspend fun setByedpiUiSettings(settings: ByeDpiUiSettings) = Unit
     override suspend fun setCustomDnsServers(servers: List<String>) = Unit
+    override suspend fun updateGfVpnOptions(
+        transform: (ru.ozero.enginescore.settings.GfVpnOptions) -> ru.ozero.enginescore.settings.GfVpnOptions,
+    ) {
+        val updated = transform(state.value.gfVpnOptions)
+        gfVpnOptionsUpdates += updated
+        state.value = state.value.copy(gfVpnOptions = updated)
+    }
     override suspend fun setHostsMode(mode: ru.ozero.enginescore.settings.HostsMode) = Unit
     override suspend fun setHosts(hosts: List<String>) = Unit
     override suspend fun setUiLocaleTag(tag: String?) = Unit

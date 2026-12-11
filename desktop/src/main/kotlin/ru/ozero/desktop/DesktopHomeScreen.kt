@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +79,8 @@ internal fun HomePage(
     modifier: Modifier = Modifier,
     model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
+    homeScrollState: ScrollState = rememberScrollState(),
+    errorDetailsListState: LazyListState = rememberLazyListState(),
 ) {
     val profileError = model.profileError
     val connection = model.session.connection
@@ -136,7 +141,7 @@ internal fun HomePage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(homeScrollState)
                     .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -180,6 +185,7 @@ internal fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     supportedEngineIds = supportedEngineIds,
                     engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
+                    errorDetailsListState = errorDetailsListState,
                     onManualEngineSelect = onManualEngineSelect,
                     onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
@@ -240,6 +246,7 @@ internal fun HomePage(
                     engineAutoPriority = engineAutoPriority,
                     supportedEngineIds = supportedEngineIds,
                     engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
+                    errorDetailsListState = errorDetailsListState,
                     onManualEngineSelect = onManualEngineSelect,
                     onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                     onSwitchEngine = onConnect.takeIf { showSwitchEngine },
@@ -589,6 +596,7 @@ private fun HomeConnectionControls(
     engineAutoPriority: List<String>,
     supportedEngineIds: Set<String>,
     engineIdsNeedingConfiguration: Set<String>,
+    errorDetailsListState: LazyListState,
     onManualEngineSelect: (String?) -> Boolean,
     onOpenManualEngineSettings: (String) -> Unit,
     onSwitchEngine: (() -> Unit)?,
@@ -669,6 +677,7 @@ private fun HomeConnectionControls(
             text = {
                 val detailLines = messages.flatMap { it.lines() }
                 LazyColumn(
+                    state = errorDetailsListState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(240.dp)

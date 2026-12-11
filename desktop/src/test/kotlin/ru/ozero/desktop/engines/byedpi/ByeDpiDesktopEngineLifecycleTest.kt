@@ -154,6 +154,44 @@ class ByeDpiDesktopEngineLifecycleTest {
         }
 
     @Test
+    fun `process exit between readiness probe and running transition is cleaned up`() =
+        withExecutable { executable ->
+            val process = FakeManagedProcess(terminateResults = listOf(true))
+            val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
+                .also {
+                    it.readinessProbe = {
+                        process.exitUnexpectedly(17)
+                        true
+                    }
+                }
+
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engine.start("{\"socksPort\":0}")
+            }
+
+            assertEquals("ByeDPI exited during startup", failure.message)
+            assertEquals(ByeDpiDesktopEngine.State.Failed("ByeDPI failed during startup"), engine.state())
+            assertEquals(1, process.terminateCalls)
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+        }
+
+    @Test
+    fun `a second start is rejected while the current process is alive`() = withExecutable { executable ->
+        val process = FakeManagedProcess(terminateResults = listOf(true))
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
+            .also { it.readinessProbe = { true } }
+        val session = engine.start("{\"socksPort\":0}")
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine.start("{\"socksPort\":0}")
+        }
+
+        assertEquals("ByeDPI is already running", failure.message)
+        assertEquals(0, process.terminateCalls)
+        session.close()
+    }
+
+    @Test
     fun `failed forced stop remains retryable and does not report stopped`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(false, true))
         val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })

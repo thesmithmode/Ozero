@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.warp
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -64,6 +65,55 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(1, session.closeCalls.get())
+    }
+
+    @Test
+    fun `interrupted synchronous close restores caller interrupt and allows cleanup retry`() {
+        val closeEntered = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        val closeCompleted = CountDownLatch(1)
+        val closeResult = AtomicBoolean(true)
+        val callerInterrupted = AtomicBoolean(false)
+        val session = AutoCloseable {
+            closeEntered.countDown()
+            try {
+                check(releaseClose.await(3, TimeUnit.SECONDS))
+            } finally {
+                closeCompleted.countDown()
+            }
+        }
+        val connection = DesktopWarpConnection().apply {
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) }
+        }
+        var caller: Thread? = null
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Interrupt close").get(2, TimeUnit.SECONDS),
+            )
+            caller = Thread {
+                closeResult.set(connection.stopAndClose())
+                callerInterrupted.set(Thread.currentThread().isInterrupted)
+            }.apply { start() }
+
+            assertTrue(closeEntered.await(2, TimeUnit.SECONDS))
+            caller.interrupt()
+            caller.join(2_000)
+            assertFalse(caller.isAlive)
+            assertFalse(closeResult.get())
+            assertTrue(callerInterrupted.get())
+
+            releaseClose.countDown()
+            assertTrue(closeCompleted.await(2, TimeUnit.SECONDS))
+            assertTrue(connection.stopAndClose())
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().sessionPresent)
+        } finally {
+            releaseClose.countDown()
+            caller?.join(1_000)
+            connection.stopAndClose()
+        }
     }
 
     private fun profile(): DesktopWarpProfile = when (

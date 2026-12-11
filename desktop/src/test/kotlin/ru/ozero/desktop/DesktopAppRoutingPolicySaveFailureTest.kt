@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -58,25 +60,32 @@ class DesktopAppRoutingPolicySaveFailureTest {
         DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 onNodeWithText("Туннелирование").performClick()
                 settle()
+                scrollToEnd(splitTunnelScroll)
 
                 Files.move(policyDirectory, displacedDirectory)
                 try {
                     Files.writeString(policyDirectory, "blocked routing policy directory")
-                    scrollTo(onNodeWithText("Напрямую")).performClick()
+                    val blockOption = onNodeWithText("Блокировать")
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, blockOption)
+                    blockOption.performClick()
                     settle()
-                    scrollTo(onNodeWithText("Routing policy parent path is not a directory")).assertIsDisplayed()
+                    val saveError = onNodeWithText("Routing policy directory path is not a real directory")
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, saveError)
+                    saveError.assertIsDisplayed()
 
                     Files.delete(policyDirectory)
                     Files.move(displacedDirectory, policyDirectory)
                     assertEquals(initialPolicy, routingPolicyStore.load())
-                    scrollTo(onNodeWithText("Блокировать")).performClick()
+                    scrollToEnd(splitTunnelScroll)
+                    onNodeWithText("Напрямую").performClick()
                     settle()
                     assertEquals(
-                        DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()),
+                        DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList()),
                         routingPolicyStore.load(),
                     )
                     assertEquals(
@@ -93,11 +102,18 @@ class DesktopAppRoutingPolicySaveFailureTest {
             }
         }
 
-        assertEquals(DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()), routingPolicyStore.load())
+        assertEquals(DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList()), routingPolicyStore.load())
     }
 
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
+    }
+
 }

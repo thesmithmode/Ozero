@@ -22,12 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.verticalScroll
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+
+internal const val DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG = "desktop-gfvpn-server-selector"
+internal const val DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX = "desktop-gfvpn-server-option-"
 
 @Composable
 internal fun DesktopServersScreen(
@@ -58,6 +62,7 @@ internal fun DesktopServersScreen(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG)
                 .clickable { expanded = true },
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
@@ -79,6 +84,7 @@ internal fun DesktopServersScreen(
                             onServerSelect(option.id)
                             expanded = false
                         },
+                        modifier = Modifier.testTag("$DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX${option.id}"),
                     )
                 }
             }

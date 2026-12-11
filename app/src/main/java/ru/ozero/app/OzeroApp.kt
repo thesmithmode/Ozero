@@ -66,7 +66,7 @@ class OzeroApp : Application(), Configuration.Provider {
                     "abi=${Build.SUPPORTED_ABIS.joinToString()} " +
                     "device=${Build.MANUFACTURER}/${Build.MODEL}",
             )
-            if (!isEngineSingboxProcess() && !isEngineWarpProcess()) {
+            if (currentProcessKind().dumpExitReasons) {
                 BootDiagnostics.dumpExitReasons(base)
             }
         }
@@ -74,16 +74,12 @@ class OzeroApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        if (isEngineSingboxProcess()) {
-            return
+        val processKind = currentProcessKind()
+        processKind.nativeLibrary?.let { library ->
+            runCatching { System.loadLibrary(library) }
+                .onFailure { BootFileLogger.error(TAG, "$library eager load failed", it) }
         }
-        if (isEngineWarpProcess()) {
-            runCatching { System.loadLibrary("am-go") }
-                .onFailure { BootFileLogger.error(TAG, "am-go eager load failed (engine_warp)", it) }
-            return
-        }
-        runCatching { System.loadLibrary("gojni") }
-            .onFailure { BootFileLogger.error(TAG, "gojni eager load failed (main)", it) }
+        if (!processKind.initializeMainServices) return
         runCatching {
             AppLogger.attach(logBuffer)
         }.onFailure { BootFileLogger.error(TAG, "AppLogger.attach failed", it) }
@@ -119,26 +115,10 @@ class OzeroApp : Application(), Configuration.Provider {
         }
     }
 
-    private fun isEngineSingboxProcess(): Boolean {
-        val name = if (Build.VERSION.SDK_INT >= 28) {
-            getProcessName()
-        } else {
-            readProcessNameLegacy() ?: return false
-        }
-        return name.endsWith(":engine_singbox") ||
-            name.endsWith(":engine_singbox_probe") ||
-            name.endsWith(":engine_opera_tun") ||
-            name.endsWith(":engine_gfvpn")
-    }
-
-    private fun isEngineWarpProcess(): Boolean {
-        val name = if (Build.VERSION.SDK_INT >= 28) {
-            getProcessName()
-        } else {
-            readProcessNameLegacy() ?: return false
-        }
-        return name.endsWith(":engine_warp")
-    }
+    private fun currentProcessKind(): OzeroProcessKind =
+        classifyOzeroProcessName(
+            if (Build.VERSION.SDK_INT >= 28) getProcessName() else readProcessNameLegacy(),
+        )
 
     private fun readProcessNameLegacy(): String? = runCatching {
         val bytes = java.io.File("/proc/self/cmdline").readBytes()

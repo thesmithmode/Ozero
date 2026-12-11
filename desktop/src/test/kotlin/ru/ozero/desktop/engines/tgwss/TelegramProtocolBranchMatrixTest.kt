@@ -43,7 +43,7 @@ class TelegramProtocolBranchMatrixTest {
                 fullTunnel = false,
             ),
         )
-        assertArrayEquals(replyBytes(8), nonFullTunnelDomain.toByteArray())
+        assertArrayEquals(byteArrayOf(5, 0) + replyBytes(8), nonFullTunnelDomain.toByteArray())
 
         val nonFullTunnelIpv6 = ByteArrayOutputStream()
         assertNull(
@@ -53,7 +53,7 @@ class TelegramProtocolBranchMatrixTest {
                 fullTunnel = false,
             ),
         )
-        assertArrayEquals(replyBytes(8), nonFullTunnelIpv6.toByteArray())
+        assertArrayEquals(byteArrayOf(5, 0) + replyBytes(8), nonFullTunnelIpv6.toByteArray())
 
         val unsupportedCommand = ByteArrayOutputStream()
         assertNull(
@@ -118,8 +118,8 @@ class TelegramProtocolBranchMatrixTest {
         val encryptedStream = encryptor.update(first) + encryptor.doFinal(second)
         val reader = TelegramPacketReader(input(encryptedStream), header)
 
-        assertArrayEquals(first, reader.readPacket())
-        assertArrayEquals(second, reader.readPacket())
+        assertArrayEquals(encryptedStream.copyOfRange(0, first.size), reader.readPacket())
+        assertArrayEquals(encryptedStream.copyOfRange(first.size, first.size + second.size), reader.readPacket())
         assertNull(reader.readPacket())
     }
 

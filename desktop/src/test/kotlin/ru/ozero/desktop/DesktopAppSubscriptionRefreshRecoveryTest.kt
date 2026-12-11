@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -113,7 +115,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
             preferencesStore.save(
                 DesktopUserPreferences(
                     appMode = DesktopAppMode.EXPERT,
-                    lastEngineId = "SINGBOX",
+                    lastEngineId = "singbox",
                     manualEngineId = "SINGBOX",
                     selectedServerId = "sb-${cachedProfile.id}",
                 ),
@@ -122,19 +124,27 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
             DesktopAppTestFixture(home).use { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
+                    val settingsScroll = ScrollState(0)
+                    val singboxScroll = ScrollState(0)
+                    setContent {
+                        fixture.Content(
+                            settingsScrollState = settingsScroll,
+                            singboxSettingsScrollState = singboxScroll,
+                        )
+                    }
                     settle()
-                    openSingboxSettings()
-                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
-                    scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP."))
-                        .assertIsDisplayed()
+                    openSingboxSettings(settingsScroll)
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("Cached primary").assertIsDisplayed()
+                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
                     onNodeWithText("Обновить").performClick()
                     assertTrue(
                         responseWritten.await(5, TimeUnit.SECONDS),
                         "Manual refresh should finish its loopback response",
                     )
                     awaitText("FreshPrimary")
-                    scrollTo(onNodeWithText("FreshPrimary")).assertIsDisplayed()
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("FreshPrimary").assertIsDisplayed()
                     assertTrue(
                         onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
                             .fetchSemanticsNodes().isEmpty(),
@@ -144,7 +154,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     assertEquals(listOf("FreshPrimary"), updatedGroup.profiles.map(DesktopSubscriptionProfile::name))
                     assertNotEquals(cachedProfile.id, updatedGroup.profiles.single().id)
                     assertEquals(null, updatedGroup.lastRefreshErrorCode)
-                    assertEquals(null, preferencesStore.load().lastEngineId)
+                    assertEquals("singbox", preferencesStore.load().lastEngineId)
                     assertEquals(null, preferencesStore.load().selectedServerId)
                     assertEquals(1, requests.get())
                 }
@@ -154,12 +164,13 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         }
     }
 
-    private fun ComposeUiTest.openSingboxSettings() {
+    private fun ComposeUiTest.openSingboxSettings(settingsScroll: ScrollState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("Sing-box").filterToOne(hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.SINGBOX)
+        onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX)
+            .assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
@@ -169,14 +180,14 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
     }
 
     private fun ComposeUiTest.awaitText(text: String) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

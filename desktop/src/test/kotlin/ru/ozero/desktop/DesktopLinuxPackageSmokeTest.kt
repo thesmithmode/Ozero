@@ -2,15 +2,180 @@ package ru.ozero.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
+import ru.ozero.desktop.vpn.linux.LinuxHelperReady
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
 class DesktopLinuxPackageSmokeTest {
+    @Test
+    fun `installed helper orchestration runs against a fake driver without launching processes`() {
+        val directory = Files.createTempDirectory("ozero-helper-driver-test-")
+        try {
+            val store = DesktopLogStore(directory.resolve("desktop.log"))
+            val requestId = "12345678-1234-1234-1234-123456789abc"
+            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+                "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
+                    "validate_session_start_payload")
+            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+                "Route plan schema is invalid; validate_routes_request")
+            val driver = FakeInstalledHelperDriver()
+
+            DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
+                store, driver, 1000, Path.of("/fake/helper"), warpReadinessSmoke = {},
+            )
+
+            assertTrue(driver.closed)
+            assertEquals(2, driver.starts)
+            assertEquals(1, driver.cancellations)
+            assertEquals(1, driver.invalidRequests)
+            assertEquals(1, driver.routesRequests)
+            assertEquals(2, driver.authorizationChecks)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `installed helper orchestration closes fake driver after cancellation and diagnostic failures`() {
+        val directory = Files.createTempDirectory("ozero-helper-failure-test-")
+        try {
+            val store = DesktopLogStore(directory.resolve("desktop.log"))
+            val failure = IllegalStateException("cancel sentinel")
+            val driver = FakeInstalledHelperDriver(failCancellation = failure)
+
+            val thrown = runCatching {
+                DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
+                    store, driver, 1000, Path.of("/fake/helper"), warpReadinessSmoke = {},
+                )
+            }.exceptionOrNull()
+
+            assertEquals(failure, thrown)
+            assertTrue(driver.closed)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `installed helper orchestration closes driver when persisted diagnostics expose caller identity`() {
+        val directory = Files.createTempDirectory("ozero-helper-diagnostic-test-")
+        try {
+            val store = DesktopLogStore(directory.resolve("desktop.log"))
+            val requestId = "12345678-1234-1234-1234-123456789abc"
+            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+                "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
+                    "validate_session_start_payload PKEXEC_UID=1000")
+            val driver = FakeInstalledHelperDriver()
+
+            val failure = runCatching {
+                DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
+                    store, driver, 1000, Path.of("/fake/helper"), warpReadinessSmoke = {},
+                )
+            }.exceptionOrNull()
+
+            assertTrue(failure is IllegalStateException)
+            assertTrue(failure?.message.orEmpty().contains("exposed the smoke caller identity"))
+            assertTrue(driver.closed)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `installed helper orchestration rejects malformed ready and rejected request outcomes`() {
+        val scenarios = listOf(
+            SmokeFailureCase("port", FakeInstalledHelperDriver(readyPort = 0)),
+            SmokeFailureCase("token", FakeInstalledHelperDriver(readyTokenSize = 31)),
+            SmokeFailureCase("cancel", FakeInstalledHelperDriver(cancelAccepted = false)),
+            SmokeFailureCase("request", FakeInstalledHelperDriver(invalidRequestAccepted = true), "invalid engine start"),
+        )
+
+        scenarios.forEach { scenario ->
+            val directory = Files.createTempDirectory("ozero-helper-${scenario.name}-")
+            try {
+                val store = helperSmokeStore(directory.resolve("desktop.log"))
+                val thrown = runCatching {
+                    DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
+                        store, scenario.driver, 1000, Path.of("/fake/helper"), warpReadinessSmoke = {},
+                    )
+                }.exceptionOrNull()
+
+                assertTrue(thrown is IllegalStateException, "${scenario.name} should fail smoke validation")
+                if (scenario.messagePart != null) {
+                    assertTrue(thrown?.message.orEmpty().contains(scenario.messagePart), "${scenario.name}: ${thrown?.message}")
+                }
+                assertTrue(scenario.driver.closed, "${scenario.name} should close the driver")
+            } finally {
+                directory.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    private fun helperSmokeStore(path: Path): DesktopLogStore {
+        val store = DesktopLogStore(path)
+        val requestId = "12345678-1234-1234-1234-123456789abc"
+        store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+            "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
+                "validate_session_start_payload")
+        store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+            "Route plan schema is invalid; validate_routes_request")
+        return store
+    }
+
+    private data class SmokeFailureCase(
+        val name: String,
+        val driver: FakeInstalledHelperDriver,
+        val messagePart: String? = null,
+    )
+
+    private class FakeInstalledHelperDriver(
+        private val failCancellation: Throwable? = null,
+        private val readyPort: Int = 1234,
+        private val readyTokenSize: Int = 32,
+        private val cancelAccepted: Boolean = true,
+        private val invalidRequestAccepted: Boolean = false,
+    ) : DesktopLinuxPackageSmoke.InstalledHelperSmokeDriver {
+        var closed = false
+        var starts = 0
+        var cancellations = 0
+        var invalidRequests = 0
+        var routesRequests = 0
+        var authorizationChecks = 0
+
+        override fun stop(leaseId: String) = Unit
+        override fun verifyUnknownStopDidNotLaunch() = Unit
+        override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
+            starts += 1
+            return LinuxHelperSessionLease(
+                leaseId,
+                LinuxHelperReady(ready = "ready", pid = 1, port = readyPort, token = ByteArray(readyTokenSize)),
+                CompletableFuture(),
+            ) {}
+        }
+        override fun cancelPendingSmokeStart(uid: Long): Boolean {
+            cancellations += 1
+            failCancellation?.let { throw it }
+            return cancelAccepted
+        }
+        override fun verifySingleProductionLaunch(helperPath: Path) = Unit
+        override fun startInvalidRequest(leaseId: String): Throwable? {
+            invalidRequests += 1
+            return if (invalidRequestAccepted) null else IllegalArgumentException("invalid payload")
+        }
+        override fun startInvalidRoutesRequest() { routesRequests += 1 }
+        override fun verifyAuthorizationCleanup(uid: Long) { authorizationChecks += 1 }
+        override fun verifyPkexecCancellation(helperPath: Path, uid: Long) { authorizationChecks += 1 }
+        override fun close() { closed = true }
+    }
+
     @Test
     fun `package smoke exercises production failure lifecycle and diagnostics`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
@@ -221,6 +386,32 @@ class DesktopLinuxPackageSmokeTest {
         assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(rejection)))
         assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(stack)))
         assertTrue(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(rejection, stack)))
+    }
+
+    @Test
+    fun `installed helper diagnostic matrix rejects malformed correlation and unsupported envelope variants`() {
+        val requestId = "12345678-1234-1234-1234-123456789abc"
+        val rejectedRows = listOf(
+            "Remote helper request mode=Singbox-tun requestId=$requestId failed: HelperError: Request mode is unsupported",
+            "Remote helper request mode=bad_mode requestId=$requestId failed: HelperError: Request mode is unsupported",
+            "Remote helper request mode=singbox-tun requestId=12345678-1234-1234-1234-123456789abz failed: HelperError: Request mode is unsupported",
+        )
+        rejectedRows.forEach { row ->
+            assertFalse(
+                DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(listOf("ERROR [Linux helper broker] $row")),
+                "Unexpectedly accepted malformed diagnostic: $row",
+            )
+        }
+
+        val valid = "ERROR [Linux helper broker] failure: java.io.IOException: Remote helper request " +
+            "mode=tgwss-underlay requestId=$requestId failed: HelperError: Request mode is unsupported"
+        assertTrue(DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(listOf("noise", valid)))
+        assertFalse(DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(listOf(valid)))
+        assertFalse(
+            DesktopLinuxPackageSmoke.hasInstalledHelperRequestStackDiagnostic(
+                listOf("ERROR [Linux helper broker] at ozero.helper.validate_session_start_payload(file:1)"),
+            ),
+        )
     }
 
     @Test

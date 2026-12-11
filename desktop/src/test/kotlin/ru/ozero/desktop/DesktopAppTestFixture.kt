@@ -1,13 +1,17 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import java.nio.file.Path
@@ -24,16 +28,28 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.scrollTo(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
-    node.performScrollTo()
+internal fun ComposeUiTest.scrollSettingsPageToTarget(scrollState: ScrollState, targetTag: String) {
+    scrollToTarget(scrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithTag(targetTag))
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.scrollToTarget(
+    scrollState: ScrollState,
+    viewportTag: String,
+    target: SemanticsNodeInteraction,
+) {
+    // Compose scroll semantics account for nested and lazy containers more reliably than
+    // estimating a raw delta from one ScrollState's maxValue.
+    target.performScrollTo()
     mainClock.advanceTimeBy(500)
-    return node
 }
 
 internal class DesktopAppTestFixture(
     home: Path,
     val routingPolicyStore: DesktopRoutingPolicyStore = DesktopRoutingPolicyStore(),
     val logStore: DesktopLogStore = DesktopLogStore(),
+    private val trafficStatsStore: DesktopTrafficStatsStore = DesktopTrafficStatsStore(),
+    private val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
 ) : AutoCloseable {
     val connection = SingboxDesktopConnection()
     private val warpConnection = DesktopWarpConnection()
@@ -44,39 +60,44 @@ internal class DesktopAppTestFixture(
         UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
     )
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
-    private val trafficStatsStore = DesktopTrafficStatsStore()
+    val navigationState = DesktopAppNavigationState()
 
     @Composable
-    fun Content(settingsScrollState: ScrollState? = null) {
+    fun Content(
+        settingsScrollState: ScrollState? = null,
+        singboxSettingsScrollState: ScrollState? = null,
+        fptnSettingsScrollState: ScrollState? = null,
+        masterDnsSettingsScrollState: ScrollState? = null,
+        trafficStatsListState: LazyListState? = null,
+        splitTunnelScrollState: ScrollState? = null,
+        operaSettingsScrollState: ScrollState? = null,
+        warpSettingsScrollState: ScrollState? = null,
+        masqueSettingsScrollState: ScrollState? = null,
+    ) {
         Box(Modifier.size(460.dp, 800.dp)) {
-            if (settingsScrollState == null) {
-                OzeroDesktopApp(
-                    connection,
-                    warpConnection,
-                    byeDpiRuntime,
-                    fptnConnection,
-                    trafficStatsStore,
-                    autoConnectCoordinator,
-                    urNetworkConnection,
-                    policyRuntime,
-                    routingPolicyStore,
-                    logStore,
-                )
-            } else {
-                OzeroDesktopApp(
-                    connection,
-                    warpConnection,
-                    byeDpiRuntime,
-                    fptnConnection,
-                    trafficStatsStore,
-                    autoConnectCoordinator,
-                    urNetworkConnection,
-                    policyRuntime,
-                    routingPolicyStore,
-                    logStore,
-                    settingsScrollState = settingsScrollState,
-                )
-            }
+            OzeroDesktopApp(
+                connection,
+                warpConnection,
+                byeDpiRuntime,
+                fptnConnection,
+                trafficStatsStore,
+                autoConnectCoordinator,
+                urNetworkConnection,
+                policyRuntime,
+                routingPolicyStore,
+                logStore,
+                settingsScrollState = settingsScrollState ?: rememberScrollState(),
+                singboxSettingsScrollState = singboxSettingsScrollState ?: rememberScrollState(),
+                fptnSettingsScrollState = fptnSettingsScrollState ?: rememberScrollState(),
+                masterDnsSettingsScrollState = masterDnsSettingsScrollState ?: rememberScrollState(),
+                trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
+                navigationState = navigationState,
+                backupDialogLauncher = backupDialogLauncher,
+                splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
+                operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
+                warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
+                masqueSettingsScrollState = masqueSettingsScrollState ?: rememberScrollState(),
+            )
         }
     }
 

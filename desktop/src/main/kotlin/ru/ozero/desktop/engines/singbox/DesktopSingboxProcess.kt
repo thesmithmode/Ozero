@@ -100,11 +100,7 @@ class DesktopSingboxProcess(
         }
 
         private fun reserveStart(): StartReservation? = synchronized(lock) {
-            if (stopping ||
-                startupOperation != null ||
-                activeProcess?.isAlive == true ||
-                pendingProcessCleanup.keys.any { it.isAlive }
-            ) {
+            if (stopping || startupOperation != null || isProcessAliveOrCleanupPending()) {
                 return@synchronized null
             }
             generation += 1
@@ -120,6 +116,9 @@ class DesktopSingboxProcess(
             }
             StartReservation(operation, staleConfigs, staleExitSignal)
         }
+
+        private fun isProcessAliveOrCleanupPending(): Boolean =
+            activeProcess?.isAlive == true || pendingProcessCleanup.keys.any { it.isAlive }
 
         private fun startReserved(
             operation: StartupOperation,

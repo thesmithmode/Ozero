@@ -34,6 +34,10 @@ internal class DesktopAppNavigationState {
         selectedTabState.value = DesktopTab.Settings
     }
 
+    fun openHomeEngineSettings(engineId: String) {
+        desktopHomeEngineSettingsDestination(engineId)?.let(::openHomeDestination)
+    }
+
     fun selectDockTab(tab: DesktopTab, manualEngineId: String?) {
         val target = desktopNavigationTarget(tab, manualEngineId)
         settingsSource = selectedTabState.value

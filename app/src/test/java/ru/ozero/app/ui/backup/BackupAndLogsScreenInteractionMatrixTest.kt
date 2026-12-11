@@ -1,0 +1,135 @@
+package ru.ozero.app.ui.backup
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.test.core.app.ApplicationProvider
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.logging.LogEntry
+import ru.ozero.app.logging.LogLevel
+import ru.ozero.app.ui.logs.LogsScreen
+import ru.ozero.app.ui.logs.LogsScreenTestTags
+import ru.ozero.app.ui.logs.LogsUiState
+import ru.ozero.app.ui.logs.LogsViewModel
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.corebackup.BackupCategory
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BackupAndLogsScreenInteractionMatrixTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun backupScreenStateMatrixControlsAvailableActionsAndImportSelection() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uiState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+        val viewModel = mockk<BackupViewModel>(relaxed = true)
+        every { viewModel.uiState } returns uiState
+        var importOnly by mutableStateOf(false)
+        var showTopBar by mutableStateOf(true)
+        var showWarning by mutableStateOf(true)
+        composeRule.setContent {
+            OzeroTheme {
+                BackupScreen(
+                    onBack = {},
+                    viewModel = viewModel,
+                    importOnly = importOnly,
+                    showTopBar = showTopBar,
+                    showWarning = showWarning,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(context.getString(R.string.backup_title)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.backup_warning)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).performClick()
+        composeRule.onNodeWithText(context.getString(R.string.backup_select_export_title)).assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CANCEL).performClick()
+        composeRule.onNodeWithText(context.getString(R.string.backup_select_export_title)).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            importOnly = true
+            showTopBar = false
+            showWarning = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(context.getString(R.string.backup_title)).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.backup_warning)).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            uiState.value = BackupUiState.InProgress
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).assertDoesNotExist()
+
+        val available = setOf(BackupCategory.GENERAL_SETTINGS)
+        composeRule.runOnIdle {
+            uiState.value = BackupUiState.PendingImport(available)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(
+            BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.GENERAL_SETTINGS.name,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.WARP.name,
+        ).assertIsNotEnabled()
+        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
+        verify(exactly = 1) { viewModel.confirmImport(available) }
+    }
+
+    @Test
+    fun logsScreenActionMatrixForwardsFiltersClearAndBack() {
+        val state = MutableStateFlow(
+            LogsUiState(
+                entries = listOf(
+                    LogEntry(1L, LogLevel.INFO, "Engine", 7, "connected"),
+                    LogEntry(2L, LogLevel.ERROR, "Network", 7, "request failed"),
+                ),
+            ),
+        )
+        val viewModel = mockk<LogsViewModel>(relaxed = true)
+        every { viewModel.uiState } returns state
+        var backCount = 0
+        composeRule.setContent {
+            OzeroTheme {
+                LogsScreen(onBack = { backCount++ }, viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithTag(LogsScreenTestTags.filterChip("Engine")).performClick()
+        composeRule.onNodeWithTag(LogsScreenTestTags.filterChip(LogLevel.WARN.name)).performClick()
+        composeRule.onNodeWithTag(LogsScreenTestTags.CLEAR_TOP).performClick()
+        composeRule.onNodeWithTag(LogsScreenTestTags.BACK).performClick()
+
+        verify(exactly = 1) { viewModel.onTagFilter("Engine") }
+        verify(exactly = 1) { viewModel.onLevelFilter(LogLevel.WARN.name) }
+        verify(exactly = 1) { viewModel.clear() }
+        assertEquals(1, backCount)
+        composeRule.onNodeWithTag(LogsScreenTestTags.logRow(state.value.entries.first())).assertIsDisplayed()
+    }
+}

@@ -24,6 +24,51 @@ import org.junit.jupiter.api.Test
 
 class TelegramWssProxyLifecycleTest {
     @Test
+    fun `SOCKS ingress request matrix returns protocol replies and releases each client`() {
+        val proxy = TelegramWssProxy(
+            webSockets = WebSocket.Factory { _: Request, _: WebSocketListener ->
+                error("invalid or non-Telegram destinations must not open a WebSocket")
+            },
+            closeTransport = {},
+        )
+        assertThrows(IllegalArgumentException::class.java) { proxy.start(-1) }
+        val port = proxy.start()
+        assertThrows(IllegalStateException::class.java) { proxy.start() }
+
+        val handshake = byteArrayOf(5, 1, 0)
+        val cases = listOf(
+            SocksMatrixCase("unsupported auth method", byteArrayOf(5, 1, 2), byteArrayOf(5, 0xff.toByte())),
+            SocksMatrixCase("unsupported SOCKS command", handshake + byteArrayOf(5, 2, 0, 1, 1, 2, 3, 4, 0, 80),
+                byteArrayOf(5, 0) + socksReply(7)),
+            SocksMatrixCase("unsupported address type", handshake + byteArrayOf(5, 1, 0, 9),
+                byteArrayOf(5, 0) + socksReply(8)),
+            SocksMatrixCase("non-Telegram IPv4 destination", handshake + byteArrayOf(5, 1, 0, 1, 1, 2, 3, 4, 0, 80),
+                byteArrayOf(5, 0) + socksReply(2)),
+            SocksMatrixCase("Telegram port outside supported set", handshake + byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 0, 81),
+                byteArrayOf(5, 0) + socksReply(2)),
+            SocksMatrixCase("recognized Telegram destination with invalid init", handshake + byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte()) + ByteArray(TelegramInit.SIZE),
+                byteArrayOf(5, 0) + socksReply(0)),
+        )
+
+        try {
+            for (case in cases) {
+                Socket("127.0.0.1", port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    client.getOutputStream().write(case.input)
+                    client.getOutputStream().flush()
+                    assertArrayEquals(case.expected, ByteArray(case.expected.size).also(input::readFully), case.name)
+                    assertEquals(-1, input.read(), case.name)
+                }
+            }
+        } finally {
+            proxy.close()
+        }
+        assertEquals(0, checkNotNull(proxy.exitSignal()).toCompletableFuture().get(1, TimeUnit.SECONDS))
+        assertThrows(IllegalStateException::class.java) { proxy.start() }
+    }
+
+    @Test
     fun `loopback SOCKS relay commits one WSS winner and closes late losers`() {
         val direct = RecordingWebSockets(deferOpen = true)
         val fallback = RecordingWebSockets()
@@ -189,6 +234,10 @@ class TelegramWssProxyLifecycleTest {
         while (proxy.activeConnections != expected && System.nanoTime() < deadline) Thread.sleep(1)
         assertEquals(expected, proxy.activeConnections)
     }
+
+    private data class SocksMatrixCase(val name: String, val input: ByteArray, val expected: ByteArray)
+
+    private fun socksReply(code: Int) = byteArrayOf(5, code.toByte(), 0, 1, 0, 0, 0, 0, 0, 0)
 
     private fun encryptedInitAndPacket(): Pair<ByteArray, ByteArray> {
         val header = ByteArray(TelegramInit.SIZE) { it.toByte() }
